@@ -50,6 +50,28 @@ ship.
   Python SDK, so a scope denial reads the same as any other failure. Include the inner
   error in `str(e)`.
 
+## Apps authenticating their own callers
+
+- **Apps as token audiences.** Today the authorization server only issues tokens whose
+  `aud` is a Spiral resource (the API, ScanDAL, a stack): `resource` values are taken
+  from the configured clients' and registrar rules' audiences. An app therefore has no
+  way to accept a Spiral identity from a machine: a logging agent's Workload token is
+  minted for Spiral's API, and presenting it to the o11y collector would be token
+  replay. Ask: let a registered Application be an audience, so users (through PKCE),
+  Workloads (through their trust policies) and installations (through narrowing) can
+  obtain a token *for the app*, and publish the JWKS and OIDC discovery an app needs
+  to verify it offline. That is "sign in with Spiral" for machines and the piece that
+  lets an agent authenticate to a Spiral app with the Workload it already has.
+- **Token introspection or verification for third parties.** The only verification
+  API is `workloads.verify_workload_credentials`, which takes a `client_id` and
+  `client_secret`, not a token. An RFC 7662 introspection endpoint, or an API that
+  verifies a bearer token and returns its principal and project, would do until apps
+  can be audiences.
+- **Map a principal to an installation.** Given a verified Workload (`work_...`,
+  `project_id`), an app needs to know which of its installations covers that project
+  so it can route the agent's data. `installation.projects/list` answers it from the
+  installation side; an app-side lookup by project would avoid scanning installations.
+
 ## Features the apps are standing in for
 
 - **Live ingestion resource (ADR 074).** The Collector gateway, Pub/Sub topic and the
