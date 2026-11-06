@@ -15,7 +15,11 @@
 #   COLLECTOR_SA            service account name for the collector (default o11y-collector)
 #   LOGS_SA                 service account name for writer, query and retention (default o11y-logs)
 #   SCHEDULER_SA            service account name Cloud Scheduler runs as (default o11y-scheduler)
-#   SPIRAL_TOKEN_SECRET     Secret Manager secret holding SPIRAL_TOKEN (default o11y-spiral-token)
+#   SPIRAL_WORKLOAD_ID      Spiral Workload the services run as, through GCP platform identity (default
+#                           empty). It is created in the owner project o11y-630344 and trusts the
+#                           LOGS_SA service account. When set, no Spiral secret is mounted.
+#   SPIRAL_TOKEN_SECRET     Secret Manager secret holding SPIRAL_TOKEN, mounted only when
+#                           SPIRAL_WORKLOAD_ID is empty (default o11y-spiral-token)
 #   QUERY_TOKEN_SECRET      Secret Manager secret holding O11Y_QUERY_TOKEN (default o11y-query-token)
 #   O11Y_TARGET_PROJECT     Spiral Project that receives the day tables (required to deploy)
 #   O11Y_RETENTION_DAYS     days of day tables to keep (default 7)
@@ -35,6 +39,7 @@ TAIL_ROLE="${TAIL_ROLE:-o11yTailSubscriptions}"
 COLLECTOR_SA="${COLLECTOR_SA:-o11y-collector}"
 LOGS_SA="${LOGS_SA:-o11y-logs}"
 SCHEDULER_SA="${SCHEDULER_SA:-o11y-scheduler}"
+SPIRAL_WORKLOAD_ID="${SPIRAL_WORKLOAD_ID:-}"
 SPIRAL_TOKEN_SECRET="${SPIRAL_TOKEN_SECRET:-o11y-spiral-token}"
 QUERY_TOKEN_SECRET="${QUERY_TOKEN_SECRET:-o11y-query-token}"
 O11Y_RETENTION_DAYS="${O11Y_RETENTION_DAYS:-7}"
@@ -46,11 +51,30 @@ require_target_project() {
   : "${O11Y_TARGET_PROJECT:?set O11Y_TARGET_PROJECT to the Spiral Project that receives the tables}"
 }
 
+# True when the services authenticate to Spiral as a Workload rather than with a stored token.
+uses_spiral_workload() { [[ -n "$SPIRAL_WORKLOAD_ID" ]]; }
+
 # Cloud Run --set-env-vars value. `^@^` switches the list delimiter so values may contain commas.
+# Carries SPIRAL_WORKLOAD_ID when the services run as a Workload: gcloud accepts one
+# --set-env-vars flag, so the Spiral identity shares this value.
 logs_env_vars() {
   local vars="^@^O11Y_TARGET_PROJECT=${O11Y_TARGET_PROJECT}@O11Y_RETENTION_DAYS=${O11Y_RETENTION_DAYS}"
   vars+="@O11Y_PROMOTED_ATTRIBUTES=${O11Y_PROMOTED_ATTRIBUTES}@O11Y_PUBSUB_PROJECT=${GCP_PROJECT}"
+  if uses_spiral_workload; then vars+="@SPIRAL_WORKLOAD_ID=${SPIRAL_WORKLOAD_ID}"; fi
   local extra
   for extra in "$@"; do vars+="@${extra}"; done
   echo "$vars"
+}
+
+# The single Cloud Run secrets flag: SPIRAL_TOKEN from SPIRAL_TOKEN_SECRET unless the services run
+# as a Workload, plus any extra NAME=secret:version mappings given as arguments. gcloud accepts one
+# --set-secrets flag and it replaces every mounted secret; with nothing to mount this returns
+# --clear-secrets, so a redeploy onto the Workload drops a previously mounted SPIRAL_TOKEN.
+spiral_identity_secrets_flag() {
+  local mappings=()
+  if ! uses_spiral_workload; then mappings+=("SPIRAL_TOKEN=${SPIRAL_TOKEN_SECRET}:latest"); fi
+  mappings+=("$@")
+  if ((${#mappings[@]} == 0)); then echo --clear-secrets; return; fi
+  local IFS=,
+  echo "--set-secrets=${mappings[*]}"
 }

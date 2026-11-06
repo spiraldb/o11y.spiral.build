@@ -2,7 +2,7 @@
 # Creates or updates the o11y-retention Cloud Run job and a daily Cloud Scheduler trigger.
 #
 # Variables: see env.sh (GCP_PROJECT, GCP_REGION, LOGS_IMAGE, LOGS_SA, SCHEDULER_SA,
-# SPIRAL_TOKEN_SECRET, O11Y_TARGET_PROJECT, O11Y_RETENTION_DAYS), plus
+# SPIRAL_WORKLOAD_ID, SPIRAL_TOKEN_SECRET, O11Y_TARGET_PROJECT, O11Y_RETENTION_DAYS), plus
 #   RETENTION_JOB        Cloud Run job name (default o11y-retention)
 #   RETENTION_SCHEDULE   cron schedule in UTC (default "15 1 * * *")
 set -euo pipefail
@@ -17,8 +17,8 @@ gc run jobs deploy "$RETENTION_JOB" \
   --image="$LOGS_IMAGE" \
   --service-account="$(sa_email "$LOGS_SA")" \
   --command=python --args=/app/retention.py \
-  --set-env-vars="O11Y_TARGET_PROJECT=${O11Y_TARGET_PROJECT},O11Y_RETENTION_DAYS=${O11Y_RETENTION_DAYS}" \
-  --set-secrets="SPIRAL_TOKEN=${SPIRAL_TOKEN_SECRET}:latest" \
+  --set-env-vars="$(logs_env_vars)" \
+  "$(spiral_identity_secrets_flag)" \
   --max-retries=1 --task-timeout=15m
 
 gc run jobs add-iam-policy-binding "$RETENTION_JOB" --region="$GCP_REGION" \

@@ -44,7 +44,8 @@ after one commit. `O11Y_DEBUG_VERBOSITY=detailed` on the collector prints every 
 
 | variable | used by | meaning |
 |---|---|---|
-| `SPIRAL_TOKEN` | writer, query, retention | Spiral credential (`spiral login`); Secret Manager in GCP |
+| `SPIRAL_WORKLOAD_ID` | writer, query, retention | Spiral Workload to run as with GCP platform identity (GCP default) |
+| `SPIRAL_TOKEN` | writer, query, retention | Spiral credential (`spiral login`); locally, and the GCP fallback from Secret Manager |
 | `O11Y_TARGET_PROJECT` | writer, query, retention | Spiral Project that receives the day tables |
 | `O11Y_RETENTION_DAYS` | retention | days of day tables to keep, counting today (default 7) |
 | `O11Y_SCANDAL_URL` | writer, query, retention | ScanDAL the Spiral client uses (default `https://scandal.spiraldb.dev`; empty for embedded) |
@@ -66,15 +67,54 @@ in [gcp/env.sh](gcp/env.sh) can be overridden from the environment. Run them in 
 
 ```bash
 infra/gcp/setup.sh       # APIs, topic, subscriptions, Artifact Registry repo o11y, service accounts, secrets
-printf %s "$SPIRAL_TOKEN" | gcloud --project=spiral-o11y secrets versions add o11y-spiral-token --data-file=-
 infra/gcp/build.sh       # Cloud Build -> us-east4-docker.pkg.dev/spiral-o11y/o11y/logs:<git sha>
 
+export SPIRAL_WORKLOAD_ID=<workload id>      # see Spiral identity below
 export O11Y_TARGET_PROJECT=<spiral project id>
 infra/gcp/deploy-collector.sh
 infra/gcp/deploy-writer.sh
 infra/gcp/deploy-query.sh
 infra/gcp/scheduler.sh   # o11y-retention Cloud Run job, daily at 01:15 UTC
 ```
+
+### Spiral identity
+
+The writer, the query service and the retention job authenticate to Spiral as a Spiral
+Workload with GCP platform identity; no Spiral secret is stored. With `SPIRAL_WORKLOAD_ID`
+set, the Spiral SDK fetches a Google ID token for the `o11y-logs` service account from the
+metadata server and exchanges it for Spiral credentials. Set it up once, after `setup.sh`
+has created the service account:
+
+1. Create the Workload in the owner project `o11y-630344`.
+2. Add a trust policy with issuer `https://accounts.google.com` and condition `sub` equal to
+   the numeric uniqueId of the `o11y-logs` service account.
+3. Grant the Workload `editor` on the target project.
+4. Set `SPIRAL_WORKLOAD_ID` in [gcp/env.sh](gcp/env.sh) or the environment, then deploy.
+
+[gcp/spiral-identity.py](gcp/spiral-identity.py) does steps 1 to 3 and is safe to re-run. It
+uses `SPIRAL_TOKEN` or your `spiral login`, and prints the line for step 4:
+
+```bash
+export GCP_SA_UNIQUE_ID="$(gcloud iam service-accounts describe \
+  o11y-logs@spiral-o11y.iam.gserviceaccount.com --format='value(uniqueId)')"
+export O11Y_TARGET_PROJECT=<spiral project id>
+uv run python infra/gcp/spiral-identity.py   # -> SPIRAL_WORKLOAD_ID=<id>
+```
+
+`O11Y_OWNER_PROJECT` (default `o11y-630344`) and `O11Y_WORKLOAD_NAME` (default `o11y-logs`)
+override the owner project and the Workload name.
+
+The fallback, for hosts without GCP platform identity, is a stored token: leave
+`SPIRAL_WORKLOAD_ID` empty and the deploy scripts mount `SPIRAL_TOKEN` from the
+`o11y-spiral-token` secret instead:
+
+```bash
+printf %s "$SPIRAL_TOKEN" | gcloud --project=spiral-o11y secrets versions add o11y-spiral-token --data-file=-
+```
+
+Redeploying with the Workload set removes a previously mounted `SPIRAL_TOKEN`.
+
+### Services
 
 - **Collector.** v0 serves OTLP/HTTP only (port 4318). Cloud Run exposes one port per service,
   so OTLP/gRPC needs a second service with `--use-http2 --port=4317`. The service requires a

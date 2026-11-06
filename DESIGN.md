@@ -38,10 +38,70 @@ rollups in the platform).
   (`O11Y_TARGET_PROJECT`, `O11Y_RETENTION_DAYS`, `O11Y_PROMOTED_ATTRIBUTES`). The
   `installations` table in the owner project replaces this once Applications support
   background installations.
-- **Identity.** The services run as a Spiral Workload (GCP OIDC, no stored secret) granted
-  `editor` on each target project. In v0 and local development they use `SPIRAL_TOKEN`
-  from `spiral login`. Users sign in to the app's own UI through the Application's OAuth
+- **Identity.** The deployed services run as a Spiral Workload with GCP platform identity:
+  the `o11y-logs` service account's Google ID token is exchanged for Spiral credentials, so
+  no secret is stored. The Workload is granted `editor` on each target project. Local
+  development uses `SPIRAL_TOKEN` from `spiral login`. The end state is an app installation
+  token: the app registration carries a `jwtBearerIssuers` policy for the same Google
+  identity, the backend exchanges it for an app token and then for each installation's
+  token, which carries the customer's project selection. Users sign in to the app's own UI through the Application's OAuth
   PKCE flow; Grafana (the v0 UI) talks to the query service with a static bearer token.
+
+## Installation flow
+
+The app is a Spiral Application registered in the owner project. Nothing in it has its
+own user model: every actor is a Spiral principal.
+
+1. **Install.** A customer opens the app's installation link in Studio, picks the
+   Organization and the Projects the app may use, and approves. Studio returns the browser
+   to the app's setup URL with the `installation_id`.
+2. **Configure the sink.** The setup page, acting as the installation, lists its Projects
+   and asks for: the target Project, retention in days, promoted attribute keys. One
+   installation is one sink in v0. It issues an **ingest key**: an opaque bearer the
+   customer puts in their Collector's OTLP exporter headers. The gateway maps the key to
+   the installation, so routing is key → installation → target Project.
+3. **Read.** Users sign in to the app through OAuth PKCE; the query service acts with a
+   delegated token (user ∩ installation), so who can read which logs is the customer's
+   Project permissions, not app state.
+4. **Rules.** Drop, sample and redact rules are Collector processor config generated per
+   installation, applied in the gateway before Pub/Sub. Routing to several sinks is a
+   second installation or, later, a per-rule target Project. None of this exists in v0.
+
+The backend authenticates with its GCP identity in both states: today as the Workload,
+later through the app registration's `jwtBearerIssuers` policy exchanged for each
+installation's token. Installations are in development on the platform; the Apps API
+answers in production for the owner project, so registration can start before the
+installation flow does.
+
+## Schema and Vortex
+
+The schema is a hybrid: typed columns for what every query filters or groups on, one
+long-tail column for the rest. Vortex decides encodings per fragment by sampling, so the
+work is choosing which columns exist and the sort order, not writing compressors.
+
+- **Shredded columns** (`service_name`, `severity_number`, the `k8s_*` and `host_name`
+  block, `attr_<key>` promotions) are low-cardinality or sortable. Under the
+  `(service_name, severity_number, ts)` sort they land as dictionary, run-end and
+  constant encodings, and their fragment statistics prune scans. This is the same
+  decision Datadog makes with facets and ClickHouse-based stacks make with
+  materialized columns; promotion is the knob an installation turns.
+- **`body`** stays a plain string column. FSST and zstd are already in Vortex's compressor
+  choices; the sampling picks between them per fragment, and `spql.str.contains`
+  evaluates on the compressed form where the encoding allows it.
+- **The long tail** (`attributes_json`, `resource_json`) is a JSON string in v0 because
+  SPQL and Spiral's DataFusion path do not expose Vortex's `variant` array yet. The target
+  is one `attributes` column of Vortex variant with shredding
+  (`parquet-variant`): shredded fields become real columns inside the variant, so
+  promotion turns into a per-table layout choice instead of a schema change across day
+  tables, and unpromoted keys stay queryable through variant path extraction. That is the
+  platform feature to ask for; the JSON string is the forward-compatible stand-in and
+  carries the same bytes.
+- **No custom compressors.** Tag-shaped columns (list of strings) are a `listview` with a
+  dictionary-encoded child, which the compressor already produces; a bespoke encoding
+  would need a cost model to beat it and would live in Vortex, not here.
+- **To measure, not assume:** write one synthetic day in both long-tail layouts and
+  compare bytes per record and the latency of a label filter, a body substring scan and a
+  `count_over_time` by service. Record the numbers here.
 
 ## Tables
 
@@ -226,3 +286,5 @@ retention, and Grafana against the service.
   deletion is a listed platform gap). Customer buckets use a lifecycle rule either way.
 - Fragment-level result cache needs the SDK's `read_work` path; v0 caches per table version.
 - Exposing `attributes_json` keys as Loki detected fields.
+- Variant support in SPQL and the DataFusion path, so the long-tail column can move off JSON strings.
+- Register the Application in the owner project with `jwtBearerIssuers` for the `o11y-logs` service account, and build the setup page once installations ship.

@@ -59,6 +59,8 @@ else
     --role="projects/${GCP_PROJECT}/roles/${TAIL_ROLE}" >/dev/null
 fi
 
+# SPIRAL_TOKEN_SECRET is the fallback Spiral identity, mounted only when SPIRAL_WORKLOAD_ID is
+# empty; deployed services normally run as the Workload and read no stored Spiral token.
 for secret in "$SPIRAL_TOKEN_SECRET" "$QUERY_TOKEN_SECRET"; do
   gc secrets describe "$secret" >/dev/null 2>&1 \
     || gc secrets create "$secret" --replication-policy=automatic
@@ -70,7 +72,8 @@ if ! gc secrets versions describe latest --secret="$QUERY_TOKEN_SECRET" >/dev/nu
   openssl rand -hex 32 | tr -d '\n' | gc secrets versions add "$QUERY_TOKEN_SECRET" --data-file=-
 fi
 
-if ! gc secrets versions describe latest --secret="$SPIRAL_TOKEN_SECRET" >/dev/null 2>&1; then
-  echo "Add a Spiral token before deploying:" >&2
+if [[ -z "$SPIRAL_WORKLOAD_ID" ]] \
+  && ! gc secrets versions describe latest --secret="$SPIRAL_TOKEN_SECRET" >/dev/null 2>&1; then
+  echo "Set SPIRAL_WORKLOAD_ID, or add a fallback Spiral token before deploying:" >&2
   echo "  printf %s \"\$SPIRAL_TOKEN\" | gcloud --project=$GCP_PROJECT secrets versions add $SPIRAL_TOKEN_SECRET --data-file=-" >&2
 fi
