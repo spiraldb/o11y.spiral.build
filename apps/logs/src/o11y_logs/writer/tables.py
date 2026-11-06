@@ -10,6 +10,7 @@ from spiral import (
     BranchMoved,
     Client,
     Commit,
+    Project,
     PublishConflict,
     PublishOutcomeUnknown,
     SpiralError,
@@ -23,6 +24,7 @@ from spiral.services.tasks.wire import (
     TasksTriggerSourceInterval,
 )
 
+from o11y_logs.identity import ClientSource
 from o11y_logs.spiral_errors import is_missing_resource
 from otel_schema import day_table_name
 
@@ -37,11 +39,14 @@ class DayTableWriter:
     name and refreshed from each published head. A day table this writer creates gets an
     interval maintenance Automation; any other day table is maintained every
     ``maintain_every_commits`` commits instead (0 disables that).
+
+    Each append asks ``clients`` for a client; when it returns a new one (renewed credentials),
+    the pinned head and opened tables of the previous client are dropped.
     """
 
     def __init__(
         self,
-        client: Client,
+        clients: ClientSource,
         project_id: str,
         branch: str = "main",
         *,
@@ -49,9 +54,10 @@ class DayTableWriter:
         create_automations: bool = True,
         signal: str = "logs",
     ) -> None:
-        self._client = client
+        self._clients = clients
         self._project_id = project_id
-        self._project = client.project(project_id)
+        self._client: Client = clients()
+        self._project: Project = self._client.project(project_id)
         self._branch = branch
         self._maintain_every_commits = maintain_every_commits
         self._create_automations = create_automations
@@ -64,6 +70,7 @@ class DayTableWriter:
     def append(self, day: date, batch: pa.RecordBatch) -> str:
         """Append ``batch`` to the day table of ``day`` and publish; returns the commit ID."""
         name = day_table_name(self._signal, day)
+        self._use_current_client()
         try:
             head, is_created = self._publish_rows(name, batch)
         except BaseException:
@@ -71,6 +78,14 @@ class DayTableWriter:
             raise
         self._after_publish(name, head, is_created=is_created)
         return head.commit_id
+
+    def _use_current_client(self) -> None:
+        client = self._clients()
+        if client is self._client:
+            return
+        self._forget_head()
+        self._client = client
+        self._project = client.project(self._project_id)
 
     def _after_publish(self, name: str, head: BranchHead, *, is_created: bool) -> None:
         """Refresh the cache from the published head; failures here must not fail the flush."""

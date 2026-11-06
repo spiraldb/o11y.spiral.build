@@ -6,6 +6,7 @@ requires-python = ">=3.12"
 dependencies = [
     "otel-schema",
     "spiral-sdk",
+    "httpx>=0.28.1",
     "google-cloud-pubsub",
     "fastapi",
     "uvicorn[standard]",

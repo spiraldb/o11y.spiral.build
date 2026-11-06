@@ -30,7 +30,7 @@ class FakeProject:
 def test_opens_existing_tables_and_remembers_them_for_the_ttl():
     now = [0.0]
     project = FakeProject({"a": "table-a"})
-    source = SpiralTableSource(project, ttl_s=10, clock=lambda: now[0])
+    source = SpiralTableSource(lambda: project, ttl_s=10, clock=lambda: now[0])
     assert source.open_tables(["a", "b"]) == {"a": "table-a"}
     assert source.open_tables(["b", "a"]) == {"a": "table-a"}
     assert (project.pins, project.opened) == (1, ["a", "b"])
@@ -48,4 +48,4 @@ def test_other_errors_propagate():
             return head
 
     with pytest.raises(SpiralError):
-        SpiralTableSource(Broken({})).open_tables(["a"])
+        SpiralTableSource(lambda: Broken({})).open_tables(["a"])

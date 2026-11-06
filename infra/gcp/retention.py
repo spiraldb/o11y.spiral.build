@@ -7,7 +7,9 @@ Environment:
   O11Y_RETENTION_SIGNALS     comma-separated signals (default logs)
   O11Y_RETENTION_DRY_RUN     1 to list without dropping
   O11Y_SCANDAL_URL           ScanDAL to use (default hosted; empty for embedded)
-  SPIRAL_TOKEN               Spiral credential (or a saved `spiral login`)
+  O11Y_APP_CLIENT_ID, O11Y_INSTALLATION_ID, SPIRAL_AUTH_URL
+                             run as the app's installation (see o11y_logs.identity); without
+                             them, SPIRAL_TOKEN or a saved `spiral login`
 """
 
 import datetime as dt
@@ -15,9 +17,10 @@ import logging
 import os
 import sys
 
-from spiral import Client, SpiralError
+from spiral import SpiralError
 
 from o11y_logs.env import scandal_url
+from o11y_logs.identity import InstallationIdentity, spiral_client_source
 from o11y_logs.spiral_errors import is_missing_resource
 
 _LOGGER = logging.getLogger("o11y.retention")
@@ -40,7 +43,10 @@ def main() -> int:
     signals = os.environ.get("O11Y_RETENTION_SIGNALS", "logs").split(",")
     dry_run = os.environ.get("O11Y_RETENTION_DRY_RUN") == "1"
 
-    head = Client(scandal_url=scandal_url(os.environ)).project(project_id).branch("main")
+    clients = spiral_client_source(
+        InstallationIdentity.from_env(os.environ), scandal_url=scandal_url(os.environ)
+    )
+    head = clients().project(project_id).branch("main")
     commit = head.commit("o11y retention")
     expired = []
     # TODO(nick): list the root namespace (catalog list_namespace) instead of probing names.

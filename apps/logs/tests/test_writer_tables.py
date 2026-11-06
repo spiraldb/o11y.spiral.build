@@ -118,7 +118,7 @@ class FakeClient:
 
 def writer(catalog: FakeCatalog, *, has_tasks: bool = True) -> tuple[DayTableWriter, FakeClient]:
     client = FakeClient(catalog, has_tasks=has_tasks)
-    return DayTableWriter(client, "proj", maintain_every_commits=2), client  # type: ignore[arg-type]
+    return DayTableWriter(lambda: client, "proj", maintain_every_commits=2), client  # type: ignore[arg-type,return-value]
 
 
 def test_creates_then_appends_with_one_automation() -> None:

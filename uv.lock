@@ -1131,6 +1131,7 @@ source = { editable = "apps/logs" }
 dependencies = [
     { name = "fastapi" },
     { name = "google-cloud-pubsub" },
+    { name = "httpx" },
     { name = "opentelemetry-proto" },
     { name = "otel-schema" },
     { name = "pyyaml" },
@@ -1143,6 +1144,7 @@ dependencies = [
 requires-dist = [
     { name = "fastapi" },
     { name = "google-cloud-pubsub" },
+    { name = "httpx", specifier = ">=0.28.1" },
     { name = "opentelemetry-proto" },
     { name = "otel-schema", editable = "packages/otel_schema" },
     { name = "pyyaml" },

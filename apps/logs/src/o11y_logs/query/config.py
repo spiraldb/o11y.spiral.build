@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from o11y_logs.env import DEFAULT_SCANDAL_URL, promoted_attributes, scandal_url
+from o11y_logs.identity import InstallationIdentity
 
 type TailSubscriptionMode = Literal["per-process", "fixed"]
 _TAIL_SUBSCRIPTION_MODES: tuple[TailSubscriptionMode, ...] = ("per-process", "fixed")
@@ -23,6 +24,7 @@ class Settings:
     target_project: str | None = None
     branch: str = "main"
     scandal_url: str | None = DEFAULT_SCANDAL_URL
+    spiral_identity: InstallationIdentity | None = None
     promoted: tuple[str, ...] = ()
     query_token: str | None = None
     pubsub_project: str | None = None
@@ -44,6 +46,7 @@ class Settings:
             target_project=env.get("O11Y_TARGET_PROJECT") or None,
             branch=env.get("O11Y_BRANCH") or "main",
             scandal_url=scandal_url(env),
+            spiral_identity=InstallationIdentity.from_env(env),
             promoted=promoted_attributes(env),
             query_token=env.get("O11Y_QUERY_TOKEN") or None,
             pubsub_project=env.get("O11Y_PUBSUB_PROJECT") or None,

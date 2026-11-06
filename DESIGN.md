@@ -36,16 +36,16 @@ rollups in the platform).
   retention in days, the list of promoted attribute keys.
 - **v0 configuration** is environment variables on the deployed services
   (`O11Y_TARGET_PROJECT`, `O11Y_RETENTION_DAYS`, `O11Y_PROMOTED_ATTRIBUTES`). The
-  `installations` table in the owner project replaces this once Applications support
-  background installations.
-- **Identity.** The deployed services run as a Spiral Workload with GCP platform identity:
-  the `o11y-logs` service account's Google ID token is exchanged for Spiral credentials, so
-  no secret is stored. The Workload is granted `editor` on each target project. Local
-  development uses `SPIRAL_TOKEN` from `spiral login`. The end state is an app installation
-  token: the app registration carries a `jwtBearerIssuers` policy for the same Google
-  identity, the backend exchanges it for an app token and then for each installation's
-  token, which carries the customer's project selection. Users sign in to the app's own UI through the Application's OAuth
-  PKCE flow; Grafana (the v0 UI) talks to the query service with a static bearer token.
+  `installations` table in the owner project replaces this once the installation setup page
+  exists.
+- **Identity.** The deployed services run as the Application's installation, through the
+  `o11y-logs` service account's Google identity. The app registration carries a
+  `jwtBearerIssuers` entry for that identity; the services exchange its Google ID token for an
+  app token and that for the installation's token, and renew it before it expires, so no
+  secret is stored. There is one installation per customer Organization, and its approved
+  project selection is what the writer may write to. `SPIRAL_TOKEN` (from `spiral login`) is
+  for local development only. Users sign in to the app's own UI through the Application's
+  OAuth PKCE flow; Grafana (the v0 UI) talks to the query service with a static bearer token.
 
 ## Installation flow
 
@@ -67,11 +67,10 @@ own user model: every actor is a Spiral principal.
    installation, applied in the gateway before Pub/Sub. Routing to several sinks is a
    second installation or, later, a per-rule target Project. None of this exists in v0.
 
-The backend authenticates with its GCP identity in both states: today as the Workload,
-later through the app registration's `jwtBearerIssuers` policy exchanged for each
-installation's token. Installations are in development on the platform; the Apps API
-answers in production for the owner project, so registration can start before the
-installation flow does.
+The backend authenticates with its GCP identity: the app registration's `jwtBearerIssuers`
+policy trusts the `o11y-logs` service account, and the backend exchanges its Google ID token
+for each installation's token. In v0 the installation is requested and approved by
+`infra/gcp/spiral-identity.py` instead of the Studio link and setup page.
 
 ## Schema and Vortex
 
@@ -287,4 +286,4 @@ retention, and Grafana against the service.
 - Fragment-level result cache needs the SDK's `read_work` path; v0 caches per table version.
 - Exposing `attributes_json` keys as Loki detected fields.
 - Variant support in SPQL and the DataFusion path, so the long-tail column can move off JSON strings.
-- Register the Application in the owner project with `jwtBearerIssuers` for the `o11y-logs` service account, and build the setup page once installations ship.
+- Build the installation setup page (step 2 of the installation flow); v0 installs with `infra/gcp/spiral-identity.py`.

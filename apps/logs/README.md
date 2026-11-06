@@ -59,17 +59,30 @@ Each flush logs one line such as
 | `O11Y_MAX_OUTSTANDING_BYTES` | `268435456` (256 MiB) | Pub/Sub flow control: bytes held before pulling pauses |
 | `O11Y_LOG_LEVEL` | `INFO` | Python log level |
 | `PUBSUB_EMULATOR_HOST` | unset | read by `google-cloud-pubsub`; points the client at the emulator |
-| `SPIRAL_TOKEN` | unset | Spiral credential; otherwise the saved `spiral login` |
+| `O11Y_APP_CLIENT_ID` | unset | client ID (`client_...`) of the o11y Application; with `O11Y_INSTALLATION_ID`, the process runs as that installation |
+| `O11Y_INSTALLATION_ID` | unset | installation (`inst_...`) to run as; set both or neither |
+| `SPIRAL_AUTH_URL` | `https://auth.spiraldb.com` | authorization server whose `/oauth/token` issues the app and installation tokens |
+| `SPIRAL_TOKEN` | unset | Spiral credential when no installation is set (local development); otherwise the saved `spiral login` |
 
 A promotion added after a day table exists does not change that table: its rows go in without
 the new column until the next day's table is created.
+
+### Spiral identity
+
+With `O11Y_APP_CLIENT_ID` and `O11Y_INSTALLATION_ID` set (the GCP deployment), the process runs
+as the o11y Application's installation. `o11y_logs.identity` fetches a Google ID token for the
+service account from the metadata server, exchanges it at `$SPIRAL_AUTH_URL/oauth/token` for an
+app token and that for an installation token (two RFC 7523 JWT-bearer grants), and rebuilds the
+`spiral.Client` five minutes before the token expires. The writer asks for a client per flush,
+the query service whenever it opens day tables. Without them, `spiral.Client()` uses
+`SPIRAL_TOKEN` or the saved `spiral login`. The process logs which identity it uses at startup.
 
 ### Maintenance
 
 When the writer creates a day table it also creates an interval Automation that runs
 `spiral.table.maintenance@2` on it every 15 minutes, to coalesce the micro-batch fragments. The
-caller needs a user or workload token; an Application token cannot create Automations. If the
-Automation cannot be created, or the table was created by another process or before a
+caller needs a user token; an Application token cannot create Automations, and whether an
+installation token can is unverified. If the Automation cannot be created, or the table was created by another process or before a
 restart, the writer submits `Table.maintain()` every `O11Y_MAINTAIN_EVERY_COMMITS` commits
 instead.
 
@@ -141,7 +154,10 @@ How a query runs:
 | `O11Y_PUBSUB_TAIL_SUBSCRIPTION` | `o11y-logs-tail` | prefix of the per-process tail subscription, or the fixed subscription's name |
 | `O11Y_TAIL_SUBSCRIPTION_MODE` | `per-process` | `per-process` creates one subscription per instance; `fixed` pulls the existing `O11Y_PUBSUB_TAIL_SUBSCRIPTION` (single instance only) |
 | `O11Y_TAIL_MAX_LINES_PER_SECOND` | `500` | tail lines per second per websocket before sampling |
-| `SPIRAL_TOKEN` | unset | Spiral credential; otherwise the saved `spiral login` |
+| `O11Y_APP_CLIENT_ID` | unset | client ID (`client_...`) of the o11y Application; with `O11Y_INSTALLATION_ID`, the process runs as that installation |
+| `O11Y_INSTALLATION_ID` | unset | installation (`inst_...`) to run as; set both or neither |
+| `SPIRAL_AUTH_URL` | `https://auth.spiraldb.com` | authorization server whose `/oauth/token` issues the app and installation tokens |
+| `SPIRAL_TOKEN` | unset | Spiral credential when no installation is set (local development); otherwise the saved `spiral login` |
 
 ```bash
 O11Y_TARGET_PROJECT=<your-project-id> O11Y_QUERY_TOKEN=local-dev-token \

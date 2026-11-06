@@ -2,7 +2,7 @@
 # Creates or updates the o11y-retention Cloud Run job and a daily Cloud Scheduler trigger.
 #
 # Variables: see env.sh (GCP_PROJECT, GCP_REGION, LOGS_IMAGE, LOGS_SA, SCHEDULER_SA,
-# SPIRAL_WORKLOAD_ID, SPIRAL_TOKEN_SECRET, O11Y_TARGET_PROJECT, O11Y_RETENTION_DAYS), plus
+# O11Y_APP_CLIENT_ID, O11Y_INSTALLATION_ID, SPIRAL_TOKEN_SECRET, O11Y_TARGET_PROJECT, O11Y_RETENTION_DAYS), plus
 #   RETENTION_JOB        Cloud Run job name (default o11y-retention)
 #   RETENTION_SCHEDULE   cron schedule in UTC (default "15 1 * * *")
 set -euo pipefail

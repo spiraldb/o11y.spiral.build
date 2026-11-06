@@ -4,7 +4,7 @@
 # with internal ingress and always-allocated CPU.
 #
 # Variables: see env.sh (GCP_PROJECT, GCP_REGION, LOGS_IMAGE, LOGS_SA, WRITER_SUBSCRIPTION,
-# SPIRAL_WORKLOAD_ID, SPIRAL_TOKEN_SECRET, O11Y_TARGET_PROJECT, O11Y_RETENTION_DAYS, O11Y_PROMOTED_ATTRIBUTES), plus
+# O11Y_APP_CLIENT_ID, O11Y_INSTALLATION_ID, SPIRAL_TOKEN_SECRET, O11Y_TARGET_PROJECT, O11Y_RETENTION_DAYS, O11Y_PROMOTED_ATTRIBUTES), plus
 #   WRITER_NAME   worker pool or service name (default o11y-logs-writer)
 set -euo pipefail
 source "$(dirname "$0")/env.sh"

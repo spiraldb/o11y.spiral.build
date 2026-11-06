@@ -33,11 +33,15 @@ class TableSource(Protocol):
 
 
 class SpiralTableSource:
-    """Opens day tables on a project branch, remembering each name's version for ``ttl_s``."""
+    """Opens day tables on a project branch, remembering each name's version for ``ttl_s``.
+
+    ``project`` is called whenever tables are opened, so each opening uses the current
+    credentials; a remembered table keeps its client for at most ``ttl_s``.
+    """
 
     def __init__(
         self,
-        project: Project,
+        project: Callable[[], Project],
         branch: str = "main",
         *,
         ttl_s: float = 10.0,
@@ -62,7 +66,7 @@ class SpiralTableSource:
                 elif entry[1] is not None:
                     found[name] = entry[1]
         if stale:
-            head = self._project.branch(self._branch)
+            head = self._project().branch(self._branch)
             for name in stale:
                 table = _open_or_none(lambda name=name: head.table(name))
                 with self._lock:

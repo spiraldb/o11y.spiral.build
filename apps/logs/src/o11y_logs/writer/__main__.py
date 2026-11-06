@@ -4,9 +4,9 @@ import logging
 import os
 import signal
 
-import spiral
 from google.cloud.pubsub_v1 import SubscriberClient
 
+from o11y_logs.identity import spiral_client_source
 from o11y_logs.writer.config import WriterConfig
 from o11y_logs.writer.service import WriterService
 from o11y_logs.writer.tables import DayTableWriter
@@ -19,7 +19,7 @@ def main() -> None:
     )
     config = WriterConfig.from_env()
     writer = DayTableWriter(
-        spiral.Client(scandal_url=config.scandal_url),
+        spiral_client_source(config.spiral_identity, scandal_url=config.scandal_url),
         config.target_project,
         config.branch,
         maintain_every_commits=config.maintain_every_commits,

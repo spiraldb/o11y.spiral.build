@@ -5,6 +5,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 from o11y_logs.env import DEFAULT_SCANDAL_URL, promoted_attributes, scandal_url
+from o11y_logs.identity import InstallationIdentity
 
 _MIB = 1024 * 1024
 _EMULATOR_PROJECT = "local"
@@ -21,6 +22,7 @@ class WriterConfig:
     target_project: str
     branch: str = "main"
     scandal_url: str | None = DEFAULT_SCANDAL_URL
+    spiral_identity: InstallationIdentity | None = None
     promoted_attributes: tuple[str, ...] = ()
     pubsub_project: str = _EMULATOR_PROJECT
     subscription: str = "o11y-logs-writer"
@@ -45,10 +47,15 @@ class WriterConfig:
         )
         if pubsub_project is None:
             raise ConfigError("O11Y_PUBSUB_PROJECT is required unless PUBSUB_EMULATOR_HOST is set")
+        try:
+            spiral_identity = InstallationIdentity.from_env(env)
+        except ValueError as error:
+            raise ConfigError(str(error)) from error
         return cls(
             target_project=_required(env, "O11Y_TARGET_PROJECT"),
             branch=env.get("O11Y_BRANCH") or "main",
             scandal_url=scandal_url(env),
+            spiral_identity=spiral_identity,
             promoted_attributes=promoted_attributes(env),
             pubsub_project=pubsub_project,
             subscription=env.get("O11Y_PUBSUB_SUBSCRIPTION") or "o11y-logs-writer",

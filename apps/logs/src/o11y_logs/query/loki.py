@@ -42,16 +42,16 @@ class Unauthorized(Exception):
 
 
 def spiral_engine(settings: Settings) -> QueryEngine:
-    """An engine over the target project's day tables, as ``SPIRAL_*`` credentials allow."""
-    from spiral import Client
-
+    """An engine over the target project's day tables, as the service's Spiral identity allows."""
+    from o11y_logs.identity import spiral_client_source
     from o11y_logs.query.source import SpiralTableSource
 
     if not settings.target_project:
         raise RuntimeError("O11Y_TARGET_PROJECT is not set")
-    project = Client(scandal_url=settings.scandal_url).project(settings.target_project)
+    target_project = settings.target_project
+    clients = spiral_client_source(settings.spiral_identity, scandal_url=settings.scandal_url)
     return QueryEngine(
-        SpiralTableSource(project, settings.branch),
+        SpiralTableSource(lambda: clients().project(target_project), settings.branch),
         default_schema=logs_schema(settings.promoted),
         threads=settings.scan_threads,
         cache_entries=settings.cache_entries,
