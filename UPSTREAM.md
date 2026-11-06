@@ -4,7 +4,8 @@ Things the o11y apps need from the platform, found while building them. Each ent
 what we hit, where, and what would fix it. Nick triages these; delete entries once they
 ship.
 
-Status (2026-11-06): the Python SDK credential paths, platform identity features and
+Status (2026-11-06): the platform side is tracked by epic
+[spiraldb#9790](https://github.com/spiraldb/spiraldb/issues/9790). The Python SDK credential paths, platform identity features and
 error detail are in [spiraldb#9766](https://github.com/spiraldb/spiraldb/pull/9766); the
 installation docs in [#9759](https://github.com/spiraldb/spiraldb/pull/9759); optional
 redirect URIs in [#9761](https://github.com/spiraldb/spiraldb/pull/9761); embedded
