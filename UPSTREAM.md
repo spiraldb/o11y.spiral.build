@@ -16,7 +16,9 @@ automation policies; Tasks is first-party only; a `table:maintain` permission) a
 ADR 077 (apps are resource servers; a Workload is admitted by the Organization's
 installation plus its own audience list) in
 [spiraldb#9775](https://github.com/spiraldb/spiraldb/pull/9775), with implementation
-sessions running. Variant support is in progress separately.
+sessions running. Variant support is in progress separately. Decided against: table
+writes keep needing `catalog:read` and `catalog:write` beside the table scopes (Nick,
+2026-11-06); the five-scope grant in #9759 is the documented minimum.
 
 ## Blocking or worked around
 
