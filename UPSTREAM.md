@@ -83,10 +83,24 @@ writes keep needing `catalog:read` and `catalog:write` beside the table scopes (
   `client_secret`, not a token. An RFC 7662 introspection endpoint, or an API that
   verifies a bearer token and returns its principal and project, would do until apps
   can be audiences.
-- **Map a principal to an installation.** Given a verified Workload (`work_...`,
-  `project_id`), an app needs to know which of its installations covers that project
-  so it can route the agent's data. `installation.projects/list` answers it from the
-  installation side; an app-side lookup by project would avoid scanning installations.
+- **Installation-scoped app storage.** Each installation of the logs app configures any
+  number of sinks (destination Project and table, retention, promoted attributes), and
+  the app needs that configuration from every installation at once to route an agent's
+  batch by sink id. The owner project holds only the Application definition, never
+  customer configuration, and a customer Project is the wrong place for an index the app
+  reads across customers, so sink definitions live in the app's own store in GCP. A
+  small key-value store on the installation record, or a per-installation Table the app
+  may read with its own identity, would let a Spiral app keep this state without a
+  database of its own.
+- **App-driven setup flows.** Creating a sink ends with the customer making a Workload
+  by hand in their destination Project: an OIDC trust policy for their agents' platform
+  identity and the app's URL on its audience list, then copying the ids back into the
+  app. An app should be able to start a setup flow on Spiral: redirect the user to Studio
+  with a request that names what the app needs (choose a Project from the installation's
+  set, create a Workload with these trust and audience settings), let Spiral collect the
+  choices and create the records under the user's authority, and redirect back to the
+  app with the resulting ids. Until then the sink page shows instructions and a Studio
+  deep link.
 
 ## Features the apps are standing in for
 
