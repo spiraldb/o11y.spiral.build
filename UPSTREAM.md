@@ -4,6 +4,20 @@ Things the o11y apps need from the platform, found while building them. Each ent
 what we hit, where, and what would fix it. Nick triages these; delete entries once they
 ship.
 
+Status (2026-11-06): the Python SDK credential paths, platform identity features and
+error detail are in [spiraldb#9766](https://github.com/spiraldb/spiraldb/pull/9766); the
+installation docs in [#9759](https://github.com/spiraldb/spiraldb/pull/9759); optional
+redirect URIs in [#9761](https://github.com/spiraldb/spiraldb/pull/9761); embedded
+ScanDAL writes in [#9765](https://github.com/spiraldb/spiraldb/pull/9765) and
+[#9777](https://github.com/spiraldb/spiraldb/pull/9777); regex and JSON functions in
+[#9768](https://github.com/spiraldb/spiraldb/pull/9768). Maintenance and app-caller
+authentication were redesigned rather than patched: ADR 076 (resource services own
+automation policies; Tasks is first-party only; a `table:maintain` permission) and
+ADR 077 (apps are resource servers; a Workload is admitted by the Organization's
+installation plus its own audience list) in
+[spiraldb#9775](https://github.com/spiraldb/spiraldb/pull/9775), with implementation
+sessions running. Variant support is in progress separately.
+
 ## Blocking or worked around
 
 - **Embedded ScanDAL fails `write_table` on new Volume projects.**
