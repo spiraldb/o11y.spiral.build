@@ -83,6 +83,19 @@ writes keep needing `catalog:read` and `catalog:write` beside the table scopes (
   `client_secret`, not a token. An RFC 7662 introspection endpoint, or an API that
   verifies a bearer token and returns its principal and project, would do until apps
   can be audiences.
+- **Let a Workload's registered key sign its own JWT-bearer grant.** The stock
+  OpenTelemetry Collector can mint and refresh OAuth tokens by itself through the
+  `oauth2client` extension, but only with the `client_credentials` grant plus a client
+  secret (deprecated here) or the RFC 7523 §2.1 `jwt-bearer` grant with an assertion it
+  signs using `client_certificate_key`. Spiral's §2.1 grant trusts only issuers with OIDC
+  discovery (platform tokens), and a Workload's registered JWK serves only as
+  `private_key_jwt` client authentication on `client_credentials` (§2.2), which the
+  extension cannot do. Ory Hydra's trusted JWT-bearer issuers carry a `jwk`, so a client
+  signs its own assertion: accepting a Workload's registered key the same way, with the
+  Workload as `iss` and `sub`, would let a stock Collector (and any OAuth client library)
+  obtain `https://o11y.spiral.build` tokens with eight lines of config and no sidecar.
+  Until then the agent needs a token file refreshed beside it (`bearertokenauth` with
+  `filename` re-reads it on change).
 - **Installation-scoped app storage.** Each installation of the logs app configures any
   number of sinks (destination Project and table, retention, promoted attributes), and
   the app needs that configuration from every installation at once to route an agent's
