@@ -29,10 +29,11 @@ rollups in the platform).
 - **Owner project** `o11y-142819` (prefix `o11y`) holds the Application registrations for
   the three apps and nothing else: no telemetry and no customer configuration.
 - **GCP project** `spiral-o11y` (Production folder, region `us-east4`, next to hosted
-  ScanDAL) hosts the Collector gateway, Pub/Sub, the writer and the query service.
+  ScanDAL) hosts the ingest gateway, Pub/Sub, the writer and the query service.
 - **Sinks.** An installation configures any number of sinks. A sink is one destination
-  table in one of the customer's Projects (on its own Volume), with its retention in days
-  and promoted attribute keys. Data never leaves the customer's Project. The word follows
+  table in one of the customer's Projects (on its own Volume), with its retention in days,
+  promoted attribute keys, and exactly one fleet Workload that may write to it. Data never
+  leaves the customer's Project. The word follows
   GCP's Log Router, whose sink routes logs to a destination; Datadog's index and
   CloudWatch's log group are the same unit. "Pipeline" is reserved for the Collector's
   processor chains.
@@ -50,9 +51,10 @@ rollups in the platform).
   secret is stored. There is one installation per customer Organization, and its approved
   project selection bounds where sinks may point. `SPIRAL_TOKEN` (from `spiral login`) is
   for local development only. Users sign in to the app's own UI through the Application's
-  OAuth PKCE flow. Agents authenticate with Spiral tokens for the app's audience (ADR 077);
-  until that lands, the Collector gateway accepts Google invoker tokens and Grafana (the v0
-  UI) talks to the query service with a static bearer token.
+  OAuth PKCE flow. Agents authenticate with Spiral tokens whose audience is the sink's URL
+  (ADR 077, with app audiences matched by prefix); until that lands, the gateway accepts
+  Google invoker tokens and Grafana (the v0 UI) talks to the query service with a static
+  bearer token.
 
 ## Installation flow
 
@@ -63,29 +65,37 @@ own user model: every actor is a Spiral principal.
    the app into their Organization: Studio's installation flow asks which Projects the app
    may use and an Owner approves. The browser returns to the app with the
    `installation_id`. Installing creates nothing else.
-2. **Create a sink.** In the app, the user creates a sink: a name, the destination Project
-   (one the installation may use) and table name, retention in days, promoted attribute
-   keys. The app, acting as the installation, creates the table on first write. A sink has
-   an id the customer configures into their agents.
+2. **Create a sink.** In the app, a user who is an `admin` of the destination Project
+   creates a sink: a name, the destination Project (one the installation may use) and
+   table name, retention in days, promoted attribute keys. The app, acting as the
+   installation, creates the table on first write. A sink has an id and a URL,
+   `https://o11y.spiral.build/sinks/<sink-id>`, which is the audience its agents request.
+   Editing and deleting a sink need the same Project role; the delegated user token is
+   what the app checks it with.
 3. **Set up the fleet Workload.** The sink page tells the customer how to create one
-   Workload in the destination Project for their agent fleet, with an OIDC trust policy
-   matching the agents' platform identity (or a key where there is none) and the app's
-   URL `https://o11y.spiral.build` on its audience list. This is instructions and a
-   Studio deep link for now; an app-driven setup flow where Spiral collects the choices
-   and creates the Workload is an upstream request (UPSTREAM.md).
+   Workload for their agent fleet, with an OIDC trust policy matching the agents' platform
+   identity (or a registered key where there is none) and the sink's URL on its audience
+   list, then to enter that Workload's id on the sink. The sink admits exactly that
+   Workload. This is instructions and a Studio deep link for now; an app-driven setup flow
+   where Spiral collects the choices and creates the Workload is an upstream request
+   (UPSTREAM.md).
 4. **Configure the agents.** The sink page shows the Collector exporter configuration:
-   the gateway endpoint, the Spiral token exchange for the Workload, and the sink id in an
-   exporter header (`x-o11y-sink`). Routing is by sink id only. The token authenticates
-   the agent and the gateway checks one thing: the sink belongs to the token's
-   installation (ADR 077 puts `inst` on the token). No routing is derived from the
-   principal, so a customer may point several Workloads at one sink or one Workload at
-   several.
+   the gateway endpoint and the token request for the Workload with `resource` set to the
+   sink's URL (the `oauth2client` extension once spiraldb#9785 lands, a refreshed token
+   file before that). The token's `aud` names the sink, so the agent carries nothing else:
+   routing is by audience. The gateway verifies the token offline against Spiral's
+   discovery document and admits the request when `aud` is a sink that exists, `sub` is
+   that sink's Workload, and `inst` is the sink's installation. Spiral's side of this is
+   issuance: a Workload gets a token for the sink only if its Organization has an active
+   installation and a Project `admin` put the sink's URL on its audience list. Nothing is
+   derived from the principal beyond that equality; one Workload may serve several sinks
+   with one token each.
 5. **Read.** Users sign in to the app through OAuth PKCE; the query service acts with a
    delegated token (user ∩ installation), so a user sees the sinks whose destination
    Project they can read, and nothing else. Permissions are the customer's Project
    permissions, not app state.
-6. **Rules.** Drop, sample and redact rules are Collector processor config generated per
-   sink, applied in the gateway before Pub/Sub. None of this exists in v0.
+6. **Rules.** Drop, sample and redact rules are per-sink processing applied after Pub/Sub,
+   in the writer or a Collector stage in front of it. None of this exists in v0.
 
 The backend authenticates with its GCP identity: the app registration's `jwtBearerIssuers`
 policy trusts the `o11y-logs` service account, and the backend exchanges its Google ID token
@@ -187,10 +197,11 @@ column block.
 
 ```
 OTLP (SDKs, agents)
-  -> OpenTelemetry Collector gateway (stock, Cloud Run with h2c or GKE)
-       receivers: otlp grpc+http; processors: memory_limiter, batch; exporter: googlecloudpubsub
+  -> ingest gateway (Cloud Run service, OTLP/HTTP, ours: verify the Spiral token against
+       the cached JWKS, read the sink from `aud`, check `sub` and `inst` against the sink,
+       publish the request body unchanged)
   -> Pub/Sub topic `o11y-logs` (OTLP protobuf ExportLogsServiceRequest per message,
-       attribute `sink` = the sink id from the exporter header)
+       attribute `sink` = the sink id from the token's audience)
        subscription `o11y-logs-writer`  -> writer
        subscription `o11y-logs-tail-<id>` per query process -> live tail
   -> writer (Cloud Run worker; one process owns a set of sinks, commits serially per sink)
@@ -199,6 +210,11 @@ OTLP (SDKs, agents)
   -> query service (Cloud Run service, embedded ScanDAL, Loki-compatible HTTP API)
   -> Grafana (Loki datasource) for Explore, dashboards, alerting
 ```
+
+The gateway is ours rather than a stock Collector because the check is per request: the
+Collector's `oidc` authenticator verifies one configured audience and its Pub/Sub exporter
+cannot carry the subject forward, so a stock gateway would need one receiver per sink.
+The gateway does no decoding; it is a hundred lines of verify, look up, publish.
 
 Stand-ins and what replaces them:
 

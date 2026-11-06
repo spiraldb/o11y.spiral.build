@@ -106,9 +106,9 @@ writes keep needing `catalog:read` and `catalog:write` beside the table scopes (
   may read with its own identity, would let a Spiral app keep this state without a
   database of its own.
 - **App-driven setup flows.** Creating a sink ends with the customer making a Workload
-  by hand in their destination Project: an OIDC trust policy for their agents' platform
-  identity and the app's URL on its audience list, then copying the ids back into the
-  app. An app should be able to start a setup flow on Spiral: redirect the user to Studio
+  by hand: an OIDC trust policy for their agents' platform identity and the sink's URL
+  (`https://o11y.spiral.build/sinks/<sink-id>`) on its audience list, then copying the
+  Workload id back into the sink. An app should be able to start a setup flow on Spiral: redirect the user to Studio
   with a request that names what the app needs (choose a Project from the installation's
   set, create a Workload with these trust and audience settings), let Spiral collect the
   choices and create the records under the user's authority, and redirect back to the
@@ -117,7 +117,7 @@ writes keep needing `catalog:read` and `catalog:write` beside the table scopes (
 
 ## Features the apps are standing in for
 
-- **Live ingestion resource (ADR 074).** The Collector gateway, Pub/Sub topic and the
+- **Live ingestion resource (ADR 074).** The ingest gateway, Pub/Sub topic and the
   micro-batching writer exist only to turn a stream into `Table.append` commits every 15 s.
 - **Partition TTL and version garbage collection (ADR 075).** Retention is a Cloud
   Scheduler job that drops whole day tables; whether that frees files on a platform Volume
