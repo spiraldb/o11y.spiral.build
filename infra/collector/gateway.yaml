@@ -1,0 +1,65 @@
+# OTLP gateway: receives logs and publishes each batch to Pub/Sub topic `o11y-logs`.
+#
+# Environment:
+#   O11Y_PUBSUB_PROJECT  GCP project that owns the topic (required)
+#   PUBSUB_ENDPOINT      host:port override, e.g. pubsub-emulator:8085 (default: Google endpoint)
+#   PUBSUB_INSECURE      true for the emulator (plaintext gRPC, no credentials)
+#   O11Y_DEBUG_VERBOSITY debug exporter verbosity: basic | normal | detailed
+
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_percentage: 80
+    spike_limit_percentage: 20
+  batch:
+    send_batch_size: 8192
+    send_batch_max_size: 8192
+    timeout: 2s
+
+exporters:
+  # Message payload is the default: a binary-mode CloudEvent whose data is an OTLP protobuf
+  # ExportLogsServiceRequest, with `content-encoding: gzip` set when compressed.
+  googlecloudpubsub:
+    project: ${env:O11Y_PUBSUB_PROJECT}
+    topic: projects/${env:O11Y_PUBSUB_PROJECT}/topics/o11y-logs
+    endpoint: ${env:PUBSUB_ENDPOINT:-}
+    insecure: ${env:PUBSUB_INSECURE:-false}
+    compression: gzip
+    # Pub/Sub rejects messages over 10 MB. The byte sizer measures uncompressed OTLP protobuf,
+    # so splitting at 8 MiB bounds the published message regardless of record size.
+    sending_queue:
+      enabled: true
+      batch:
+        sizer: bytes
+        max_size: 8388608
+        flush_timeout: 1s
+  debug:
+    verbosity: ${env:O11Y_DEBUG_VERBOSITY:-basic}
+
+extensions:
+  health_check:
+    endpoint: 0.0.0.0:13133
+
+service:
+  extensions: [health_check]
+  pipelines:
+    logs:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [googlecloudpubsub, debug]
+    # traces:
+    #   receivers: [otlp]
+    #   processors: [memory_limiter, batch]
+    #   exporters: [googlecloudpubsub/traces]
+    # metrics:
+    #   receivers: [otlp]
+    #   processors: [memory_limiter, batch]
+    #   exporters: [googlecloudpubsub/metrics]

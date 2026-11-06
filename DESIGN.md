@@ -1,0 +1,228 @@
+# o11y.spiral.build: design
+
+Observability apps (logs, traces, metrics) built on the Spiral platform. This document is
+the source of truth for the repository's structure and the decisions behind it. Keep it
+current when a decision changes.
+
+## Thesis
+
+Spiral should provide primitives good enough that a product like Datadog can be built on
+top of it as a thin application. Everything in this repository is either (a) a thin app
+(schema, OTLP flattening, query translation, UI) or (b) infrastructure that stands in for a
+platform primitive that does not exist yet. Each stand-in is marked with the platform
+feature that will replace it so it can be deleted later.
+
+## Three apps, one convention
+
+Logs, traces and metrics are separate Spiral Applications with separate tables, query
+translators and UIs. They share only a convention: the OpenTelemetry semantic-convention
+resource columns every table carries, `trace_id` and `span_id` as the cross-signal keys,
+and deep links between apps. The shared package `packages/otel_schema` holds that
+convention and nothing else.
+
+Order of work: logs first (this bootstrap), traces second (same shape plus a trace-id
+lookup and assembly), metrics last (a different storage model, needs series append and
+rollups in the platform).
+
+## Spiral project model
+
+- **Owner project** `o11y-630344` (prefix `o11y`) holds the Application registrations for
+  the three apps and, later, an `installations` table. It holds no telemetry.
+- **GCP project** `spiral-o11y` (Production folder, region `us-east4`, next to hosted
+  ScanDAL) hosts the Collector gateway, Pub/Sub, the writer and the query service.
+- **Each installation chooses a target project.** The installing Organization picks one
+  of its own Projects, on its own Volume, and the app writes telemetry there. Data never
+  leaves the customer's Project. Installation configuration is: target project ID,
+  retention in days, the list of promoted attribute keys.
+- **v0 configuration** is environment variables on the deployed services
+  (`O11Y_TARGET_PROJECT`, `O11Y_RETENTION_DAYS`, `O11Y_PROMOTED_ATTRIBUTES`). The
+  `installations` table in the owner project replaces this once Applications support
+  background installations.
+- **Identity.** The services run as a Spiral Workload (GCP OIDC, no stored secret) granted
+  `editor` on each target project. In v0 and local development they use `SPIRAL_TOKEN`
+  from `spiral login`. Users sign in to the app's own UI through the Application's OAuth
+  PKCE flow; Grafana (the v0 UI) talks to the query service with a static bearer token.
+
+## Tables
+
+- One Table per (target project, signal, UTC day), named at the project root, for example
+  `o11y-logs-2026-11-05`. Table names are single path segments at the root; nested names
+  are not supported.
+- Why day tables: Tables are written unpartitioned and unsorted today, every version is
+  retained, and there is no partition drop. Day tables bound manifest size and version
+  history, and retention is "delete the table and let a bucket lifecycle rule remove the
+  prefix". Replaced by partition TTL (ADR 075) later.
+- The writer sorts each micro-batch by `(service_name, severity_number, ts)` before
+  appending so fragment min/max statistics prune on time and, within a fragment, cluster
+  by service. Scans prune fragments on `ts` min/max from manifest statistics.
+- Maintenance: `spiral.table.maintenance@2` on an interval Automation (every 15 minutes)
+  per day table coalesces the small micro-batch fragments. The writer creates the
+  Automation when it creates a day table; if the Tasks API is unavailable it calls
+  `Table.maintain()` every N commits instead.
+
+### Logs schema (`packages/otel_schema`)
+
+Fixed columns, nullable unless noted:
+
+| column | type | source |
+|---|---|---|
+| `ts` | timestamp[ns, UTC], not null | `time_unix_nano`, falling back to `observed_time_unix_nano`, then ingest time |
+| `observed_ts` | timestamp[ns, UTC] | `observed_time_unix_nano` |
+| `severity_number` | int32 | `severity_number` |
+| `severity_text` | string | `severity_text` |
+| `body` | string | `body` as a string; non-string `AnyValue` is JSON-encoded |
+| `trace_id` | string (32 hex chars) | `trace_id` |
+| `span_id` | string (16 hex chars) | `span_id` |
+| `flags` | uint32 | `flags` |
+| `event_name` | string | `event_name` |
+| `service_name` | string | resource `service.name`, `unknown_service` when absent |
+| `service_namespace`, `service_version`, `service_instance_id` | string | resource |
+| `deployment_environment` | string | resource `deployment.environment.name` (fallback `deployment.environment`) |
+| `k8s_cluster`, `k8s_namespace`, `k8s_pod`, `k8s_container`, `k8s_deployment`, `k8s_node` | string | resource `k8s.*.name` |
+| `host_name`, `cloud_provider`, `cloud_region` | string | resource |
+| `scope_name`, `scope_version` | string | instrumentation scope |
+| `attr_<key>` | string | promoted record attributes; `<key>` is the OTel key with `.` and `-` replaced by `_` |
+| `attributes_json` | string | all record attributes as a JSON object (including promoted ones) |
+| `resource_json` | string | all resource attributes as a JSON object |
+| `dropped_attributes_count` | uint32 | |
+
+Promoted attribute columns are configured per installation. Adding a promotion is a schema
+change applied through the SDK's schema-change API when the day table is created;
+existing day tables keep their schema.
+
+Spans and metrics tables are defined later in the same package, reusing the resource
+column block.
+
+## Pipeline
+
+```
+OTLP (SDKs, agents)
+  -> OpenTelemetry Collector gateway (stock, Cloud Run with h2c or GKE)
+       receivers: otlp grpc+http; processors: memory_limiter, batch; exporter: googlecloudpubsub
+  -> Pub/Sub topic `o11y-logs` (OTLP protobuf ExportLogsServiceRequest per message)
+       subscription `o11y-logs-writer`  -> writer
+       subscription `o11y-logs-tail-<id>` per query process -> live tail
+  -> writer (Cloud Run worker, exactly one instance per target project)
+       decode, flatten, sort, Table.append every 15 s or 50k rows or 32 MiB, commit, ack
+  -> day tables on the target project's Volume
+  -> query service (Cloud Run service, embedded ScanDAL, Loki-compatible HTTP API)
+  -> Grafana (Loki datasource) for Explore, dashboards, alerting
+```
+
+Stand-ins and what replaces them:
+
+| stand-in | replaced by |
+|---|---|
+| Pub/Sub plus writer | live ingestion resource (ADR 074) |
+| day tables plus bucket lifecycle rule | partition TTL (ADR 075) |
+| query service fan-out and cache | hosted scan fleet with split-result cache (#8618) |
+| Grafana | Studio charts (#9231) or `@spiraldb/react` |
+| Cloud Scheduler alert evaluation (via Grafana for now) | Automations running user code |
+
+## Writer
+
+- Pulls the writer subscription with flow control. Each message's data is an
+  `ExportLogsServiceRequest` protobuf; honour `content-encoding: gzip`.
+- Flattens to Arrow with `otel_schema.flatten_logs(request, promoted=...)` and splits the
+  batch by UTC day with `otel_schema.split_by_day`.
+- Routes rows by the UTC day of `ts`; a batch that straddles midnight becomes two appends.
+- Exactly one writer per target project. Concurrent appends only rebase against a direct
+  successor, so serial commits are the safe mode. Enforce with `max-instances=1`.
+- Commit flow: `branch.table(name).append(rows)`, `commit.update_table(appended)`,
+  `commit.publish()`. On `BranchMoved`, pin the branch again and re-stage the same
+  appended version. On `PublishConflict` for a create, re-read the branch and append.
+  Ack the Pub/Sub messages only after `publish()` returns.
+- Creates the day table on first use with `project.write_table(rows)` plus
+  `commit.create_table(name, table)`.
+
+## Query service
+
+Implements the subset of the Loki HTTP API that Grafana's Loki datasource needs. It uses hosted
+ScanDAL (`O11Y_SCANDAL_URL`, default `https://scandal.spiraldb.dev`) by default; embedded ScanDAL is
+a switch (an empty `O11Y_SCANDAL_URL`).
+
+- `GET /loki/api/v1/query_range` (log and metric queries), `GET /loki/api/v1/query`
+- `GET /loki/api/v1/labels`, `GET /loki/api/v1/label/{name}/values`
+- `GET /loki/api/v1/series` (best effort), `GET /loki/api/v1/index/stats` (best effort)
+- `GET /loki/api/v1/tail` (websocket), `GET /ready`, `GET /metrics` (optional)
+
+LogQL subset: stream selector with `=`, `!=`, `=~`, `!~`; line filters `|=`, `!=`, `|~`,
+`!~`; label filters after `| json` or on their own (`| k="v"`, `| k>=5`); metric queries
+`count_over_time(...[range])`, `rate(...[range])`, `sum by (labels) (...)`. Anything else
+returns a clear 400.
+
+Translation:
+
+- Loki labels are the table's column names (`service_name`, `k8s_namespace`,
+  `severity_text`, promoted `attr_*`). `detected_level` maps to `severity_text`.
+- Selector and label filters become SPQL filter expressions on the promoted columns.
+- `|=` becomes `spql.str.contains(body, literal)`. Regex filters use any literal substring
+  of the regex as a contains prefilter, then apply the regex in Python on the returned
+  rows; the service over-fetches (4x `limit`) to compensate. SPQL has no regex match yet.
+- Log queries run one scan per day table in range with `TopK(limit, ts desc)` (or asc for
+  `direction=forward`), merged across tables.
+- Metric queries run `Aggregate` grouped by the time bucket (a projected
+  `spql.dt.floor(ts, step)` column) and the `by` labels, with `count`. Group cap 100k.
+- Day tables outside the query range are never opened.
+- Cache: results keyed by `(table version_id, normalized plan hash)`. A past day's table
+  version never changes, so it is fully cacheable; today's entries turn over on each
+  writer commit. Upgrade path: key by `fragment_id` from `Scan.splits()` and drive
+  `read_work` directly, which is the ScanDAL split-result seam.
+- Concurrency: a thread pool across day tables and across independent panels. The
+  `scan_request` is picklable and `splits()` exposes the units of work, so a coordinator
+  can hand split batches to other instances later.
+
+## Live tail
+
+Each query process creates its own subscription `o11y-logs-tail-<id>` on first use (short
+retention, 1-day expiration policy) and deletes it on shutdown, because Pub/Sub splits one
+subscription's messages between its subscribers. A fixed shared subscription is a switch for
+single-instance deployments. The tailer pulls it, flattens batches, evaluates the LogQL
+selector and line filters in Python, samples when the rate exceeds a cap, and streams
+Loki tail frames over the websocket.
+
+## Repository layout
+
+```
+DESIGN.md                      this file
+README.md                      how to run locally and deploy
+pyproject.toml                 uv workspace root
+packages/otel_schema/          shared schema and OTLP flatteners (logs now)
+apps/logs/                     spiral-o11y-logs: writer, query service, tail
+apps/traces/                   stub, README only
+apps/metrics/                  stub, README only
+infra/collector/               Collector gateway config
+infra/gcp/                     gcloud scripts: Pub/Sub, Artifact Registry, Cloud Run, Scheduler
+infra/grafana/                 datasource provisioning
+infra/docker-compose.yaml      local stack: collector, Pub/Sub emulator, writer, query, grafana
+scripts/                       sample log generators, smoke checks
+```
+
+Python 3.12, `uv` workspace, `ruff`, `pytest`. Dependencies: `spiral-sdk`,
+`opentelemetry-proto`, `google-cloud-pubsub`, `pyarrow`, `fastapi`, `uvicorn`,
+`websockets`, `pyyaml`. Unit tests must run without Spiral credentials; integration
+tests skip unless `SPIRAL_TOKEN` and `O11Y_TARGET_PROJECT` are set.
+
+## Status
+
+Verified end to end on 2026-11-05 against the local Collector and Pub/Sub emulator, the
+`o11y-dev-475172` project and hosted ScanDAL: the writer created `o11y-logs-2026-11-06`
+with its maintenance Automation and appended 1000 records in one commit; the query
+service answered `labels`, `label/service_name/values`, a `|=` log search and a
+`sum by (service_name) (count_over_time(...))` metric query with correct counts; live
+tail delivered matching lines over the websocket. Not yet run: the GCP deploy scripts,
+retention, and Grafana against the service.
+
+## Open items
+
+- Embedded ScanDAL fails `write_table` on new Volume projects
+  ([spiraldb#9742](https://github.com/spiraldb/spiraldb/issues/9742)); the apps default
+  to hosted ScanDAL until it is fixed.
+- Fragment pruning on `ts` could not be confirmed from local scan metrics; check on a real
+  table with several fragments using `collect_metrics=True`.
+- Commits per minute a table tolerates before Catalog CAS contention: measure at the
+  15 s cadence.
+- Whether deleting a day table frees files on a platform Volume (unreferenced-file
+  deletion is a listed platform gap). Customer buckets use a lifecycle rule either way.
+- Fragment-level result cache needs the SDK's `read_work` path; v0 caches per table version.
+- Exposing `attributes_json` keys as Loki detected fields.

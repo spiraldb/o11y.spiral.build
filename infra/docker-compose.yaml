@@ -1,0 +1,84 @@
+# Local stack. Run from the repository root:
+#   docker compose -f infra/docker-compose.yaml up --build
+name: o11y
+
+x-logs-service: &logs-service
+  build:
+    context: ..
+    dockerfile: infra/Dockerfile.logs
+  image: o11y-logs:local
+  restart: unless-stopped
+  depends_on:
+    pubsub-init:
+      condition: service_completed_successfully
+  environment: &logs-env
+    SPIRAL_TOKEN: ${SPIRAL_TOKEN:-}
+    O11Y_TARGET_PROJECT: ${O11Y_TARGET_PROJECT:-}
+    O11Y_RETENTION_DAYS: ${O11Y_RETENTION_DAYS:-7}
+    O11Y_PROMOTED_ATTRIBUTES: ${O11Y_PROMOTED_ATTRIBUTES:-}
+    O11Y_PUBSUB_PROJECT: local
+    PUBSUB_EMULATOR_HOST: pubsub-emulator:8085
+
+services:
+  pubsub-emulator:
+    image: gcr.io/google.com/cloudsdktool/google-cloud-cli:emulators
+    command: gcloud beta emulators pubsub start --project=local --host-port=0.0.0.0:8085
+    ports:
+      - "8085:8085"
+
+  pubsub-init:
+    image: curlimages/curl:8.10.1
+    depends_on: [pubsub-emulator]
+    entrypoint: ["/bin/sh", "/init.sh"]
+    volumes:
+      - ./pubsub/init.sh:/init.sh:ro
+    environment:
+      PUBSUB_EMULATOR_HOST: pubsub-emulator:8085
+      O11Y_PUBSUB_PROJECT: local
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.164.0
+    command: ["--config=/etc/otelcol/gateway.yaml"]
+    restart: unless-stopped
+    depends_on:
+      pubsub-init:
+        condition: service_completed_successfully
+    volumes:
+      - ./collector/gateway.yaml:/etc/otelcol/gateway.yaml:ro
+    environment:
+      O11Y_PUBSUB_PROJECT: local
+      PUBSUB_ENDPOINT: pubsub-emulator:8085
+      PUBSUB_INSECURE: "true"
+    ports:
+      - "4317:4317"
+      - "4318:4318"
+
+  writer:
+    <<: *logs-service
+    command: ["python", "-m", "o11y_logs.writer"]
+    environment:
+      <<: *logs-env
+      O11Y_PUBSUB_SUBSCRIPTION: o11y-logs-writer
+
+  query:
+    <<: *logs-service
+    environment:
+      <<: *logs-env
+      O11Y_PUBSUB_TAIL_SUBSCRIPTION: o11y-logs-tail
+      O11Y_QUERY_TOKEN: ${O11Y_QUERY_TOKEN:-local-dev-token}
+    ports:
+      - "8080:8080"
+
+  grafana:
+    image: grafana/grafana:12.2.0
+    depends_on: [query]
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Admin
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      O11Y_QUERY_URL: http://query:8080
+      O11Y_QUERY_TOKEN: ${O11Y_QUERY_TOKEN:-local-dev-token}
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+    ports:
+      - "3000:3000"

@@ -1,0 +1,16 @@
+[project]
+name = "otel-schema"
+version = "0.0.0"
+description = "OpenTelemetry resource convention and OTLP-to-Arrow flatteners shared by the o11y apps."
+requires-python = ">=3.12"
+dependencies = [
+    "pyarrow>=19",
+    "opentelemetry-proto",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/otel_schema"]

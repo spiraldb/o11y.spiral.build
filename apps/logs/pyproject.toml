@@ -1,0 +1,25 @@
+[project]
+name = "spiral-o11y-logs"
+version = "0.0.0"
+description = "Logs app: OTLP writer, Loki-compatible query service and live tail on Spiral."
+requires-python = ">=3.12"
+dependencies = [
+    "otel-schema",
+    "spiral-sdk",
+    "google-cloud-pubsub",
+    "fastapi",
+    "uvicorn[standard]",
+    "websockets",
+    "pyyaml",
+    "opentelemetry-proto",
+]
+
+[tool.uv.sources]
+otel-schema = { workspace = true }
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/o11y_logs"]

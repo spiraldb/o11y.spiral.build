@@ -1,0 +1,38 @@
+[project]
+name = "o11y-spiral-build"
+version = "0.0.0"
+description = "Observability apps (logs, traces, metrics) built on the Spiral platform."
+requires-python = ">=3.12"
+dependencies = ["otel-schema", "spiral-o11y-logs"]
+
+[tool.uv]
+package = false
+
+[tool.uv.workspace]
+members = ["packages/*", "apps/*"]
+exclude = ["apps/traces", "apps/metrics"]
+
+[tool.uv.sources]
+otel-schema = { workspace = true }
+spiral-o11y-logs = { workspace = true }
+
+[dependency-groups]
+dev = [
+    "httpx>=0.28.1",
+    "pytest>=8",
+    "ruff>=0.8",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF", "T20"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["otel_schema", "o11y_logs"]
+
+[tool.pytest.ini_options]
+testpaths = ["packages", "apps"]
+addopts = "--import-mode=importlib"

@@ -1,0 +1,15 @@
+apiVersion: 1
+
+datasources:
+  - name: Spiral Logs
+    uid: spiral-logs
+    type: loki
+    access: proxy
+    url: ${O11Y_QUERY_URL}
+    isDefault: true
+    jsonData:
+      maxLines: 1000
+      timeout: 120
+      httpHeaderName1: Authorization
+    secureJsonData:
+      httpHeaderValue1: Bearer ${O11Y_QUERY_TOKEN}
