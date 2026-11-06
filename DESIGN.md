@@ -26,7 +26,7 @@ rollups in the platform).
 
 ## Spiral project model
 
-- **Owner project** `o11y-630344` (prefix `o11y`) holds the Application registrations for
+- **Owner project** `o11y-142819` (prefix `o11y`) holds the Application registrations for
   the three apps and, later, an `installations` table. It holds no telemetry.
 - **GCP project** `spiral-o11y` (Production folder, region `us-east4`, next to hosted
   ScanDAL) hosts the Collector gateway, Pub/Sub, the writer and the query service.
@@ -265,7 +265,7 @@ tests skip unless `SPIRAL_TOKEN` and `O11Y_TARGET_PROJECT` are set.
 ## Status
 
 Verified end to end on 2026-11-05 against the local Collector and Pub/Sub emulator, the
-`o11y-dev-475172` project and hosted ScanDAL: the writer created `o11y-logs-2026-11-06`
+`o11y-935935` project and hosted ScanDAL: the writer created `o11y-logs-2026-11-06`
 with its maintenance Automation and appended 1000 records in one commit; the query
 service answered `labels`, `label/service_name/values`, a `|=` log search and a
 `sum by (service_name) (count_over_time(...))` metric query with correct counts; live

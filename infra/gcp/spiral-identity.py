@@ -10,7 +10,7 @@ project requests and approves the union of the approved projects and the new one
 
 Environment: O11Y_TARGET_PROJECT (required; comma-separated for several projects),
 GCP_SA_UNIQUE_ID (required: numeric uniqueId of the o11y-logs service account),
-O11Y_OWNER_PROJECT (default o11y-630344), O11Y_APP_NAME (default o11y-logs). Credentials come
+O11Y_OWNER_PROJECT (default o11y-142819), O11Y_APP_NAME (default o11y-logs). Credentials come
 from SPIRAL_TOKEN or a saved `spiral login`; approving needs the Organization `owner` role.
 """
 
@@ -39,7 +39,7 @@ log = logging.getLogger("spiral-identity")
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(message)s")
-    owner = os.environ.get("O11Y_OWNER_PROJECT", "o11y-630344")
+    owner = os.environ.get("O11Y_OWNER_PROJECT", "o11y-142819")
     name = os.environ.get("O11Y_APP_NAME", "o11y-logs")
     targets = [p.strip() for p in os.environ["O11Y_TARGET_PROJECT"].split(",") if p.strip()]
     sa_unique_id = os.environ["GCP_SA_UNIQUE_ID"]

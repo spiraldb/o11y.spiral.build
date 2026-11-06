@@ -90,7 +90,7 @@ for an app token, exchanges that for an installation token, and renews it before
 (installation tokens last at most an hour). The installation's approved projects are the ones the
 services can read and write. Set it up once, after `setup.sh` has created the service account:
 
-1. Register the Application in the owner project `o11y-630344` with scopes `projects:read`,
+1. Register the Application in the owner project `o11y-142819` with scopes `projects:read`,
    `tables:read` and `tables:write`, and a JWT-bearer issuer `https://accounts.google.com` whose
    `sub` claim is the numeric uniqueId of the `o11y-logs` service account.
 2. Request an installation of it in the target project's Organization, selecting the target
@@ -111,7 +111,7 @@ uv run python infra/gcp/spiral-identity.py   # -> O11Y_APP_CLIENT_ID=... and O11
 
 An Organization holds one installation per Application: running the script again with another
 `O11Y_TARGET_PROJECT` (or a comma-separated list) requests and approves the approved projects plus
-the new ones. `O11Y_OWNER_PROJECT` (default `o11y-630344`) and `O11Y_APP_NAME` (default
+the new ones. `O11Y_OWNER_PROJECT` (default `o11y-142819`) and `O11Y_APP_NAME` (default
 `o11y-logs`) override the owner project and the Application name. The Apps API requires at least
 one redirect URI, so the registration carries `http://localhost:8080/callback`, which nothing
 serves; the app's sign-in flow replaces it.

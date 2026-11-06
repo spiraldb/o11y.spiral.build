@@ -16,7 +16,7 @@
 #   LOGS_SA                 service account name for writer, query and retention (default o11y-logs)
 #   SCHEDULER_SA            service account name Cloud Scheduler runs as (default o11y-scheduler)
 #   O11Y_APP_CLIENT_ID      client ID (client_...) of the o11y Application in the owner project
-#                           o11y-630344, which trusts the LOGS_SA service account's Google identity
+#                           o11y-142819, which trusts the LOGS_SA service account's Google identity
 #   O11Y_INSTALLATION_ID    installation (inst_...) of that Application the services run as. With both
 #                           set (spiral-identity.py prints them), no Spiral secret is mounted.
 #   SPIRAL_AUTH_URL         Spiral authorization server (default empty: https://auth.spiraldb.com)
