@@ -27,45 +27,65 @@ rollups in the platform).
 ## Spiral project model
 
 - **Owner project** `o11y-142819` (prefix `o11y`) holds the Application registrations for
-  the three apps and, later, an `installations` table. It holds no telemetry.
+  the three apps and nothing else: no telemetry and no customer configuration.
 - **GCP project** `spiral-o11y` (Production folder, region `us-east4`, next to hosted
   ScanDAL) hosts the Collector gateway, Pub/Sub, the writer and the query service.
-- **Each installation chooses a target project.** The installing Organization picks one
-  of its own Projects, on its own Volume, and the app writes telemetry there. Data never
-  leaves the customer's Project. Installation configuration is: target project ID,
-  retention in days, the list of promoted attribute keys.
+- **Sinks.** An installation configures any number of sinks. A sink is one destination
+  table in one of the customer's Projects (on its own Volume), with its retention in days
+  and promoted attribute keys. Data never leaves the customer's Project. The word follows
+  GCP's Log Router, whose sink routes logs to a destination; Datadog's index and
+  CloudWatch's log group are the same unit. "Pipeline" is reserved for the Collector's
+  processor chains.
+- **Sink definitions are app state.** They live in the app's own store in GCP, keyed by
+  installation, because the app needs a routing index across every installation and the
+  owner project holds no customer data. Installation-scoped app storage is an upstream
+  request (UPSTREAM.md).
 - **v0 configuration** is environment variables on the deployed services
-  (`O11Y_TARGET_PROJECT`, `O11Y_RETENTION_DAYS`, `O11Y_PROMOTED_ATTRIBUTES`). The
-  `installations` table in the owner project replaces this once the installation setup page
-  exists.
+  (`O11Y_TARGET_PROJECT`, `O11Y_RETENTION_DAYS`, `O11Y_PROMOTED_ATTRIBUTES`), which
+  describe exactly one sink. The sink store and setup page replace them.
 - **Identity.** The deployed services run as the Application's installation, through the
   `o11y-logs` service account's Google identity. The app registration carries a
   `jwtBearerIssuers` entry for that identity; the services exchange its Google ID token for an
   app token and that for the installation's token, and renew it before it expires, so no
   secret is stored. There is one installation per customer Organization, and its approved
-  project selection is what the writer may write to. `SPIRAL_TOKEN` (from `spiral login`) is
+  project selection bounds where sinks may point. `SPIRAL_TOKEN` (from `spiral login`) is
   for local development only. Users sign in to the app's own UI through the Application's
-  OAuth PKCE flow; Grafana (the v0 UI) talks to the query service with a static bearer token.
+  OAuth PKCE flow. Agents authenticate with Spiral tokens for the app's audience (ADR 077);
+  until that lands, the Collector gateway accepts Google invoker tokens and Grafana (the v0
+  UI) talks to the query service with a static bearer token.
 
 ## Installation flow
 
 The app is a Spiral Application registered in the owner project. Nothing in it has its
 own user model: every actor is a Spiral principal.
 
-1. **Install.** A customer opens the app's installation link in Studio, picks the
-   Organization and the Projects the app may use, and approves. Studio returns the browser
-   to the app's setup URL with the `installation_id`.
-2. **Configure the sink.** The setup page, acting as the installation, lists its Projects
-   and asks for: the target Project, retention in days, promoted attribute keys. One
-   installation is one sink in v0. It issues an **ingest key**: an opaque bearer the
-   customer puts in their Collector's OTLP exporter headers. The gateway maps the key to
-   the installation, so routing is key → installation → target Project.
-3. **Read.** Users sign in to the app through OAuth PKCE; the query service acts with a
-   delegated token (user ∩ installation), so who can read which logs is the customer's
-   Project permissions, not app state.
-4. **Rules.** Drop, sample and redact rules are Collector processor config generated per
-   installation, applied in the gateway before Pub/Sub. Routing to several sinks is a
-   second installation or, later, a per-rule target Project. None of this exists in v0.
+1. **Install.** A customer opens `o11y.spiral.build`, signs in with Spiral, and installs
+   the app into their Organization: Studio's installation flow asks which Projects the app
+   may use and an Owner approves. The browser returns to the app with the
+   `installation_id`. Installing creates nothing else.
+2. **Create a sink.** In the app, the user creates a sink: a name, the destination Project
+   (one the installation may use) and table name, retention in days, promoted attribute
+   keys. The app, acting as the installation, creates the table on first write. A sink has
+   an id the customer configures into their agents.
+3. **Set up the fleet Workload.** The sink page tells the customer how to create one
+   Workload in the destination Project for their agent fleet, with an OIDC trust policy
+   matching the agents' platform identity (or a key where there is none) and the app's
+   URL `https://o11y.spiral.build` on its audience list. This is instructions and a
+   Studio deep link for now; an app-driven setup flow where Spiral collects the choices
+   and creates the Workload is an upstream request (UPSTREAM.md).
+4. **Configure the agents.** The sink page shows the Collector exporter configuration:
+   the gateway endpoint, the Spiral token exchange for the Workload, and the sink id in an
+   exporter header (`x-o11y-sink`). Routing is by sink id only. The token authenticates
+   the agent and the gateway checks one thing: the sink belongs to the token's
+   installation (ADR 077 puts `inst` on the token). No routing is derived from the
+   principal, so a customer may point several Workloads at one sink or one Workload at
+   several.
+5. **Read.** Users sign in to the app through OAuth PKCE; the query service acts with a
+   delegated token (user ∩ installation), so a user sees the sinks whose destination
+   Project they can read, and nothing else. Permissions are the customer's Project
+   permissions, not app state.
+6. **Rules.** Drop, sample and redact rules are Collector processor config generated per
+   sink, applied in the gateway before Pub/Sub. None of this exists in v0.
 
 The backend authenticates with its GCP identity: the app registration's `jwtBearerIssuers`
 policy trusts the `o11y-logs` service account, and the backend exchanges its Google ID token
@@ -104,8 +124,10 @@ work is choosing which columns exist and the sort order, not writing compressors
 
 ## Tables
 
-- One Table per (target project, signal), named at the project root: `o11y-logs`. Table
-  names are single path segments at the root; nested names are not supported.
+- One Table per sink, at the name the sink chose in its destination Project (default
+  `o11y-logs`). Table names are single path segments at the root; nested names are not
+  supported. A customer who wants separate retention or promotion for two fleets creates
+  two sinks.
 - Layout is insertion order. The writer sorts each micro-batch by `ts` and appends it in
   arrival order, so every fragment covers a short time range and scans prune fragments on
   `ts` min/max from manifest statistics. Arbor has partition specs, but partition pruning
@@ -154,9 +176,9 @@ Fixed columns, nullable unless noted:
 | `resource_json` | string | all resource attributes as a JSON object |
 | `dropped_attributes_count` | uint32 | |
 
-Promoted attribute columns are configured per installation. Adding a promotion is a column
-append on the installation's table through the SDK's schema-change API; existing rows read
-null for the new column and keep the value in `attributes_json`.
+Promoted attribute columns are configured per sink. Adding a promotion is a column append
+on the sink's table through the SDK's schema-change API; existing rows read null for the
+new column and keep the value in `attributes_json`.
 
 Spans and metrics tables are defined later in the same package, reusing the resource
 column block.
@@ -167,12 +189,13 @@ column block.
 OTLP (SDKs, agents)
   -> OpenTelemetry Collector gateway (stock, Cloud Run with h2c or GKE)
        receivers: otlp grpc+http; processors: memory_limiter, batch; exporter: googlecloudpubsub
-  -> Pub/Sub topic `o11y-logs` (OTLP protobuf ExportLogsServiceRequest per message)
+  -> Pub/Sub topic `o11y-logs` (OTLP protobuf ExportLogsServiceRequest per message,
+       attribute `sink` = the sink id from the exporter header)
        subscription `o11y-logs-writer`  -> writer
        subscription `o11y-logs-tail-<id>` per query process -> live tail
-  -> writer (Cloud Run worker, exactly one instance per target project)
+  -> writer (Cloud Run worker; one process owns a set of sinks, commits serially per sink)
        decode, flatten, sort, Table.append every 15 s or 50k rows or 32 MiB, commit, ack
-  -> the `o11y-logs` table on the target project's Volume
+  -> each sink's destination table on the customer's Project Volume
   -> query service (Cloud Run service, embedded ScanDAL, Loki-compatible HTTP API)
   -> Grafana (Loki datasource) for Explore, dashboards, alerting
 ```
@@ -193,8 +216,9 @@ Stand-ins and what replaces them:
   `ExportLogsServiceRequest` protobuf; honour `content-encoding: gzip`.
 - Flattens to Arrow with `otel_schema.flatten_logs(request, promoted=...)` and sorts the
   batch by `ts`.
-- Exactly one writer per target project. Concurrent appends only rebase against a direct
-  successor, so serial commits are the safe mode. Enforce with `max-instances=1`.
+- Serial commits per sink. Concurrent appends only rebase against a direct successor, so
+  one writer owns each sink; a process serves many sinks and sinks are sharded across
+  processes when one is not enough. v0 runs one instance.
 - Commit flow: `branch.table(name).append(rows)`, `commit.update_table(appended)`,
   `commit.publish()`. On `BranchMoved`, pin the branch again and re-stage the same
   appended version. On `PublishConflict` for a create, re-read the branch and append.
@@ -307,4 +331,5 @@ commits; without them every write fails with `service call rejected`.
 - Fragment-level result cache needs the SDK's `read_work` path; v0 caches per table version.
 - Exposing `attributes_json` keys as Loki detected fields.
 - Variant support in SPQL and the DataFusion path, so the long-tail column can move off JSON strings.
-- Build the installation setup page (step 2 of the installation flow); v0 installs with `infra/gcp/spiral-identity.py`.
+- Build the app's install, sink and agent-setup pages (steps 1 to 4 of the installation
+  flow); v0 installs with `infra/gcp/spiral-identity.py` and describes one sink in env vars.
