@@ -104,20 +104,29 @@ work is choosing which columns exist and the sort order, not writing compressors
 
 ## Tables
 
-- One Table per (target project, signal, UTC day), named at the project root, for example
-  `o11y-logs-2026-11-05`. Table names are single path segments at the root; nested names
-  are not supported.
-- Why day tables: Tables are written unpartitioned and unsorted today, every version is
-  retained, and there is no partition drop. Day tables bound manifest size and version
-  history, and retention is "delete the table and let a bucket lifecycle rule remove the
-  prefix". Replaced by partition TTL (ADR 075) later.
-- The writer sorts each micro-batch by `(service_name, severity_number, ts)` before
-  appending so fragment min/max statistics prune on time and, within a fragment, cluster
-  by service. Scans prune fragments on `ts` min/max from manifest statistics.
-- Maintenance: `spiral.table.maintenance@2` on an interval Automation (every 15 minutes)
-  per day table coalesces the small micro-batch fragments. The writer creates the
-  Automation when it creates a day table; if the Tasks API is unavailable it calls
-  `Table.maintain()` every N commits instead.
+- One Table per (target project, signal), named at the project root: `o11y-logs`. Table
+  names are single path segments at the root; nested names are not supported.
+- Layout is insertion order. The writer sorts each micro-batch by `ts` and appends it in
+  arrival order, so every fragment covers a short time range and scans prune fragments on
+  `ts` min/max from manifest statistics. Arbor has partition specs, but partition pruning
+  only duplicates what the `ts` statistics already give for time, and Arbor has no
+  partition drop, so partitioning buys nothing here. Once the SDK exposes table sort
+  orders, the writer declares `ts` so that maintenance coalesces fragments by ordered
+  concatenation and the time locality survives compaction; until then it relies on the
+  small-file coalesce keeping commit order.
+- Retention is a row delete: a daily job runs `delete_rows(ts < now - retention)`, and
+  automatic maintenance materializes the delete and purges the dead fragments. Reclaiming
+  the bytes of old versions is the platform's job (ADR 075, spiraldb#9547); nothing frees
+  storage today under either layout, and the earlier day-table design never verified that
+  dropping a table did.
+- Promoting an attribute is a column append on the one table. Existing rows read null for
+  the new column; the JSON long tail keeps the old values.
+- Maintenance is the platform's (ADR 076): Arbor submits `spiral.table.maintenance@2`
+  after commits when its gate says so, under the Table's maintenance policy. The app
+  configures nothing. `Table.maintain()` remains for an explicit run.
+- History: the first deploy used one table per UTC day (`o11y-logs-YYYY-MM-DD`) as a
+  stand-in for retention and pruning the platform turned out to have; replaced
+  2026-11-06.
 
 ### Logs schema (`packages/otel_schema`)
 
@@ -145,9 +154,9 @@ Fixed columns, nullable unless noted:
 | `resource_json` | string | all resource attributes as a JSON object |
 | `dropped_attributes_count` | uint32 | |
 
-Promoted attribute columns are configured per installation. Adding a promotion is a schema
-change applied through the SDK's schema-change API when the day table is created;
-existing day tables keep their schema.
+Promoted attribute columns are configured per installation. Adding a promotion is a column
+append on the installation's table through the SDK's schema-change API; existing rows read
+null for the new column and keep the value in `attributes_json`.
 
 Spans and metrics tables are defined later in the same package, reusing the resource
 column block.
@@ -163,7 +172,7 @@ OTLP (SDKs, agents)
        subscription `o11y-logs-tail-<id>` per query process -> live tail
   -> writer (Cloud Run worker, exactly one instance per target project)
        decode, flatten, sort, Table.append every 15 s or 50k rows or 32 MiB, commit, ack
-  -> day tables on the target project's Volume
+  -> the `o11y-logs` table on the target project's Volume
   -> query service (Cloud Run service, embedded ScanDAL, Loki-compatible HTTP API)
   -> Grafana (Loki datasource) for Explore, dashboards, alerting
 ```
@@ -173,7 +182,7 @@ Stand-ins and what replaces them:
 | stand-in | replaced by |
 |---|---|
 | Pub/Sub plus writer | live ingestion resource (ADR 074) |
-| day tables plus bucket lifecycle rule | partition TTL (ADR 075) |
+| daily filtered delete | version and file reclamation (ADR 075, spiraldb#9547) |
 | query service fan-out and cache | hosted scan fleet with split-result cache (#8618) |
 | Grafana | Studio charts (#9231) or `@spiraldb/react` |
 | Cloud Scheduler alert evaluation (via Grafana for now) | Automations running user code |
@@ -182,16 +191,15 @@ Stand-ins and what replaces them:
 
 - Pulls the writer subscription with flow control. Each message's data is an
   `ExportLogsServiceRequest` protobuf; honour `content-encoding: gzip`.
-- Flattens to Arrow with `otel_schema.flatten_logs(request, promoted=...)` and splits the
-  batch by UTC day with `otel_schema.split_by_day`.
-- Routes rows by the UTC day of `ts`; a batch that straddles midnight becomes two appends.
+- Flattens to Arrow with `otel_schema.flatten_logs(request, promoted=...)` and sorts the
+  batch by `ts`.
 - Exactly one writer per target project. Concurrent appends only rebase against a direct
   successor, so serial commits are the safe mode. Enforce with `max-instances=1`.
 - Commit flow: `branch.table(name).append(rows)`, `commit.update_table(appended)`,
   `commit.publish()`. On `BranchMoved`, pin the branch again and re-stage the same
   appended version. On `PublishConflict` for a create, re-read the branch and append.
   Ack the Pub/Sub messages only after `publish()` returns.
-- Creates the day table on first use with `project.write_table(rows)` plus
+- Creates the table on first use with `project.write_table(rows)` plus
   `commit.create_table(name, table)`.
 
 ## Query service
@@ -218,16 +226,15 @@ Translation:
 - `|=` becomes `spql.str.contains(body, literal)`. Regex filters use any literal substring
   of the regex as a contains prefilter, then apply the regex in Python on the returned
   rows; the service over-fetches (4x `limit`) to compensate. SPQL has no regex match yet.
-- Log queries run one scan per day table in range with `TopK(limit, ts desc)` (or asc for
-  `direction=forward`), merged across tables.
+- Log queries run one scan with the time range as a filter and `TopK(limit, ts desc)` (or
+  asc for `direction=forward`); fragment statistics prune the rest of the table.
 - Metric queries run `Aggregate` grouped by the time bucket (a projected
   `spql.dt.floor(ts, step)` column) and the `by` labels, with `count`. Group cap 100k.
-- Day tables outside the query range are never opened.
-- Cache: results keyed by `(table version_id, normalized plan hash)`. A past day's table
-  version never changes, so it is fully cacheable; today's entries turn over on each
-  writer commit. Upgrade path: key by `fragment_id` from `Scan.splits()` and drive
-  `read_work` directly, which is the ScanDAL split-result seam.
-- Concurrency: a thread pool across day tables and across independent panels. The
+- Cache: results keyed by `(table version_id, normalized plan hash)`; entries turn over on
+  each writer commit, so the cache only helps repeated panels between commits. Upgrade
+  path: key by `fragment_id` from `Scan.splits()` and drive `read_work` directly, which is
+  the ScanDAL split-result seam and makes past fragments fully cacheable.
+- Concurrency: a thread pool across independent panels. The
   `scan_request` is picklable and `splits()` exposes the units of work, so a coordinator
   can hand split batches to other instances later.
 
@@ -293,8 +300,10 @@ commits; without them every write fails with `service call rejected`.
   table with several fragments using `collect_metrics=True`.
 - Commits per minute a table tolerates before Catalog CAS contention: measure at the
   15 s cadence.
-- Whether deleting a day table frees files on a platform Volume (unreferenced-file
-  deletion is a listed platform gap). Customer buckets use a lifecycle rule either way.
+- Whether a filtered delete followed by maintenance purge frees files on a platform Volume
+  before ADR 075 reclamation lands (spiraldb#9547); expected not to.
+- The SDK cannot yet declare the table's `ts` sort order (spiraldb#9780); until it can,
+  check after each maintenance run that coalesced fragments still have tight `ts` ranges.
 - Fragment-level result cache needs the SDK's `read_work` path; v0 caches per table version.
 - Exposing `attributes_json` keys as Loki detected fields.
 - Variant support in SPQL and the DataFusion path, so the long-tail column can move off JSON strings.
