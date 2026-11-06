@@ -31,7 +31,7 @@ from spiral.services.apps.wire import (
 )
 
 GOOGLE_ISSUER = "https://accounts.google.com"
-SCOPES = ["projects:read", "tables:read", "tables:write"]
+SCOPES = ["projects:read", "catalog:read", "catalog:write", "tables:read", "tables:write"]
 # The Apps API requires 1-20 redirect URIs; the services never use this one.
 REDIRECT_URIS = ["http://localhost:8080/callback"]
 log = logging.getLogger("spiral-identity")
@@ -104,7 +104,7 @@ def install(c: spiral.Client, application_id: str, targets: list[str]) -> AppsIn
         existing is not None
         and existing.status == "active"
         and approved is not None
-        and set(SCOPES) <= set(approved.scopes)
+        and set(SCOPES) == set(approved.scopes)
         and (projects.all or set(projects.project_ids) <= set(approved.projects.project_ids))
     ):
         log.info("installation %s already covers %s", existing.id, ", ".join(targets))

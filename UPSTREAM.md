@@ -29,6 +29,27 @@ ship.
   on. They are in production use; the status markers are stale and cost a design detour
   here.
 
+- **Table maintenance must need only table scopes.** An installation with
+  `tables:write` cannot set up maintenance for the tables it creates: the writer's
+  `spiral.table.maintenance@2` interval trigger is refused with
+  `Tasks HTTP 403 Default:PermissionDenied`, and no scope fixes it. `authz-policy`
+  maps `TaskSubmit`/`TaskCancel` to `compute:run` and the trigger-management permission
+  to no scope at all, so even `compute:read` + `compute:run` fail (verified 2026-11-05
+  on `inst_WZ4iO8DFn7bY`). Maintenance is a property of the table, so creating and
+  removing its maintenance Automation should be covered by `tables:write`, or the
+  platform should maintain every table by default. Nick: redesign planned.
+- **Writing a table needs catalog scopes, not just table scopes.** With only
+  `tables:read`/`tables:write` (the exact grant in the install-an-app docs example) the
+  SDK's write path fails at `project.branch()` with `service call rejected`, because
+  branch heads, commits and publishing are `catalog:*` permissions. Either `tables:write`
+  should imply the catalog operations a table write needs, or the docs should show the
+  real minimum: `projects:read`, `catalog:read`, `catalog:write`, `tables:read`,
+  `tables:write`.
+- **`SpiralError: service call rejected` hides the cause.** `spiral-contract`'s
+  `CallError::Service` is rendered without the service's error code or message in the
+  Python SDK, so a scope denial reads the same as any other failure. Include the inner
+  error in `str(e)`.
+
 ## Features the apps are standing in for
 
 - **Live ingestion resource (ADR 074).** The Collector gateway, Pub/Sub topic and the
@@ -60,10 +81,6 @@ ship.
 - **Backend-only apps must register a redirect URI.** `services/apps` requires 1 to 20
   `redirectUris` even when an app only authenticates through `jwtBearerIssuers` and never
   signs a user in. The bootstrap registers `http://localhost:8080/callback` as a dummy.
-- **Can an installation token create Task triggers?** The docs say an Application token
-  cannot create Automations. The writer creates a `spiral.table.maintenance@2` interval
-  trigger per day table; if the installation cannot, maintenance needs another owner
-  (ideally the platform's own default maintenance for every table).
 
 - **Granting an existing role.** It is undocumented whether `grant_role` for a principal
   that already holds the role returns `Conflict` or succeeds; idempotent bootstrap scripts

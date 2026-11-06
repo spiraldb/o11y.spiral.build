@@ -90,7 +90,7 @@ for an app token, exchanges that for an installation token, and renews it before
 (installation tokens last at most an hour). The installation's approved projects are the ones the
 services can read and write. Set it up once, after `setup.sh` has created the service account:
 
-1. Register the Application in the owner project `o11y-142819` with scopes `projects:read`,
+1. Register the Application in the owner project `o11y-142819` with scopes `projects:read`, `catalog:read`, `catalog:write`,
    `tables:read` and `tables:write`, and a JWT-bearer issuer `https://accounts.google.com` whose
    `sub` claim is the numeric uniqueId of the `o11y-logs` service account.
 2. Request an installation of it in the target project's Organization, selecting the target

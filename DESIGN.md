@@ -264,13 +264,25 @@ tests skip unless `SPIRAL_TOKEN` and `O11Y_TARGET_PROJECT` are set.
 
 ## Status
 
-Verified end to end on 2026-11-05 against the local Collector and Pub/Sub emulator, the
-`o11y-935935` project and hosted ScanDAL: the writer created `o11y-logs-2026-11-06`
-with its maintenance Automation and appended 1000 records in one commit; the query
-service answered `labels`, `label/service_name/values`, a `|=` log search and a
-`sum by (service_name) (count_over_time(...))` metric query with correct counts; live
-tail delivered matching lines over the websocket. Not yet run: the GCP deploy scripts,
-retention, and Grafana against the service.
+Deployed to GCP project `spiral-o11y` (us-east4) on 2026-11-05 and verified end to end:
+the Collector gateway (`o11y-collector`, authenticated OTLP/HTTP) published 600 sample
+records from three services to Pub/Sub; the writer worker pool (`o11y-logs-writer`),
+running as installation `inst_WZ4iO8DFn7bY` of app `client_cUX8qo2jmNHW` through the
+`o11y-logs` service account, committed them to `o11y-logs-2026-11-06` in `o11y-935935`
+in one 6.5 s flush; the query service (`o11y-logs-query`) answered `/ready`, `labels`
+(18 labels, including the two promoted attributes) and
+`sum by (service_name) (count_over_time({k8s_namespace="shop"}[1h]))`. Backdated
+records created two more day tables. The retention job and its daily schedule exist but
+have not run yet. Grafana has not been pointed at the deployed service.
+
+Known failure: the writer cannot create the maintenance Automation as the installation
+(`Tasks 403 PermissionDenied`; no scope covers trigger management, see `UPSTREAM.md`),
+so day tables rely on `Table.maintain()` every `O11Y_MAINTAIN_EVERY_COMMITS` commits,
+which has not been exercised yet.
+
+Installation scopes in use: `projects:read`, `catalog:read`, `catalog:write`,
+`tables:read`, `tables:write`. The catalog scopes are required for branch heads and
+commits; without them every write fails with `service call rejected`.
 
 ## Open items
 
