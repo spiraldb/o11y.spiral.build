@@ -9,6 +9,7 @@ use sha2::{Digest, Sha256};
 use tokio::sync::Mutex;
 use tokio_postgres::{Client, Row};
 
+use crate::session::{Policy, configure};
 use crate::{MIGRATIONS, NamedSink, database_error, decode_row};
 
 /// Read-only, app-wide directory for trusted producer ingress and internal replay routing.
@@ -28,9 +29,11 @@ pub struct PostgresSinkDirectory {
 
 impl PostgresSinkDirectory {
     /// Check the exact committed migration versions/checksums without applying migrations.
+    /// Applies the ordinary 1500ms statement/500ms lock session limits before reading.
     /// Missing/unreadable schema returns Unavailable; an incomplete, changed or future
     /// migration ledger returns Invalid. An installation-scoped store must migrate first.
     pub async fn open(client: Client) -> Result<Self, DomainError> {
+        configure(&client, Policy::Operation).await?;
         let rows = client
             .query(
                 "SELECT version, checksum FROM o11y_state_migrations ORDER BY version",
@@ -114,5 +117,47 @@ impl SinkRepository for PostgresSinkDirectory {
         reference: SinkReference,
     ) -> BoxFuture<'_, Result<SinkSnapshot, DomainError>> {
         Box::pin(async move { Ok(self.retained_named(reference).await?.sink.snapshot) })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use tokio::time::timeout;
+
+    use crate::PostgresSinkDatabase;
+    use crate::test_database::Database;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn independent_directory_has_operation_limits_before_ledger_read() {
+        let db = Database::start().await;
+        PostgresSinkDatabase::open(db.client().await).await.unwrap();
+        let mut blocker = db.client().await;
+        let tx = blocker.transaction().await.unwrap();
+        tx.batch_execute("LOCK TABLE o11y_state_migrations IN ACCESS EXCLUSIVE MODE")
+            .await
+            .unwrap();
+        let blocked = timeout(
+            Duration::from_secs(3),
+            PostgresSinkDirectory::open(db.client().await),
+        )
+        .await
+        .expect("independent directory ledger read must have a server lock limit");
+        assert!(matches!(blocked, Err(DomainError::Unavailable)));
+        tx.rollback().await.unwrap();
+        let directory = PostgresSinkDirectory::open(db.client().await)
+            .await
+            .unwrap();
+        let client = directory.client.lock().await;
+        for (setting, expected) in [("statement_timeout", "1500ms"), ("lock_timeout", "500ms")] {
+            let row = client
+                .query_one("SELECT current_setting($1)", &[&setting])
+                .await
+                .unwrap();
+            assert_eq!(row.get::<_, String>(0), expected);
+        }
     }
 }
