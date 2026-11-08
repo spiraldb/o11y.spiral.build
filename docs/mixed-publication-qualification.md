@@ -145,6 +145,15 @@ configuration and build environment can affect output. The host/toolchain and pr
 manifest remain trusted operator inputs. Native macOS/Linux are supported here; this does
 not build OCI artifacts or resolve the private-source/released-dependency gate in Task #22.
 
+An offline preparation check on macOS/arm64 built and froze all three executables from
+clean source `dd7490ae4539f537d3f7772d71eb8e030295d305` with the clean pinned SDK. Strict
+validation and independent rehashing passed. The frozen unconfigured app served health 200
+and exited zero on SIGTERM; helpers rejected missing arguments without identity calls.
+[Filtered preparation evidence](native-artifact-preparation-evidence.json) records the exact
+source/lock/toolchain and binary hashes. This checks build/freeze/preflight mechanics, not a
+configured runtime or new remote publication scenario. Later integrated source needs its own
+new bundle before live qualification.
+
 Historical 935 records above remain unchanged. Explicit compatibility mode validates the
 original main/helper hashes and the retained exact qualifier binary from checkpoint
 `23782d820cec7a7b663823b7326be0e72a686515` (SHA-256
