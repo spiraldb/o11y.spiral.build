@@ -145,10 +145,13 @@ identity path are supplied by this module.
 `SearchLogsRequest` is an internal domain struct, not an HTTP DTO. It requires an exact
 unsigned nanosecond interval `[start_time_unix_nanos, end_time_unix_nanos)`, row and
 response budgets and an absolute monotonic deadline. Optional `service_name` is exact
-and case-sensitive; `minimum_severity` is inclusive (standard OTLP values 0–24);
-`body_contains` is a literal case-sensitive substring of string bodies. Non-string or
-absent bodies have null `body_text` and do not match a body filter. Empty/over-1024-byte
-filters, empty/reversed intervals and invalid budgets are rejected before I/O.
+and case-sensitive: `None` is unconstrained, while `Some("")` matches only present empty
+service names, preserving the distinction from null. `minimum_severity` is inclusive
+(standard OTLP values 0–24); `body_contains` is a literal case-sensitive substring of string
+bodies. Non-string or absent bodies have null `body_text` and do not match a body filter.
+Over-1024-byte filters, empty body filters, empty/reversed intervals and invalid budgets
+are rejected before I/O. Optional fixed-width binary trace/span IDs are nonzero; a span ID
+requires its trace ID. Their native equality predicates run before the same N+1 limit.
 
 The adapter serializes public Vortex `col`, `lit`, `gt_eq`, `lt`, `eq` and `and`
 expressions with SDK `Expression::new`. Body filtering uses the public

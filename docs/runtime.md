@@ -144,3 +144,18 @@ This qualifies the PostgreSQL directory, retained-revision routing and actual
 installation-authenticated synchronous publisher composition for that controlled
 run. It does not qualify human OAuth, GCP deployment, throughput, crash recovery or
 exactly-once delivery. Retrying an ambiguous publication can still create duplicates.
+
+
+## Trusted host HTTP middleware
+
+Library hosts can call `configured_router_with_http(ClientWithMiddleware)` to supply trusted
+middleware for Application startup, producer verification and background installation SDK
+clients. The normal binary retains its default transport. Canonical API/auth/ScanDAL origins
+remain the configured endpoints: changing an API URL to a test proxy would also change its
+capability audience. Supplying HTTP middleware lets an integration host observe or interrupt
+an exact publication request while preserving that identity and public TLS.
+
+Interactive delegated clients keep their own authenticator transport and original incoming
+credentials. Transport failures retain the normal opaque startup/publication errors and never
+fall back to a default client or a broader identity. No fault switch or extra environment
+setting is introduced into the product runtime.

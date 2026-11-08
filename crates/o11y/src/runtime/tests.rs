@@ -1,9 +1,14 @@
 use super::*;
-use axum::http::{Request as HttpRequest, StatusCode};
+use async_trait::async_trait;
+use axum::http::{Extensions, Request as HttpRequest, StatusCode};
 use axum::routing::post;
 use o11y_model::{
     ContractVersion, CurrentSink, InstallationScope, OrgId, ProcessingRevision, SignalDestination,
     SinkId, SinkLifecycle, SinkReference, SinkRevision, WorkloadId,
+};
+use reqwest::{Request as OutboundRequest, Response as OutboundResponse};
+use reqwest_middleware::{
+    ClientBuilder as HttpClientBuilder, Middleware, Next as HttpNext, Result as HttpResult,
 };
 #[cfg(unix)]
 use std::fs;
@@ -21,6 +26,20 @@ use wiremock::{
     Mock, MockServer, ResponseTemplate,
     matchers::{method, path},
 };
+
+struct CountOutboundRequests(Arc<AtomicUsize>);
+#[async_trait]
+impl Middleware for CountOutboundRequests {
+    async fn handle(
+        &self,
+        request: OutboundRequest,
+        extensions: &mut Extensions,
+        next: HttpNext<'_>,
+    ) -> HttpResult<OutboundResponse> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        next.run(request, extensions).await
+    }
+}
 
 fn configured() -> HashMap<&'static str, OsString> {
     HashMap::from([
@@ -239,7 +258,7 @@ async fn rejected_application_credentials_never_fall_back_to_database_or_persona
     Mock::given(method("POST"))
         .and(path("/oauth/token"))
         .respond_with(ResponseTemplate::new(401))
-        .expect(1)
+        .expect(2)
         .mount(&server)
         .await;
     // Published upstream test fixture, not an operator/user key.
@@ -264,10 +283,21 @@ async fn rejected_application_credentials_never_fall_back_to_database_or_persona
     );
     values.insert("O11Y_PLATFORM_API_URL", server.uri().into());
     values.insert("O11Y_PLATFORM_AUTH_URL", server.uri().into());
-    let result = build(config(&values).unwrap().unwrap()).await;
+    let observed = Arc::new(AtomicUsize::new(0));
+    let supplied = HttpClientBuilder::from_client(default_http_client().unwrap())
+        .with(CountOutboundRequests(Arc::clone(&observed)))
+        .build();
+    for transport in [None, Some(supplied)] {
+        let config = config(&values).unwrap().unwrap();
+        let result = match transport {
+            None => build(config).await,
+            Some(http) => build_with_http(config, http).await,
+        };
+        assert!(matches!(result, Err(RuntimeError::Platform)));
+    }
     fs::remove_file(file_path).unwrap();
-    assert!(matches!(result, Err(RuntimeError::Platform)));
-    assert_eq!(server.received_requests().await.unwrap().len(), 1);
+    assert_eq!(observed.load(Ordering::SeqCst), 1);
+    assert_eq!(server.received_requests().await.unwrap().len(), 2);
 }
 
 #[test]

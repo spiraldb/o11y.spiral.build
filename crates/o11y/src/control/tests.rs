@@ -15,10 +15,12 @@ use spiral::api::catalog::objects::{
 };
 use spiral::api::tables::objects::ReadVersionResponse;
 use tokio::net::TcpListener;
+use tokio::sync::Notify;
 use tokio::task::JoinHandle;
+use tokio::time::timeout;
 use url::Url;
 use wiremock::{
-    Mock, MockServer, ResponseTemplate,
+    Mock, MockServer, Request as MockRequest, ResponseTemplate,
     matchers::{body_json, header, method, path},
 };
 
@@ -920,4 +922,190 @@ async fn installation_pressure_is_shared_by_users_but_leaves_another_installatio
             .len(),
         1
     );
+}
+
+fn log_search() -> SearchLogsRequest {
+    SearchLogsRequest {
+        start_time_unix_nano: 1_u64.into(),
+        end_time_unix_nano: 10_u64.into(),
+        service_name: None,
+        minimum_severity: None,
+        body_contains: None,
+        trace_id: None,
+        span_id: None,
+        limit: Some(1),
+    }
+}
+
+#[test]
+fn log_correlation_preserves_exact_binary_ids_and_literal_context() {
+    let mut request = log_search();
+    request.trace_id = Some("0123456789ABCDEF0123456789abcdef".into());
+    request.span_id = Some("0123456789ABCDEF".into());
+    request.service_name = Some(" checkout_%\\雪 ".into());
+    request.body_contains = Some("%_'\\雪".into());
+    let native = log_request(request).unwrap();
+    assert_eq!(
+        native.trace_id,
+        Some([
+            1, 35, 69, 103, 137, 171, 205, 239, 1, 35, 69, 103, 137, 171, 205, 239
+        ])
+    );
+    assert_eq!(native.span_id, Some([1, 35, 69, 103, 137, 171, 205, 239]));
+    assert_eq!(native.service_name.as_deref(), Some(" checkout_%\\雪 "));
+    assert_eq!(native.body_contains.as_deref(), Some("%_'\\雪"));
+    let native = log_request(log_search()).unwrap();
+    assert!(native.trace_id.is_none() && native.span_id.is_none());
+    let mut request = log_search();
+    request.service_name = Some(String::new());
+    assert_eq!(
+        log_request(request).unwrap().service_name.as_deref(),
+        Some("")
+    );
+}
+
+#[tokio::test]
+async fn generated_log_correlation_rejects_invalid_ids_before_platform_access_and_conceals_valid_denials()
+ {
+    let fixture = Fixture::new().await;
+    let hidden = fixture.named[0].sink.snapshot.reference.id.clone();
+    for (trace, span) in [
+        (Some(""), None),
+        (Some("00000000000000000000000000000000"), None),
+        (Some("0123456789abcdef"), None),
+        (Some("0123456789abcdef0123456789abcdef "), None),
+        (Some("zz23456789abcdef0123456789abcdef"), None),
+        (None, Some("0123456789abcdef")),
+        (
+            Some("0123456789abcdef0123456789abcdef"),
+            Some("0000000000000000"),
+        ),
+        (
+            Some("0123456789abcdef0123456789abcdef"),
+            Some("0123456789abcdef00"),
+        ),
+        (
+            Some("0123456789abcdef0123456789abcdef"),
+            Some("0123456789abcde雪"),
+        ),
+    ] {
+        let mut request = log_search();
+        request.trace_id = trace.map(str::to_owned);
+        request.span_id = span.map(str::to_owned);
+        assert_eq!(
+            error_status(
+                fixture
+                    .client
+                    .search_logs(auth("delegate-a"), hidden.clone(), request)
+                    .await
+            ),
+            400
+        );
+    }
+    assert!(
+        fixture
+            .platform
+            .received_requests()
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    for id in [hidden, SinkId(Uuid::new_v4())] {
+        let mut request = log_search();
+        request.trace_id = Some("0123456789ABCDEF0123456789abcdef".into());
+        request.span_id = Some("0123456789ABCDEF".into());
+        assert_eq!(
+            error_status(
+                fixture
+                    .client
+                    .search_logs(auth("delegate-a"), id, request)
+                    .await
+            ),
+            404
+        );
+    }
+}
+
+#[tokio::test]
+async fn log_deadline_covers_authentication_and_visibility_and_releases_scope_capacity() {
+    for during_authentication in [true, false] {
+        let fixture = Fixture::new().await;
+        let sink = fixture.named[1].sink.snapshot.reference.id.clone();
+        let permits: Vec<_> = (0..7)
+            .map(|_| {
+                fixture
+                    .backend
+                    .admission
+                    .try_acquire(AdmissionKey::new(scope().installation_id, None).unwrap())
+                    .unwrap()
+            })
+            .collect();
+        let delayed = if during_authentication {
+            Mock::given(method("PUT")).and(path("/api/authorization/credential/verify"))
+        } else {
+            Mock::given(method("GET")).and(path(format!(
+                "/api/tables/{}/versions/{}",
+                fixture.named[1].sink.snapshot.destinations[0].table_id, fixture.versions[1]
+            )))
+        };
+        let reached = Arc::new(Notify::new());
+        let observed = Arc::clone(&reached);
+        delayed
+            .respond_with(move |_: &MockRequest| {
+                observed.notify_one();
+                ResponseTemplate::new(503).set_delay(Duration::from_secs(5))
+            })
+            .with_priority(1)
+            .mount(&fixture.platform)
+            .await;
+        let mut request = log_request(log_search()).unwrap();
+        request.deadline = Instant::now() + Duration::from_secs(1);
+        let backend = Arc::clone(&fixture.backend);
+        let selected = sink.clone();
+        let task = tokio::spawn(async move {
+            backend
+                .search_logs_with_deadline(auth("delegate-a"), selected, request)
+                .await
+        });
+        if timeout(Duration::from_secs(2), reached.notified())
+            .await
+            .is_err()
+        {
+            let paths: Vec<_> = fixture
+                .platform
+                .received_requests()
+                .await
+                .unwrap()
+                .iter()
+                .map(|request| request.url.path().to_owned())
+                .collect();
+            panic!(
+                "stalled phase not reached (authentication={during_authentication}); paths={paths:?}"
+            );
+        }
+        let probe = fixture
+            .backend
+            .admission
+            .try_acquire(AdmissionKey::new(scope().installation_id, None).unwrap());
+        if during_authentication {
+            assert!(probe.is_ok(), "authentication precedes scope admission");
+        } else {
+            assert!(
+                probe.is_err(),
+                "visibility holds the last installation slot"
+            );
+        }
+        drop(probe);
+        let outcome = timeout(Duration::from_secs(2), task)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(matches!(outcome, Err(O11yError::DeadlineExceeded {})));
+        let recovered = fixture
+            .backend
+            .admission
+            .try_acquire(AdmissionKey::new(scope().installation_id, None).unwrap());
+        assert!(recovered.is_ok(), "deadline returns scope capacity");
+        drop((recovered, permits));
+    }
 }
