@@ -25,6 +25,7 @@ tokio = { workspace = true, features = ["time"] }
 vortex-array = { git = "https://github.com/vortex-data/vortex.git", rev = "7d003295d19d3ba14cbf22e3cc556f656851c2a4" }
 
 [dev-dependencies]
+vortex-arrow = { git = "https://github.com/vortex-data/vortex.git", rev = "7d003295d19d3ba14cbf22e3cc556f656851c2a4" }
 vortex-session = { git = "https://github.com/vortex-data/vortex.git", rev = "7d003295d19d3ba14cbf22e3cc556f656851c2a4" }
 uuid.workspace = true
 serde.workspace = true

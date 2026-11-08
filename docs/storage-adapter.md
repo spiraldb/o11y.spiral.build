@@ -213,3 +213,66 @@ host accepted the documented two-argument literal substring overload; the option
 argument available in the pinned source was rejected by that deployed host. No client-side
 residual scan or regex substitution was introduced. The temporary Project/identities were
 removed and generated private keys destroyed after testing; this is not a physical-GC claim.
+
+## Raw metrics points
+
+`metrics_schema()` defines one stable customer-owned points Table across metric names,
+series and all five official point families. `SpiralMetricsWriter` uses the same
+host-resolved, installation-scoped append → head commit update → publish boundary as
+logs and spans. It rechecks the authenticated immutable Metrics destination against
+the resolved stable Table ID before every write. An authenticated empty export is a
+successful no-op. The host still owns current admission, renewable credentials,
+concurrency and the complete request deadline. An ambiguous publish can duplicate points.
+
+Native columns include name, unit, description, service, family, start/observation/ingest
+nanoseconds, flags, temporality, monotonicity, distinct nullable `value_int: Int64` and
+`value_double: Float64`, and nullable `count: UInt64` / sum / min / max. Explicit histograms
+have `List<UInt64>` counts and `List<Float64>` bounds. Exponential histograms have Int32
+scale/offsets, UInt64 zero count, Float64 zero threshold and separate positive/negative
+count lists. Summaries retain ordered Float64 quantile/value lists. A null list belongs
+to a different family or absent exponential side; an empty present list remains distinct.
+These are ordinary Arrow columns accepted by the public SDK's write-input API. Tests
+round-trip the projection through the pinned public Vortex Arrow conversion, preserving nullable
+list parents, empty lists, UInt64 counts, quantile order and nonfinite numeric payload bits. Native lists enable
+later columnar evaluation/compression, but do not imply top-level scalar zone statistics
+or qualified physical pruning for their children.
+
+Each row also contains versioned canonical `series_identity` / `descriptor_identity` bytes,
+the exact known official point protobuf, an official Metric descriptor with an empty point
+list, nullable Resource/InstrumentationScope protobufs and both schema URLs. This preserves
+known typed attributes, exemplars, buckets and summary quantiles without JSON coercion or
+converting large integers into doubles. Gauge/sum rows share the NumberDataPoint message;
+the family column disambiguates them. Unknown future protobuf fields and original export
+framing are outside this projection. No Table is created per name, series or day; physical
+layout and future reusable Vortex encodings/statistics remain platform concerns.
+
+Projection accepts at most 10,000 points, 16 MiB received protobuf and 16 MiB accounted
+projection payload, including repeated descriptors, contexts, identity bytes and native
+list children. Accounting happens before Arrow/protobuf output allocation. Invalid/missing
+families, unspecified/unknown temporality, missing numeric/exemplar values, missing observation
+times, reversed intervals, ambiguous attribute identities, inconsistent histogram shapes/counts,
+overflowing counts and invalid summary quantiles fail closed with an opaque error. Nonfinite
+numeric payloads, exact float bits, unknown/reserved point flag bits, negative exponential
+scales, and out-of-order or duplicate deliveries remain preserved. Hosts must represent
+nonfinite doubles and int64 explicitly in any future wire contract, without coercing them.
+
+`SpiralMetricsSearcher` requires the same delegated USER ∩ installation Project client as
+other interactive search adapters. Native sink, name or canonical series key, optional exact
+service, and observation-time `[start,end)` predicates precede the `max_points + 1` scan
+limit. A name selects all matching series and families; it does not reconcile descriptor
+conflicts. Results carry exact Table/version identity, source stored order and explicit point
+or response-byte truncation. Limits are 1–1000 points, 4 KiB–4 MiB conservative response
+budget, a caller deadline, 1024-byte name/service selectors, and a 64 KiB series selector.
+The HTTP host must also bound its actual serialized wire size. Initial domain results expose
+native common scalar fields and official point/context/descriptor bytes; distribution lists
+remain available as Table columns and through the official point decoder. There is no latest-first,
+complete-stream, hard scan-byte, global-cardinality, or speed claim.
+
+These APIs store and select **raw points**, not evaluated metrics. Before any future delta,
+histogram or summary accumulation, query semantics must resolve duplicate and conflicting
+points, temporality, resets, stale/no-recorded values and source intervals. Blindly adding
+retried deltas/counts or averaging percentiles is incorrect. No PromQL evaluator, rollup,
+series catalog/index, derived sketch, journal or exactly-once guarantee is implemented.
+Metric-native bucket/exemplar/summary evaluation, rollups and measured global cardinality/layout
+optimizations are later work. This slice has official-fixture/Arrow/public-expression tests;
+it is not yet a live service qualification of metrics writes or evaluation.

@@ -4,6 +4,13 @@
 //! means the Table append and Catalog publish returned successfully. Ambiguous failures may
 //! produce duplicate logs when the Collector retries. No broker or publication journal exists.
 
+mod metrics;
+mod metrics_projection;
+mod metrics_query;
+pub use metrics::SpiralMetricsWriter;
+pub use metrics_projection::{MetricFamily, metrics_schema, project_metrics};
+pub use metrics_query::*;
+
 mod projection;
 mod query;
 mod traces;
