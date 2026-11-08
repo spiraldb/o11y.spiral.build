@@ -1,0 +1,470 @@
+//! Explicit configured composition. No personal credentials or placeholder ingestion success.
+
+use std::collections::HashMap;
+use std::env;
+use std::ffi::OsString;
+use std::fs::File;
+use std::io::Read as _;
+use std::net::IpAddr;
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt as _;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::Router;
+use axum::body::{Body, to_bytes};
+use axum::extract::Request;
+use axum::middleware::{self, Next};
+use axum::response::Response;
+use futures::future::BoxFuture;
+use o11y_api::objects::O11yError;
+use o11y_api::server::router as api_router;
+use o11y_auth::{
+    AdmissionError, AuthenticatedSink, DelegatedAuthenticator, InstallationAdmission,
+    InstallationPermit, ProducerAuthenticator, SpiralInstallationAdmission,
+};
+use o11y_ingest::{IntakeLimits, LogsPublisher, PublishError, router as intake_router};
+use o11y_model::{ClientId, DomainError, Signal, SinkSnapshot, TableId};
+use o11y_state::{LogsBinding, NamedSink, PostgresSinkDatabase, PostgresSinkDirectory};
+use o11y_storage::{SpiralLogsWriter, StorageError};
+use o11y_telemetry::Logs;
+use parking_lot::Mutex;
+use reqwest_middleware::ClientWithMiddleware;
+use spiral::Client;
+use spiral::api::apps::objects::ApplicationStatus;
+use spiral::auth::{
+    AppTokenVerifier, CredentialChain, PrivateKeyCredentials, PrivateKeyJwtProvider, TokenSource,
+};
+use spiral::http::default_http_client;
+use spiral_contract::call::CallError;
+use spiral_contract_axum::json_response;
+use tokio::sync::Semaphore;
+use tokio::time::timeout;
+use tokio_postgres::config::{Host, SslMode};
+use tokio_postgres::{Config as PostgresConfig, NoTls};
+use url::{Host as UrlHost, Url};
+
+use crate::control::ControlPlane;
+
+const DEADLINE: Duration = Duration::from_secs(30);
+const CACHE_CAPACITY: usize = 128;
+const API_BODY_LIMIT: usize = 1024 * 1024;
+const RUNTIME_KEYS: [&str; 7] = [
+    "O11Y_APP_CLIENT_ID",
+    "O11Y_PUBLIC_ORIGIN",
+    "O11Y_APP_JWK_FILE",
+    "O11Y_DATABASE_URL",
+    "O11Y_PLATFORM_API_URL",
+    "O11Y_PLATFORM_AUTH_URL",
+    "O11Y_SCANDAL_URL",
+];
+
+/// Startup failures deliberately contain no DSN, private key or upstream response body.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum RuntimeError {
+    #[error("runtime configuration is incomplete or invalid")]
+    Configuration,
+    #[error("runtime private signing key is unavailable or invalid")]
+    PrivateKey,
+    #[error("runtime database could not be initialized")]
+    Database,
+    #[error("runtime Application authentication is unavailable or not authorized")]
+    Platform,
+    #[error("runtime initialization deadline exceeded")]
+    Deadline,
+}
+
+struct RuntimeConfig {
+    application_id: ClientId,
+    origin: String,
+    key_file: PathBuf,
+    database: PostgresConfig,
+    api: Url,
+    auth: Url,
+    scandal: Url,
+}
+impl RuntimeConfig {
+    fn read(
+        mut lookup: impl FnMut(&str) -> Option<OsString>,
+    ) -> Result<Option<Self>, RuntimeError> {
+        let mut values = HashMap::new();
+        for name in RUNTIME_KEYS {
+            if let Some(value) = lookup(name) {
+                values.insert(name, value);
+            }
+        }
+        if values.is_empty() {
+            return Ok(None);
+        }
+        let required = |name| {
+            values
+                .get(name)
+                .cloned()
+                .filter(|value| !value.is_empty())
+                .ok_or(RuntimeError::Configuration)
+        };
+        let text = |name| {
+            required(name)?
+                .into_string()
+                .map_err(|_| RuntimeError::Configuration)
+        };
+        let application_id = text("O11Y_APP_CLIENT_ID")?;
+        if !application_id.starts_with("client_")
+            || application_id.len() <= "client_".len()
+            || application_id
+                .chars()
+                .any(|c| c.is_whitespace() || c.is_control())
+        {
+            return Err(RuntimeError::Configuration);
+        }
+        let origin = text("O11Y_PUBLIC_ORIGIN")?;
+        let parsed = service_url(&origin)?;
+        if parsed.scheme() != "https" || parsed.origin().ascii_serialization() != origin {
+            return Err(RuntimeError::Configuration);
+        }
+        let mut database = text("O11Y_DATABASE_URL")?
+            .parse::<PostgresConfig>()
+            .map_err(|_| RuntimeError::Configuration)?;
+        require_local_database(&database)?;
+        database
+            .ssl_mode(SslMode::Disable)
+            .connect_timeout(Duration::from_secs(10));
+        let endpoint = |name, default| match values.get(name) {
+            Some(value) => service_url(value.to_str().ok_or(RuntimeError::Configuration)?),
+            None => service_url(default),
+        };
+        Ok(Some(Self {
+            application_id: ClientId::from(application_id),
+            origin,
+            key_file: PathBuf::from(required("O11Y_APP_JWK_FILE")?),
+            database,
+            api: endpoint("O11Y_PLATFORM_API_URL", "https://api.spiraldb.dev")?,
+            auth: endpoint("O11Y_PLATFORM_AUTH_URL", "https://auth.spiraldb.com")?,
+            scandal: endpoint("O11Y_SCANDAL_URL", "https://scandal.spiraldb.dev")?,
+        }))
+    }
+}
+fn loopback_host(host: &str) -> bool {
+    host.eq_ignore_ascii_case("localhost")
+        || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
+}
+fn service_url(value: &str) -> Result<Url, RuntimeError> {
+    let url = Url::parse(value).map_err(|_| RuntimeError::Configuration)?;
+    if url.host_str().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || !(url.scheme() == "https"
+            || (url.scheme() == "http"
+                && url.host().is_some_and(|host| match host {
+                    UrlHost::Domain(host) => host.eq_ignore_ascii_case("localhost"),
+                    UrlHost::Ipv4(address) => address.is_loopback(),
+                    UrlHost::Ipv6(address) => address.is_loopback(),
+                })))
+    {
+        return Err(RuntimeError::Configuration);
+    }
+    Ok(url)
+}
+fn require_local_database(database: &PostgresConfig) -> Result<(), RuntimeError> {
+    if database.get_ssl_mode() == SslMode::Require
+        || (database.get_hosts().is_empty() && database.get_hostaddrs().is_empty())
+        || database
+            .get_hostaddrs()
+            .iter()
+            .any(|address| !address.is_loopback())
+    {
+        return Err(RuntimeError::Configuration);
+    }
+    for host in database.get_hosts() {
+        let local = match host {
+            Host::Tcp(host) => loopback_host(host),
+            #[cfg(unix)]
+            Host::Unix(path) => path.is_absolute(),
+        };
+        if !local {
+            return Err(RuntimeError::Configuration);
+        }
+    }
+    Ok(())
+}
+fn private_key(path: &Path) -> Result<String, RuntimeError> {
+    let file = File::open(path).map_err(|_| RuntimeError::PrivateKey)?;
+    let metadata = file.metadata().map_err(|_| RuntimeError::PrivateKey)?;
+    if !metadata.is_file() || metadata.len() > 64 * 1024 {
+        return Err(RuntimeError::PrivateKey);
+    }
+    #[cfg(unix)]
+    {
+        if metadata.permissions().mode() & 0o077 != 0 {
+            return Err(RuntimeError::PrivateKey);
+        }
+    }
+    let mut text = String::new();
+    file.take(64 * 1024 + 1)
+        .read_to_string(&mut text)
+        .map_err(|_| RuntimeError::PrivateKey)?;
+    if text.len() > 64 * 1024 {
+        return Err(RuntimeError::PrivateKey);
+    }
+    Ok(text)
+}
+
+struct InstallationClients {
+    application_id: ClientId,
+    api: Url,
+    auth: Url,
+    scandal: Url,
+    http: ClientWithMiddleware,
+    app_source: TokenSource,
+    clients: Mutex<HashMap<ClientId, Client>>,
+}
+impl InstallationClients {
+    fn client(&self, id: &ClientId) -> Result<Client, RuntimeError> {
+        if let Some(client) = self.clients.lock().get(id).cloned() {
+            return Ok(client);
+        }
+        // No credential discovery/network work or Client drop occurs inside the cache lock.
+        let built = Client::builder()
+            .api_url(self.api.as_str())
+            .auth_url(self.auth.as_str())
+            .scandal_url(self.scandal.as_str())
+            .http_client(self.http.clone())
+            .trusted_issuer(id.as_str(), self.app_source.clone())
+            .build()
+            .map_err(|_| RuntimeError::Platform)?;
+        let (selected, evicted) = {
+            let mut clients = self.clients.lock();
+            if let Some(client) = clients.get(id).cloned() {
+                (client, None)
+            } else {
+                let evicted = if clients.len() >= CACHE_CAPACITY {
+                    let eviction_candidate = clients.keys().next().cloned();
+                    eviction_candidate.and_then(|key| clients.remove(&key))
+                } else {
+                    None
+                };
+                clients.insert(id.clone(), built.clone());
+                (built.clone(), evicted)
+            }
+        };
+        drop(evicted);
+        Ok(selected)
+    }
+}
+struct DynamicInstallationAdmission(Arc<InstallationClients>);
+impl InstallationAdmission for DynamicInstallationAdmission {
+    fn current<'a>(
+        &'a self,
+        snapshot: &'a SinkSnapshot,
+    ) -> BoxFuture<'a, Result<InstallationPermit, AdmissionError>> {
+        Box::pin(async move {
+            let client = self
+                .0
+                .client(&snapshot.installation.installation_id)
+                .map_err(|_| AdmissionError::Unavailable)?;
+            SpiralInstallationAdmission::new(client, self.0.application_id.clone())
+                .current(snapshot)
+                .await
+        })
+    }
+}
+struct DynamicLogsPublisher {
+    directory: PostgresSinkDirectory,
+    clients: Arc<InstallationClients>,
+}
+struct LogsTarget {
+    binding: LogsBinding,
+    table_id: TableId,
+}
+fn checked_logs_target(
+    snapshot: &SinkSnapshot,
+    retained: NamedSink,
+) -> Result<LogsTarget, PublishError> {
+    if retained.sink.snapshot != *snapshot {
+        return Err(PublishError::NotFound);
+    }
+    let binding = retained.logs_binding.ok_or(PublishError::NotFound)?;
+    binding.validate().map_err(|_| PublishError::NotFound)?;
+    let table_id = snapshot
+        .destinations
+        .iter()
+        .find(|destination| destination.signal == Signal::Logs)
+        .ok_or(PublishError::NotFound)?
+        .table_id
+        .clone();
+    Ok(LogsTarget { binding, table_id })
+}
+impl LogsPublisher for DynamicLogsPublisher {
+    fn publish(
+        &self,
+        sink: AuthenticatedSink,
+        logs: Logs,
+    ) -> BoxFuture<'_, Result<(), PublishError>> {
+        Box::pin(async move {
+            let snapshot = sink.snapshot();
+            let retained = self
+                .directory
+                .retained_named(snapshot.reference.clone())
+                .await
+                .map_err(|error| match error {
+                    DomainError::NotFound => PublishError::NotFound,
+                    _ => PublishError::Unavailable,
+                })?;
+            let target = checked_logs_target(snapshot, retained)?;
+            let client = self
+                .clients
+                .client(&snapshot.installation.installation_id)
+                .map_err(|_| PublishError::Unavailable)?;
+            let project = client
+                .project(&target.binding.project_id)
+                .map_err(|_| PublishError::NotFound)?;
+            let writer = SpiralLogsWriter::new(
+                project,
+                target.binding.branch,
+                target.binding.path,
+                snapshot.installation.clone(),
+                target.table_id,
+            )
+            .map_err(publish_error)?;
+            writer.publish(snapshot, &logs).await.map_err(publish_error)
+        })
+    }
+}
+fn publish_error(error: StorageError) -> PublishError {
+    match error {
+        StorageError::Invalid => PublishError::Invalid,
+        StorageError::NotFound => PublishError::NotFound,
+        StorageError::Unavailable => PublishError::Unavailable,
+        StorageError::Ambiguous => PublishError::Ambiguous,
+    }
+}
+
+/// Return None only when no configured-runtime settings are present. Partial/invalid config
+/// or failed startup returns an opaque error; callers must not fall back to the health shell.
+pub async fn configured_router() -> Result<Option<Router>, RuntimeError> {
+    let Some(config) = RuntimeConfig::read(|name| env::var_os(name))? else {
+        return Ok(None);
+    };
+    timeout(DEADLINE, build(config))
+        .await
+        .map_err(|_| RuntimeError::Deadline)?
+        .map(Some)
+}
+async fn build(config: RuntimeConfig) -> Result<Router, RuntimeError> {
+    let http = default_http_client().map_err(|_| RuntimeError::Platform)?;
+    let credentials = PrivateKeyCredentials::from_jwk(
+        config.application_id.to_string(),
+        &private_key(&config.key_file)?,
+    )
+    .map_err(|_| RuntimeError::PrivateKey)?;
+    let app_source: TokenSource = CredentialChain::new(vec![
+        PrivateKeyJwtProvider::new(http.clone(), &config.auth)
+            .map_err(|_| RuntimeError::Platform)?
+            .with_credentials(credentials)
+            .into(),
+    ])
+    .into();
+    let application = Client::builder()
+        .api_url(config.api.as_str())
+        .auth_url(config.auth.as_str())
+        .http_client(http.clone())
+        .token_source(app_source.clone())
+        .build()
+        .map_err(|_| RuntimeError::Platform)?;
+    let info = application
+        .applications()
+        .current()
+        .get()
+        .await
+        .map_err(|_| RuntimeError::Platform)?;
+    if info.id != config.application_id.as_str() || info.status != ApplicationStatus::Active {
+        return Err(RuntimeError::Platform);
+    }
+    let (client, connection) = config
+        .database
+        .connect(NoTls)
+        .await
+        .map_err(|_| RuntimeError::Database)?;
+    tokio::spawn(async move {
+        let _ = connection.await;
+    });
+    let database = PostgresSinkDatabase::open(client)
+        .await
+        .map_err(|_| RuntimeError::Database)?;
+    let directory = database.directory();
+    let delegated = DelegatedAuthenticator::new(
+        config.application_id.clone(),
+        config.api.clone(),
+        config.auth.clone(),
+        Some(config.scandal.clone()),
+    )
+    .map_err(|_| RuntimeError::Configuration)?;
+    let clients = Arc::new(InstallationClients {
+        application_id: config.application_id,
+        api: config.api,
+        auth: config.auth.clone(),
+        scandal: config.scandal,
+        http: http.clone(),
+        app_source,
+        clients: Mutex::new(HashMap::new()),
+    });
+    let producer = ProducerAuthenticator::new(
+        &config.origin,
+        AppTokenVerifier::new(http, &config.origin, config.auth),
+        directory.clone(),
+        DynamicInstallationAdmission(Arc::clone(&clients)),
+    )
+    .map_err(|_| RuntimeError::Configuration)?;
+    let api = bounded_api(api_router(Arc::new(ControlPlane::new(delegated, database))));
+    let intake = intake_router(
+        producer,
+        DynamicLogsPublisher { directory, clients },
+        IntakeLimits::default(),
+    );
+    // Generated API routes have no custom fallback; the intake owns the only fallback.
+    Ok(api.merge(intake))
+}
+fn api_error(error: O11yError) -> Response {
+    json_response(Result::<(), CallError<O11yError>>::Err(error.into()))
+}
+fn bounded_api(router: Router) -> Router {
+    let permits = Arc::new(Semaphore::new(32));
+    router.layer(middleware::from_fn(move |request: Request, next: Next| {
+        let permits = Arc::clone(&permits);
+        async move {
+            let Ok(_permit) = permits.try_acquire_owned() else {
+                return api_error(O11yError::Unavailable {});
+            };
+            let header_bytes = request
+                .headers()
+                .iter()
+                .fold(0_usize, |bytes, (name, value)| {
+                    bytes
+                        .saturating_add(name.as_str().len())
+                        .saturating_add(value.as_bytes().len())
+                });
+            if request.headers().len() > 64 || header_bytes > 16 * 1024 {
+                return api_error(O11yError::InvalidArgument {});
+            }
+            match timeout(DEADLINE, async move {
+                let (parts, body) = request.into_parts();
+                let Ok(bytes) = to_bytes(body, API_BODY_LIMIT).await else {
+                    return api_error(O11yError::InvalidArgument {});
+                };
+                next.run(Request::from_parts(parts, Body::from(bytes)))
+                    .await
+            })
+            .await
+            {
+                Ok(response) => response,
+                Err(_) => api_error(O11yError::DeadlineExceeded {}),
+            }
+        }
+    }))
+}
+
+#[cfg(test)]
+mod tests;
