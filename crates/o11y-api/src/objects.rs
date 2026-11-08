@@ -9,6 +9,34 @@ use std::error::Error as StdError;
 use std::fmt::{self, Display, Formatter};
 use uuid::Uuid;
 
+/// Add one immutable resource-string mapping at the expected sink revision. The addressed native column must begin attr_ and have at most 64 ASCII characters; the exact nonempty attribute key has at most 1024 UTF8 bytes. A compatible existing nullable UTF8 column may be adopted for future writes. A matching retry returns current configuration without redefining it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConfigureLogResourceColumnRequest {
+    /// Contract field attributeKey.
+    #[serde(rename = "attributeKey")]
+    pub attribute_key: String,
+    /// Contract field expectedRevision.
+    #[serde(rename = "expectedRevision")]
+    pub expected_revision: SinkRevision,
+}
+impl<'de> DeserializeStrict<'de> for ConfigureLogResourceColumnRequest {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "attributeKey")]
+            attribute_key: Strict<String>,
+            #[serde(rename = "expectedRevision")]
+            expected_revision: Strict<SinkRevision>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            attribute_key: wire.attribute_key.0,
+            expected_revision: wire.expected_revision.0,
+        })
+    }
+}
+
 /// Create a logs sink and stable customer-owned Table in an approved Project. Reuse the addressed sink ID when retrying.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CreateSinkRequest {
@@ -408,6 +436,74 @@ impl<'de> DeserializeStrict<'de> for LogOrder {
         }
         Ok(match __Known::deserialize(deserializer)? {
             __Known::Stored => Self::Stored,
+        })
+    }
+}
+
+/// Immutable mapping from one exact OTLP resource attribute key to a nullable native UTF8 log column. Missing or non-string values are null, empty strings remain empty, and duplicate selected keys reject the request. Existing rows are not automatically backfilled.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LogResourceColumn {
+    /// Contract field attributeKey.
+    #[serde(rename = "attributeKey")]
+    pub attribute_key: String,
+    /// Contract field columnName.
+    #[serde(rename = "columnName")]
+    pub column_name: String,
+}
+impl<'de> DeserializeStrict<'de> for LogResourceColumn {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "attributeKey")]
+            attribute_key: Strict<String>,
+            #[serde(rename = "columnName")]
+            column_name: Strict<String>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            attribute_key: wire.attribute_key.0,
+            column_name: wire.column_name.0,
+        })
+    }
+}
+
+/// Bounded immutable promotion definitions from one sink revision, checked against the identified exact logs Table version. This is configuration and schema provenance, not historical backfill coverage or a global ingestion cutover guarantee.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LogResourceColumnsResponse {
+    /// Contract field columns.
+    #[serde(rename = "columns")]
+    pub columns: Vec<LogResourceColumn>,
+    /// Contract field sinkRevision.
+    #[serde(rename = "sinkRevision")]
+    pub sink_revision: SinkRevision,
+    /// Contract field tableId.
+    #[serde(rename = "tableId")]
+    pub table_id: Uuid,
+    /// Contract field versionId.
+    #[serde(rename = "versionId")]
+    pub version_id: Uuid,
+}
+impl<'de> DeserializeStrict<'de> for LogResourceColumnsResponse {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "columns")]
+            columns: Strict<Vec<LogResourceColumn>>,
+            #[serde(rename = "sinkRevision")]
+            sink_revision: Strict<SinkRevision>,
+            #[serde(rename = "tableId")]
+            table_id: Strict<Uuid>,
+            #[serde(rename = "versionId")]
+            version_id: Strict<Uuid>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            columns: wire.columns.0,
+            sink_revision: wire.sink_revision.0,
+            table_id: wire.table_id.0,
+            version_id: wire.version_id.0,
         })
     }
 }

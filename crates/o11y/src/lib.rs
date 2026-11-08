@@ -9,9 +9,10 @@ use async_trait::async_trait;
 use axum::Router;
 use o11y_api::O11yApi;
 use o11y_api::objects::{
-    CreateSinkRequest, DescribeMetricRequest, DiscoverMetricNamesRequest,
-    DiscoverMetricNamesResponse, EnableMetricsRequest, EnableTracesRequest, HealthResponse,
-    HealthStatus, ListSinksRequest, LookupTraceRequest, MetricDefinitionResponse, O11yError,
+    ConfigureLogResourceColumnRequest, CreateSinkRequest, DescribeMetricRequest,
+    DiscoverMetricNamesRequest, DiscoverMetricNamesResponse, EnableMetricsRequest,
+    EnableTracesRequest, HealthResponse, HealthStatus, ListSinksRequest,
+    LogResourceColumnsResponse, LookupTraceRequest, MetricDefinitionResponse, O11yError,
     QueryMetricRangeRequest, QueryMetricRangeResponse, SearchLogsRequest, SearchLogsResponse,
     SearchMetricPointsRequest, SearchMetricPointsResponse, SearchTracesRequest,
     SearchTracesResponse, Sink, SinkId, SinkPage, UpdateSinkRequest,
@@ -24,6 +25,22 @@ struct Application;
 
 #[async_trait]
 impl O11yApi for Application {
+    async fn list_log_resource_columns(
+        &self,
+        _: AuthHeader,
+        _: SinkId,
+    ) -> Result<LogResourceColumnsResponse, CallError<O11yError>> {
+        Err(O11yError::Unavailable {}.into())
+    }
+    async fn configure_log_resource_column(
+        &self,
+        _: AuthHeader,
+        _: SinkId,
+        _: String,
+        _: ConfigureLogResourceColumnRequest,
+    ) -> Result<LogResourceColumnsResponse, CallError<O11yError>> {
+        Err(O11yError::Unavailable {}.into())
+    }
     async fn discover_metric_names(
         &self,
         _: AuthHeader,

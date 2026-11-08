@@ -9,6 +9,11 @@ export class O11yClient extends RawClient {
     super(baseUrl, options, decodeO11yError);
   }
 
+  /** PUT /api/sinks/{sink_id}/logs/columns/{column_name}. */
+  configureLogResourceColumn(sinkId: Types.O11ySinkId, columnName: string, request: Types.O11yConfigureLogResourceColumnRequest, options: CallOptions = {}): Promise<Types.O11yLogResourceColumnsResponse> {
+    return this.request<Types.O11yLogResourceColumnsResponse>("PUT", `/api/sinks/${encodePathSegment(String(sinkId))}/logs/columns/${encodePathSegment(String(columnName))}`, request, { ...options, authenticated: true });
+  }
+
   /** PUT /api/sinks/{sink_id}. */
   createSink(sinkId: Types.O11ySinkId, request: Types.O11yCreateSinkRequest, options: CallOptions = {}): Promise<Types.O11ySink> {
     return this.request<Types.O11ySink>("PUT", `/api/sinks/${encodePathSegment(String(sinkId))}`, request, { ...options, authenticated: true });
@@ -42,6 +47,11 @@ export class O11yClient extends RawClient {
   /** GET /api/sinks/{sink_id}. */
   getSink(sinkId: Types.O11ySinkId, options: CallOptions = {}): Promise<Types.O11ySink> {
     return this.request<Types.O11ySink>("GET", `/api/sinks/${encodePathSegment(String(sinkId))}`, undefined, { ...options, authenticated: true });
+  }
+
+  /** GET /api/sinks/{sink_id}/logs/columns. */
+  listLogResourceColumns(sinkId: Types.O11ySinkId, options: CallOptions = {}): Promise<Types.O11yLogResourceColumnsResponse> {
+    return this.request<Types.O11yLogResourceColumnsResponse>("GET", `/api/sinks/${encodePathSegment(String(sinkId))}/logs/columns`, undefined, { ...options, authenticated: true });
   }
 
   /** POST /api/sinks/list. */

@@ -17,6 +17,10 @@ use std::sync::Arc;
 /// Mount declared endpoints and forward their declared Authorization header.
 pub fn router<S: O11yApi + ?Sized>(service: Arc<S>) -> Router {
     Router::new()
+        .route(
+            "/api/sinks/{sink_id}/logs/columns/{column_name}",
+            put(handle_configure_log_resource_column::<S>),
+        )
         .route("/api/sinks/{sink_id}", put(handle_create_sink::<S>))
         .route(
             "/api/sinks/{sink_id}/metrics/definition",
@@ -36,6 +40,10 @@ pub fn router<S: O11yApi + ?Sized>(service: Arc<S>) -> Router {
         )
         .route("/api/health", get(handle_get_health::<S>))
         .route("/api/sinks/{sink_id}", get(handle_get_sink::<S>))
+        .route(
+            "/api/sinks/{sink_id}/logs/columns",
+            get(handle_list_log_resource_columns::<S>),
+        )
         .route("/api/sinks/list", post(handle_list_sinks::<S>))
         .route(
             "/api/sinks/{sink_id}/traces/lookup",
@@ -59,6 +67,18 @@ pub fn router<S: O11yApi + ?Sized>(service: Arc<S>) -> Router {
         )
         .route("/api/sinks/{sink_id}", patch(handle_update_sink::<S>))
         .with_state(service)
+}
+
+async fn handle_configure_log_resource_column<S: O11yApi + ?Sized>(
+    State(service): State<Arc<S>>,
+    Authorization(auth_header): Authorization,
+    ContractPath((sink_id, column_name)): ContractPath<(SinkId, String)>,
+    StrictJson(request): StrictJson<ConfigureLogResourceColumnRequest>,
+) -> Result<Response, RequestError> {
+    let result = service
+        .configure_log_resource_column(auth_header, sink_id, column_name, request)
+        .await;
+    Ok(json_response(result))
 }
 
 async fn handle_create_sink<S: O11yApi + ?Sized>(
@@ -128,6 +148,18 @@ async fn handle_get_sink<S: O11yApi + ?Sized>(
     _: EmptyRequest,
 ) -> Result<Response, RequestError> {
     let result = service.get_sink(auth_header, sink_id).await;
+    Ok(json_response(result))
+}
+
+async fn handle_list_log_resource_columns<S: O11yApi + ?Sized>(
+    State(service): State<Arc<S>>,
+    Authorization(auth_header): Authorization,
+    ContractPath((sink_id,)): ContractPath<(SinkId,)>,
+    _: EmptyRequest,
+) -> Result<Response, RequestError> {
+    let result = service
+        .list_log_resource_columns(auth_header, sink_id)
+        .await;
     Ok(json_response(result))
 }
 

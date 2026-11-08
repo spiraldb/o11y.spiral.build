@@ -66,6 +66,24 @@
     "o11y.()": {
       "type": "null"
     },
+    "o11y.ConfigureLogResourceColumnRequest": {
+      "additionalProperties": false,
+      "description": "Add one immutable resource-string mapping at the expected sink revision. The addressed native column must begin attr_ and have at most 64 ASCII characters; the exact nonempty attribute key has at most 1024 UTF8 bytes. A compatible existing nullable UTF8 column may be adopted for future writes. A matching retry returns current configuration without redefining it.",
+      "properties": {
+        "attributeKey": {
+          "type": "string"
+        },
+        "expectedRevision": {
+          "$ref": "#/components/schemas/o11y.SinkRevision"
+        }
+      },
+      "required": [
+        "attributeKey",
+        "expectedRevision"
+      ],
+      "type": "object",
+      "x-spiral-kind": "object"
+    },
     "o11y.CreateSinkRequest": {
       "additionalProperties": false,
       "description": "Create a logs sink and stable customer-owned Table in an approved Project. Reuse the addressed sink ID when retrying.",
@@ -353,6 +371,55 @@
       ],
       "type": "string",
       "x-spiral-kind": "enum"
+    },
+    "o11y.LogResourceColumn": {
+      "additionalProperties": false,
+      "description": "Immutable mapping from one exact OTLP resource attribute key to a nullable native UTF8 log column. Missing or non-string values are null, empty strings remain empty, and duplicate selected keys reject the request. Existing rows are not automatically backfilled.",
+      "properties": {
+        "attributeKey": {
+          "type": "string"
+        },
+        "columnName": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "attributeKey",
+        "columnName"
+      ],
+      "type": "object",
+      "x-spiral-kind": "object"
+    },
+    "o11y.LogResourceColumnsResponse": {
+      "additionalProperties": false,
+      "description": "Bounded immutable promotion definitions from one sink revision, checked against the identified exact logs Table version. This is configuration and schema provenance, not historical backfill coverage or a global ingestion cutover guarantee.",
+      "properties": {
+        "columns": {
+          "items": {
+            "$ref": "#/components/schemas/o11y.LogResourceColumn"
+          },
+          "type": "array"
+        },
+        "sinkRevision": {
+          "$ref": "#/components/schemas/o11y.SinkRevision"
+        },
+        "tableId": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "versionId": {
+          "format": "uuid",
+          "type": "string"
+        }
+      },
+      "required": [
+        "columns",
+        "sinkRevision",
+        "tableId",
+        "versionId"
+      ],
+      "type": "object",
+      "x-spiral-kind": "object"
     },
     "o11y.LogRow": {
       "additionalProperties": false,
@@ -1837,6 +1904,37 @@
       "endpoints": [
         {
           "auth": "bearer",
+          "description": "Add a resource-string column after current delegated logs Table write authority. Publish the nullable schema addition before retaining the new app revision. If config persistence fails, a nullable unconfigured column may remain; an exact retry is safe. No historical backfill or cross-store atomicity is implied.",
+          "error": "O11YError",
+          "errors": [
+            "O11Y:Unauthenticated",
+            "O11Y:NotFound",
+            "O11Y:InvalidArgument",
+            "O11Y:Conflict",
+            "O11Y:Unavailable",
+            "O11Y:DeadlineExceeded"
+          ],
+          "method": "PUT",
+          "name": "configure_log_resource_column",
+          "paginationExemption": "At most sixteen configured resource-string columns.",
+          "path": "/api/sinks/{sink_id}/logs/columns/{column_name}",
+          "pathParameters": [
+            {
+              "name": "sink_id",
+              "type": "SinkId"
+            },
+            {
+              "name": "column_name",
+              "type": "String"
+            }
+          ],
+          "request": "ConfigureLogResourceColumnRequest",
+          "requestBody": "json",
+          "response": "LogResourceColumnsResponse",
+          "responseBody": "json"
+        },
+        {
+          "auth": "bearer",
           "description": "Create the addressed sink and a stable logs Table using the delegated user's approved Project authority. A conflicting configuration never overwrites an existing sink.",
           "error": "O11YError",
           "errors": [
@@ -2009,6 +2107,31 @@
           "request": null,
           "requestBody": "json",
           "response": "Sink",
+          "responseBody": "json"
+        },
+        {
+          "auth": "bearer",
+          "description": "List the sink's configured resource-string columns after checking current delegated visibility and exact destination schema. Promotion definitions belong to retained app revisions, never arbitrary Arrow field metadata.",
+          "error": "O11YError",
+          "errors": [
+            "O11Y:Unauthenticated",
+            "O11Y:NotFound",
+            "O11Y:Unavailable",
+            "O11Y:DeadlineExceeded"
+          ],
+          "method": "GET",
+          "name": "list_log_resource_columns",
+          "paginationExemption": "At most sixteen configured resource-string columns.",
+          "path": "/api/sinks/{sink_id}/logs/columns",
+          "pathParameters": [
+            {
+              "name": "sink_id",
+              "type": "SinkId"
+            }
+          ],
+          "request": null,
+          "requestBody": "json",
+          "response": "LogResourceColumnsResponse",
           "responseBody": "json"
         },
         {

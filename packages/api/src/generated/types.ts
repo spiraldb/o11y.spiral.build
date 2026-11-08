@@ -4,6 +4,8 @@ export type ErrorEnvelope = { errorCode: string; errorInstanceId: string; errorN
 
 export type O11y = null;
 
+export type O11yConfigureLogResourceColumnRequest = { attributeKey: string; expectedRevision: O11ySinkRevision; };
+
 export type O11yCreateSinkRequest = { allowedProducerIds: Array<string>; name: string; projectId: string; };
 
 export type O11yDescribeMetricRequest = { metricName: string; serviceName?: (string) | (null); };
@@ -27,6 +29,10 @@ export type O11yHealthStatus = "alive" | (string & {});
 export type O11yListSinksRequest = { pageSize?: (number) | (null); pageToken?: (string) | (null); };
 
 export type O11yLogOrder = "stored" | (string & {});
+
+export type O11yLogResourceColumn = { attributeKey: string; columnName: string; };
+
+export type O11yLogResourceColumnsResponse = { columns: Array<O11yLogResourceColumn>; sinkRevision: O11ySinkRevision; tableId: string; versionId: string; };
 
 export type O11yLogRow = { bodyText?: (string) | (null); eventName: string; flags: number; ingestedAtUnixNano: string; observedTimeUnixNano: string; serviceName?: (string) | (null); severityNumber: number; severityText: string; spanId: string; timeUnixNano: string; traceId: string; };
 

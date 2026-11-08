@@ -70,6 +70,46 @@ impl O11yClient {
         self.http = http.into();
         self
     }
+    /// Add a resource-string column after current delegated logs Table write authority. Publish the nullable schema addition before retaining the new app revision. If config persistence fails, a nullable unconfigured column may remain; an exact retry is safe. No historical backfill or cross-store atomicity is implied.
+    pub async fn configure_log_resource_column_http(
+        &self,
+        auth_header: AuthHeader,
+        sink_id: SinkId,
+        column_name: String,
+        request: ConfigureLogResourceColumnRequest,
+    ) -> Result<LogResourceColumnsResponse, CallError<O11yError>> {
+        let mut url = self.base.clone();
+        {
+            let mut path = url.path_segments_mut().map_err(|_| {
+                CallError::<O11yError>::protocol("base URL cannot contain path segments")
+            })?;
+            path.pop_if_empty();
+            path.push("api");
+            path.push("sinks");
+            let segment = sink_id.to_string();
+            if matches!(segment.as_str(), "." | "..") {
+                return Err(CallError::<O11yError>::protocol("dot path segment"));
+            }
+            path.push(&segment);
+            path.push("logs");
+            path.push("columns");
+            let segment = column_name.to_string();
+            if matches!(segment.as_str(), "." | "..") {
+                return Err(CallError::<O11yError>::protocol("dot path segment"));
+            }
+            path.push(&segment);
+        }
+        let builder = self.http.put(url).header("accept", "application/json");
+        let builder = builder.header("authorization", auth_header.as_str());
+        let builder = builder
+            .header("content-type", "application/json")
+            .json(&request);
+        let response = self.send(builder, "application/json").await?;
+        let status = response.status().as_u16();
+        let bytes = bounded_body(response, 8 * 1024 * 1024).await?;
+        serde_json::from_slice(&bytes)
+            .map_err(|_| CallError::protocol_response(status, "invalid JSON response"))
+    }
     /// Create the addressed sink and a stable logs Table using the delegated user's approved Project authority. A conflicting configuration never overwrites an existing sink.
     pub async fn create_sink_http(
         &self,
@@ -274,6 +314,36 @@ impl O11yClient {
                 return Err(CallError::<O11yError>::protocol("dot path segment"));
             }
             path.push(&segment);
+        }
+        let builder = self.http.get(url).header("accept", "application/json");
+        let builder = builder.header("authorization", auth_header.as_str());
+        let response = self.send(builder, "application/json").await?;
+        let status = response.status().as_u16();
+        let bytes = bounded_body(response, 8 * 1024 * 1024).await?;
+        serde_json::from_slice(&bytes)
+            .map_err(|_| CallError::protocol_response(status, "invalid JSON response"))
+    }
+    /// List the sink's configured resource-string columns after checking current delegated visibility and exact destination schema. Promotion definitions belong to retained app revisions, never arbitrary Arrow field metadata.
+    pub async fn list_log_resource_columns_http(
+        &self,
+        auth_header: AuthHeader,
+        sink_id: SinkId,
+    ) -> Result<LogResourceColumnsResponse, CallError<O11yError>> {
+        let mut url = self.base.clone();
+        {
+            let mut path = url.path_segments_mut().map_err(|_| {
+                CallError::<O11yError>::protocol("base URL cannot contain path segments")
+            })?;
+            path.pop_if_empty();
+            path.push("api");
+            path.push("sinks");
+            let segment = sink_id.to_string();
+            if matches!(segment.as_str(), "." | "..") {
+                return Err(CallError::<O11yError>::protocol("dot path segment"));
+            }
+            path.push(&segment);
+            path.push("logs");
+            path.push("columns");
         }
         let builder = self.http.get(url).header("accept", "application/json");
         let builder = builder.header("authorization", auth_header.as_str());
@@ -649,6 +719,23 @@ async fn bounded_error_body<E>(
 }
 #[async_trait]
 impl O11yApi for O11yClient {
+    async fn configure_log_resource_column(
+        &self,
+        auth_header: AuthHeader,
+        sink_id: SinkId,
+        column_name: String,
+        request: ConfigureLogResourceColumnRequest,
+    ) -> Result<LogResourceColumnsResponse, CallError<O11yError>> {
+        let response = Self::configure_log_resource_column_http(
+            self,
+            auth_header,
+            sink_id,
+            column_name,
+            request,
+        )
+        .await?;
+        Ok(response)
+    }
     async fn create_sink(
         &self,
         auth_header: AuthHeader,
@@ -705,6 +792,14 @@ impl O11yApi for O11yClient {
         sink_id: SinkId,
     ) -> Result<Sink, CallError<O11yError>> {
         let response = Self::get_sink_http(self, auth_header, sink_id).await?;
+        Ok(response)
+    }
+    async fn list_log_resource_columns(
+        &self,
+        auth_header: AuthHeader,
+        sink_id: SinkId,
+    ) -> Result<LogResourceColumnsResponse, CallError<O11yError>> {
+        let response = Self::list_log_resource_columns_http(self, auth_header, sink_id).await?;
         Ok(response)
     }
     async fn list_sinks(

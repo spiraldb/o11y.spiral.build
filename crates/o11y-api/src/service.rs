@@ -8,6 +8,14 @@ use spiral_contract::call::CallError;
 /// Service implementations authenticate Authorization headers and enforce resource permissions.
 #[async_trait]
 pub trait O11yApi: Send + Sync + 'static {
+    /// Add a resource-string column after current delegated logs Table write authority. Publish the nullable schema addition before retaining the new app revision. If config persistence fails, a nullable unconfigured column may remain; an exact retry is safe. No historical backfill or cross-store atomicity is implied.
+    async fn configure_log_resource_column(
+        &self,
+        auth_header: AuthHeader,
+        sink_id: SinkId,
+        column_name: String,
+        request: ConfigureLogResourceColumnRequest,
+    ) -> Result<LogResourceColumnsResponse, CallError<O11yError>>;
     /// Create the addressed sink and a stable logs Table using the delegated user's approved Project authority. A conflicting configuration never overwrites an existing sink.
     async fn create_sink(
         &self,
@@ -51,6 +59,12 @@ pub trait O11yApi: Send + Sync + 'static {
         auth_header: AuthHeader,
         sink_id: SinkId,
     ) -> Result<Sink, CallError<O11yError>>;
+    /// List the sink's configured resource-string columns after checking current delegated visibility and exact destination schema. Promotion definitions belong to retained app revisions, never arbitrary Arrow field metadata.
+    async fn list_log_resource_columns(
+        &self,
+        auth_header: AuthHeader,
+        sink_id: SinkId,
+    ) -> Result<LogResourceColumnsResponse, CallError<O11yError>>;
     /// List visible sinks in the caller's current installation, filtering resource authorization before pagination.
     async fn list_sinks(
         &self,

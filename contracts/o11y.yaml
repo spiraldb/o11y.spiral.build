@@ -88,6 +88,23 @@ types:
     fields:
       sinks: list<Sink>
       nextPageToken: optional<string>
+  LogResourceColumn:
+    docs: Immutable mapping from one exact OTLP resource attribute key to a nullable native UTF8 log column. Missing or non-string values are null, empty strings remain empty, and duplicate selected keys reject the request. Existing rows are not automatically backfilled.
+    fields:
+      columnName: string
+      attributeKey: string
+  ConfigureLogResourceColumnRequest:
+    docs: Add one immutable resource-string mapping at the expected sink revision. The addressed native column must begin attr_ and have at most 64 ASCII characters; the exact nonempty attribute key has at most 1024 UTF8 bytes. A compatible existing nullable UTF8 column may be adopted for future writes. A matching retry returns current configuration without redefining it.
+    fields:
+      expectedRevision: SinkRevision
+      attributeKey: string
+  LogResourceColumnsResponse:
+    docs: Bounded immutable promotion definitions from one sink revision, checked against the identified exact logs Table version. This is configuration and schema provenance, not historical backfill coverage or a global ingestion cutover guarantee.
+    fields:
+      sinkRevision: SinkRevision
+      tableId: uuid
+      versionId: uuid
+      columns: list<LogResourceColumn>
   SearchLogsRequest:
     docs: Search an inclusive start and exclusive end window using event time when nonzero, otherwise observed time, otherwise app ingestion time. Records with all three times zero are outside time-window searches; original timestamp fields are preserved. Text matching is literal and case sensitive. Optional traceId and spanId are exact nonzero hexadecimal IDs of 16 and 8 bytes; spanId requires traceId. An omitted serviceName is unconstrained, while an explicit empty string matches the present empty service name. All filters precede result limits. Rows use stored order.
     fields:
@@ -361,6 +378,26 @@ services:
         request: UpdateSinkRequest
         response: Sink
         paginationExemption: One sink with at most 64 configured producer identities.
+        errors: [Unauthenticated, NotFound, InvalidArgument, Conflict, Unavailable, DeadlineExceeded]
+      list_log_resource_columns:
+        docs: List the sink's configured resource-string columns after checking current delegated visibility and exact destination schema. Promotion definitions belong to retained app revisions, never arbitrary Arrow field metadata.
+        method: GET
+        path: /api/sinks/{sink_id}/logs/columns
+        pathParameters:
+          sink_id: SinkId
+        response: LogResourceColumnsResponse
+        paginationExemption: At most sixteen configured resource-string columns.
+        errors: [Unauthenticated, NotFound, Unavailable, DeadlineExceeded]
+      configure_log_resource_column:
+        docs: Add a resource-string column after current delegated logs Table write authority. Publish the nullable schema addition before retaining the new app revision. If config persistence fails, a nullable unconfigured column may remain; an exact retry is safe. No historical backfill or cross-store atomicity is implied.
+        method: PUT
+        path: /api/sinks/{sink_id}/logs/columns/{column_name}
+        pathParameters:
+          sink_id: SinkId
+          column_name: string
+        request: ConfigureLogResourceColumnRequest
+        response: LogResourceColumnsResponse
+        paginationExemption: At most sixteen configured resource-string columns.
         errors: [Unauthenticated, NotFound, InvalidArgument, Conflict, Unavailable, DeadlineExceeded]
       search_logs:
         docs: Read a bounded filtered window from the sink's exact committed Table version using current delegated user authority.
