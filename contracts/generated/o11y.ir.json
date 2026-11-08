@@ -1109,7 +1109,7 @@
     },
     "o11y.SearchLogsRequest": {
       "additionalProperties": false,
-      "description": "Search an inclusive start and exclusive end time window. Text matching is literal and case sensitive. Rows use stored order.",
+      "description": "Search an inclusive start and exclusive end time window. Text matching is literal and case sensitive. Optional traceId and spanId are exact nonzero hexadecimal IDs of 16 and 8 bytes; spanId requires traceId. All filters precede result limits. Rows use stored order.",
       "properties": {
         "bodyContains": {
           "anyOf": [
@@ -1173,6 +1173,16 @@
             }
           ]
         },
+        "spanId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "startTimeUnixNano": {
           "anyOf": [
             {
@@ -1188,6 +1198,16 @@
           "x-spiral-safelong": "uint64",
           "x-spiral-safelong-output": "string",
           "x-spiral-wire-type": "uint64"
+        },
+        "traceId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
