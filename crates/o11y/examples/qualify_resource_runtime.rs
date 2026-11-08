@@ -1,14 +1,19 @@
 //! Opt-in configured resource-column proof. Installation SDK seed/oracle is not human OAuth.
+#[path = "support/configured_fixture.rs"]
+mod configured_fixture;
 use arrow_array::{
     Array, BinaryArray, Int32Array, RecordBatch, StringArray, UInt32Array, UInt64Array,
 };
+use configured_fixture::{
+    Fixture, database, installation_client, loopback_origin, private_key, scope, validate_fixture,
+};
 use o11y_api::{O11yApi as _, O11yClient};
 use o11y_model::{
-    ClientId, ContractVersion, CurrentSink, DomainError, InstallationScope, OrgId,
-    ProcessingRevision, ResourceStringPromotion, Signal, SignalDestination, SinkId, SinkLifecycle,
-    SinkReference, SinkRevision, SinkSnapshot, TableId, WorkloadId, logs_processor_revision,
+    ContractVersion, CurrentSink, DomainError, ProcessingRevision, ResourceStringPromotion, Signal,
+    SignalDestination, SinkId, SinkLifecycle, SinkReference, SinkRevision, SinkSnapshot, TableId,
+    WorkloadId, logs_processor_revision,
 };
-use o11y_state::{NamedSink, PostgresSinkDatabase, TableBinding};
+use o11y_state::{NamedSink, TableBinding};
 use o11y_storage::{ResourceStringFilter, SearchLogsRequest, SpiralLogsSearcher, logs_schema};
 use o11y_telemetry::otlp::{
     collector::logs::v1::{ExportLogsServiceRequest, ExportLogsServiceResponse},
@@ -20,24 +25,13 @@ use prost::Message;
 use serde::{Deserialize, Serialize};
 use spiral::api::apps::objects::InstallationStatus;
 use spiral::arrow_schema::{DataType, Field};
-use spiral::auth::{CredentialChain, PrivateKeyCredentials, PrivateKeyJwtProvider, TokenSource};
-use spiral::http::default_http_client;
-use spiral::{AuthHeader, CallError, Client, Error as SdkError, ScanOptions, SchemaChange, Table};
-#[cfg(unix)]
-use std::os::unix::fs::PermissionsExt as _;
+use spiral::{AuthHeader, CallError, Error as SdkError, ScanOptions, SchemaChange, Table};
 use std::{
     collections::BTreeMap,
-    env,
-    fs::{self, File},
-    io::Read as _,
-    net::IpAddr,
+    env, fs,
     path::Path,
     sync::Arc,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
-};
-use tokio_postgres::{
-    Config as PostgresConfig, NoTls,
-    config::{Host, SslMode},
 };
 use url::Url;
 use uuid::Uuid;
@@ -47,107 +41,6 @@ const TABLE_PATH: &str = "resource_logs";
 const SCHEMA: Uuid = Uuid::from_u128(0x914b1e43_7696_4dbb_9b65_6137b10f753c);
 const COLUMN: &str = "attr_customer";
 const KEY: &str = "customer.tier";
-#[derive(Deserialize)]
-struct Fixture {
-    version: u32,
-    run_id: String,
-    organization_id: String,
-    api_url: String,
-    auth_url: String,
-    origin: String,
-    sink_id: Uuid,
-    resources: Resources,
-    provisioned: bool,
-}
-#[derive(Deserialize)]
-struct Resources {
-    project_id: String,
-    application_id: String,
-    installation_id: String,
-    workload_id: String,
-}
-fn private_key(path: &str) -> Result<String> {
-    let file = File::open(path).map_err(|_| "private fixture key unavailable")?;
-    let metadata = file
-        .metadata()
-        .map_err(|_| "private fixture key unavailable")?;
-    #[cfg(unix)]
-    if metadata.permissions().mode() & 0o077 != 0 {
-        return Err("fixture key permissions must be private");
-    }
-    if !metadata.is_file() || metadata.len() > 64 * 1024 {
-        return Err("invalid fixture key file");
-    }
-    let mut text = String::new();
-    file.take(64 * 1024 + 1)
-        .read_to_string(&mut text)
-        .map_err(|_| "fixture key unreadable")?;
-    if text.len() > 64 * 1024 {
-        return Err("fixture key exceeds bound");
-    }
-    Ok(text)
-}
-fn provider(fixture: &Fixture, id: &str, key: &str) -> Result<PrivateKeyJwtProvider> {
-    Ok(PrivateKeyJwtProvider::new(
-        default_http_client().map_err(|_| "HTTP setup failed")?,
-        &fixture
-            .auth_url
-            .parse()
-            .map_err(|_| "invalid fixture auth URL")?,
-    )
-    .map_err(|_| "credential provider setup failed")?
-    .with_credentials(
-        PrivateKeyCredentials::from_jwk(id.into(), key)
-            .map_err(|_| "invalid fixture private key")?,
-    ))
-}
-fn installation_client(fixture: &Fixture, key: &str, scandal: &str) -> Result<Client> {
-    let source: TokenSource = CredentialChain::new(vec![
-        provider(fixture, &fixture.resources.application_id, key)?.into(),
-    ])
-    .into();
-    Client::builder()
-        .api_url(&fixture.api_url)
-        .auth_url(&fixture.auth_url)
-        .scandal_url(scandal)
-        .trusted_issuer(&fixture.resources.installation_id, source)
-        .build()
-        .map_err(|_| "installation client setup failed")
-}
-fn local_database() -> Result<PostgresConfig> {
-    let mut config = env::var("O11Y_DATABASE_URL")
-        .map_err(|_| "explicit local O11Y_DATABASE_URL required")?
-        .parse::<PostgresConfig>()
-        .map_err(|_| "invalid local database configuration")?;
-    let is_loopback = |host: &str| {
-        host.eq_ignore_ascii_case("localhost")
-            || host
-                .parse::<IpAddr>()
-                .is_ok_and(|address| address.is_loopback())
-    };
-    if config.get_ssl_mode() == SslMode::Require
-        || (config.get_hosts().is_empty() && config.get_hostaddrs().is_empty())
-        || config
-            .get_hostaddrs()
-            .iter()
-            .any(|address| !address.is_loopback())
-    {
-        return Err("only explicit local plaintext fixture database supported");
-    }
-    for host in config.get_hosts() {
-        if !match host {
-            Host::Tcp(host) => is_loopback(host),
-            #[cfg(unix)]
-            Host::Unix(path) => path.is_absolute(),
-        } {
-            return Err("remote plaintext database forbidden");
-        }
-    }
-    config
-        .ssl_mode(SslMode::Disable)
-        .connect_timeout(Duration::from_secs(5));
-    Ok(config)
-}
 #[derive(Serialize, Deserialize)]
 struct Proof {
     table_id: Uuid,
@@ -160,12 +53,6 @@ fn definitions() -> Vec<ResourceStringPromotion> {
         column_name: COLUMN.into(),
         attribute_key: KEY.into(),
     }]
-}
-fn scope(f: &Fixture) -> InstallationScope {
-    InstallationScope {
-        organization_id: OrgId::from(f.organization_id.clone()),
-        installation_id: ClientId::from(f.resources.installation_id.clone()),
-    }
 }
 fn snapshot(f: &Fixture, p: &Proof, revision: u64) -> SinkSnapshot {
     SinkSnapshot {
@@ -190,18 +77,6 @@ fn snapshot(f: &Fixture, p: &Proof, revision: u64) -> SinkSnapshot {
             },
         }],
     }
-}
-async fn database() -> Result<PostgresSinkDatabase> {
-    let (c, d) = local_database()?
-        .connect(NoTls)
-        .await
-        .map_err(|_| "PG unavailable")?;
-    tokio::spawn(async move {
-        let _ = d.await;
-    });
-    PostgresSinkDatabase::open(c)
-        .await
-        .map_err(|_| "committed PG migrations failed")
 }
 fn save(run: &Path, p: &Proof) -> Result<()> {
     fs::write(
@@ -797,41 +672,6 @@ async fn send(f: &Fixture, run: &Path, phase: &str, endpoint: &str, runtime: &st
     }
     Ok(())
 }
-fn validate_fixture(f: &Fixture) -> Result<()> {
-    if f.version != 1
-        || !f.provisioned
-        || f.run_id.len() != 32
-        || !f.run_id.bytes().all(|v| v.is_ascii_hexdigit())
-        || !f.resources.project_id.starts_with("o11y-fixture-")
-        || !f
-            .resources
-            .project_id
-            .bytes()
-            .all(|v| v.is_ascii_alphanumeric() || v == b'-')
-    {
-        return Err("explicit owned fixture required");
-    }
-    let origin = Url::parse(&f.origin).map_err(|_| "fixture origin invalid")?;
-    if origin.scheme() != "https"
-        || origin.origin().ascii_serialization() != f.origin
-        || f.api_url != "https://api.spiraldb.dev"
-        || f.auth_url != "https://auth.spiraldb.com"
-    {
-        return Err("fixture endpoints not canonical authorized stack");
-    }
-    Ok(())
-}
-fn loopback_origin(value: &str) -> Result<()> {
-    let url = Url::parse(value).map_err(|_| "loopback origin invalid")?;
-    if url.scheme() != "http"
-        || url.host_str() != Some("127.0.0.1")
-        || url.origin().ascii_serialization() != value
-    {
-        return Err("explicit loopback origin required");
-    }
-    Ok(())
-}
-
 #[tokio::main]
 async fn main() {
     let args = env::args().skip(1).collect::<Vec<_>>();
@@ -876,6 +716,7 @@ async fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use configured_fixture::Resources;
     use o11y_storage::{project_logs, project_logs_for_schema};
     use o11y_telemetry::Logs;
     use spiral::arrow_schema::Schema;
