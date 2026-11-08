@@ -1,11 +1,14 @@
 use arrow_array::{
     Array, BinaryArray, Float64Array, Int64Array, ListArray, StructArray, UInt64Array,
 };
-use o11y_model::{ProcessingRevision, SignalDestination};
+use o11y_model::{ProcessingRevision, SignalDestination, TableId};
 use o11y_telemetry::otlp::{
     collector::metrics::v1::ExportMetricsServiceRequest,
     common::v1::{AnyValue, KeyValue, any_value},
-    metrics::v1::{ResourceMetrics, ScopeMetrics, exponential_histogram_data_point::Buckets},
+    metrics::v1::{
+        ResourceMetrics, ScopeMetrics, exponential_histogram_data_point::Buckets,
+        summary_data_point::ValueAtQuantile,
+    },
 };
 use o11y_telemetry::otlp::{common::v1::InstrumentationScope, resource::v1::Resource};
 use spiral::{Client, IntoArrowStream};
@@ -21,7 +24,7 @@ pub(crate) fn snapshot() -> SinkSnapshot {
     let mut sink = traces_snapshot();
     sink.destinations.push(SignalDestination {
         signal: Signal::Metrics,
-        table_id: o11y_model::TableId(Uuid::new_v4()),
+        table_id: TableId(Uuid::new_v4()),
         processing: ProcessingRevision {
             schema: Uuid::new_v4(),
             processor: Uuid::new_v4(),
@@ -343,12 +346,10 @@ fn invalid_protocol_values_and_unknown_temporality_fail_closed() {
     assert!(
         Point::Summary(&SummaryDataPoint {
             time_unix_nano: 1,
-            quantile_values: vec![
-                o11y_telemetry::otlp::metrics::v1::summary_data_point::ValueAtQuantile {
-                    quantile: f64::NAN,
-                    value: 1.0
-                }
-            ],
+            quantile_values: vec![ValueAtQuantile {
+                quantile: f64::NAN,
+                value: 1.0
+            }],
             ..Default::default()
         })
         .validate(MetricFamily::Summary)
@@ -444,7 +445,7 @@ async fn target_scope_and_empty_export_checked_without_network() {
         .iter_mut()
         .find(|v| v.signal == Signal::Metrics)
         .unwrap()
-        .table_id = o11y_model::TableId(Uuid::new_v4());
+        .table_id = TableId(Uuid::new_v4());
     assert_eq!(
         writer.validate_snapshot(&rebound),
         Err(StorageError::NotFound)
@@ -598,5 +599,51 @@ fn staleness_is_valid_without_a_payload_and_gauge_start_is_ignored() {
     assert_eq!(
         array::<BinaryArray>(&batch, "point_proto").value(2),
         hist.encode_to_vec()
+    );
+}
+
+#[test]
+fn idle_summary_quantile_nan_is_a_value_not_a_missing_point() {
+    // OpenMetrics summaries use NaN quantile values when no recent observations exist.
+    let nan = f64::from_bits(0x7ff8_0000_0000_0042);
+    let point = SummaryDataPoint {
+        time_unix_nano: 2,
+        count: 0,
+        sum: 0.0,
+        quantile_values: vec![ValueAtQuantile {
+            quantile: 0.5,
+            value: nan,
+        }],
+        ..Default::default()
+    };
+    let metrics = export(vec![Metric {
+        name: "idle_summary".into(),
+        data: Some(Data::Summary(Summary {
+            data_points: vec![point.clone()],
+        })),
+        ..Default::default()
+    }]);
+    let batch = project_metrics(&metrics, &snapshot(), 3).unwrap();
+    assert_eq!(
+        array::<BinaryArray>(&batch, "point_proto").value(0),
+        point.encode_to_vec()
+    );
+    let roundtrip = vortex_roundtrip(&batch);
+    let values = array::<ListArray>(&roundtrip, "quantile_values").value(0);
+    let values = values.as_any().downcast_ref::<Float64Array>().unwrap();
+    assert_eq!(values.value(0).to_bits(), nan.to_bits());
+    let mut invalid = point;
+    invalid.quantile_values[0].value = -1.0;
+    assert!(
+        Point::Summary(&invalid)
+            .validate(MetricFamily::Summary)
+            .is_err()
+    );
+    invalid.quantile_values[0].value = nan;
+    invalid.quantile_values[0].quantile = f64::NAN;
+    assert!(
+        Point::Summary(&invalid)
+            .validate(MetricFamily::Summary)
+            .is_err()
     );
 }

@@ -275,8 +275,10 @@ points, temporality, resets, stale/no-recorded values and source intervals. Blin
 retried deltas/counts or averaging percentiles is incorrect. No PromQL evaluator, rollup,
 series catalog/index, derived sketch, journal or exactly-once guarantee is implemented.
 Metric-native bucket/exemplar/summary evaluation, rollups and measured global cardinality/layout
-optimizations are later work. This slice has official-fixture/Arrow/public-expression tests;
-it is not yet a live service qualification of metrics writes or evaluation.
+optimizations are later work. Official-fixture/Arrow/public-expression tests are complemented
+by the [real SDK storage proof](metrics-storage-qualification.md) and
+[stock Collector/runtime proof](metrics-runtime-qualification.md). These qualify scoped raw
+writes/reads; they do not qualify metric evaluation or performance.
 
 The official [no-recorded-value rule](https://opentelemetry.io/docs/specs/otel/metrics/data-model/#no-recorded-value)
 marks a valid stale/missing point: its payload is retained but not validated as a recorded
@@ -285,3 +287,9 @@ non-gauge windows, descriptor validity and budgets are still checked. The pinned
 explicitly ignores start time, so a gauge start later than its observation is preserved rather
 than rejected. Raw search exposes flags and never turns a stale marker into a zero or performs
 series evaluation; chart/evaluator hosts must treat it as missing data and apply staleness semantics.
+
+Idle summary quantile values may be NaN: the
+[OpenMetrics summary rule](https://github.com/prometheus/OpenMetrics/blob/v1.0.0/specification/OpenMetrics.md#summary)
+requires that representation when no recent events exist. Their native Float64 list children
+and official protobuf retain the bits; they are not converted into a missing/stale point.
+Quantile ranks still require ordered values in [0,1], and negative quantile values are rejected.

@@ -274,12 +274,12 @@ impl<'a> Point<'a> {
                 &p.exemplars
             }
             Self::Summary(p) => {
-                if p.quantile_values.iter().any(|q| {
-                    !(0.0..=1.0).contains(&q.quantile) || q.value.is_nan() || q.value < 0.0
-                }) || p
-                    .quantile_values
-                    .windows(2)
-                    .any(|q| q[0].quantile >= q[1].quantile)
+                if p.quantile_values
+                    .iter()
+                    .any(|q| !(0.0..=1.0).contains(&q.quantile) || q.value < 0.0)
+                    || p.quantile_values
+                        .windows(2)
+                        .any(|q| q[0].quantile >= q[1].quantile)
                 {
                     return Err(StorageError::Invalid);
                 }
