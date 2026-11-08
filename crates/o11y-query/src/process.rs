@@ -93,16 +93,15 @@ pub(crate) async fn run(
 fn worker_error(bytes: &[u8]) -> QueryError {
     match bytes {
         b"invalid_options\n" | b"invalid_query\n" => QueryError::Invalid,
-        b"unsupported_metric\n" | b"unsupported_selector\n" | b"missing_descriptor\n" => {
-            QueryError::Unsupported
-        }
-        b"input_limit\n" | b"output_limit\n" => QueryError::BudgetExceeded,
-        b"deadline_exceeded\n" => QueryError::DeadlineExceeded,
-        b"invalid_input\n"
+        b"unsupported_metric\n"
+        | b"unsupported_selector\n"
+        | b"missing_descriptor\n"
         | b"ambiguous_series\n"
         | b"conflicting_duplicate\n"
-        | b"timestamp_collision\n"
-        | b"incomplete_input\n" => QueryError::Corrupt,
+        | b"timestamp_collision\n" => QueryError::Unsupported,
+        b"input_limit\n" | b"output_limit\n" => QueryError::BudgetExceeded,
+        b"deadline_exceeded\n" => QueryError::DeadlineExceeded,
+        b"invalid_input\n" | b"incomplete_input\n" => QueryError::Corrupt,
         _ => QueryError::Unavailable,
     }
 }
@@ -176,6 +175,33 @@ mod tests {
         .unwrap_err();
         assert_eq!(error, QueryError::Unavailable);
         assert!(!format!("{error:?} {error}").contains("private"));
+    }
+    #[tokio::test]
+    async fn data_policy_rejections_are_unsupported_but_malformed_input_is_corrupt() {
+        for (code, expected) in [
+            ("ambiguous_series\n", QueryError::Unsupported),
+            ("conflicting_duplicate\n", QueryError::Unsupported),
+            ("timestamp_collision\n", QueryError::Unsupported),
+            ("invalid_input\n", QueryError::Corrupt),
+            ("incomplete_input\n", QueryError::Corrupt),
+        ] {
+            let fixture = Fixture::new(&format!(
+                "import sys\nsys.stderr.write({code:?})\nsys.exit(1)"
+            ));
+            assert_eq!(
+                run(
+                    fixture.executable(),
+                    vec![],
+                    vec![],
+                    Instant::now() + Duration::from_secs(2),
+                    100,
+                    permit().await
+                )
+                .await
+                .unwrap_err(),
+                expected
+            );
+        }
     }
     #[tokio::test]
     async fn output_and_stderr_overflow_and_closed_stdin_are_bounded() {

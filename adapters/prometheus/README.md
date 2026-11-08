@@ -168,8 +168,10 @@ There is no delta-to-cumulative processor, rollup or PromQL approximation in thi
 Raw storage keeps int64, binary64 bits and nanoseconds. Prometheus evaluation uses **float64
 and milliseconds**: integers above 2^53 may round, nonfinite values use official strings, and
 NaN payloads are not a query-level fidelity guarantee. Distinct source observation nanoseconds
-falling in one millisecond fail with `timestamp_collision`. Timestamps above signed int64
-nanoseconds are unsupported because the pinned converter casts before dividing. An unflagged
+falling in one millisecond fail with `timestamp_collision`. Observation timestamps and non-gauge
+start timestamps above signed int64 nanoseconds are unsupported because the pinned converter
+casts before dividing. Gauge start timestamps are ignored completely, including `u64::MAX`,
+and cleared before conversion. An unflagged
 number/sum with Prometheus's reserved stale-NaN payload is rejected rather than silently
 becoming a gap; other NaNs and infinities follow the official evaluator.
 

@@ -326,3 +326,25 @@ func TestSubqueriesAtModifiersAndAbsentLabelMatcher(t *testing.T) {
 		}
 	}
 }
+
+func TestRealCLIGaugeIgnoresTheEntireUnsignedStartTime(t *testing.T) {
+	p := point(120, 3)
+	p.StartTimeUnixNano = math.MaxUint64
+	input := request(gauge("sample", p))
+	actual, diagnostic, err := cliDescribe(t, input, evalArgs("sample", "sample")...)
+	if err != nil || diagnostic != "" {
+		t.Fatalf("ignored gauge start rejected: %v %s", err, diagnostic)
+	}
+	p.StartTimeUnixNano = 0
+	expected, diagnostic, err := cliDescribe(t, input, evalArgs("sample", "sample")...)
+	if err != nil || diagnostic != "" || actual != expected {
+		t.Fatalf("ignored gauge start changed evaluation: %v %s", err, diagnostic)
+	}
+	// The observation domain and meaningful cumulative windows remain checked.
+	p.TimeUnixNano = math.MaxUint64
+	expectError(t, input, evalArgs("sample", "sample"), invalidInput)
+	p.TimeUnixNano = 120000000000
+	p.StartTimeUnixNano = math.MaxUint64
+	sum := &metricpb.Metric{Name: "sample", Data: &metricpb.Metric_Sum{Sum: &metricpb.Sum{AggregationTemporality: metricpb.AggregationTemporality_AGGREGATION_TEMPORALITY_CUMULATIVE, DataPoints: []*metricpb.NumberDataPoint{p}}}}
+	expectError(t, request(sum), evalArgs("sample", "sample"), invalidInput)
+}

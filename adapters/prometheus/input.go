@@ -292,7 +292,7 @@ func convertRequest(ctx context.Context, request *collectorpb.ExportMetricsServi
 	return store, state.aliases, nil
 }
 func validTime(start, end uint64, gauge bool) bool {
-	return end > 0 && end <= math.MaxInt64 && start <= math.MaxInt64 && (gauge || start <= end)
+	return end > 0 && end <= math.MaxInt64 && (gauge || (start <= math.MaxInt64 && start <= end))
 }
 func (s *inputState) number(ctx context.Context, r *metricpb.ResourceMetrics, scope *metricpb.ScopeMetrics, d *metricpb.Metric, base [][]byte, p *metricpb.NumberDataPoint, gauge bool) error {
 	if p == nil || !validTime(p.StartTimeUnixNano, p.TimeUnixNano, gauge) {
