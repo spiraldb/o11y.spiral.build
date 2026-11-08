@@ -319,3 +319,42 @@ All owned containers/network were removed. Both images and build cache remain lo
 This qualifies current Linux artifacts and HTTP/static behavior. It does not qualify canvas
 pixels, configured browser OAuth, authenticated Linux source evaluation or cloud deployment.
 No image was pushed and no GCP operation occurred.
+
+### Native discovery and service-selection checkpoint
+
+On 2026-11-08, Orb Docker 29.8.2 / Buildx 0.37.2 built both **linux/arm64** images from
+app `2b9b92035c25a549d6e56dcaa174fe963b38eeab`. This source includes native-only bounded
+metric discovery, literal prefix filtering, exact resource-service selection through complete
+input/evaluation, and the corresponding UI. All 6,085 file/symlink blobs in the reused clean
+SDK archive were revalidated against `effb33017ee6039e2b0a69528200df81ec61e19d`; its revision
+marker was the only extra file. No host `.upstream` symlink or native artifacts were inputs.
+The Dockerfiles and their pinned base indexes remain unchanged from the preceding qualification.
+
+The locked backend release build compiled the current storage/query/API code, then completed
+the locked renewal-helper release build. The packaged Go worker's `-mod=readonly` stage reused
+its unchanged build cache. Worker/helper sources and packaging are unchanged from `a06a286`,
+so the preceding network-disabled CLI checks were reused. Linux `npm ci`, typecheck and Vite
+build passed for the new UI; this artifact run did not repeat the separate broad test suites.
+The lazy `metrics-Dku3vaFJ.js` bundle was emitted at 659.57 kB before gzip. Existing upstream
+Vite and public `VITE_SPIRAL_AUTH_URL` name-based BuildKit warnings remain.
+
+Local image identities:
+
+- Backend `o11y-backend:native-2b9b920`:
+  `sha256:8f11cec599be9889f04b592ee3b5c4896de9a3b598a21f636a296d5a8ff08c03`.
+- Web `o11y-web:native-2b9b920`:
+  `sha256:13ac5150a3cad7a174b6a55cdda11ae9f35251139084de3a6375d8662ad3aa4a`.
+
+The ownership-checked paired smoke passed backend health 200, static health 204, same-origin
+proxy 200, callback fallback 200, initial assets, missing assets 404, both non-root users and
+graceful exits `[0, 0]` after backend SIGTERM/nginx SIGQUIT. An additional static fetch returned
+200 for the lazy metrics bundle and confirmed its native-discovery UI text. Image inspection
+confirmed `/usr/local/bin/o11y` remained the default entrypoint at UID/GID 65532 and no default
+`O11Y_PROMETHEUS*` configuration was set. No browser Application settings or credentials were
+supplied; the default health shell and optional evaluator configuration retain their behavior.
+
+All owned smoke containers and their private network were removed and absence was verified.
+Local images/build cache remain; no image was pushed. No private fixture, key directory, cloud
+resource or GCP operation was used. This mechanically qualifies current Linux artifacts and
+unconfigured HTTP/static behavior. Configured Linux PostgreSQL/Spiral authorization/evaluation,
+browser OAuth and chart pixels remain separate, unqualified boundaries for this artifact run.
