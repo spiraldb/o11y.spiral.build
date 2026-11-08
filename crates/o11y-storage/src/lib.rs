@@ -5,6 +5,8 @@
 //! produce duplicate logs when the Collector retries. No broker or publication journal exists.
 
 mod metrics;
+mod metrics_discovery;
+pub use metrics_discovery::*;
 mod metrics_input;
 pub use metrics_input::*;
 mod metrics_projection;
