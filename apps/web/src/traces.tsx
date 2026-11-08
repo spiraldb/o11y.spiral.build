@@ -10,8 +10,14 @@ import {
 import type { BrowserRuntime } from "./auth.ts";
 import { errorMessage } from "./errors.ts";
 import { timestamp } from "./logs.tsx";
-import { useScopedQuery } from "./queries.ts";
+import { explicitQueryPolicy, useScopedQuery } from "./queries.ts";
 import { TraceWaterfall } from "./trace-waterfall.tsx";
+import {
+  logsForSpan,
+  logsForTrace,
+  type CorrelationCandidate,
+  type LogCorrelationSelection,
+} from "./log-correlation.ts";
 
 type Request =
   | { mode: "id"; request: Objects.O11yLookupTraceRequest }
@@ -39,10 +45,12 @@ export function TracesExplorer({
   sink,
   runtime,
   initialTraceId,
+  onLogsSelected,
 }: {
   sink: Objects.O11ySink;
   runtime: BrowserRuntime;
   initialTraceId?: string;
+  onLogsSelected?: (selection: LogCorrelationSelection) => void;
 }) {
   const [mode, setMode] = useState<"id" | "window">(
     initialTraceId ? "id" : "window",
@@ -60,8 +68,9 @@ export function TracesExplorer({
         }
       : undefined,
   );
+  const [invocation, setInvocation] = useState(() => crypto.randomUUID());
   const results = useScopedQuery(
-    ["traces", sink.id, request],
+    ["traces", sink.id, request, invocation],
     (signal) =>
       request?.mode === "id"
         ? runtime.api.lookupTrace(sink.id, request.request, { signal })
@@ -71,6 +80,7 @@ export function TracesExplorer({
             { signal },
           ),
     request !== undefined && sink.traces !== undefined,
+    explicitQueryPolicy,
   );
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -98,9 +108,8 @@ export function TracesExplorer({
                 limit: rows,
               },
             };
+      setInvocation(crypto.randomUUID());
       setRequest(next);
-      if (JSON.stringify(next) === JSON.stringify(request))
-        void results.refetch();
     } catch (error) {
       setValidation(
         error instanceof Error ? error.message : "Check the trace filters.",
@@ -215,6 +224,17 @@ export function TracesExplorer({
             Late spans may arrive after this snapshot. Sampling and missing
             parents can leave gaps. Duplicate spans are retained.
           </p>
+          {request.mode === "id" && onLogsSelected ? (
+            <CorrelationLink
+              candidate={logsForTrace(
+                data.spans,
+                request.request.traceId,
+                data.truncation,
+              )}
+              label="Logs for trace"
+              onSelect={onLogsSelected}
+            />
+          ) : null}
           {request.mode === "id" && data.spans.length ? (
             <TraceWaterfall
               key={`${data.tableId}:${data.versionId}:${request.request.traceId}:${request.request.limit}:${results.dataUpdatedAt}`}
@@ -227,9 +247,11 @@ export function TracesExplorer({
             <SpanTable
               spans={data.spans}
               lookup={request.mode === "id"}
+              onLogsSelected={onLogsSelected}
               onTrace={(value) => {
                 setId(value);
                 setMode("id");
+                setInvocation(crypto.randomUUID());
                 setRequest({
                   mode: "id",
                   request: { traceId: value, limit: request.request.limit },
@@ -262,10 +284,12 @@ function SpanTable({
   spans,
   lookup,
   onTrace,
+  onLogsSelected,
 }: {
   spans: Objects.O11ySpanRow[];
   lookup: boolean;
   onTrace: (id: string) => void;
+  onLogsSelected?: (selection: LogCorrelationSelection) => void;
 }) {
   const ids = new Set(spans.map((span) => `${span.traceId}:${span.spanId}`));
   return (
@@ -317,6 +341,14 @@ function SpanTable({
                     <dt>Ingested</dt>
                     <dd>{timestamp(span.ingestedAtUnixNano)}</dd>
                   </dl>
+                  {onLogsSelected ? (
+                    <CorrelationLink
+                      candidate={logsForSpan(span)}
+                      label="Logs for span"
+                      accessibleLabel={`Logs for span ${span.spanId}`}
+                      onSelect={onLogsSelected}
+                    />
+                  ) : null}
                 </details>
               </td>
               <td className="log-time">{timestamp(span.startTimeUnixNano)}</td>
@@ -344,6 +376,42 @@ function SpanTable({
           ))}
         </tbody>
       </table>
+    </div>
+  );
+}
+
+function CorrelationLink({
+  candidate,
+  label,
+  accessibleLabel,
+  onSelect,
+}: {
+  candidate: CorrelationCandidate;
+  label: string;
+  accessibleLabel?: string;
+  onSelect: (selection: LogCorrelationSelection) => void;
+}) {
+  return (
+    <div>
+      <Button
+        type="button"
+        size="sm"
+        variant="ghost"
+        aria-label={accessibleLabel}
+        disabled={!candidate.selection}
+        onClick={() => {
+          if (candidate.selection)
+            onSelect({
+              ...candidate.selection,
+              invocation: crypto.randomUUID(),
+            });
+        }}
+      >
+        {label}
+      </Button>
+      {candidate.disabledReason ? (
+        <p className="hint">{candidate.disabledReason}</p>
+      ) : null}
     </div>
   );
 }

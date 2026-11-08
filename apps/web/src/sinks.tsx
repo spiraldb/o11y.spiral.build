@@ -24,6 +24,7 @@ import { errorMessage } from "./errors.ts";
 import { useScopedQuery } from "./queries.ts";
 import { TracesExplorer } from "./traces.tsx";
 import { LogsExplorer } from "./logs.tsx";
+import type { LogCorrelationSelection } from "./log-correlation.ts";
 
 const MetricsExplorer = lazy(() =>
   import("./metrics.tsx").then((module) => ({
@@ -81,6 +82,10 @@ export function SinkWorkspace({ runtime }: { runtime: BrowserRuntime }) {
   const cache = useQueryClient();
   const [selectedId, setSelectedId] = useState<string>();
   const [creating, setCreating] = useState(false);
+  const [selectedLogs, setSelectedLogs] = useState<{
+    sinkId: string;
+    selection: LogCorrelationSelection;
+  }>();
   const [selectedTrace, setSelectedTrace] = useState<{
     sinkId: string;
     traceId: string;
@@ -215,7 +220,12 @@ export function SinkWorkspace({ runtime }: { runtime: BrowserRuntime }) {
                 </Suspense>
               ) : null}
               <LogsExplorer
-                key={selected.data.id}
+                key={`logs:${selected.data.id}:${selectedLogs?.sinkId === selected.data.id ? selectedLogs.selection.invocation : ""}`}
+                initialCorrelation={
+                  selectedLogs?.sinkId === selected.data.id
+                    ? selectedLogs.selection
+                    : undefined
+                }
                 sink={selected.data}
                 runtime={runtime}
                 onTraceSelected={
@@ -230,6 +240,9 @@ export function SinkWorkspace({ runtime }: { runtime: BrowserRuntime }) {
                 }
               />
               <TracesExplorer
+                onLogsSelected={(selection) =>
+                  setSelectedLogs({ sinkId: selected.data!.id, selection })
+                }
                 key={`${selected.data.id}:${selectedTrace?.sinkId === selected.data.id ? selectedTrace.selection : ""}`}
                 sink={selected.data}
                 runtime={runtime}

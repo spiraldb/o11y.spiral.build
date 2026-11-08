@@ -233,7 +233,7 @@ describe("search and producer input semantics", () => {
     expect(query).toEqual({
       startTimeUnixNano: "1699996400000000000",
       endTimeUnixNano: "1700000000000000000",
-      serviceName: "checkout",
+      serviceName: " checkout ",
       minimumSeverity: 17,
       bodyContains: "  literal ",
       limit: 250,

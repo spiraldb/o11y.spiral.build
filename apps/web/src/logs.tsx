@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { Objects } from "@o11y/api";
 import {
   Button,
@@ -10,18 +10,27 @@ import {
 
 import type { BrowserRuntime } from "./auth.ts";
 import { errorMessage } from "./errors.ts";
-import { useScopedQuery } from "./queries.ts";
+import { explicitQueryPolicy, useScopedQuery } from "./queries.ts";
+import {
+  correlationIds,
+  type LogCorrelationSelection,
+  type LogTimeWindow,
+} from "./log-correlation.ts";
 
 export interface LogFilters {
   minutes: string;
-  service: string;
+  service: string | undefined;
+  traceId?: string;
+  spanId?: string;
   severity: string;
   body: string;
   limit: string;
 }
 export const initialFilters: LogFilters = {
   minutes: "60",
-  service: "",
+  service: undefined,
+  traceId: "",
+  spanId: "",
   severity: "0",
   body: "",
   limit: "100",
@@ -30,22 +39,49 @@ export const initialFilters: LogFilters = {
 export function searchRequest(
   filters: LogFilters,
   now = Date.now(),
+  timeWindow?: LogTimeWindow,
 ): Objects.O11ySearchLogsRequest {
   const limit = Number(filters.limit);
   if (!Number.isInteger(limit) || limit < 1 || limit > 1000)
     throw new Error("Choose a row limit from 1 to 1,000.");
   const minutes = Number(filters.minutes);
-  if (![15, 60, 360, 1440].includes(minutes))
+  if (
+    !timeWindow &&
+    (![15, 60, 360, 1440].includes(minutes) ||
+      !Number.isSafeInteger(now) ||
+      now < minutes * 60_000)
+  )
     throw new Error("Choose a supported time window.");
   const minimumSeverity = Number(filters.severity);
   if (![0, 1, 5, 9, 13, 17, 21].includes(minimumSeverity))
     throw new Error("Choose a supported minimum severity.");
-  return {
+  const ids = correlationIds(filters.traceId ?? "", filters.spanId ?? "");
+  for (const value of [filters.service, filters.body]) {
+    if (value !== undefined && new TextEncoder().encode(value).length > 1024)
+      throw new Error("Service and body filters must fit 1,024 UTF-8 bytes.");
+  }
+  const bounds = timeWindow ?? {
     startTimeUnixNano: (BigInt(now - minutes * 60_000) * 1_000_000n).toString(),
     endTimeUnixNano: (BigInt(now) * 1_000_000n).toString(),
-    serviceName: filters.service.trim() || undefined,
+  };
+  const max = (1n << 64n) - 1n;
+  if (
+    ![bounds.startTimeUnixNano, bounds.endTimeUnixNano].every(
+      (value) => value.length <= 20 && /^\d+$/.test(value),
+    ) ||
+    BigInt(bounds.startTimeUnixNano) >= BigInt(bounds.endTimeUnixNano) ||
+    BigInt(bounds.endTimeUnixNano) > max
+  )
+    throw new Error(
+      "The correlation window must be a nonempty supported uint64 time range.",
+    );
+  return {
+    ...bounds,
+    serviceName: filters.service,
     minimumSeverity: minimumSeverity || undefined,
     bodyContains: filters.body || undefined,
+    ...(ids.traceId ? { traceId: ids.traceId } : {}),
+    ...(ids.spanId ? { spanId: ids.spanId } : {}),
     limit,
   };
 }
@@ -65,58 +101,152 @@ export function LogsExplorer({
   sink,
   runtime,
   onTraceSelected,
+  initialCorrelation,
 }: {
   onTraceSelected?: (id: string) => void;
+  initialCorrelation?: LogCorrelationSelection;
   sink: Objects.O11ySink;
   runtime: BrowserRuntime;
 }) {
-  const [filters, setFilters] = useState<LogFilters>(initialFilters);
-  const [request, setRequest] = useState(() => searchRequest(initialFilters));
-  const [validation, setValidation] = useState<string>();
-  const results = useScopedQuery(["logs", sink.id, request], (signal) =>
-    runtime.api.searchLogs(sink.id, request, { signal }),
+  const [filters, setFilters] = useState<LogFilters>(() =>
+    initialCorrelation
+      ? {
+          ...initialFilters,
+          traceId: initialCorrelation.traceId,
+          spanId: initialCorrelation.spanId ?? "",
+          service: initialCorrelation.serviceName,
+        }
+      : initialFilters,
   );
-  const change = (field: keyof LogFilters, value: string) =>
-    setFilters((previous) => ({ ...previous, [field]: value }));
+  const [timeWindow, setTimeWindow] = useState<LogTimeWindow | undefined>(() =>
+    initialCorrelation
+      ? {
+          startTimeUnixNano: initialCorrelation.startTimeUnixNano,
+          endTimeUnixNano: initialCorrelation.endTimeUnixNano,
+        }
+      : undefined,
+  );
+  const [selection, setSelection] = useState<
+    { request: Objects.O11ySearchLogsRequest; invocation: string } | undefined
+  >(() => ({
+    request: searchRequest(filters, Date.now(), timeWindow),
+    invocation: initialCorrelation?.invocation ?? crypto.randomUUID(),
+  }));
+  const [validation, setValidation] = useState<string>();
+  const results = useScopedQuery(
+    ["logs", sink.id, selection],
+    (signal) => runtime.api.searchLogs(sink.id, selection!.request, { signal }),
+    selection !== undefined,
+    explicitQueryPolicy,
+  );
+  const change = (field: keyof LogFilters, value: string) => {
+    setSelection(undefined);
+    setValidation(undefined);
+    if (field === "minutes") setTimeWindow(undefined);
+    setFilters((previous) => ({
+      ...previous,
+      [field]: field === "service" ? value || undefined : value,
+    }));
+  };
+  const clearCorrelation = () => {
+    setSelection(undefined);
+    setValidation(undefined);
+    setTimeWindow(undefined);
+    setFilters(initialFilters);
+  };
   const submit = (event: FormEvent) => {
     event.preventDefault();
     setValidation(undefined);
     try {
-      const next = searchRequest(filters);
-      setRequest(next);
-      // A repeat within the same millisecond can have the same cache key.
-      if (JSON.stringify(next) === JSON.stringify(request))
-        void results.refetch();
+      setSelection({
+        request: searchRequest(filters, Date.now(), timeWindow),
+        invocation: crypto.randomUUID(),
+      });
     } catch (error) {
       setValidation(
         error instanceof Error ? error.message : "Check the search filters.",
       );
     }
   };
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (initialCorrelation) {
+      heading.current?.focus();
+      heading.current?.scrollIntoView({ block: "start" });
+    }
+  }, [initialCorrelation]);
   const data = results.data;
   return (
     <section className="panel log-explorer" aria-labelledby="logs-heading">
       <div className="section-heading">
-        <h2 id="logs-heading">Explore logs</h2>
+        <h2 id="logs-heading" ref={heading} tabIndex={-1}>
+          Explore logs
+        </h2>
         <span className="hint">Committed logs · stored order</span>
       </div>
       <form className="log-filters" onSubmit={submit}>
         <Field label="Time window">
           <NativeSelect
-            value={filters.minutes}
+            value={timeWindow ? "correlation" : filters.minutes}
             onChange={(event) => change("minutes", event.target.value)}
           >
+            {timeWindow ? (
+              <option value="correlation">From selected trace or span</option>
+            ) : null}
             <option value="15">Last 15 minutes</option>
             <option value="60">Last hour</option>
             <option value="360">Last 6 hours</option>
             <option value="1440">Last 24 hours</option>
           </NativeSelect>
         </Field>
-        <Field label="Service name">
+        <Field
+          label="Service name"
+          hint={
+            filters.service === ""
+              ? "Exact empty service name is selected."
+              : "Exact and case sensitive; whitespace is preserved."
+          }
+        >
           <TextField
-            value={filters.service}
+            value={filters.service ?? ""}
             onChange={(event) => change("service", event.target.value)}
-            placeholder="All services"
+            placeholder={
+              filters.service === ""
+                ? "Exact empty service name"
+                : "All services"
+            }
+          />
+        </Field>
+        {filters.service === "" ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => change("service", "")}
+          >
+            Use all services
+          </Button>
+        ) : null}
+        <Field
+          label="Log trace ID"
+          hint="Optional exact trace ID: 32 hexadecimal characters."
+        >
+          <TextField
+            mono
+            value={filters.traceId ?? ""}
+            onChange={(event) => change("traceId", event.target.value)}
+            placeholder="All traces"
+          />
+        </Field>
+        <Field
+          label="Log span ID"
+          hint="Optional exact span ID: 16 hexadecimal characters; requires a trace ID."
+        >
+          <TextField
+            mono
+            value={filters.spanId ?? ""}
+            onChange={(event) => change("spanId", event.target.value)}
+            placeholder="All spans"
           />
         </Field>
         <Field label="Minimum severity">
@@ -160,12 +290,49 @@ export function LogsExplorer({
           {validation}
         </Callout>
       ) : null}
-      <p className="query-window">
-        Event time from {timestamp(request.startTimeUnixNano)} to{" "}
-        {timestamp(request.endTimeUnixNano)} (exclusive). Service and body
-        matching is case sensitive.
-      </p>
-      {results.isPending ? (
+      {timeWindow ? (
+        <Callout title="Correlation time window">
+          Event time from{" "}
+          {timeWindow.startTimeUnixNano === "0"
+            ? "1970-01-01T00:00:00.000000000Z"
+            : timestamp(timeWindow.startTimeUnixNano)}{" "}
+          to {timestamp(timeWindow.endTimeUnixNano)} (exclusive), with one
+          minute of padding where supported.
+          {initialCorrelation?.notes.map((note, index) => (
+            <p key={index}>{note}</p>
+          ))}
+          <details>
+            <summary>Exact correlation bounds</summary>
+            <dl>
+              <dt>Start nanoseconds</dt>
+              <dd>{timeWindow.startTimeUnixNano}</dd>
+              <dt>Exclusive end nanoseconds</dt>
+              <dd>{timeWindow.endTimeUnixNano}</dd>
+            </dl>
+          </details>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={clearCorrelation}
+          >
+            Clear correlation and use presets
+          </Button>
+        </Callout>
+      ) : null}
+      {selection ? (
+        <p className="query-window">
+          Event time from{" "}
+          {selection.request.startTimeUnixNano === "0"
+            ? "1970-01-01T00:00:00.000000000Z"
+            : timestamp(selection.request.startTimeUnixNano)}{" "}
+          to {timestamp(selection.request.endTimeUnixNano)} (exclusive). Service
+          and body matching is case sensitive.
+        </p>
+      ) : (
+        <p>Filters changed. Search logs to apply them.</p>
+      )}
+      {!selection ? null : results.isPending ? (
         <p role="status">Searching committed logs…</p>
       ) : results.isError ? (
         <Callout tone="error" title="Could not search logs">
