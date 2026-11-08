@@ -42,6 +42,44 @@ Older private-Enrichment APIs are not automatically the final public representat
 The app integration task [#14](https://github.com/spiraldb/o11y.spiral.build/issues/14) qualifies
 coverage, row identity, old snapshots and maintenance without rewriting raw telemetry.
 
+## Vortex extension boundaries
+
+The 2026-11-08 source audit uses Spiral `effb33017e` and Vortex `7d003295`, as pinned by
+this app. These findings describe source/public interfaces, not a deployed-service revision
+or a measured performance result.
+
+| Mechanism | Existing source boundary | App consequence |
+| --- | --- | --- |
+| Ordered Arrow input | Public Rust SDK `WriteInput` and `WriteProperties.ordering` attach validated per-stream ordering | A candidate for bounded sorted batches; not global order across streams/fragments. Deployed ordering qualification is separate. |
+| Persistent sort/partition layout | Arbor transactions have setters; public Table setters remain a gap under [#9780](https://github.com/spiraldb/spiraldb/issues/9780) | Do not edit manifests or use private transaction APIs from the app. |
+| Encoding/compressor/layout strategies | Vortex file strategies and compressor plugins support platform choices | Public Table codec/layout selection is not currently an app option. Measure existing strategies before requesting new controls. |
+| Zone/footer aggregate statistics | Vortex supports mergeable aggregate partials; Arbor currently consumes trusted built-in typed scalar statistics | Arbitrary opaque histogram/sketch partials are not app-ready metadata acceleration. Reusable registration, compatibility and evaluation belong in the platform. |
+
+The SDK boundary is in
+[`arrow_input.rs`](https://github.com/spiraldb/spiraldb/blob/effb33017ee6039e2b0a69528200df81ec61e19d/lang/rust/spiral-sdk/src/arrow_input.rs).
+Arbor's [pruning reader](https://github.com/spiraldb/spiraldb/blob/effb33017ee6039e2b0a69528200df81ec61e19d/arbor/arbor-table/src/scan_pruning.rs)
+returns absent for unsupported statistic representations instead of treating them as a negative
+match. Its default scalar statistics include minimum, maximum, null and NaN counts; string and
+floating-point bounds have conservative applicability rules.
+
+Vortex FSST also has a
+[compressed-code LIKE kernel](https://github.com/vortex-data/vortex/blob/7d003295d19d3ba14cbf22e3cc556f656851c2a4/encodings/fsst/src/compute/like.rs)
+for eligible constant, case-sensitive patterns. The app's literal body predicate is a useful
+experiment for that capability before building a separate text index. A successful body filter
+does not establish which encoding or kernel a deployed query used.
+
+Canonical metrics expose typed numeric values and distribution arrays alongside official OTLP
+protobufs. Lists can benefit from columnar encoding but do not automatically gain scalar pruning
+statistics. Preserve unsigned OTLP nanoseconds; an existing signed temporal partition transform
+must not silently reinterpret them.
+
+Performance qualification belongs to [Task #20](https://github.com/spiraldb/o11y.spiral.build/issues/20).
+Use the platform's `benchmarks-website/README.md` procedure and `scripts/run-local.sh` for one
+suite/lane, with answer verification, same-machine back-to-back runs and scale 10 or larger for
+per-query claims. Existing same-engine Parquet/Vortex lanes provide a format control; Arbor/SDK
+lanes compare platform changes against themselves. An observability suite and work counters
+must be defined before claiming the reported 10x advantage. No benchmark was run by this audit.
+
 ## Temporary adapters and release boundary
 
 PostgreSQL is the initial app configuration store; browser sessions use the public SDK. Publication-state machinery is optional
