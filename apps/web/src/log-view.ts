@@ -1,12 +1,15 @@
+import type { Objects } from "@o11y/api";
 import type { LogFilters } from "./logs.tsx";
+import { validateResourceFilters } from "./log-resource-filters.ts";
 import { correlationIds, type LogTimeWindow } from "./log-correlation.ts";
 
-export const MAX_LOG_VIEW_BYTES = 16 * 1024;
+export const MAX_LOG_VIEW_BYTES = 128 * 1024;
+export const MAX_LEGACY_LOG_VIEW_BYTES = 16 * 1024;
 type ViewTime =
   | { kind: "relative"; minutes: 15 | 60 | 360 | 1440 }
   | ({ kind: "fixed" } & LogTimeWindow);
 export interface LogView {
-  schemaVersion: 1;
+  schemaVersion: 1 | 2;
   sinkId: string;
   filters: {
     serviceName?: string;
@@ -15,6 +18,7 @@ export interface LogView {
     minimumSeverity: number;
     bodyContains?: string;
     limit: number;
+    resourceFilters?: Objects.O11yLogResourceFilter[];
   };
   time: ViewTime;
 }
@@ -53,7 +57,7 @@ function nano(value: unknown): string {
 function validate(value: unknown, selectedSinkId: string): LogView {
   const view = object(value, ["schemaVersion", "sinkId", "filters", "time"]);
   if (
-    view.schemaVersion !== 1 ||
+    (view.schemaVersion !== 1 && view.schemaVersion !== 2) ||
     typeof view.sinkId !== "string" ||
     !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(
       view.sinkId,
@@ -72,7 +76,26 @@ function validate(value: unknown, selectedSinkId: string): LogView {
     "minimumSeverity",
     "bodyContains",
     "limit",
+    ...(view.schemaVersion === 2 ? ["resourceFilters"] : []),
   ]);
+  let resourceFilters: Objects.O11yLogResourceFilter[] = [];
+  if (filters.resourceFilters !== undefined) {
+    if (
+      !Array.isArray(filters.resourceFilters) ||
+      filters.resourceFilters.length > 16
+    )
+      invalid();
+    resourceFilters = filters.resourceFilters.map((value) => {
+      const filter = object(value, ["columnName", "value"]);
+      if (
+        typeof filter.columnName !== "string" ||
+        typeof filter.value !== "string"
+      )
+        invalid();
+      return { columnName: filter.columnName, value: filter.value };
+    });
+    validateResourceFilters(resourceFilters);
+  }
   const serviceName = text(filters.serviceName, true),
     bodyContains = text(filters.bodyContains);
   const rawTrace = text(filters.traceId),
@@ -125,7 +148,7 @@ function validate(value: unknown, selectedSinkId: string): LogView {
     checkedTime = { kind: "fixed", startTimeUnixNano, endTimeUnixNano };
   } else invalid();
   return {
-    schemaVersion: 1,
+    schemaVersion: view.schemaVersion,
     sinkId: view.sinkId,
     filters: {
       ...(serviceName !== undefined ? { serviceName } : {}),
@@ -134,20 +157,27 @@ function validate(value: unknown, selectedSinkId: string): LogView {
       minimumSeverity: filters.minimumSeverity,
       ...(bodyContains !== undefined ? { bodyContains } : {}),
       limit: filters.limit,
+      ...(resourceFilters.length ? { resourceFilters } : {}),
     },
     time: checkedTime,
   };
 }
 export function importLogView(json: string, selectedSinkId: string): LogView {
   if (new TextEncoder().encode(json).length > MAX_LOG_VIEW_BYTES)
-    throw new Error("Log view files must be 16 KiB or smaller.");
+    throw new Error("Log view files must be 128 KiB or smaller.");
   let value: unknown;
   try {
     value = JSON.parse(json);
   } catch {
     invalid();
   }
-  return validate(value, selectedSinkId);
+  const view = validate(value, selectedSinkId);
+  if (
+    view.schemaVersion === 1 &&
+    new TextEncoder().encode(json).length > MAX_LEGACY_LOG_VIEW_BYTES
+  )
+    throw new Error("Version 1 log view files must be 16 KiB or smaller.");
+  return view;
 }
 export function exportLogView(
   sinkId: string,
@@ -157,7 +187,7 @@ export function exportLogView(
   const ids = correlationIds(filters.traceId ?? "", filters.spanId ?? "");
   const view = validate(
     {
-      schemaVersion: 1,
+      schemaVersion: 2,
       sinkId,
       filters: {
         ...(filters.service !== undefined
@@ -168,6 +198,9 @@ export function exportLogView(
         minimumSeverity: Number(filters.severity),
         ...(filters.body ? { bodyContains: filters.body } : {}),
         limit: Number(filters.limit),
+        ...(filters.resourceFilters?.length
+          ? { resourceFilters: filters.resourceFilters }
+          : {}),
       },
       time: timeWindow
         ? { kind: "fixed", ...timeWindow }
@@ -175,7 +208,10 @@ export function exportLogView(
     },
     sinkId,
   );
-  return JSON.stringify(view, null, 2) + "\n";
+  const json = JSON.stringify(view, null, 2) + "\n";
+  if (new TextEncoder().encode(json).length > MAX_LOG_VIEW_BYTES)
+    throw new Error("Log view files must be 128 KiB or smaller.");
+  return json;
 }
 export function logViewDraft(view: LogView): {
   filters: LogFilters;
@@ -190,6 +226,9 @@ export function logViewDraft(view: LogView): {
       severity: String(view.filters.minimumSeverity),
       body: view.filters.bodyContains ?? "",
       limit: String(view.filters.limit),
+      ...(view.filters.resourceFilters?.length
+        ? { resourceFilters: view.filters.resourceFilters }
+        : {}),
     },
     ...(view.time.kind === "fixed"
       ? {

@@ -154,7 +154,7 @@ it("rejects oversized, malformed, unknown-field and other-sink files without rea
   await open();
   const large = file(" ".repeat(MAX_LOG_VIEW_BYTES + 1));
   upload(large.value);
-  await screen.findByText(/16 KiB or smaller/);
+  await screen.findByText(/128 KiB or smaller/);
   expect(large.read).not.toHaveBeenCalled();
   for (const json of [
     "{",
@@ -311,7 +311,7 @@ it("downloads only a validated allowlisted view and refuses an invalid draft", a
     reader.readAsText(blob);
   });
   expect(JSON.parse(text)).toEqual({
-    schemaVersion: 1,
+    schemaVersion: 2,
     sinkId: sink.id,
     filters: { minimumSeverity: 0, bodyContains: "saved literal", limit: 100 },
     time: { kind: "relative", minutes: 60 },
