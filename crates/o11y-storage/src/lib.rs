@@ -5,7 +5,9 @@
 //! produce duplicate logs when the Collector retries. No broker or publication journal exists.
 
 mod projection;
+mod query;
 pub use projection::{logs_schema, project_logs};
+pub use query::*;
 
 use std::time::{SystemTime, UNIX_EPOCH};
 

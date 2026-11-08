@@ -130,3 +130,66 @@ the pinned SDK source above. The first run created one Table; the final assertio
 rerun reused it. This is evidence for real SDK writes/commits and independent reads
 on that service pair, not Collector/HTTP intake, performance, failover, ambiguous
 response fault injection or production qualification. It performs no GCP deployment.
+
+## Bounded delegated log search
+
+`SpiralLogsSearcher` reads the native V1 columns through public `Table::scan`.
+Construct it with a host-resolved Project/branch/path, installation and stable Table
+ID. The Project's client **must use the current delegated user's authority intersected
+with the installation**. The host establishes that authority and current grants before
+every call; this Rust handle cannot inspect or prove the principal behind an arbitrary
+SDK client. Never supply the background writer's installation client or a producer
+credential as a fallback. No credentials, anonymous query route, cache or alternate
+identity path are supplied by this module.
+
+`SearchLogsRequest` is an internal domain struct, not an HTTP DTO. It requires an exact
+unsigned nanosecond interval `[start_time_unix_nanos, end_time_unix_nanos)`, row and
+response budgets and an absolute monotonic deadline. Optional `service_name` is exact
+and case-sensitive; `minimum_severity` is inclusive (standard OTLP values 0–24);
+`body_contains` is a literal case-sensitive substring of string bodies. Non-string or
+absent bodies have null `body_text` and do not match a body filter. Empty/over-1024-byte
+filters, empty/reversed intervals and invalid budgets are rejected before I/O.
+
+The adapter serializes public Vortex `col`, `lit`, `gt_eq`, `lt`, `eq` and `and`
+expressions with SDK `Expression::new`. Body filtering uses the public
+`Expression::call("spql.str.contains", ...)` with an explicit false regex argument.
+Values remain literal expression arguments; there is no SQL or regex parser. The
+public Vortex dependency is pinned to the same revision as the public SDK. No query
+engine or private SPQL implementation is linked. Unsupported predicates fail through
+the SDK; the adapter never falls back to filtering an already-limited result.
+
+Every search freshly pins the delegated Project branch, resolves the path, verifies
+its Table ID against the sink and resolved target, and records the exact immutable
+Table `VersionId`. A native `sink_id` predicate also restricts rows to the checked snapshot's Sink ID,
+including when multiple sinks share one Table. All predicates are in
+`ScanOptions.filter`, followed by a native
+`max_rows + 1` limit. Returned rows are in **stored order**, not latest-first or global
+event-time order. The extra matching row distinguishes an exactly-full complete result
+from row truncation. A successful result with `truncation: None` means the matching
+scan completed at that Table version; it does not establish event-time completeness,
+latest freshness or completeness across other resources.
+
+Bounds are at most 1,000 rows and 4 MiB of conservative response budget. Each row's
+budget is checked using borrowed Arrow fields before allocating owned strings/IDs.
+The estimate reserves 4096 bytes for result metadata, 1024 fixed bytes per row and six
+bytes per UTF-8/ID byte for worst-case JSON escaping or common ID encodings. The HTTP
+host must additionally cap its final serialized wire response. `Rows` or
+`ResponseBytes` explicitly identifies why matching output was truncated; a single
+oversized matching row can produce zero returned rows with `ResponseBytes`. Rows are
+never skipped to fit later smaller rows. Protobuf context/body bytes remain in the
+Table and are not included in this initial query response.
+
+The full asynchronous read is wrapped by its absolute deadline, with additional
+checks while materializing rows. Deadline expiry returns `DomainError::DeadlineExceeded`
+and drops the scan future/stream. Missing/denied resources remain opaque `NotFound`;
+transient SDK dependencies map to `Unavailable`. These controls bound returned output
+and elapsed work; the public scan options expose no hard scan-byte ceiling. Do not
+claim one or treat result limits as scan-cost limits. The SDK may fetch a batch before
+the result-byte check; these are not exact process-memory or pre-I/O byte guarantees.
+
+Local tests execute actual public Vortex kernels for time/service/severity predicates,
+check literal body-filter serialization, and exercise validation, row lookahead,
+byte-budget truncation and nullable string bodies using real Arrow batches. They do
+not substitute a fake engine or establish live delegated-user/grant qualification.
+That remains the next opt-in integration step; no cursor, tail, SQL surface or HTTP
+endpoint is implemented by this library.

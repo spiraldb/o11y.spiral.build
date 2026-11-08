@@ -21,9 +21,12 @@ thiserror.workspace = true
 spiral-contract.workspace = true
 prost = "0.14"
 
+tokio = { workspace = true, features = ["time"] }
+vortex-array = { git = "https://github.com/vortex-data/vortex.git", rev = "7d003295d19d3ba14cbf22e3cc556f656851c2a4" }
+
 [dev-dependencies]
+vortex-session = { git = "https://github.com/vortex-data/vortex.git", rev = "7d003295d19d3ba14cbf22e3cc556f656851c2a4" }
 uuid.workspace = true
-tokio.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 reqwest.workspace = true
