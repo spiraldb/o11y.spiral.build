@@ -157,8 +157,8 @@
         "workload_id": 404
       },
       "final_qualification": false,
-      "oracle_scope": "limited marker membership/cardinality; not final complete-marker qualification",
-      "retained_eight_snapshot_full_schema_asserted": false
+      "retained_eight_snapshot_full_schema_asserted": false,
+      "oracle_scope": "limited expected-marker membership/cardinality; full retained-eight schema not asserted"
     },
     {
       "source": {
@@ -317,8 +317,169 @@
         "workload_id": 404
       },
       "final_qualification": false,
-      "oracle_scope": "complete unique expected-marker set plus exact per-row known protobuf/context and retained canonical Arrow values; retained eight-row extra-field/full-schema equality not independently asserted",
-      "retained_eight_snapshot_full_schema_asserted": false
+      "retained_eight_snapshot_full_schema_asserted": false,
+      "oracle_scope": "complete unique marker set and retained canonical values; full retained-eight schema not asserted"
+    },
+    {
+      "source": {
+        "app_commit": "1377d70bdd415fbfccf3b24a7d769aa12750c351",
+        "app_dirty": false,
+        "spiral_commit": "effb33017ee6039e2b0a69528200df81ec61e19d",
+        "spiral_dirty": false,
+        "spiral_pin_sha256": "a061daf0acf3b570d87df5c66b8211af4ed9f9116ac242d6c52b7392d7634670",
+        "cargo_lock_sha256": "747499212f6afb3c7a8bedb057efc4d375cb8ec2e20ad9fcabc065bf3d94f5ec",
+        "rust_toolchain_sha256": "b764f65d4a7adefacad6656b92b7397416d09551f02c96fd1fa18323e4075c82"
+      },
+      "binary": {
+        "path": "qualify_schema_backfill",
+        "size": 152885032,
+        "sha256": "13ae3b8ad000399e7dd333d635ab3c6f980a163b9cdd631934d8a22c2a5a81c4"
+      },
+      "build_command": [
+        "cargo",
+        "build",
+        "--locked",
+        "--message-format=json",
+        "-p",
+        "o11y-storage",
+        "--example",
+        "qualify_schema_backfill"
+      ],
+      "rustc": "rustc 1.101.0-nightly (7189d39d9 2026-10-22)\nbinary: rustc\ncommit-hash: 7189d39d9ce936881b8132c6addeaf3e295cd455\ncommit-date: 2026-10-22\nhost: aarch64-apple-darwin\nrelease: 1.101.0-nightly\nLLVM version: 23.1.4",
+      "cargo": "cargo 1.101.0-nightly (15be64aa0 2026-10-20)",
+      "cloud_qualification": true,
+      "configured_promotion_qualified": false,
+      "additional_table_enrichment_qualified": false,
+      "raw_file_identity_proven": false,
+      "owned_cloud_ids": {
+        "project_id": "o11y-fixture-347421",
+        "application_id": "client_eljAKUdwRAU3",
+        "installation_id": "inst_MlIEWCZI28ct",
+        "workload_id": "work_v9C1GCHUIou3"
+      },
+      "proof": {
+        "additional_table_enrichment_qualified": false,
+        "both_retained_full_schemas_equal": true,
+        "canonical_all_v1_columns_equal_for_retained_row_ids": true,
+        "complete_unique_marker_set_equal": true,
+        "concurrency_scope": "patch version preparation overlaps real app append; stale Catalog publication occurs after append acknowledgement",
+        "configured_promotion_qualified": false,
+        "extra_column": "qualification_customer_tier",
+        "known_proto_context_equal": true,
+        "old_exact_versions_retained": true,
+        "operational_schema_backfill_only": true,
+        "partial_backfill_row_ids": [
+          "0",
+          "4"
+        ],
+        "path": "schema_backfill_logs",
+        "project_id": "o11y-fixture-347421",
+        "raw_file_identity_proven": false,
+        "stages": [
+          {
+            "extra_column_present": false,
+            "filled": 0,
+            "fragment_ids": [
+              "01a1bae8-ab72-7101-80fc-096b842aff9b",
+              "01a1bae8-b480-7356-b846-b838f6cf9b94"
+            ],
+            "null": 6,
+            "rows": 6,
+            "stage": "before-alter",
+            "version_id": "01a1bae8-b712-7463-a352-2b631c03a673"
+          },
+          {
+            "extra_column_present": true,
+            "filled": 0,
+            "fragment_ids": [
+              "01a1bae8-ab72-7101-80fc-096b842aff9b",
+              "01a1bae8-b480-7356-b846-b838f6cf9b94"
+            ],
+            "null": 6,
+            "rows": 6,
+            "stage": "alter-existing-null",
+            "version_id": "01a1bae8-c133-7163-bc24-90f6020317a4"
+          },
+          {
+            "extra_column_present": true,
+            "filled": 0,
+            "fragment_ids": [
+              "01a1bae8-ab72-7101-80fc-096b842aff9b",
+              "01a1bae8-b480-7356-b846-b838f6cf9b94",
+              "01a1bae8-cba2-727d-9f1e-8f5240ceab01"
+            ],
+            "null": 8,
+            "rows": 8,
+            "stage": "append-after-alter-null",
+            "version_id": "01a1bae8-cde4-75eb-944f-3e02a31afc2f"
+          },
+          {
+            "extra_column_present": true,
+            "filled": 0,
+            "fragment_ids": [
+              "01a1bae8-ab72-7101-80fc-096b842aff9b",
+              "01a1bae8-b480-7356-b846-b838f6cf9b94",
+              "01a1bae8-cba2-727d-9f1e-8f5240ceab01",
+              "01a1bae8-d82d-77ee-a158-daa9e008e23c"
+            ],
+            "null": 10,
+            "rows": 10,
+            "stage": "append-wins-stale-patch",
+            "version_id": "01a1bae8-da77-70f9-bd83-bc1ced254dc4"
+          },
+          {
+            "extra_column_present": true,
+            "filled": 2,
+            "fragment_ids": [
+              "01a1bae8-ab72-7101-80fc-096b842aff9b",
+              "01a1bae8-b480-7356-b846-b838f6cf9b94",
+              "01a1bae8-cba2-727d-9f1e-8f5240ceab01",
+              "01a1bae8-d82d-77ee-a158-daa9e008e23c"
+            ],
+            "null": 8,
+            "rows": 10,
+            "stage": "partial-backfill",
+            "version_id": "01a1bae8-e5d6-74db-a710-23865cf1b56a"
+          },
+          {
+            "extra_column_present": true,
+            "filled": 2,
+            "fragment_ids": [
+              "01a1bae8-ab72-7101-80fc-096b842aff9b",
+              "01a1bae8-b480-7356-b846-b838f6cf9b94",
+              "01a1bae8-cba2-727d-9f1e-8f5240ceab01",
+              "01a1bae8-d82d-77ee-a158-daa9e008e23c",
+              "01a1bae8-f0d6-703b-a18b-1c2afe7d22d4"
+            ],
+            "null": 10,
+            "rows": 12,
+            "stage": "append-after-backfill",
+            "version_id": "01a1bae8-f318-770e-b72b-0af41d41ec42"
+          }
+        ],
+        "stale_publish_result": "conflict",
+        "table_id": "0258bd1c-c83b-49f0-ab49-0783582ebd84",
+        "total_published_rows": 12
+      },
+      "cleanup_statuses": {
+        "project_id": 404,
+        "application_id": 404,
+        "installation_id": 404,
+        "workload_id": 404
+      },
+      "generated_keys_destroyed": true,
+      "fixture_resources_empty": true,
+      "project_deletion": "lifecycle removal; physical GC not proven",
+      "cleanup_verified": true,
+      "independent_cleanup_recheck": {
+        "project_id": 404,
+        "application_id": 404,
+        "installation_id": 404,
+        "workload_id": 404
+      },
+      "final_qualification": true,
+      "retained_eight_snapshot_full_schema_asserted": true,
+      "oracle_scope": "complete unique marker set, exact known protobuf/context, retained canonical Arrow values and both full historical schemas"
     }
   ],
   "limits": {
