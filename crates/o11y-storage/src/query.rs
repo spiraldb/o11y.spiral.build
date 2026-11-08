@@ -37,7 +37,13 @@ const COLUMNS: [&str; 12] = [
 pub struct SearchLogsRequest {
     pub start_time_unix_nanos: u64,
     pub end_time_unix_nanos: u64,
+    /// Exact source resource `service.name`. `None` is unconstrained; `Some("")` matches an
+    /// explicitly empty string and does not match a missing/null service.
     pub service_name: Option<String>,
+    /// Exact nonzero native trace ID; matching can cross services unless service_name is set.
+    pub trace_id: Option<[u8; 16]>,
+    /// Exact nonzero native span ID. Requires trace_id because span IDs alone are not unique.
+    pub span_id: Option<[u8; 8]>,
     pub minimum_severity: Option<i32>,
     /// Literal, case-sensitive substring; never regex or SQL.
     pub body_contains: Option<String>,
@@ -50,6 +56,13 @@ pub struct SearchLogsRequest {
 impl SearchLogsRequest {
     pub fn validate(&self) -> Result<(), DomainError> {
         if self.start_time_unix_nanos >= self.end_time_unix_nanos
+            || self
+                .trace_id
+                .is_some_and(|id| id.iter().all(|byte| *byte == 0))
+            || self
+                .span_id
+                .is_some_and(|id| id.iter().all(|byte| *byte == 0))
+            || (self.span_id.is_some() && self.trace_id.is_none())
             || self.max_rows == 0
             || self.max_rows > MAX_ROWS
             || self.max_response_bytes < RESPONSE_OVERHEAD
@@ -57,10 +70,14 @@ impl SearchLogsRequest {
             || self
                 .minimum_severity
                 .is_some_and(|v| !(0..=24).contains(&v))
-            || [&self.service_name, &self.body_contains]
-                .into_iter()
-                .flatten()
-                .any(|v| v.is_empty() || v.len() > 1024)
+            || self
+                .service_name
+                .as_ref()
+                .is_some_and(|value| value.len() > 1024)
+            || self
+                .body_contains
+                .as_ref()
+                .is_some_and(|value| value.is_empty() || value.len() > 1024)
         {
             return Err(DomainError::Invalid);
         }
@@ -263,6 +280,22 @@ fn scan_options(request: &SearchLogsRequest, sink: &SinkId) -> Result<ScanOption
         )
         .map_err(|_| DomainError::Invalid)?;
         filter = filter.and(&contains).map_err(|_| DomainError::Invalid)?;
+    }
+    if let Some(trace) = &request.trace_id {
+        filter = filter
+            .and(
+                &Expression::new(eq(col("trace_id"), lit(trace.as_slice())))
+                    .map_err(|_| DomainError::Invalid)?,
+            )
+            .map_err(|_| DomainError::Invalid)?;
+    }
+    if let Some(span) = &request.span_id {
+        filter = filter
+            .and(
+                &Expression::new(eq(col("span_id"), lit(span.as_slice())))
+                    .map_err(|_| DomainError::Invalid)?,
+            )
+            .map_err(|_| DomainError::Invalid)?;
     }
     Ok(ScanOptions {
         columns: Some(COLUMNS.iter().map(|v| v.to_string()).collect()),
