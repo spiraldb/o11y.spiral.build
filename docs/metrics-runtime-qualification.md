@@ -110,3 +110,28 @@ storage worker's earlier 144, leaving 174 raw rows in the shared bounded fixture
 No duplicate masked a missing expected payload. No human OAuth, delegated search,
 evaluator, rollup, scan-cost, benchmark, cloud deployment or crash-recovery claim
 is made by this result.
+
+## Final cleanup evidence
+
+After the shared read-only pinned-input proof finished, the root coordinator released
+cleanup on 2026-11-08. The provisioner's ownership-checked preview and execution
+removed only this fixture's recorded resources. Subsequent public generated SDK
+reads each returned 404:
+
+- Project `o11y-fixture-028906`.
+- Application `client_pihUaf0nb9Fa`.
+- Installation `inst_xXQiOuGZ8cao`.
+- Workload `work_DNLihPE9zSaL` (deactivated by the provisioner).
+
+The owned manifest now contains `resources: {}`. The generated private metrics
+key/token/certificate directory was destroyed only after those checks. Nonsensitive
+proof, final cleanup evidence and the empty ownership manifest were preserved in
+the fixture state directory. The ordinary saved SDK login was refreshed through
+the public SDK when needed; no user credentials were copied or printed.
+
+The previously removed owned server, renewal helper, Collector, TLS proxy,
+PostgreSQL container/volume and private network remain absent. Recorded container
+IDs and metrics resource names were rechecked, and local ports 18082, 32991, 32992
+and 32993 were closed. Shared containers and unrelated resources were untouched.
+Project removal is lifecycle deletion; this does not assert immediate physical
+object-storage garbage collection or directly delete storage objects.
