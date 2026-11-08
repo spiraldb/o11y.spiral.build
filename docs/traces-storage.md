@@ -111,3 +111,52 @@ response truncation and invalid lookup/deadline validation. They do not establis
 trace writes/queries, Collector delivery, browser presentation, pruning, performance,
 production durability or complete traces. Development uses the repository's pinned
 public Spiral SDK source; no cloud resources or GCP deployment are created by these tests.
+
+## Opt-in shared-fixture SDK proof
+
+`qualify_traces` is an opt-in example for an already provisioned, disposable
+`o11y-fixture-*` Project. Coordinate with the fixture owner before running it: the
+shared runtime/Collector qualification must finish its writes first. This example
+creates no Table, Project, installation or index. It reuses the existing spans binding
+and checks its fixed schema before writing. Pass the actual seeded sink revision and
+schema/processor UUIDs; they are configuration metadata, not credentials.
+
+```sh
+cargo run -p o11y-storage --example qualify_traces -- \
+  /private/path/owned-fixture/manifest.json \
+  /private/path/application-private.jwk.json \
+  https://scandal.spiraldb.dev spans_qualification \
+  1 <schema-uuid> <processor-uuid>
+```
+
+The manifest/JWK format follows the existing `qualify_logs` example. An explicit App
+private key supplies renewable installation authority through public SDK providers;
+there is no personal/static token or ambient credential fallback. The independent
+reader uses its own SDK connection/provider. This fixture-only installation read tests
+SDK storage/query mechanics; it does not qualify or replace delegated-user interactive
+authorization, which remains mandatory in the application.
+
+One run appends 128 unrelated noise spans followed by one target root, then verifies
+an exact binary Trace ID lookup with limit 1 returns that root despite its stored
+position. It publishes one late child in a second commit, preserving an event, a link
+and a large typed integer attribute. It verifies the stable Table ID, changed immutable
+version, native fields and full known Span/Resource/Scope roundtrips, then checks span
+lookahead truncation and a bounded native service/start-time query. Total new data is
+130 spans per run. The overall deadline is 120 seconds; a timeout/failed stage may
+leave an ambiguous commit and does not authorize an automatic blind retry. Errors
+print only stage names; successful output contains fixture resource/trace IDs, not
+keys, tokens, span payloads or upstream diagnostics. The shared fixture owner coordinates
+cleanup after all participants finish. No timing, physical-pruning or production claim
+follows from this functional proof.
+
+The shared-fixture proof passed on 2026-11-08 (America/New_York) using public SDK
+source `effb33017ee6039e2b0a69528200df81ec61e19d` against the existing development
+API `https://api.spiraldb.dev`, authorization service `https://auth.spiraldb.com`
+and remote ScanDAL `https://scandal.spiraldb.dev`. The deployed services' source
+revisions were not established. The test reused one spans Table, added exactly 130
+spans in two sequential publications, and passed all binary lookup, late-child,
+known-protobuf/context, exact-version and truncation assertions. It ran after the
+separate stock Collector/runtime proof and released writes back to that fixture's
+owner afterward. This qualifies those SDK mechanics on that service pair, not
+interactive delegated-user authorization, performance, physical pruning, failover,
+unknown-field retention or production durability. It creates no GCP deployment.
