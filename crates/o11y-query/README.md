@@ -57,7 +57,7 @@ this cleanup during host shutdown. There are no shell grandchildren to manage in
 worker. Deadline/output failures cannot return partial success or include raw stderr in errors.
 
 `QueryError` provides static invalid/unsupported/not-found/budget/unavailable/deadline/corrupt
-categories for a future generated API adapter. Reader authorization denials retain concealment.
+categories mapped by the [generated app API](../../docs/metrics-evaluation.md). Reader authorization denials retain concealment.
 Limits bound accounted input/results, not physical bytes scanned or hard RSS. SDK Arrow batch
 allocation and protobuf/JSON temporary allocations retain the complete reader's documented
 limits. No live query, human OAuth, deployed runtime or performance claim is made here.
@@ -85,3 +85,6 @@ from worker commit `fee9cd1`. Scoped all-target clippy with warnings denied, str
 crate dependency cleanup, licenses/bans and audit passed. Audit retained only the existing
 allowed `paste` unmaintained warning. A temporary workspace member and generated lock entry
 were used for these checks and excluded from this crate's commit; no live resource was used.
+
+The integrated [public-SDK range proof](../../docs/metrics-range-qualification.md) records
+actual immutable-source execution separately from the isolated lifecycle tests above.

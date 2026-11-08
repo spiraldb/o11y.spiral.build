@@ -68,7 +68,7 @@ of the one chosen raw metric; other label matchers use the upstream engine. Mult
 name-regex selection, delta, exponential histogram and legacy summary evaluation are explicit
 `UnsupportedQuery` responses. All five families remain stored and readable through raw APIs.
 Equivalent repeated observations collapse for evaluation; conflicting samples, millisecond
-collisions and ambiguous translations fail. Delta retries are never blindly added. Normal
+collisions and ambiguous translations are explicit nonretryable `UnsupportedQuery` failures. Delta retries are never blindly added. Normal
 warnings/infos are preserved for clients. Raw duplicate observations remain in customer Tables.
 
 [Worker semantics and pinned dependencies](../adapters/prometheus/README.md),

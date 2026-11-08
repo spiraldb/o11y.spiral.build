@@ -1785,16 +1785,19 @@ dependencies = [
 name = "o11y-query"
 version = "0.1.0-dev"
 dependencies = [
+ "arrow-array",
  "o11y-model",
  "o11y-storage",
  "o11y-telemetry",
  "prost",
+ "reqwest",
  "serde",
  "serde_json",
  "sha2 0.10.9",
  "spiral-sdk",
  "thiserror",
  "tokio",
+ "uuid",
 ]
 
 [[package]]

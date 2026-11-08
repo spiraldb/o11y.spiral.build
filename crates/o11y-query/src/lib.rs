@@ -69,8 +69,10 @@ impl RangeQuery {
     fn validate(&self) -> Result<()> {
         if self.query.is_empty()
             || self.query.len() > 16 * 1024
+            || self.query.contains('\0')
             || self.raw_metric_name.is_empty()
             || self.raw_metric_name.len() > 1024
+            || self.raw_metric_name.contains('\0')
             || self.start_ms < 0
             || self.start_ms > self.end_ms
             || self.step_ms <= 0
@@ -148,7 +150,10 @@ impl QueryHost {
         raw_metric_name: String,
         deadline: Instant,
     ) -> Result<MetricDefinition> {
-        if raw_metric_name.is_empty() || raw_metric_name.len() > 1024 {
+        if raw_metric_name.is_empty()
+            || raw_metric_name.len() > 1024
+            || raw_metric_name.contains('\0')
+        {
             return Err(QueryError::Invalid);
         }
         let deadline = deadline.min(Instant::now() + Duration::from_secs(20));
@@ -486,5 +491,29 @@ mod tests {
         let mut bad = request();
         bad.step_ms = 0;
         assert_eq!(bad.validate(), Err(QueryError::Invalid));
+    }
+}
+
+#[cfg(test)]
+mod argument_tests {
+    use super::{QueryError, RangeQuery};
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn embedded_nul_cli_arguments_are_invalid_requests_not_dependency_failures() {
+        for (name, query) in [
+            ("temperature\0", "temperature"),
+            ("temperature", "temperature\0"),
+        ] {
+            let request = RangeQuery {
+                raw_metric_name: name.into(),
+                query: query.into(),
+                start_ms: 1,
+                end_ms: 2,
+                step_ms: 1,
+                deadline: Instant::now() + Duration::from_secs(10),
+            };
+            assert_eq!(request.validate(), Err(QueryError::Invalid));
+        }
     }
 }
