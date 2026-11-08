@@ -157,7 +157,8 @@
         "workload_id": 404
       },
       "final_qualification": false,
-      "oracle_scope": "limited marker membership/cardinality; not final complete-marker qualification"
+      "oracle_scope": "limited marker membership/cardinality; not final complete-marker qualification",
+      "retained_eight_snapshot_full_schema_asserted": false
     },
     {
       "source": {
@@ -315,8 +316,9 @@
         "installation_id": 404,
         "workload_id": 404
       },
-      "final_qualification": true,
-      "oracle_scope": "complete unique expected-marker set plus exact per-row known protobuf/context and retained canonical Arrow values"
+      "final_qualification": false,
+      "oracle_scope": "complete unique expected-marker set plus exact per-row known protobuf/context and retained canonical Arrow values; retained eight-row extra-field/full-schema equality not independently asserted",
+      "retained_eight_snapshot_full_schema_asserted": false
     }
   ],
   "limits": {

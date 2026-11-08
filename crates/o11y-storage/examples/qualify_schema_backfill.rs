@@ -331,6 +331,12 @@ async fn read(
         version: table.identity().version_id,
     })
 }
+fn require_same_schema(before: &Schema, after: &Schema) -> Result<()> {
+    if before != after {
+        return Err("retained exact schema mismatch");
+    }
+    Ok(())
+}
 fn preserved(before: &View, after: &View) -> Result<()> {
     for field in logs_schema().fields() {
         if before
@@ -633,9 +639,10 @@ async fn qualify() -> Result<()> {
         &scope,
     )
     .await?;
+    require_same_schema(&prepatch.schema, &prepatch_again.schema)?;
     preserved(&prepatch, &prepatch_again)?;
     coverage(&prepatch_again, &BTreeMap::new())?;
-    let evidence = json!({"operational_schema_backfill_only":true,"table_id":id,"project_id":f.resources.project_id,"path":PATH,"extra_column":EXTRA,"total_published_rows":final_view.rows.len(),"partial_backfill_row_ids":filled.keys().map(u64::to_string).collect::<Vec<_>>(),"stale_publish_result":conflict,"concurrency_scope":"patch version preparation overlaps real app append; stale Catalog publication occurs after append acknowledgement","raw_file_identity_proven":false,"canonical_all_v1_columns_equal_for_retained_row_ids":true,"known_proto_context_equal":true,"complete_unique_marker_set_equal":true,"old_exact_versions_retained":true,"additional_table_enrichment_qualified":false,"configured_promotion_qualified":false,"stages":[stage("before-alter",&before),stage("alter-existing-null",&nulls),stage("append-after-alter-null",&prepatch),stage("append-wins-stale-patch",&appended),stage("partial-backfill",&partial),stage("append-after-backfill",&final_view)]});
+    let evidence = json!({"operational_schema_backfill_only":true,"table_id":id,"project_id":f.resources.project_id,"path":PATH,"extra_column":EXTRA,"total_published_rows":final_view.rows.len(),"partial_backfill_row_ids":filled.keys().map(u64::to_string).collect::<Vec<_>>(),"stale_publish_result":conflict,"concurrency_scope":"patch version preparation overlaps real app append; stale Catalog publication occurs after append acknowledgement","raw_file_identity_proven":false,"canonical_all_v1_columns_equal_for_retained_row_ids":true,"known_proto_context_equal":true,"complete_unique_marker_set_equal":true,"old_exact_versions_retained":true,"both_retained_full_schemas_equal":true,"additional_table_enrichment_qualified":false,"configured_promotion_qualified":false,"stages":[stage("before-alter",&before),stage("alter-existing-null",&nulls),stage("append-after-alter-null",&prepatch),stage("append-wins-stale-patch",&appended),stage("partial-backfill",&partial),stage("append-after-backfill",&final_view)]});
     fs::write(
         &args[2],
         serde_json::to_vec_pretty(&evidence).map_err(|_| "evidence encoding failed")?,
@@ -662,6 +669,14 @@ async fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn retained_added_field_cannot_disappear_or_change_nullability() {
+        let expected = Schema::new(vec![Field::new(EXTRA, DataType::Utf8, true)]);
+        assert!(require_same_schema(&expected, &expected).is_ok());
+        assert!(require_same_schema(&expected, &Schema::empty()).is_err());
+        let changed = Schema::new(vec![Field::new(EXTRA, DataType::Utf8, false)]);
+        assert!(require_same_schema(&expected, &changed).is_err());
+    }
     #[test]
     fn duplicate_marker_cannot_mask_a_missing_expected_marker() {
         let mut seen = BTreeSet::new();
