@@ -232,6 +232,12 @@ fn column<'a, T: 'static>(batch: &'a RecordBatch, name: &str) -> Result<&'a T> {
         .and_then(|v| v.as_any().downcast_ref())
         .ok_or("native column unavailable/type mismatch")
 }
+fn record_unique_marker(seen: &mut BTreeSet<String>, marker: &str) -> Result<()> {
+    if !seen.insert(marker.to_owned()) {
+        return Err("duplicate known marker observed");
+    }
+    Ok(())
+}
 async fn read(
     table: &Table,
     expected: &BTreeMap<String, Vec<u8>>,
@@ -255,6 +261,7 @@ async fn read(
         .collect::<Option<BTreeSet<_>>>();
     let mut stream = scan.into_stream();
     let mut rows = BTreeMap::new();
+    let mut seen = BTreeSet::new();
     while let Some(batch) = stream.next_batch().await {
         let batch = batch.map_err(|_| "exact scan batch unavailable")?;
         let ids = column::<UInt64Array>(&batch, ROW_ID_COLUMN)?;
@@ -277,6 +284,7 @@ async fn read(
                 return Err("required native/proto value null");
             }
             let body = bodies.value(row);
+            record_unique_marker(&mut seen, body)?;
             if expected.get(body).map(Vec::as_slice) != Some(raw.value(row))
                 || resources.value(row) != resource
                 || scopes.value(row) != scope
@@ -313,7 +321,7 @@ async fn read(
             }
         }
     }
-    if rows.len() != expected.len() {
+    if rows.len() != expected.len() || seen != expected.keys().cloned().collect() {
         return Err("known row cardinality mismatch");
     }
     Ok(View {
@@ -627,7 +635,7 @@ async fn qualify() -> Result<()> {
     .await?;
     preserved(&prepatch, &prepatch_again)?;
     coverage(&prepatch_again, &BTreeMap::new())?;
-    let evidence = json!({"operational_schema_backfill_only":true,"table_id":id,"project_id":f.resources.project_id,"path":PATH,"extra_column":EXTRA,"total_published_rows":final_view.rows.len(),"partial_backfill_row_ids":filled.keys().map(u64::to_string).collect::<Vec<_>>(),"stale_publish_result":conflict,"concurrency_scope":"patch version preparation overlaps real app append; stale Catalog publication occurs after append acknowledgement","raw_file_identity_proven":false,"canonical_all_v1_columns_equal_for_retained_row_ids":true,"known_proto_context_equal":true,"old_exact_versions_retained":true,"additional_table_enrichment_qualified":false,"configured_promotion_qualified":false,"stages":[stage("before-alter",&before),stage("alter-existing-null",&nulls),stage("append-after-alter-null",&prepatch),stage("append-wins-stale-patch",&appended),stage("partial-backfill",&partial),stage("append-after-backfill",&final_view)]});
+    let evidence = json!({"operational_schema_backfill_only":true,"table_id":id,"project_id":f.resources.project_id,"path":PATH,"extra_column":EXTRA,"total_published_rows":final_view.rows.len(),"partial_backfill_row_ids":filled.keys().map(u64::to_string).collect::<Vec<_>>(),"stale_publish_result":conflict,"concurrency_scope":"patch version preparation overlaps real app append; stale Catalog publication occurs after append acknowledgement","raw_file_identity_proven":false,"canonical_all_v1_columns_equal_for_retained_row_ids":true,"known_proto_context_equal":true,"complete_unique_marker_set_equal":true,"old_exact_versions_retained":true,"additional_table_enrichment_qualified":false,"configured_promotion_qualified":false,"stages":[stage("before-alter",&before),stage("alter-existing-null",&nulls),stage("append-after-alter-null",&prepatch),stage("append-wins-stale-patch",&appended),stage("partial-backfill",&partial),stage("append-after-backfill",&final_view)]});
     fs::write(
         &args[2],
         serde_json::to_vec_pretty(&evidence).map_err(|_| "evidence encoding failed")?,
@@ -654,6 +662,14 @@ async fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn duplicate_marker_cannot_mask_a_missing_expected_marker() {
+        let mut seen = BTreeSet::new();
+        record_unique_marker(&mut seen, "first").unwrap();
+        assert!(record_unique_marker(&mut seen, "first").is_err());
+        record_unique_marker(&mut seen, "second").unwrap();
+        assert_eq!(seen, BTreeSet::from(["first".into(), "second".into()]));
+    }
     #[test]
     fn partial_patch_keeps_real_uint64_ids_exact_and_pairs_values() {
         let values = BTreeMap::from([(u64::MAX - 1, "gold".into()), (u64::MAX, "silver".into())]);

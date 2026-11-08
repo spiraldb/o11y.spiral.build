@@ -176,6 +176,7 @@ def run(args):
                 "stale patch did not produce definite conflict",
                 "canonical native/proto values changed",
                 "partial backfill/null coverage mismatch",
+                "duplicate known marker observed",
                 "old exact snapshot changed",
             }
             stage = result.stderr.strip().removeprefix("Schema/backfill qualification failed: ")
