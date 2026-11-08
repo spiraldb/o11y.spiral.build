@@ -18,7 +18,7 @@ reads enforce the supplied caller's actual Table access. There is no installatio
    query SHA-256 and exact range options. Engine-derived inclusive millisecond source bounds
    are passed to the existing reader's checked half-open nanosecond conversion.
 3. Opens ONE immutable `PinnedMetricsSource`, checks its actual stable Table identity and
-   exhausts the native sink/raw-name/time selection. Empty selections use the reader's bounded
+   exhausts the native sink/raw-name/time selection and optional exact resource-service selection. Empty selections use the reader's bounded
    descriptor fallback on that same version. The reader is lowered to 20,000 points/metadata
    records and 8 MiB protobuf input; overflow never becomes a partial result.
 4. Sends only the complete official OTLP protobuf to `eval` stdin, with the same query/options
@@ -30,7 +30,16 @@ reads enforce the supplied caller's actual Table access. There is no installatio
 
 `describe(project, source, raw_metric_name, deadline)` uses a zero-point window to exhaust
 complete bounded same-version metadata and invokes the official worker `describe` command.
-It verifies protocol/engine/mapping/name and descriptor shape, returning sorted aliases plus
+`describe_selection(project, source, MetricQuerySelection { raw_metric_name, service_name },
+deadline)` applies the same optional service scope to descriptor discovery. The original
+`describe` method remains an unfiltered convenience wrapper. `RangeQuery.service_name` uses
+this same native universe. `Some` must be nonempty and at most 1,024 UTF-8 bytes; matching is
+literal and case-sensitive, and null does not match. This is resource `service.name`, not an
+inferred PromQL `service_name` label: official translation and point-attribute collisions can
+make those different. The service scope is applied to both native point and metadata scans
+before limits, and never rewrites the worker's PromQL or arguments.
+
+The host verifies protocol/engine/mapping/name and descriptor shape, returning sorted aliases plus
 exact Table/version provenance. It does not implement a second name translator.
 
 Evaluation uses signed Unix milliseconds, parsed from decimal JSON without a binary floating

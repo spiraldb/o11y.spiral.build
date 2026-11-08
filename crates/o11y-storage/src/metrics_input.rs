@@ -50,6 +50,7 @@ const MAX_MESSAGE: usize = 64 * 1024;
 const METADATA_COLUMNS: &[&str] = &[
     "sink_id",
     "metric_name",
+    "service_name",
     "unit",
     "description",
     "family",
@@ -179,6 +180,8 @@ impl MetricsInputLimits {
 #[derive(Clone, Debug)]
 pub struct MetricsInputRequest {
     pub metric_name: String,
+    /// Exact native resource `service.name` universe, independent of PromQL label translation.
+    pub service_name: Option<String>,
     pub start_time_unix_nanos: u64,
     pub end_time_unix_nanos: u64,
     pub deadline: Instant,
@@ -205,6 +208,7 @@ impl MetricsInputRequest {
         };
         Ok(Self {
             metric_name,
+            service_name: None,
             start_time_unix_nanos: u64::try_from(start).map_err(|_| MetricsInputError::Invalid)?,
             end_time_unix_nanos: u64::try_from(end).map_err(|_| MetricsInputError::Invalid)?,
             deadline,
@@ -213,6 +217,10 @@ impl MetricsInputRequest {
     fn validate(&self) -> Result<()> {
         if self.metric_name.is_empty()
             || self.metric_name.len() > 1024
+            || self
+                .service_name
+                .as_ref()
+                .is_some_and(|name| name.is_empty() || name.len() > 1024)
             || self.start_time_unix_nanos > self.end_time_unix_nanos
         {
             return Err(MetricsInputError::Invalid);
@@ -273,8 +281,9 @@ impl PinnedMetricsSource {
     pub fn version_id(&self) -> VersionId {
         VersionId(self.table.identity().version_id)
     }
-    /// Exhaust the complete native name/sink/time selection within all limits. If there are
-    /// no candidate points, exhaust a separate name/sink metadata scan on this same version.
+    /// Exhaust the complete native name/sink/time/optional-service selection within all limits.
+    /// If there are no candidate points, exhaust metadata with the same name/sink/service
+    /// selection on this same version.
     /// Exact descriptor/context duplicates are collapsed only for empty metadata input;
     /// data points are never deduplicated. No partial export escapes on error. Metadata
     /// discovery can inspect every historical row of a name and has its own explicit bounds.
@@ -356,6 +365,9 @@ fn scan_options(
         eq(col("sink_id"), lit(sink.to_string())),
         eq(col("metric_name"), lit(request.metric_name.clone())),
     );
+    if let Some(service) = &request.service_name {
+        predicate = and(predicate, eq(col("service_name"), lit(service.clone())));
+    }
     if !metadata {
         predicate = and(
             predicate,
@@ -521,6 +533,25 @@ impl<'a> InputBuilder<'a> {
             // Check native/descriptor consistency on every row, even repeated metadata.
             let mut metric: Metric = self.decode(descriptor, metric_heap)?;
             validate_descriptor(&metric, &columns, row)?;
+            // Validate every native service cell against its official Resource, including
+            // metadata duplicates whose other context bytes have already been inspected.
+            let resource = resource
+                .map(|bytes| self.decode(bytes, resource_heap))
+                .transpose()?;
+            let native_service = columns.optional_text("service_name", row)?;
+            if native_service.is_some_and(|name| name.len() > self.limits.max_message_bytes) {
+                return Err(MetricsInputError::BudgetExceeded);
+            }
+            let actual_service = resource_service_name(resource.as_ref())?;
+            if native_service != actual_service
+                || self
+                    .request
+                    .service_name
+                    .as_deref()
+                    .is_some_and(|wanted| Some(wanted) != actual_service)
+            {
+                return Err(MetricsInputError::Corrupt);
+            }
             if metadata && !self.descriptors.insert(identity.clone()) {
                 continue;
             }
@@ -531,9 +562,6 @@ impl<'a> InputBuilder<'a> {
                     self.limits.max_decoded_bytes,
                 )?;
             }
-            let resource = resource
-                .map(|bytes| self.decode(bytes, resource_heap))
-                .transpose()?;
             let scope = scope
                 .map(|bytes| self.decode(bytes, scope_heap))
                 .transpose()?;
@@ -611,6 +639,27 @@ impl<'a> InputBuilder<'a> {
         Ok(())
     }
 }
+fn resource_service_name(resource: Option<&Resource>) -> Result<Option<&str>> {
+    let Some(resource) = resource else {
+        return Ok(None);
+    };
+    let mut attributes = resource
+        .attributes
+        .iter()
+        .filter(|value| value.key == "service.name");
+    let Some(attribute) = attributes.next() else {
+        return Ok(None);
+    };
+    if attributes.next().is_some() {
+        return Err(MetricsInputError::Corrupt);
+    }
+    Ok(
+        match attribute.value.as_ref().and_then(|v| v.value.as_ref()) {
+            Some(AttributeValue::StringValue(value)) => Some(value.as_str()),
+            _ => None,
+        },
+    )
+}
 fn charge(total: &mut usize, amount: usize, maximum: usize) -> Result<()> {
     *total = total
         .checked_add(amount)
@@ -634,6 +683,10 @@ impl Columns<'_> {
             return Err(MetricsInputError::Corrupt);
         }
         Ok(values.value(row))
+    }
+    fn optional_text(&self, name: &str, row: usize) -> Result<Option<&str>> {
+        let values: &StringArray = self.array(name)?;
+        Ok((!values.is_null(row)).then(|| values.value(row)))
     }
     fn binary(&self, name: &str, row: usize) -> Result<&[u8]> {
         self.optional_binary(name, row)?

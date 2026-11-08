@@ -119,6 +119,7 @@ fn deadline() -> Instant {
 fn request(name: &str, start: u64, end: u64) -> MetricsInputRequest {
     MetricsInputRequest {
         metric_name: name.into(),
+        service_name: None,
         start_time_unix_nanos: start,
         end_time_unix_nanos: end,
         deadline: deadline(),

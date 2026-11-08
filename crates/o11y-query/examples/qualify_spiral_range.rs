@@ -195,6 +195,7 @@ fn source(snapshot: &SinkSnapshot, table: &TableId) -> QuerySource {
 fn range(name: &str, query: &str, start: i64, end: i64) -> RangeQuery {
     RangeQuery {
         raw_metric_name: name.into(),
+        service_name: None,
         query: query.into(),
         start_ms: start,
         end_ms: end,

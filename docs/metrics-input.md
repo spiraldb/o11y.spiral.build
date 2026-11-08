@@ -17,17 +17,27 @@ time lies outside OTLP's unsigned domain. Checked conversion rejects unrepresent
 including an exclusive end above `u64::MAX`; it never saturates and silently omits the final
 millisecond. A wholly negative range becomes empty, allowing matching descriptor discovery.
 
-Reads push exact metric-name, sink and observation/end-time predicates through the public SDK
-before an N+1 limit. Success requires exhausting every matching point. The output is an official
+`MetricsInputRequest.service_name` optionally restricts input to an exact native resource
+`service.name` string (nonempty, at most 1,024 UTF-8 bytes). `None`, including the default from
+`from_milliseconds`, preserves the full name/sink universe. This is an explicit application
+selection, independent of PromQL label translation: a point attribute can translate to a
+`service_name` label without being the resource service. A null native service never matches
+a nonempty selection; punctuation and case are literal.
+
+Reads push exact metric-name, sink, optional resource-service and observation/end-time
+predicates through the public SDK before an N+1 limit. Success requires exhausting every matching point. The output is an official
 `ExportMetricsServiceRequest` reconstructed from each row's official point, descriptor,
 Resource and InstrumentationScope protobufs and both schema URLs. All five families, context
 presence, numeric types/IEEE bits, exemplars, attributes, annotations and raw duplicates survive.
 The reader checks native selection/value fields, family/descriptor consistency and canonical
-protobuf/series identities. Unknown future/noncanonical stored protobuf bytes fail closed rather
+protobuf/series identities. Every returned native service cell is checked against its decoded
+Resource, on filtered and unfiltered reads and before metadata deduplication. This detects
+inconsistent returned projections; it does not scan filtered-out rows to audit unrelated data. Unknown future/noncanonical stored protobuf bytes fail closed rather
 than being silently discarded. This is known-field reconstruction, not an original-export archive.
 
 When a window has no points, the reader completely scans the same name/sink's historical
-**metadata on the same pinned Table**, under separate bounds. It omits point payloads from that
+**metadata on the same pinned Table**, with the same optional exact service predicate before
+its separate bounds. No descriptor from another service is substituted. It omits point payloads from that
 projection and emits matching zero-point descriptors with exact descriptor/context duplicates
 collapsed. Descriptions and metadata remain distinguishable. It does not stop after the first
 matching descriptor. If the name has never been recorded, the export is empty; an evaluator must
@@ -108,3 +118,11 @@ with explicit owned-fixture credentials held only in memory. It qualifies SDK/re
 The SDK source was `effb33017ee6039e2b0a69528200df81ec61e19d` with Vortex `7d003295`; the remote
 ScanDAL build revision was not reported. No Prometheus worker evaluation, HTTP app route, browser,
 cloud deployment or performance benchmark is qualified by this reader proof.
+
+The exact-service follow-up adds actual public Vortex-kernel tests with 128 preceding noise
+rows and a one-point/metadata-row budget. The selected read succeeds while the unfiltered
+read fails its budget; empty-window metadata remains service-scoped. Tests also cover null
+and empty services, literal punctuation/case, UTF-8 byte limits, and native/Resource mismatch
+on repeated metadata. These are local predicate/reader tests, not a new live SDK or physical
+pruning measurement. Service selection retains the existing single immutable Table handle
+for both scans; no service-specific Table resolution is added.

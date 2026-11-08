@@ -56,9 +56,33 @@ pub struct QuerySource {
     pub snapshot: SinkSnapshot,
 }
 
+/// Explicit native input universe, independent of PromQL's translated labels.
+#[derive(Clone, Debug)]
+pub struct MetricQuerySelection {
+    pub raw_metric_name: String,
+    pub service_name: Option<String>,
+}
+impl MetricQuerySelection {
+    fn validate(&self) -> Result<()> {
+        if self.raw_metric_name.is_empty()
+            || self.raw_metric_name.len() > 1024
+            || self.raw_metric_name.contains('\0')
+            || self
+                .service_name
+                .as_ref()
+                .is_some_and(|name| name.is_empty() || name.len() > 1024)
+        {
+            return Err(QueryError::Invalid);
+        }
+        Ok(())
+    }
+}
+
 /// Evaluation timestamps are signed Unix milliseconds, distinct from raw OTLP nanoseconds.
 pub struct RangeQuery {
     pub raw_metric_name: String,
+    /// Exact native resource `service.name` input scope, not an inferred PromQL matcher.
+    pub service_name: Option<String>,
     pub query: String,
     pub start_ms: i64,
     pub end_ms: i64,
@@ -73,6 +97,10 @@ impl RangeQuery {
             || self.raw_metric_name.is_empty()
             || self.raw_metric_name.len() > 1024
             || self.raw_metric_name.contains('\0')
+            || self
+                .service_name
+                .as_ref()
+                .is_some_and(|name| name.is_empty() || name.len() > 1024)
             || self.start_ms < 0
             || self.start_ms > self.end_ms
             || self.step_ms <= 0
@@ -150,12 +178,31 @@ impl QueryHost {
         raw_metric_name: String,
         deadline: Instant,
     ) -> Result<MetricDefinition> {
-        if raw_metric_name.is_empty()
-            || raw_metric_name.len() > 1024
-            || raw_metric_name.contains('\0')
-        {
-            return Err(QueryError::Invalid);
-        }
+        self.describe_selection(
+            project,
+            source,
+            MetricQuerySelection {
+                raw_metric_name,
+                service_name: None,
+            },
+            deadline,
+        )
+        .await
+    }
+
+    /// Discover descriptors within an explicit native resource-service input universe.
+    pub async fn describe_selection(
+        &self,
+        project: Project,
+        source: QuerySource,
+        selection: MetricQuerySelection,
+        deadline: Instant,
+    ) -> Result<MetricDefinition> {
+        selection.validate()?;
+        let MetricQuerySelection {
+            raw_metric_name,
+            service_name,
+        } = selection;
         let deadline = deadline.min(Instant::now() + Duration::from_secs(20));
         let permit = self.acquire(deadline).await?;
         let pinned = PinnedMetricsSource::open(
@@ -172,6 +219,7 @@ impl QueryHost {
             .read(
                 MetricsInputRequest {
                     metric_name: raw_metric_name.clone(),
+                    service_name,
                     start_time_unix_nanos: 0,
                     end_time_unix_nanos: 0,
                     deadline,
@@ -272,17 +320,16 @@ impl QueryHost {
         )
         .await
         .map_err(input_error)?;
+        let mut input_request = MetricsInputRequest::from_milliseconds(
+            request.raw_metric_name.clone(),
+            plan.source_min_ms,
+            plan.source_max_ms,
+            request.deadline,
+        )
+        .map_err(input_error)?;
+        input_request.service_name = request.service_name.clone();
         let input = pinned
-            .read(
-                MetricsInputRequest::from_milliseconds(
-                    request.raw_metric_name.clone(),
-                    plan.source_min_ms,
-                    plan.source_max_ms,
-                    request.deadline,
-                )
-                .map_err(input_error)?,
-                input_limits(),
-            )
+            .read(input_request, input_limits())
             .await
             .map_err(input_error)?;
         let matrix = self
@@ -367,6 +414,7 @@ mod tests {
     fn request() -> RangeQuery {
         RangeQuery {
             raw_metric_name: "temperature".into(),
+            service_name: None,
             query: "temperature".into(),
             start_ms: 1700000000001,
             end_ms: 1700000001001,
@@ -507,6 +555,7 @@ mod argument_tests {
         ] {
             let request = RangeQuery {
                 raw_metric_name: name.into(),
+                service_name: None,
                 query: query.into(),
                 start_ms: 1,
                 end_ms: 2,
@@ -515,5 +564,40 @@ mod argument_tests {
             };
             assert_eq!(request.validate(), Err(QueryError::Invalid));
         }
+    }
+}
+
+#[cfg(test)]
+mod service_selection_tests {
+    use super::*;
+
+    #[test]
+    fn native_service_universe_is_validated_but_does_not_rewrite_worker_promql() {
+        let mut request = RangeQuery {
+            raw_metric_name: "cpu".into(),
+            service_name: None,
+            query: "cpu{service_name=\"point-attribute\"}".into(),
+            start_ms: 1,
+            end_ms: 2,
+            step_ms: 1,
+            deadline: Instant::now() + Duration::from_secs(10),
+        };
+        let args = request.args("eval");
+        request.service_name = Some("native.resource/checkout.v2[west]".into());
+        request.validate().unwrap();
+        assert_eq!(request.args("eval"), args);
+        let mut selection = MetricQuerySelection {
+            raw_metric_name: request.raw_metric_name.clone(),
+            service_name: request.service_name.clone(),
+        };
+        selection.validate().unwrap();
+        for value in [String::new(), "é".repeat(513)] {
+            selection.service_name = Some(value.clone());
+            request.service_name = Some(value);
+            assert_eq!(selection.validate(), Err(QueryError::Invalid));
+            assert_eq!(request.validate(), Err(QueryError::Invalid));
+        }
+        selection.service_name = Some("é".repeat(512));
+        selection.validate().unwrap();
     }
 }

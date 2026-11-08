@@ -1,6 +1,8 @@
 use super::*;
 use crate::metrics_projection::tests::{export, fixture, snapshot};
 use crate::project_metrics;
+use arrow_array::StructArray as ArrowStructArray;
+use arrow_schema::{DataType, Field};
 use o11y_telemetry::Metrics;
 use o11y_telemetry::otlp::metrics::v1::Gauge;
 use std::sync::Arc;
@@ -11,11 +13,13 @@ use vortex_array::{
     arrays::bool::BoolArrayExt,
     arrays::{BoolArray, PrimitiveArray, StructArray, VarBinArray},
 };
+use vortex_arrow::ArrowSessionExt;
 use vortex_session::VortexSession;
 
 fn request(name: &str) -> MetricsInputRequest {
     MetricsInputRequest {
         metric_name: name.into(),
+        service_name: None,
         start_time_unix_nanos: 1,
         end_time_unix_nanos: 1000,
         deadline: Instant::now() + Duration::from_secs(10),
@@ -319,6 +323,7 @@ fn millisecond_windows_are_inclusive_without_overflow_or_silent_unsigned_loss() 
         (request.start_time_unix_nanos, request.end_time_unix_nanos),
         (0, 3_000_000)
     );
+    assert_eq!(request.service_name, None);
     let empty = MetricsInputRequest::from_milliseconds("x".into(), -10, -1, deadline).unwrap();
     assert_eq!(
         (empty.start_time_unix_nanos, empty.end_time_unix_nanos),
@@ -467,4 +472,245 @@ fn worker_lower_limits_and_columnar_batch_override_are_validated() {
     assert_eq!(limits.validate(), Err(MetricsInputError::Invalid));
     limits.batch_rows = 257;
     assert_eq!(limits.validate(), Err(MetricsInputError::Invalid));
+}
+
+fn service_batch(snapshot: &SinkSnapshot) -> RecordBatch {
+    let target = "Checkout.v2/+prod[us]*é";
+    let mut services = (0..128).map(|_| Some("noise")).collect::<Vec<_>>();
+    services.extend([
+        Some(target),
+        Some("CheckoutXv2/+produsé"),
+        Some("checkout.v2/+prod[us]*é"),
+        None,
+        Some(""),
+    ]);
+    let resource_metrics = services
+        .into_iter()
+        .map(|service| ResourceMetrics {
+            resource: service.map(|name| Resource {
+                attributes: vec![KeyValue {
+                    key: "service.name".into(),
+                    value: Some(AnyValue {
+                        value: Some(AttributeValue::StringValue(name.into())),
+                    }),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }),
+            scope_metrics: vec![ScopeMetrics {
+                metrics: vec![Metric {
+                    name: "cpu".into(),
+                    data: Some(Data::Gauge(Gauge {
+                        data_points: vec![NumberDataPoint {
+                            time_unix_nano: 150,
+                            value: Some(Value::AsInt(7)),
+                            ..Default::default()
+                        }],
+                    })),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        })
+        .collect();
+    let export =
+        Metrics::decode(ExportMetricsServiceRequest { resource_metrics }.encode_to_vec()).unwrap();
+    project_metrics(&export, snapshot, 42).unwrap()
+}
+
+// Execute the SAME public filter and N+1 bound on a real Vortex struct, then reconstruct
+// Arrow for the production input builder. This is a kernel test, not a fake query engine.
+fn native_selection(
+    batch: &RecordBatch,
+    request: &MetricsInputRequest,
+    sink: &SinkId,
+    limits: MetricsInputLimits,
+    metadata: bool,
+) -> RecordBatch {
+    let options = scan_options(request, sink, limits, metadata).unwrap();
+    let session = VortexSession::empty();
+    let mut context = session.create_execution_ctx();
+    let schema = batch.schema();
+    let native = session
+        .arrow()
+        .from_arrow_record_batch(batch.clone(), schema.as_ref())
+        .unwrap();
+    let filter = options.filter.unwrap().to_vortex(&session).unwrap();
+    let matches = native
+        .clone()
+        .apply(&filter)
+        .unwrap()
+        .execute::<BoolArray>(&mut context)
+        .unwrap();
+    let filtered = native
+        .filter(matches.to_mask_fill_null_false(&mut context))
+        .unwrap();
+    let filtered = filtered
+        .slice(0..filtered.len().min(options.limit.unwrap() as usize))
+        .unwrap();
+    let target = Field::new("rows", DataType::Struct(schema.fields().clone()), false);
+    let array = session
+        .arrow()
+        .execute_arrow(filtered, Some(&target), &mut context)
+        .unwrap();
+    let columns = array
+        .as_any()
+        .downcast_ref::<ArrowStructArray>()
+        .unwrap()
+        .columns()
+        .to_vec();
+    RecordBatch::try_new(schema, columns).unwrap()
+}
+
+#[test]
+fn exact_native_service_selection_precedes_low_point_and_metadata_budgets() {
+    let snapshot = snapshot();
+    let batch = service_batch(&snapshot);
+    let sink = &snapshot.reference.id;
+    let limits = MetricsInputLimits {
+        max_points: 1,
+        max_metadata_rows: 1,
+        ..Default::default()
+    };
+    let mut selected = request("cpu");
+    selected.service_name = Some("Checkout.v2/+prod[us]*é".into());
+    let filtered = native_selection(&batch, &selected, sink, limits, false);
+    assert_eq!(filtered.num_rows(), 1); // Target is beyond 128 same-name noise rows.
+    let mut builder = InputBuilder::new(&selected, sink, limits);
+    builder.consume(&filtered, false).unwrap();
+    assert_eq!(builder.point_count, 1);
+    assert_eq!(
+        resource_service_name(builder.export.resource_metrics[0].resource.as_ref()).unwrap(),
+        selected.service_name.as_deref()
+    );
+    let unfiltered = request("cpu");
+    let first = native_selection(&batch, &unfiltered, sink, limits, false);
+    assert_eq!(first.num_rows(), 2);
+    assert_eq!(
+        InputBuilder::new(&unfiltered, sink, limits).consume(&first, false),
+        Err(MetricsInputError::BudgetExceeded)
+    );
+    // Empty selected windows discover only the same service's historical metadata.
+    selected.start_time_unix_nanos = 500;
+    selected.end_time_unix_nanos = 600;
+    assert_eq!(
+        native_selection(&batch, &selected, sink, limits, false).num_rows(),
+        0
+    );
+    let metadata = native_selection(&batch, &selected, sink, limits, true);
+    let mut builder = InputBuilder::new(&selected, sink, limits);
+    builder.consume(&metadata, true).unwrap();
+    assert_eq!(builder.point_count, 0);
+    assert_eq!(builder.metadata_rows, 1);
+    assert_eq!(builder.export.resource_metrics.len(), 1);
+    assert_eq!(
+        resource_service_name(builder.export.resource_metrics[0].resource.as_ref()).unwrap(),
+        selected.service_name.as_deref()
+    );
+    assert!(
+        points(
+            builder.export.resource_metrics[0].scope_metrics[0].metrics[0]
+                .data
+                .as_ref()
+                .unwrap()
+        )
+        .is_empty()
+    );
+    let metadata = native_selection(&batch, &unfiltered, sink, limits, true);
+    assert_eq!(
+        InputBuilder::new(&unfiltered, sink, limits).consume(&metadata, true),
+        Err(MetricsInputError::BudgetExceeded)
+    );
+    for service in [
+        "absent",
+        "CHECKOUT.v2/+prod[us]*é",
+        "Checkout.v2/+prod[us]*",
+    ] {
+        selected.service_name = Some(service.into());
+        assert_eq!(
+            native_selection(&batch, &selected, sink, limits, true).num_rows(),
+            0
+        );
+    }
+}
+
+#[test]
+fn service_projection_consistency_is_checked_even_on_unfiltered_metadata_duplicates() {
+    let snapshot = snapshot();
+    let batch = project_metrics(&fixture(), &snapshot, 42)
+        .unwrap()
+        .slice(1, 1);
+    let unfiltered = request("requests");
+    for metadata in [false, true] {
+        for value in [Some("other"), None] {
+            let corrupt = replace(
+                &batch,
+                "service_name",
+                Arc::new(StringArray::from(vec![value])),
+            );
+            let mut builder =
+                InputBuilder::new(&unfiltered, &snapshot.reference.id, Default::default());
+            if metadata {
+                builder.consume(&batch, true).unwrap();
+            } // Same descriptor/context identity.
+            assert_eq!(
+                builder.consume(&corrupt, metadata),
+                Err(MetricsInputError::Corrupt)
+            );
+        }
+        let mut selected = unfiltered.clone();
+        selected.service_name = Some("other".into());
+        assert_eq!(
+            InputBuilder::new(&selected, &snapshot.reference.id, Default::default())
+                .consume(&batch, metadata),
+            Err(MetricsInputError::Corrupt)
+        );
+    }
+    // A non-string resource value projects to null and remains valid without a service filter.
+    let mut source = fixture().message().clone();
+    source.resource_metrics[0]
+        .resource
+        .as_mut()
+        .unwrap()
+        .attributes[0]
+        .value = Some(AnyValue {
+        value: Some(AttributeValue::BoolValue(true)),
+    });
+    let source = Metrics::decode(source.encode_to_vec()).unwrap();
+    let null = project_metrics(&source, &snapshot, 42).unwrap().slice(1, 1);
+    assert!(
+        Columns { batch: &null }
+            .optional_text("service_name", 0)
+            .unwrap()
+            .is_none()
+    );
+    InputBuilder::new(&unfiltered, &snapshot.reference.id, Default::default())
+        .consume(&null, false)
+        .unwrap();
+    let mut selected = unfiltered;
+    selected.service_name = Some("true".into());
+    assert_eq!(
+        native_selection(
+            &null,
+            &selected,
+            &snapshot.reference.id,
+            Default::default(),
+            false
+        )
+        .num_rows(),
+        0
+    );
+}
+
+#[test]
+fn native_service_selection_is_optional_and_has_utf8_byte_bounds() {
+    let mut request = request("cpu");
+    request.validate().unwrap();
+    for value in [String::new(), "é".repeat(513)] {
+        request.service_name = Some(value);
+        assert_eq!(request.validate(), Err(MetricsInputError::Invalid));
+    }
+    request.service_name = Some("é".repeat(512));
+    request.validate().unwrap();
 }
