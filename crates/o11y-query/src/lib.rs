@@ -1,6 +1,7 @@
 //! Trusted, credentialless Prometheus CLI execution over one complete pinned SDK source.
 //! The caller supplies an already-authorized delegated Project; no credential discovery occurs.
 
+mod instant;
 mod process;
 mod protocol;
 
@@ -19,7 +20,8 @@ use o11y_storage::{
 use prost::Message;
 use spiral::Project;
 
-pub use protocol::{MatrixSeries, MatrixValue, MetricDescriptor, MetricFamily};
+pub use instant::{InstantQuery, InstantResult};
+pub use protocol::{InstantSample, MatrixSeries, MatrixValue, MetricDescriptor, MetricFamily};
 
 pub const PROTOCOL_VERSION: u32 = 1;
 pub const ENGINE: &str = "prometheus-v0.316.0";
