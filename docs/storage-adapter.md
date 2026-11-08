@@ -275,10 +275,10 @@ points, temporality, resets, stale/no-recorded values and source intervals. Blin
 retried deltas/counts or averaging percentiles is incorrect. This raw-point adapter does not evaluate PromQL, maintain rollups, build a series catalog/index,
 write derived sketches or keep a publication journal. It makes no exactly-once guarantee.
 The separate [complete-input reader](metrics-input.md) and
-[reference evaluator worker](../adapters/prometheus/README.md) are query foundations,
-not a running evaluated-range API.
-Metric-native bucket/exemplar/summary evaluation, rollups and measured global cardinality/layout
-optimizations are later work. Official-fixture/Arrow/public-expression tests are complemented
+[reference evaluator worker](../adapters/prometheus/README.md) now compose the
+[bounded generated evaluation APIs](metrics-evaluation.md), with complete input and explicit
+unsupported/budget errors. Delta/exponential-histogram/summary evaluation, exemplar navigation,
+rollups and measured global cardinality/layout optimizations remain later work. Official-fixture/Arrow/public-expression tests are complemented
 by the [real SDK storage proof](metrics-storage-qualification.md) and
 [stock Collector/runtime proof](metrics-runtime-qualification.md). These qualify scoped raw
 writes/reads; they do not qualify metric evaluation or performance.
@@ -296,3 +296,7 @@ Idle summary quantile values may be NaN: the
 requires that representation when no recent events exist. Their native Float64 list children
 and official protobuf retain the bits; they are not converted into a missing/stale point.
 Quantile ranks still require ordered values in [0,1], and negative quantile values are rejected.
+
+The [configured metric evaluation APIs](metrics-evaluation.md) now compose the complete
+reader with the official worker and delegated user client. Their 20,000-point/8-MiB input
+bounds fail rather than approximating mathematical results.

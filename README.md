@@ -50,12 +50,13 @@ series without rates, accumulation or percentile computation. A separate live
 [Collector/runtime proof](docs/metrics-runtime-qualification.md) verify exact values and arrays
 through real services. These installation-fixture reads do not replace delegated-user queries.
 
-PromQL/evaluated ranges, rollups, tail/pagination, production deployment and wider operational
-capabilities remain under the epic's tasks. A pinned official
-[Prometheus evaluator worker](adapters/prometheus/README.md) and
-[complete immutable input reader](docs/metrics-input.md) provide the next query foundations;
-they are not yet wired into the running app's query API. No capacity or production
-availability claim is made.
+Optional [bounded metric evaluation](docs/metrics-evaluation.md) now connects the pinned official
+[Prometheus evaluator](adapters/prometheus/README.md) to a [complete immutable native reader](docs/metrics-input.md),
+generated delegated APIs and the public Spiral time-series UI. It supports one explicit raw
+metric with gauge/cumulative sum/classic histogram semantics; unsupported data and exceeded
+budgets fail explicitly. Raw all-family exploration remains available. Rollups, wider Prometheus
+compatibility, tail/pagination, production deployment and operational qualification remain under
+the epic's tasks. No capacity or production availability claim is made.
 
 The existing `apps/logs/`, `packages/otel_schema/` and `infra/` directories contain the historical
 Python/GCP prototype. Its scripts are not the new app's startup or deployment procedure.

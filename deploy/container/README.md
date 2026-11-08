@@ -127,7 +127,7 @@ docker run --rm -i --network none --read-only --cap-drop ALL \
 Plan and describe responses carry the worker protocol, engine and mapping version IDs.
 Description aliases come from the official translator, including sorted histogram family
 aliases. Source authorization, complete input, immutable Table provenance, process bounds and
-hard cancellation remain the future Rust execution host's responsibility. This helper does
+hard cancellation are implemented by the [Rust execution host](../../crates/o11y-query/README.md). This helper does
 not open a TSDB, start a server, discover tokens or call Spiral services.
 
 Current database transport supports only loopback or a Unix socket, not remote PostgreSQL TLS.
@@ -300,3 +300,22 @@ or GCP service was accessed. This result mechanically qualifies the integrated R
 worker as Linux artifacts plus the unconfigured HTTP/static shell. It does **not** qualify
 configured Linux PostgreSQL/Spiral reads, authenticated end-to-end Linux evaluation, human
 OAuth, the pending new UI image or browser rendering; those require separate evidence.
+
+
+## Evaluated-range UI artifact — 2026-11-08
+
+UI source `b902c13` built successfully with the committed web Dockerfile and npm lock for
+linux/arm64. The local tag `o11y-web:range-b902c13` has image identity
+`sha256:e6bba424c308ebfd81e2277d381ccaff08c3c48396942c4050852cffb36ff5ad`.
+No public Application/browser settings were supplied to this build; sign-in remains unconfigured.
+The artifact contains the real lazy metrics range UI and public Spiral chart packages, not
+rendered or synthetic telemetry fixtures. Host typecheck, all 53 DOM tests, production build
+and npm production audit (zero findings) passed for that UI source.
+
+The ownership-labelled smoke paired it with the integrated backend
+`o11y-backend:query-integrated-a06a286` above. Backend health 200, static health 204, same-origin
+proxy/callback 200, missing assets 404, non-root users and graceful exits `[0,0]` passed.
+All owned containers/network were removed. Both images and build cache remain local.
+This qualifies current Linux artifacts and HTTP/static behavior. It does not qualify canvas
+pixels, configured browser OAuth, authenticated Linux source evaluation or cloud deployment.
+No image was pushed and no GCP operation occurred.
