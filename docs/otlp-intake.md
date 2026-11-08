@@ -89,3 +89,65 @@ rather than merge two conflicting fallbacks; otherwise Axum rejects composition.
 The pinned upstream workspace needs `CARGO_UNSTABLE_BINDEPS=true cargo fmt --all`
 for formatting because some upstream manifests use nightly artifact dependencies.
 No GCP deployment is authorized before 2026-11-09 and renewed user login.
+
+## Opt-in real Collector qualification
+
+`qualify_spiral_logs` composes this router with the real `ProducerAuthenticator`,
+`SpiralInstallationAdmission` and `SpiralLogsWriter`. It requires an explicitly
+provisioned disposable fixture manifest, the fixture Application and producer
+private JWK files, a remote ScanDAL endpoint, and the existing owned logs Table ID:
+
+```sh
+cargo run -p o11y-ingest --example qualify_spiral_logs -- \
+  /private/fixture/manifest.json /private/keys/application-private.jwk.json \
+  /private/keys/producer-private.jwk.json https://scandal.example \
+  EXISTING_TABLE_UUID
+```
+
+The fixture's workload must have the exact audience `<origin>/sinks/<sink_id>`.
+Application and producer credentials use public private-key JWT providers; the
+installation connection renews through the registered Application's assertion
+provider. No ambient credentials or static production-token fallback are used.
+The sink directory is an explicit in-memory fixture. Current installation state,
+permission checks, producer signatures, Table writes and Catalog publication are
+real platform operations. The existing Table must be bound at
+`main:logs_qualification` within the fixture Project; this example creates no
+Project, installation or Table and changes no grants.
+
+The example serves intake on loopback, starts stock Collector 0.139.0 through the
+existing `integration.py` ownership helpers, sends two distinct official protobuf
+logs through its loopback OTLP receiver, and reads the same stable Table through
+an independent SDK connection. It verifies native body/service fields and the
+stored typed log record, including an integer above JavaScript's exact range.
+This is a small owned-fixture scan, not a production search implementation.
+
+The printed Collector recovery directory is private (0700), with private (0600)
+files. It holds a short-lived exact-sink producer bearer only in the mounted
+Collector configuration, never Docker environment values or console output.
+The local Collector runs as root so it can read that private bind mount. Its
+export queue and upstream batching are disabled: its HTTP success waits for the
+real intake's awaited publication. This profile is for qualification, not a
+production collector identity-renewal or durability configuration. The producer
+bearer is issued for this bounded exercise and is not renewed inside Collector.
+
+Resources remain for the fixture owner's coordinated cleanup. Stop the owned
+Collector using the exact printed recovery path:
+
+```sh
+python3 scripts/integration.py cleanup /exact/printed/collector/state
+python3 scripts/integration.py cleanup /exact/printed/collector/state --execute
+```
+
+Remove the private state directory after inspecting it and completing Docker
+cleanup; its configuration contains a credential. Spiral resources belong to the
+shared fixture owner's cleanup. Never prune Docker or delete unrelated resources.
+A passing run establishes only the recorded source/service/Collector combination,
+not released-package, multi-zone, cloud-deployment or production-load qualification.
+
+The composed live qualification is currently gated: the owned fixture's installation
+can append and independently read the native Table, but the current admission
+adapter's direct `table:write` check against that native Table UUID returns denied.
+The same permission check against the owning Project succeeds. The example checks
+the live admission provider before starting Collector and stops on denial; it does
+not substitute a Project check, weaken grants or use a test publisher. This is a
+source/service authorization-boundary mismatch, not a successful end-to-end result.
