@@ -27,7 +27,7 @@ ambient personal credential is used for the data path. The existing user SDK log
 only to provision and clean the owned fixture. No PostgreSQL, control API, Collector or
 background promotion scheduler is involved.
 
-The planned workload publishes twelve logs:
+The bounded workload publishes twelve logs:
 
 1. Publish two three-log batches through the actual app writer; retain the exact six-row
    version and all canonical Arrow values/known protobuf/context bytes keyed by real RowIDs.
@@ -97,5 +97,45 @@ The first oracle verified expected-marker membership and total cardinality, but 
 reject duplicate markers masking a missing expected marker. Its filtered record in
 [schema-backfill-evidence.json](schema-backfill-evidence.json) is retained as limited-oracle
 mechanics, not relabelled as the final complete-marker proof. A separate source checkpoint
-adds unique and complete expected-marker checks with a duplicate/missing regression. A
-fresh bounded execution of that corrected checkpoint is required for the stronger result.
+adds unique and complete expected-marker checks with a duplicate/missing regression. The
+fresh bounded execution below supplies the stronger result.
+
+
+## Corrected installed-service result
+
+The fresh corrected source checkpoint `128fd1d109853da7fa16507c94f94e8121877fda` passed on
+2026-11-08 with frozen binary SHA-256
+`9be3bc9dba6e3f50f5dc77dea5fe1715e856157c3e2291c2df237d91657a01f9` and the unchanged
+clean pinned SDK. This binary executed from its frozen copy, not a mutable target output.
+
+The complete unique expected marker set and known protobuf/context equality passed at each
+read. All twenty canonical V1 Arrow columns stayed equal for retained real RowIDs. The
+six-row exact snapshot retained its old schema; the eight-row exact snapshot retained its
+nullable added field with all null values after later append/backfill versions existed.
+
+| Observed version | Rows | Filled added values | Null added values |
+| --- | ---: | ---: | ---: |
+| Added nullable column | 6 | 0 | 6 |
+| App append after alteration | 8 | 0 | 8 |
+| Concurrent append won; stale patch rejected | 10 | 0 | 10 |
+| Repinned partial RowID patch | 10 | 2 | 8 |
+| App append after backfill | 12 | 2 | 10 |
+
+The stale Catalog result was a definite `Conflict`. Backfill targeted actual RowIDs `0` and
+`4`, selected through their observed log markers rather than assumed scan positions. Public
+fragment UUIDs remained unchanged across alteration and the patch; app appends added their
+new fragments. This still does not identify unchanged physical raw files.
+
+Stable Table `24b72ac8-72b3-474f-8847-fbbb3d8238e5` remained at the same owned binding throughout.
+The filtered evidence records every exact version and both source/binary identities. Across
+the initial limited-oracle and corrected runs, 24 logs were published in separate fixtures.
+All eight exact owned resource reads were independently rechecked as 404 after cleanup,
+both resource manifests were empty and both generated-key directories absent. The synchronous
+qualifier children had exited; no server, container or database process was created.
+
+Local checks: three scoped Arrow/oracle tests, scoped example clippy with warnings denied,
+Rust formatting, and Python ruff/type checks passed. No root manifests/lockfiles or permanent
+dependencies changed. Normal saved SDK login renewal used only public
+`DeviceAuthBuilder.refresh_tokens(None)`; a temporary feature/helper and lock changes were
+restored before source freezing/provisioning. No browser sign-in or GCP operation occurred.
+The original frozen source/binary and the stronger corrected proof remain distinct.
