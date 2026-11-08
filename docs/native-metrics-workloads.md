@@ -23,10 +23,10 @@ per-query medians from the two orders, in milliseconds:
 
 | Workload | Plain Vortex | Parquet | Public SDK/native Table |
 | --- | --- | --- | --- |
-| Full integer count/sum | 1.34–1.39 | 3.25–3.29 | 3.43–3.44 |
-| Exact name/service/time projection | 1.57–1.61 | 1.44–1.52 | 1.08–1.28 |
-| Histogram array projection | 1.72–1.74 | 1.78–1.88 | 7.68–7.75 |
-| Grouped integer aggregation | 3.59–3.62 | 7.25–7.29 | 20.45–20.69 |
+| Full integer count/sum | 1.34–1.39 | 3.25–3.29 | 3.43 |
+| Exact name/service/time projection | 1.57–1.61 | 1.44–1.51 | 1.08–1.27 |
+| Histogram array projection | 1.72–1.74 | 1.78–1.88 | 7.68–7.74 |
+| Grouped integer aggregation | 3.59–3.61 | 7.26–7.29 | 20.45–20.68 |
 
 The SDK lane exercises an additional execution path; it is not an isolated file-format
 comparison. Its fixture preparation uses the framework's local Arbor writer, so it qualifies
