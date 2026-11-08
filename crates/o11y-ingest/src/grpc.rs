@@ -23,6 +23,7 @@ use o11y_telemetry::otlp::collector::trace::v1::{
 use tonic::{Request as GrpcRequest, Response as GrpcResponse, Status};
 
 use http_body_util::LengthLimitError;
+use o11y_admission::AdmissionKey;
 use o11y_auth::{AdmissionError, AuthenticatedSink, InstallationAdmission};
 use o11y_model::{Signal, SinkRepository};
 use o11y_telemetry::{Logs, Metrics, Traces};
@@ -82,7 +83,40 @@ where
         return Status::unavailable("intake temporarily overloaded").into_http::<Body>();
     };
     let result = timeout(state.limits.request_timeout, async {
-        let (parts, body) = request.into_parts();
+        let (mut parts, body) = request.into_parts();
+        let signal = match parts.uri.path() {
+            "/opentelemetry.proto.collector.logs.v1.LogsService/Export" => Signal::Logs,
+            "/opentelemetry.proto.collector.trace.v1.TraceService/Export" => Signal::Traces,
+            "/opentelemetry.proto.collector.metrics.v1.MetricsService/Export" => Signal::Metrics,
+            _ => return Err(Status::not_found("resource not found or not authorized")),
+        };
+        let token =
+            bearer(&parts.headers).ok_or_else(|| admission(AdmissionError::Unauthorized))?;
+        let sink = state
+            .authenticator
+            .authenticate_audience(token)
+            .await
+            .map_err(admission)?;
+        if !sink
+            .snapshot()
+            .destinations
+            .iter()
+            .any(|destination| destination.signal == signal)
+        {
+            return Err(admission(AdmissionError::NotFound));
+        }
+        let key = AdmissionKey::new(
+            sink.snapshot().installation.installation_id.clone(),
+            Some(sink.snapshot().reference.id.clone()),
+        )
+        .map_err(|_| Status::unavailable("intake temporarily overloaded"))?;
+        let _scope_permit = state
+            .admission
+            .try_acquire(key)
+            .map_err(|_| Status::unavailable("intake temporarily overloaded"))?;
+        // Only this authenticated middleware supplies the checked immutable revision.
+        // Keep the scope permit in this future through tonic decoding and awaited publication.
+        parts.extensions.insert(sink);
         // Unary gRPC frame: five framing bytes plus one bounded uncompressed message.
         // This also bounds malformed multi-frame requests and body-read time before tonic decoding.
         let body = to_bytes(body, state.limits.max_body_bytes.saturating_add(5))
@@ -114,30 +148,11 @@ impl<R, I, P, T, M> Clone for Service<R, I, P, T, M> {
         Self(self.0.clone())
     }
 }
-impl<R: SinkRepository, I: InstallationAdmission, P, T, M> Service<R, I, P, T, M> {
-    async fn admit<Q>(
-        &self,
-        request: &GrpcRequest<Q>,
-        signal: Signal,
-    ) -> Result<AuthenticatedSink, Status> {
-        let headers = request.metadata().as_ref();
-        let token = bearer(headers).ok_or_else(|| admission(AdmissionError::Unauthorized))?;
-        let sink = self
-            .0
-            .authenticator
-            .authenticate_audience(token)
-            .await
-            .map_err(admission)?;
-        if !sink
-            .snapshot()
-            .destinations
-            .iter()
-            .any(|destination| destination.signal == signal)
-        {
-            return Err(admission(AdmissionError::NotFound));
-        }
-        Ok(sink)
-    }
+fn admitted<Q>(request: &mut GrpcRequest<Q>) -> Result<AuthenticatedSink, Status> {
+    request
+        .extensions_mut()
+        .remove::<AuthenticatedSink>()
+        .ok_or_else(|| Status::unauthenticated("invalid producer credential"))
 }
 #[tonic::async_trait]
 impl<R, I, P, T, M> LogsService for Service<R, I, P, T, M>
@@ -150,9 +165,9 @@ where
 {
     async fn export(
         &self,
-        request: GrpcRequest<ExportLogsServiceRequest>,
+        mut request: GrpcRequest<ExportLogsServiceRequest>,
     ) -> Result<GrpcResponse<ExportLogsServiceResponse>, Status> {
-        let sink = self.admit(&request, Signal::Logs).await?;
+        let sink = admitted(&mut request)?;
         let logs = Logs::decode(request.into_inner().encode_to_vec())
             .map_err(|_| Status::invalid_argument("invalid telemetry"))?;
         self.0
@@ -176,9 +191,9 @@ where
 {
     async fn export(
         &self,
-        request: GrpcRequest<ExportTraceServiceRequest>,
+        mut request: GrpcRequest<ExportTraceServiceRequest>,
     ) -> Result<GrpcResponse<ExportTraceServiceResponse>, Status> {
-        let sink = self.admit(&request, Signal::Traces).await?;
+        let sink = admitted(&mut request)?;
         let traces = Traces::decode(request.into_inner().encode_to_vec())
             .map_err(|_| Status::invalid_argument("invalid telemetry"))?;
         self.0
@@ -202,9 +217,9 @@ where
 {
     async fn export(
         &self,
-        request: GrpcRequest<ExportMetricsServiceRequest>,
+        mut request: GrpcRequest<ExportMetricsServiceRequest>,
     ) -> Result<GrpcResponse<ExportMetricsServiceResponse>, Status> {
-        let sink = self.admit(&request, Signal::Metrics).await?;
+        let sink = admitted(&mut request)?;
         let metrics = Metrics::decode(request.into_inner().encode_to_vec())
             .map_err(|_| Status::invalid_argument("invalid telemetry"))?;
         self.0

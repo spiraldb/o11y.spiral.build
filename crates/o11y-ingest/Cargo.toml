@@ -12,6 +12,7 @@ workspace = true
 axum.workspace = true
 futures.workspace = true
 http-body-util = "0.1"
+o11y-admission = { path = "../o11y-admission" }
 o11y-auth = { path = "../o11y-auth" }
 o11y-model = { path = "../o11y-model" }
 o11y-telemetry = { path = "../o11y-telemetry" }

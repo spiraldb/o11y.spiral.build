@@ -166,7 +166,8 @@ async fn grpc_authentication_and_publication_errors_are_opaque() {
         client.export(compressed).await.unwrap_err().code(),
         Code::Unimplemented
     );
-    assert_eq!(*fixture.repository.reads.lock(), 0);
+    // Unsupported tonic compression is rejected after verified pre-body admission.
+    assert_eq!(*fixture.repository.reads.lock(), 1);
     *fixture.installation.0.lock() = Err(AdmissionError::NotFound);
     let error = client
         .export(authorized(
@@ -223,7 +224,7 @@ async fn grpc_bounds_reject_before_effects_and_deadline_is_retryable() {
         .unwrap_err();
     assert_eq!(error.code(), Code::ResourceExhausted);
     assert!(fixture.publisher.captured.lock().is_empty());
-    assert_eq!(*fixture.repository.reads.lock(), 0);
+    assert_eq!(*fixture.repository.reads.lock(), 1);
     let fixture = Fixture::with_traces(
         Publisher {
             block: true,
@@ -291,7 +292,7 @@ async fn grpc_signal_not_configured_is_concealed_without_publication() {
 }
 
 #[tokio::test]
-async fn grpc_body_transport_failure_and_slow_body_are_retryable_without_admission() {
+async fn grpc_body_transport_failure_and_slow_body_are_retryable_before_publication() {
     let fixture = Fixture::with_traces(
         Publisher::default(),
         IntakeLimits::new(1024, 1, Duration::from_millis(100)).unwrap(),
@@ -317,6 +318,6 @@ async fn grpc_body_transport_failure_and_slow_body_are_retryable_without_admissi
         assert_eq!(status.code(), expected);
         assert!(!status.message().contains("private"));
     }
-    assert_eq!(*fixture.repository.reads.lock(), 0);
+    assert_eq!(*fixture.repository.reads.lock(), 2);
     assert!(fixture.publisher.captured.lock().is_empty());
 }

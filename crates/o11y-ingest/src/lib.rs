@@ -13,6 +13,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use futures::future::BoxFuture;
 use http_body_util::LengthLimitError;
+use o11y_admission::{AdmissionGate, AdmissionKey, AdmissionLimits};
 use o11y_auth::{AdmissionError, AuthenticatedSink, InstallationAdmission, ProducerAuthenticator};
 use o11y_model::{Signal, SinkId, SinkRepository};
 use o11y_telemetry::otlp::collector::logs::v1::ExportLogsServiceResponse;
@@ -89,16 +90,17 @@ impl TracesPublisher for DisabledTraces {
     }
 }
 
-/// Per-router bounds. Requests above the concurrency bound are rejected without waiting.
+/// Per-router process-local bounds. Front-door and verified scope pressure never waits.
 #[derive(Clone, Copy, Debug)]
 pub struct IntakeLimits {
     max_body_bytes: usize,
     max_concurrent_requests: usize,
     request_timeout: Duration,
+    scope_limits: AdmissionLimits,
 }
 
 #[derive(Clone, Copy, Debug, thiserror::Error)]
-#[error("intake limits must be positive and concurrency must fit a semaphore")]
+#[error("intake limits must be positive, scope caps ordered and concurrency fit a semaphore")]
 pub struct InvalidLimits;
 
 impl IntakeLimits {
@@ -118,16 +120,34 @@ impl IntakeLimits {
             max_body_bytes,
             max_concurrent_requests,
             request_timeout,
+            scope_limits: AdmissionLimits {
+                global: max_concurrent_requests,
+                per_installation: max_concurrent_requests.div_ceil(2),
+                per_sink: Some(max_concurrent_requests.div_ceil(2).div_ceil(2)),
+            },
         })
+    }
+
+    /// Override process-local post-auth scope caps. A missing sink cap disables that dimension.
+    /// Caps must be positive and ordered per-sink <= per-installation <= global.
+    pub fn with_scope_limits(
+        mut self,
+        per_installation: usize,
+        per_sink: Option<usize>,
+    ) -> Result<Self, InvalidLimits> {
+        let limits = AdmissionLimits {
+            global: self.max_concurrent_requests,
+            per_installation,
+            per_sink,
+        };
+        AdmissionGate::new(limits).map_err(|_| InvalidLimits)?;
+        self.scope_limits = limits;
+        Ok(self)
     }
 }
 impl Default for IntakeLimits {
     fn default() -> Self {
-        Self {
-            max_body_bytes: 1024 * 1024,
-            max_concurrent_requests: 16,
-            request_timeout: Duration::from_secs(30),
-        }
+        Self::new(1024 * 1024, 16, Duration::from_secs(30)).expect("static intake limits")
     }
 }
 
@@ -138,6 +158,7 @@ struct Intake<R, I, P, T, M> {
     metrics: M,
     limits: IntakeLimits,
     permits: Semaphore,
+    admission: AdmissionGate,
 }
 
 type IntakeState<R, I, P, T, M> = State<Arc<Intake<R, I, P, T, M>>>;
@@ -162,6 +183,7 @@ where
             metrics: DisabledMetrics,
             limits,
             permits: Semaphore::new(limits.max_concurrent_requests),
+            admission: AdmissionGate::new(limits.scope_limits).expect("validated intake limits"),
         }),
         Signals::Logs,
     )
@@ -190,6 +212,7 @@ where
         metrics: DisabledMetrics,
         limits,
         permits: Semaphore::new(limits.max_concurrent_requests),
+        admission: AdmissionGate::new(limits.scope_limits).expect("validated intake limits"),
     });
     http_router(state.clone(), Signals::LogsTraces).merge(grpc::router(state, false))
 }
@@ -219,6 +242,7 @@ where
         metrics,
         limits,
         permits: Semaphore::new(limits.max_concurrent_requests),
+        admission: AdmissionGate::new(limits.scope_limits).expect("validated intake limits"),
     });
     http_router(state.clone(), Signals::All).merge(grpc::router(state, true))
 }
@@ -379,6 +403,39 @@ where
     let Some(token) = bearer(headers).map(str::to_owned) else {
         return admission_failure(AdmissionError::Unauthorized);
     };
+    // Verify exact scope and retain one immutable revision before accepting body work.
+    // authenticate_sink resolves one immutable revision; never reload it for publication.
+    let sink = match state
+        .authenticator
+        .authenticate_sink(SinkId(id), &token)
+        .await
+    {
+        Ok(sink) => sink,
+        Err(error) => return admission_failure(error),
+    };
+    if !sink
+        .snapshot()
+        .destinations
+        .iter()
+        .any(|destination| destination.signal == signal)
+    {
+        return admission_failure(AdmissionError::NotFound);
+    }
+    let Ok(key) = AdmissionKey::new(
+        sink.snapshot().installation.installation_id.clone(),
+        Some(sink.snapshot().reference.id.clone()),
+    ) else {
+        return failure(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "intake temporarily overloaded",
+        );
+    };
+    let Ok(_scope_permit) = state.admission.try_acquire(key) else {
+        return failure(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "intake temporarily overloaded",
+        );
+    };
     let body = match to_bytes(request.into_body(), state.limits.max_body_bytes).await {
         Ok(body) => body,
         Err(error)
@@ -413,24 +470,6 @@ where
     let Ok(payload) = payload else {
         return failure(StatusCode::BAD_REQUEST, "invalid OTLP protobuf");
     };
-    // Read the body first so authentication checks current authority immediately before dispatch.
-    // authenticate_sink resolves one immutable revision; never reload it for publication.
-    let sink = match state
-        .authenticator
-        .authenticate_sink(SinkId(id), &token)
-        .await
-    {
-        Ok(sink) => sink,
-        Err(error) => return admission_failure(error),
-    };
-    if !sink
-        .snapshot()
-        .destinations
-        .iter()
-        .any(|destination| destination.signal == signal)
-    {
-        return admission_failure(AdmissionError::NotFound);
-    }
     let result = match payload {
         Telemetry::Logs(logs) => state.publisher.publish(sink, logs).await,
         Telemetry::Traces(traces) => state.traces.publish(sink, traces).await,

@@ -31,11 +31,17 @@ Missing, denied, inactive and mismatched resources share an opaque 404 response.
 Invalid producer credentials return 401. The checked snapshot must include the requested
 signal destination; requesting a disabled signal cannot publish.
 
-HTTP reads a bounded body and decodes the official signal message, then calls
-`authenticate_sink` immediately before publication. Official tonic services use the
-same admission core with `authenticate_audience` after standard decoding. The authenticator
-resolves one immutable sink revision. That same `AuthenticatedSink` and the
-signal-specific `o11y_telemetry` wrapper go to the publisher; intake never reloads routing.
+HTTP validates static protocol headers, calls `authenticate_sink`, checks the enabled
+signal and acquires a process-local scope permit before reading or decoding the body.
+The gRPC middleware uses the exact verified sink audience and registered service path
+with `authenticate_audience`, checks the enabled signal and acquires the same gate
+before application body polling or invoking tonic decoding. It transfers only
+the trusted `AuthenticatedSink` through request extensions, rather than re-authenticating
+or constructing scope keys from unverified token claims. The authenticator resolves one
+immutable sink revision. That same checked snapshot and signal-specific
+`o11y_telemetry` wrapper go to the publisher; intake never reloads routing. Admission
+occurs before upload, so it does not fence sink/allowlist revocation racing an already
+admitted body or publication. Actual SDK writes still enforce destination authority.
 HTTP wrappers retain original request bytes; standard tonic decoding normalizes gRPC to
 known fields. The storage adapter defines the writer's supported stored representation.
 No claim of preserving unknown future protobuf fields in Tables follows from intake.
@@ -52,12 +58,29 @@ I/O.
 
 ## Bounds and outcomes
 
-Defaults are a 1 MiB body, 16 concurrent requests and a 30-second request deadline.
-`IntakeLimits::new` allows positive bounds. The deadline covers body reception,
-authentication and awaited publication. New requests are rejected immediately when
-all permits are in use. These are process-local bounds, not measured capacity or
-per-tenant budgets. The host must also bound connections and headers, configure
-TLS, and apply admission budgets appropriate to its deployment.
+Defaults are a 1 MiB body, 16 global front-door requests and a 30-second full-request
+deadline. The existing pre-auth global semaphore is shared across protocols and signals.
+A second, shared post-auth gate bounds body decoding/normalization and awaited publication:
+16 global, 8 per verified installation and 4 per verified sink. For custom global `N`,
+`IntakeLimits::new` defaults installation capacity to `ceil(N/2)` and sink capacity to
+`ceil(installation/2)`. At `N >= 2` a single verified installation cannot occupy all
+post-auth capacity. `with_scope_limits(per_installation, per_sink)` accepts positive caps
+ordered sink <= installation <= global; `None` disables only the sink dimension.
+
+Pressure is rejected immediately with static messages; no waiting queue or scope counts
+are exposed. New scope pressure returns HTTP 503 with `Retry-After: 1`, or gRPC
+`Unavailable`. Existing front-door pressure retains HTTP 429 / gRPC `Unavailable`.
+The scope permit remains held through body reception, decoding and awaited publication,
+and is released when that future completes, fails, times out or is cancelled. Tonic
+client cancellation is tested through the actual HTTP/2 generated client. Success still
+requires completed synchronous publication, with no partial-success or background handoff.
+
+The full deadline includes authentication, body reception and publication. These are
+process-local request/work bounds, not cluster-wide quotas, resource reservations,
+pre-auth connection fairness or hard RSS limits. One installation can still occupy the
+front door while credentials or uploads are being checked. The host must separately
+bound connections and headers and configure public TLS. Unit adapters plus signed JWTs
+qualify protocol admission/cancellation behavior here; they do not qualify live SDK writes.
 
 Success is HTTP 200 with the corresponding official Export response and no
 `partial_success`. gRPC returns the corresponding official unary response. Errors use the generated `google.rpc.Status` protobuf type
@@ -68,6 +91,7 @@ The narrow protocol behavior follows the [OTLP specification](https://openteleme
 | --- | --- | --- |
 | Malformed protobuf or permanent publisher validation failure | 400 | Permanent |
 | Invalid producer credential | 401 | Correct credentials |
+| Verified installation/sink work cap exhausted | 503 with Retry-After | Retry |
 | Missing/denied sink, installation or destination | 404 | Permanent for this request |
 | Unsupported media type or compression | 415 | Correct sender configuration |
 | Body above configured limit | 413 | Reduce request size |

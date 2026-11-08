@@ -115,6 +115,7 @@ impl TracesPublisher for Publisher {
 
 struct Fixture {
     _server: MockServer,
+    signer: RsaKeyPair,
     router: Router,
     token: String,
     snapshot: SinkSnapshot,
@@ -174,21 +175,7 @@ impl Fixture {
             .unwrap()
             .as_secs()
             + 300;
-        let claims = json!({"iss":server.uri(), "sub":"work_fixture", "client_id":"work_fixture", "org_id":"org_fixture", "inst":"inst_fixture", "aud":format!("https://o11y.example/sinks/{}",snapshot.reference.id), "exp": expires});
-        let input = format!(
-            "{}.{}",
-            URL_SAFE_NO_PAD.encode(json!({"alg":"RS256","kid":"fixture"}).to_string()),
-            URL_SAFE_NO_PAD.encode(claims.to_string())
-        );
-        let mut signature = vec![0; rsa.public_modulus_len()];
-        rsa.sign(
-            &RSA_PKCS1_SHA256,
-            &SystemRandom::new(),
-            input.as_bytes(),
-            &mut signature,
-        )
-        .unwrap();
-        let token = format!("{input}.{}", URL_SAFE_NO_PAD.encode(signature));
+        let token = signed_token(&server, &rsa, &snapshot, expires);
         let repository = Repository {
             snapshot: snapshot.clone(),
             reads: Arc::default(),
@@ -211,6 +198,7 @@ impl Fixture {
         .unwrap();
         Self {
             _server: server,
+            signer: rsa,
             router: if traces {
                 signals_router(auth, publisher.clone(), publisher.clone(), limits)
             } else {
@@ -233,6 +221,30 @@ impl Fixture {
     async fn send(&self, request: HttpRequest<Body>) -> Response {
         self.router.clone().oneshot(request).await.unwrap()
     }
+}
+fn signed_token(
+    server: &MockServer,
+    rsa: &RsaKeyPair,
+    snapshot: &SinkSnapshot,
+    expires: u64,
+) -> String {
+    let claims = json!({"iss":server.uri(), "sub":"work_fixture", "client_id":"work_fixture",
+        "org_id":snapshot.installation.organization_id.as_str(), "inst":snapshot.installation.installation_id.as_str(),
+        "aud":format!("https://o11y.example/sinks/{}",snapshot.reference.id), "exp": expires});
+    let input = format!(
+        "{}.{}",
+        URL_SAFE_NO_PAD.encode(json!({"alg":"RS256","kid":"fixture"}).to_string()),
+        URL_SAFE_NO_PAD.encode(claims.to_string())
+    );
+    let mut signature = vec![0; rsa.public_modulus_len()];
+    rsa.sign(
+        &RSA_PKCS1_SHA256,
+        &SystemRandom::new(),
+        input.as_bytes(),
+        &mut signature,
+    )
+    .unwrap();
+    format!("{input}.{}", URL_SAFE_NO_PAD.encode(signature))
 }
 fn payload() -> &'static [u8] {
     include_bytes!("../../../fixtures/otel/logs.pb")
@@ -311,7 +323,7 @@ async fn malformed_oversized_media_and_compression_never_publish() {
         .await;
     }
     assert!(fixture.publisher.captured.lock().is_empty());
-    assert_eq!(*fixture.repository.reads.lock(), 0);
+    assert_eq!(*fixture.repository.reads.lock(), 2);
 }
 
 #[tokio::test]
@@ -444,3 +456,6 @@ mod grpc_tests;
 
 #[path = "metrics_tests.rs"]
 mod metrics_tests;
+
+#[path = "scope_tests.rs"]
+mod scope_tests;

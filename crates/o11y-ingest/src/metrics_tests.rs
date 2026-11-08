@@ -283,7 +283,7 @@ async fn metrics_malformed_oversized_and_compressed_requests_never_publish() {
         status.code(),
         Code::Internal | Code::InvalidArgument
     ));
-    assert_eq!(*fixture.repository.reads.lock(), 0);
+    assert_eq!(*fixture.repository.reads.lock(), 5);
     assert!(fixture.publisher.captured.lock().is_empty());
 }
 
