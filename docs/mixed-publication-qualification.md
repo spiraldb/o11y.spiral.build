@@ -1,0 +1,143 @@
+# Mixed-signal publication qualification
+
+On 2026-11-08, three bounded native-host scenarios passed against public Spiral services.
+Each used one uniquely owned Application/installation, two Projects, two sinks and six
+stable Tables. The stock contrib Collector was pinned to 0.139.0. This proves installation
+SDK publication/read mechanics; it does not qualify delegated-human OAuth or interactive
+query authority, two installations, Linux configured artifacts, throughput, physical scan
+bytes, hard RSS limits, power-loss durability or exactly-once delivery.
+
+The filtered [evidence](mixed-publication-evidence.json) records Table/version identities,
+counts, source/artifact identities and cleanup. Credentials and private paths are omitted.
+The last live scenario's qualifier/harness source hashes identify the live-source checkpoint;
+subsequent evidence-persistence edits are recorded separately.
+
+## Frozen-runtime queue and ambiguous-response scenario
+
+The native macOS/arm64 backend and renewal helper were immutable copies built from
+`93503810616923700d3051dbfafca2a9b7df403b`. Their SHA-256 values are in the evidence.
+
+Both sinks accepted logs, traces and all five metric families through Collector pipelines
+exporting standard HTTP protobuf and gRPC. Separate renewable installation SDK clients
+reopened the stable Tables while writes ran. The readers checked every observed native
+sink/service identity. Their read intervals overlapped successful intake requests in
+24 observations per reader; this is concurrency evidence, not a benchmark.
+
+The backend stopped before the next bounded batch. Collector acceptance at that point
+meant persistent queue acceptance, **not an application publication acknowledgment**. The
+Collector was killed with SIGKILL and replaced using its retained file-storage volume;
+the native backend restarted against the same migrated PostgreSQL database. Independent
+SDK reads then found the queued markers in the same six Tables.
+
+A trusted local HTTP response proxy forwarded three distinctive requests, waited for real
+application HTTP 200, and returned 503 downstream once for each request. The Collector
+retried them. The oracle required at least two copies of **every** expected known payload
+in that phase; repeated copies of one payload could not mask another missing payload.
+The stored duplicates are ordinary at-least-once behavior. gRPC exports used the standard
+TLS proxy without this response fault.
+
+The original producer credential was admitted with 200 and later rejected with 401 after
+its original lifetime plus verifier leeway. The same renewal-helper processes changed the
+watched token files, and the unchanged restarted Collector delivered nonempty exports after
+that expiry. Wrong-sink audience and generated interactive `getSink` probes with a producer
+credential returned 401. Independent SDK reads verified native values, exact large integers
+and double bits/nulls, typed record/point/span protobufs, resource/scope context and revision.
+
+Final rows were `[9 logs, 9 spans, 72 points]` and `[6 logs, 6 spans, 48 points]`: **150 total**.
+Each exporter used a 64 KiB byte-sized persistent sending queue, one consumer, `fsync: true`,
+no asynchronous batch processor before storage, and retryable failures with bounded retry
+intervals. Queue saturation and a host power failure were not exercised here.
+
+## Actual Catalog-publication failure scenario
+
+A separate fresh fixture ran the real configured router from `52eebfc`, using the public
+`configured_router_with_http` host composition seam. The trusted test host retained canonical
+public API/auth/ScanDAL origins, renewable installation credentials and HTTPS to Spiral.
+It disabled SDK HTTP retries in this test transport so each application request had one
+transport attempt; the stock Collector still owned its normal retry behavior.
+
+Middleware returned 503 only for the exact owned Project's public Catalog publish POST.
+It did not change audiences, proxy public capability endpoints or inject a product ENV
+fault switch. The direct producer request returned **503**, and nine Catalog publication
+attempts were intercepted. After the first failure wave the Collector was paused to bound
+additional unpublished work while the oracle ran.
+
+During the fault, independent SDK reads saw the original published versions and counts
+`[2 logs, 2 spans, 16 points]` unchanged in that Project. The other Project successfully
+published its own official payloads directly to the same runtime under its producer token;
+this narrowly scoped control request bypassed the paused Collector. Removing the fault and
+resuming the unchanged Collector published all queued requests. Final independent native
+and known-protobuf/context equality held for `[4 logs, 4 spans, 32 points]` in each Project:
+**80 published rows**. Table append can create unpublished versions before Catalog publication
+fails; this proof does not claim failed requests have no storage effects or qualify garbage
+collection of unpublished versions.
+
+## SDK Catalog commit-response loss
+
+A third fresh fixture used the same public test-host composition, with the Collector paused
+and that Project's writes serialized. For each of logs, traces and metrics, middleware
+forwarded the actual owned Catalog publication through canonical public HTTPS, received
+HTTP 200, then replaced the response with 503 before the SDK received it. SDK transport
+retries were disabled for this controlled host. The app returned **503 for all three**.
+
+Before replay, independent SDK reads found new published Table versions and counts
+`[3 logs, 3 spans, 24 points]`, versus the initial `[2, 2, 16]`. This namespace/version and
+known-payload proof establishes committed data despite the non-success app response;
+upstream HTTP 200 alone is not the oracle. After fault removal, the exact same three
+OTLP protobuf byte payloads were replayed once. The strict oracle required exactly two
+copies of each marked known payload. Final counts were `[4, 4, 32]` in the controlled
+Project and `[2, 2, 16]` in the other: **60 total published rows**, including 20 rows across
+the first controlled submissions and their replays. This separately qualifies SDK commit
+acknowledgment loss; the earlier OTLP response-loss probe does not stand in for it.
+
+All three successful scenarios together published **290 rows** in separately owned fixtures.
+The third scenario also completed the same public-404, local-resource and secret cleanup.
+
+## Reproduction and ownership
+
+Build the qualifier in an isolated worktree containing the host seam and the pinned public
+SDK source. Do not point Cargo at a different target directory. The harness intentionally
+checks the frozen935 main/helper hashes; newer product artifacts need a separately recorded
+qualification. All modes create new fixtures and perform exact ownership-checked cleanup.
+
+```bash
+CARGO_UNSTABLE_BINDEPS=true cargo build --locked -p o11y --example qualify_mixed_runtime
+uv run scripts/qualify_mixed_runtime.py \
+  --organization-id "$SPIRAL_TEST_ORG" \
+  --artifacts /private/tmp/o11y-mixed-runtime-935 \
+  --qualifier "$PWD/target/debug/examples/qualify_mixed_runtime"
+# Separate fresh fixture with the public test-host composition:
+uv run scripts/qualify_mixed_runtime.py \
+  --organization-id "$SPIRAL_TEST_ORG" \
+  --artifacts /private/tmp/o11y-mixed-runtime-935 \
+  --qualifier "$PWD/target/debug/examples/qualify_mixed_runtime" --publication-only
+# Separate fresh fixture for SDK commit acknowledgment loss:
+uv run scripts/qualify_mixed_runtime.py \
+  --organization-id "$SPIRAL_TEST_ORG" \
+  --artifacts /private/tmp/o11y-mixed-runtime-935 \
+  --qualifier "$PWD/target/debug/examples/qualify_mixed_runtime" --catalog-response-loss
+```
+
+The existing owned-fixture provisioner creates the first Project and identity set. An exact
+public SDK installation grant extension adds the second owned Project. The review submits
+the returned, validated requested grant so canonical ordering cannot break its CAS. No other
+Organization is created. Only a dedicated missing-publication oracle condition is polled;
+malformed, hidden, unauthorized or corrupt results fail the run. The mixed oracle reads up
+to a 501-row sentinel and rejects its 500-row budget instead of accepting truncated data.
+
+Two preliminary attempts also cleaned fully: an initial oracle raced Collector's asynchronous
+queue, and a reconstructed grant ordering caused an installation-review conflict. These are
+recorded as failed qualification attempts, not product passes. The successful scenarios
+removed both Projects and all owned identity resources using public SDK calls, independently
+verified their 404 responses and empty fixture resource manifests, stopped/reaped owned native
+processes, removed exact owned containers/network/volumes, then destroyed generated keys,
+tokens and certificates. Project deletion is lifecycle removal, **not physical GC proof**.
+No live fixtures or local processes remain.
+
+The shared helper extraction preserves the existing Linux qualifier's modes and payload
+oracle; its thin wrapper remains separate from the native mixed scenario. Scoped Rust tests
+and clippy, Python policy tests, ruff and ty cover the new source. The larger-row sentinel
+was added after the first two successful scenarios and was present
+for the SDK response-loss scenario. All live marker groups were below the former 20-row cap;
+independent full-table readers corroborated final counts. Final evidence persistence was
+subsequently hardened to survive a cleanup error; scoped checks cover those source-only edits.
