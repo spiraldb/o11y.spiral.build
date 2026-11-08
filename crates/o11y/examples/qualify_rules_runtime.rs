@@ -56,6 +56,7 @@ struct Proof {
     definition: Option<RuleDefinition>,
     versions: Vec<Uuid>,
     alias: Option<String>,
+    expected_labels: BTreeMap<String, String>,
     protocol: Option<u32>,
     engine: Option<String>,
     mapping: Option<String>,
@@ -218,6 +219,7 @@ async fn seed(f: &Fixture, key: &str, run: &Path) -> Result<()> {
         definition: None,
         versions: vec![],
         alias: None,
+        expected_labels: BTreeMap::new(),
         protocol: None,
         engine: None,
         mapping: None,
@@ -455,6 +457,20 @@ async fn verify_points(f: &Fixture, key: &str, run: &Path) -> Result<()> {
     );
     Ok(())
 }
+fn expected_labels(f: &Fixture, alias: &str) -> BTreeMap<String, String> {
+    // Exact independent oracle for this deliberately simple fixture under the pinned official
+    // promotion policy. The alias comes from describe; no generic name translator is duplicated.
+    BTreeMap::from([
+        ("__name__".into(), alias.into()),
+        ("fixture".into(), f.run_id.clone()),
+        ("job".into(), SERVICE.into()),
+        ("service_name".into(), SERVICE.into()),
+        ("otel_scope_name".into(), "rules-proof".into()),
+        ("otel_scope_version".into(), "1".into()),
+        ("otel_scope_schema_url".into(), "rules-scope-schema".into()),
+    ])
+}
+
 async fn create_rule(f: &Fixture, key: &str, run: &Path, worker: &str) -> Result<()> {
     let mut p = load(run)?;
     if p.definition.is_some() || p.points.len() != 1 || p.versions.is_empty() {
@@ -486,6 +502,7 @@ async fn create_rule(f: &Fixture, key: &str, run: &Path, worker: &str) -> Result
     {
         return Err("official descriptor mismatch");
     }
+    p.expected_labels = expected_labels(f, &definition.descriptor.aliases[0]);
     p.alias = Some(definition.descriptor.aliases[0].clone());
     p.protocol = Some(definition.protocol_version);
     p.engine = Some(definition.engine.into());
@@ -523,6 +540,14 @@ async fn observe(f: &Fixture, run: &Path) -> Result<()> {
         .map_err(|_| "rule status unavailable")?;
     if definition.revision != status.rule_revision || p.definition.as_ref() != Some(&definition) {
         return Err("mixed rule revisions");
+    }
+    if status
+        .evaluation
+        .instances
+        .iter()
+        .any(|instance| instance.labels != p.expected_labels)
+    {
+        return Err("official complete label map mismatch");
     }
     if let Some(source) = &status.evaluation.source {
         if source.table_id != p.table_id
@@ -675,6 +700,7 @@ mod tests {
             definition: None,
             versions: vec![],
             alias: None,
+            expected_labels: BTreeMap::new(),
             protocol: None,
             engine: None,
             mapping: None,
@@ -721,6 +747,25 @@ mod tests {
             );
         }
         assert_eq!(keys[0], keys[1]);
+    }
+    #[test]
+    fn complete_expected_label_map_includes_fixture_resource_and_scope() {
+        let f = fixture();
+        let labels = expected_labels(&f, "official_alias");
+        assert_eq!(labels.len(), 7);
+        assert_eq!(labels.get("fixture"), Some(&f.run_id));
+        assert_eq!(
+            labels.get("__name__").map(String::as_str),
+            Some("official_alias")
+        );
+        assert_eq!(
+            labels.get("service_name").map(String::as_str),
+            Some(SERVICE)
+        );
+        assert_eq!(
+            labels.get("otel_scope_schema_url").map(String::as_str),
+            Some("rules-scope-schema")
+        );
     }
     #[test]
     fn native_and_official_proto_oracle_checks_both_fixture_values() {
