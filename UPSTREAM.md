@@ -68,8 +68,8 @@ for eligible constant, case-sensitive patterns. The app's literal body predicate
 experiment for that capability before building a separate text index. A successful body filter
 does not establish which encoding or kernel a deployed query used.
 
-Canonical metrics expose typed numeric values and distribution arrays alongside official OTLP
-protobufs. Lists can benefit from columnar encoding but do not automatically gain scalar pruning
+The metrics storage slice in development exposes typed numeric values and distribution arrays
+alongside official OTLP protobufs. Lists can benefit from columnar encoding but do not automatically gain scalar pruning
 statistics. Preserve unsigned OTLP nanoseconds; an existing signed temporal partition transform
 must not silently reinterpret them.
 
