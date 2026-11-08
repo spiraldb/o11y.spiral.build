@@ -1,0 +1,98 @@
+# Renewable Collector producer credentials
+
+A producer uses a dedicated Spiral **Workload** credential for one canonical sink audience,
+`https://YOUR_O11Y_HOST/sinks/SINK_UUID`. Add that Workload ID to the sink's allowed producers
+and configure its permitted audience in Spiral. A producer credential cannot query logs.
+Do not give the Collector an Application signing key, an installation writer credential,
+or a user's interactive token.
+
+The stock contrib Collector 0.139.0 `oauth2client` extension accepts a client secret; its
+configuration does not expose RFC 7523 private-key JWT signing. The smallest supported bridge
+is the public Spiral SDK `PrivateKeyJwtProvider`, which obtains short-lived tokens for the
+exact sink resource, and stock `bearertokenauth` reading a private token file. See the pinned
+[OAuth extension configuration](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/v0.139.0/extension/oauth2clientauthextension/config.go)
+and [bearer extension implementation](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/v0.139.0/extension/bearertokenauthextension/bearertokenauth.go).
+
+## Run the helper
+
+The Unix helper is an opt-in example, built against the repository's pinned public SDK source.
+It uses only the explicit Workload ID and JWK file; it has no environment credential fallback.
+Provision the Workload and private key through Spiral's supported administration flow. This
+example does not create identities, modify grants, or store a private key in Collector config.
+
+```sh
+# Prepare the pinned SDK source as described in the repository setup instructions.
+cargo build -p o11y-ingest --example renew_collector_token
+install -d -m 700 /PRIVATE/PATH/o11y-token
+chmod 600 /PRIVATE/PATH/workload-private.jwk.json
+./target/debug/examples/renew_collector_token \
+  https://auth.spiraldb.com \
+  work_YOUR_WORKLOAD_ID \
+  /PRIVATE/PATH/workload-private.jwk.json \
+  https://YOUR_O11Y_HOST/sinks/SINK_UUID \
+  /PRIVATE/PATH/o11y-token
+```
+
+Use the actual authorization service for your stack. The helper requires HTTPS for auth and
+sink audience URLs. Keep one helper per output directory. It publishes `access.token` using a
+0600 temporary file, file sync, atomic rename, and directory sync. The output directory must
+already exist with private permissions (0700); a symlink directory or JWK file is rejected.
+The process emits static lifecycle messages and never prints the token, key, or SDK error body.
+
+The helper refreshes at least 90 seconds before expiry, at most every five minutes. It rejects
+new tokens with less than 120 seconds remaining. Each exchange has a ten-second deadline;
+five attempts use bounded exponential delays (1, 2, 4, 8 seconds), then the process exits with
+an error. SIGINT/SIGTERM cancels exchange/backoff/sleep promptly. Supervise it and monitor
+failure. The last complete token remains on disk after failure or shutdown and eventually
+expires; the helper does not delete a credential while the Collector is using it.
+
+## Configure the stock Collector
+
+Start the helper and wait for the first successful renewal before starting the Collector.
+Mount the **whole token directory** read-only at `/var/run/o11y-token`, not just `access.token`:
+an individual file bind mount pins the replaced inode. Give the Collector's runtime UID read
+access; the example's 0600 files normally require the helper and Collector to use the same UID.
+Mount only the token directory into the Collector; keep the private Workload JWK outside it.
+
+Use [the auth configuration example](../deploy/collector/workload-token.yaml) with
+`O11Y_SINK_ENDPOINT=https://YOUR_O11Y_HOST/sinks/SINK_UUID`. The standard OTLP HTTP exporter
+adds `/v1/logs`. TLS certificate verification remains enabled. `compression: none` matches
+the current intake's uncompressed protobuf support. Local OTLP receiver network access needs
+its own deployment configuration.
+
+That example covers authentication, not a complete resilience deployment. Combine its
+extension/exporter auth with the bounded persistent queue and retry configuration in
+[the Collector qualification reference](../deploy/local/collector-qualification.md). Keep requests batched
+upstream if relying on export-queue acceptance; an asynchronous batch processor changes the
+receiver acknowledgment boundary. Tokens stay out of queue records and configuration exports.
+
+Renewal normally prevents expiry gaps. An OTLP 401 is a permanent exporter failure: data sent
+with an invalid/revoked token can be dropped even with a queue. The rotation test verifies
+recovery for subsequent requests, not replay of permanently rejected requests. Sink suspension,
+removed producer permission, or revoked Workload credentials must remain denied. At-least-once
+retries can produce duplicates after an ambiguous publication response.
+
+## Qualification and limits
+
+```sh
+uv run --script scripts/collector_credential_qualification.py
+cargo test -p o11y-ingest --example renew_collector_token
+cargo clippy -p o11y-ingest --example renew_collector_token -- -D warnings
+```
+
+The Docker qualification starts an isolated stock contrib 0.139.0 Collector and a private
+synthetic TLS/auth OTLP target. It uses official Python OTLP protobuf classes and distinctive
+per-request resource attributes. Three exact typed payloads are accepted; two attempts with
+a now-invalid credential are denied and never accepted. Two atomic token-file replacements
+are observed by the same running Collector container, with zero restarts. It verifies ownership
+before cleanup and removes only its own containers/network and private temporary files.
+
+This passed locally on Docker 29.8.2 arm64, with Collector image digest
+`sha256:faf125d656fa47cea568b2f3b4494efd2525083bc75c1e96038bc23f05cd68fd`. It proves stock file-watcher reload and subsequent
+HTTP export recovery, not real Spiral authentication, JWT expiry handling, gRPC, publication,
+or platform permission enforcement. Tokens and the backend in this test are synthetic. The
+Rust tests separately cover atomic/private replacement, rejected malformed tokens, insecure
+directory rejection, and renewal margins. The helper calls the real public Workload provider;
+a new live Spiral renewal qualification needs an explicitly owned Workload/key fixture.
+No cloud deployment is implied. The public SDK source remains pinned at
+`effb33017ee6039e2b0a69528200df81ec61e19d`; this source example is not a standalone release.

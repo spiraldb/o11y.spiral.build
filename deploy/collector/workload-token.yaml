@@ -1,0 +1,23 @@
+# Mount the whole private token directory read-only at /var/run/o11y-token.
+# Start the renewal helper first: access.token must exist when Collector starts.
+extensions:
+  bearertokenauth/spiral:
+    filename: /var/run/o11y-token/access.token
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+exporters:
+  otlphttp/spiral:
+    endpoint: ${env:O11Y_SINK_ENDPOINT}
+    auth:
+      authenticator: bearertokenauth/spiral
+    compression: none
+    timeout: 15s
+service:
+  extensions: [bearertokenauth/spiral]
+  pipelines:
+    logs:
+      receivers: [otlp]
+      exporters: [otlphttp/spiral]
