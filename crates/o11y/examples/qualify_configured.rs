@@ -265,6 +265,7 @@ async fn qualify() -> Result<(), &'static str> {
         installation_id: ClientId::from(fixture.resources.installation_id.clone()),
     };
     let named = NamedSink {
+        log_resource_columns: vec![],
         traces_binding: None,
         metrics_binding: None,
         name: format!("runtime-qualification-{}", fixture.run_id),

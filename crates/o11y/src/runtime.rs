@@ -28,7 +28,7 @@ use o11y_ingest::{
     IntakeLimits, LogsPublisher, MetricsPublisher, PublishError, TracesPublisher,
     all_signals_router as intake_router,
 };
-use o11y_model::{ClientId, DomainError, Signal, SinkSnapshot, TableId};
+use o11y_model::{ClientId, DomainError, ResourceStringPromotion, Signal, SinkSnapshot, TableId};
 use o11y_query::QueryHost;
 use o11y_state::{LogsBinding, NamedSink, PostgresSinkDatabase, PostgresSinkDirectory};
 use o11y_storage::{SpiralLogsWriter, SpiralMetricsWriter, SpiralTracesWriter, StorageError};
@@ -305,6 +305,7 @@ struct DynamicPublisher {
     clients: Arc<InstallationClients>,
 }
 struct SignalTarget {
+    log_resource_columns: Vec<ResourceStringPromotion>,
     binding: LogsBinding,
     table_id: TableId,
 }
@@ -328,7 +329,11 @@ fn checked_target(
         .ok_or(PublishError::NotFound)?
         .table_id
         .clone();
-    Ok(SignalTarget { binding, table_id })
+    Ok(SignalTarget {
+        binding,
+        table_id,
+        log_resource_columns: retained.log_resource_columns,
+    })
 }
 impl DynamicPublisher {
     async fn target(
@@ -372,7 +377,12 @@ impl LogsPublisher for DynamicPublisher {
                 target.table_id,
             )
             .map_err(publish_error)?;
-            writer.publish(snapshot, &logs).await.map_err(publish_error)
+            writer
+                .with_resource_promotions(target.log_resource_columns)
+                .map_err(publish_error)?
+                .publish(snapshot, &logs)
+                .await
+                .map_err(publish_error)
         })
     }
 }

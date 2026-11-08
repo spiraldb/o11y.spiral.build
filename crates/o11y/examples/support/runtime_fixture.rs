@@ -238,6 +238,7 @@ async fn seed(f: &Fixture, key: &str, run: &Path) -> Result<()> {
     }
     store
         .create(NamedSink {
+            log_resource_columns: vec![],
             name: format!("linux-{}", f.run_id),
             logs_binding: Some(binding(0)?),
             traces_binding: Some(binding(1)?),

@@ -1,4 +1,5 @@
 //! Configured native resource strings. Definitions belong to immutable sink revisions.
+use std::slice::from_ref;
 use std::sync::Arc;
 
 use arrow_array::{ArrayRef, RecordBatch, builder::StringBuilder};
@@ -20,8 +21,7 @@ const MAX_PROMOTED_BYTES: usize = 16 * 1024 * 1024;
 /// The nullable native destination field for a valid resource-string promotion.
 /// No arbitrary Arrow metadata is used: the Table persists native type/name, not configuration.
 pub fn resource_string_column(value: &ResourceStringPromotion) -> Result<Field, StorageError> {
-    validate_resource_string_promotions(std::slice::from_ref(value))
-        .map_err(|_| StorageError::Invalid)?;
+    validate_resource_string_promotions(from_ref(value)).map_err(|_| StorageError::Invalid)?;
     Ok(Field::new(&value.column_name, DataType::Utf8, true))
 }
 

@@ -1,4 +1,5 @@
 //! Delegated resource API implementation. Generated contracts own every wire object.
+mod log_columns;
 use std::ops::Deref;
 use std::time::{Duration, Instant};
 
@@ -7,9 +8,10 @@ use async_trait::async_trait;
 use o11y_admission::{AdmissionGate, AdmissionKey, AdmissionLimits, AdmissionPermit};
 use o11y_api::O11yApi;
 use o11y_api::objects::{
-    CreateSinkRequest, DescribeMetricRequest, DiscoverMetricNamesRequest,
-    DiscoverMetricNamesResponse, EditableSinkLifecycle, EnableMetricsRequest, EnableTracesRequest,
-    Float64Bits, HealthResponse, HealthStatus, ListSinksRequest, LogOrder, LogRow, LogTruncation,
+    ConfigureLogResourceColumnRequest, CreateSinkRequest, DescribeMetricRequest,
+    DiscoverMetricNamesRequest, DiscoverMetricNamesResponse, EditableSinkLifecycle,
+    EnableMetricsRequest, EnableTracesRequest, Float64Bits, HealthResponse, HealthStatus,
+    ListSinksRequest, LogOrder, LogResourceColumnsResponse, LogRow, LogTruncation,
     LogsBinding as WireLogsBinding, LookupTraceRequest, MetricDefinitionResponse, MetricFamily,
     MetricOrder, MetricPoint, MetricTruncation, MetricsDestination, O11yError,
     QueryMetricRangeRequest, QueryMetricRangeResponse, SearchLogsRequest, SearchLogsResponse,
@@ -19,8 +21,9 @@ use o11y_api::objects::{
 };
 use o11y_auth::{DelegatedAuthError, DelegatedAuthenticator, DelegatedContext};
 use o11y_model::{
-    ContractVersion, CurrentSink, DomainError, ProcessingRevision, Signal, SignalDestination,
-    SinkLifecycle, SinkReference, SinkRevision, SinkSnapshot, TableId, VersionId, WorkloadId,
+    ContractVersion, CurrentSink, DomainError, LOGS_PROCESSOR_V1, ProcessingRevision, Signal,
+    SignalDestination, SinkLifecycle, SinkReference, SinkRevision, SinkSnapshot, TableId,
+    VersionId, WorkloadId,
 };
 use o11y_query::QueryHost;
 use o11y_state::{LogsBinding, NamedSink, PostgresSinkDatabase};
@@ -48,7 +51,6 @@ const TRACES_SCHEMA_V1: Uuid = Uuid::from_u128(0x5033820e_b9a8_41f6_a061_4ee5183
 const TRACES_PROCESSOR_V1: Uuid = Uuid::from_u128(0x72b875f0_0d89_4340_8f86_8675d8ebc39b);
 const METRICS_SCHEMA_V1: Uuid = Uuid::from_u128(0xad721eff_bf34_4ae2_9c0b_1d073219a0e9);
 const METRICS_PROCESSOR_V1: Uuid = Uuid::from_u128(0x9f20d645_588c_4fd7_81f9_d63a7cba2795);
-const LOGS_PROCESSOR_V1: Uuid = Uuid::from_u128(0xb9e49b41_3579_4f4c_a272_d580a9562e03);
 
 /// Keeps normalized API work admitted through all SDK reads/writes and response construction.
 struct AdmittedContext {
@@ -390,6 +392,7 @@ impl ControlPlane {
             .provision(&context, &binding, RecordBatch::new_empty(logs_schema()))
             .await?;
         let named = NamedSink {
+            log_resource_columns: vec![],
             traces_binding: None,
             metrics_binding: None,
             name: request.name.clone(),
@@ -721,6 +724,26 @@ impl ControlPlane {
 
 #[async_trait]
 impl O11yApi for ControlPlane {
+    async fn list_log_resource_columns(
+        &self,
+        auth: AuthHeader,
+        id: SinkId,
+    ) -> ApiResult<LogResourceColumnsResponse> {
+        self.list_log_resource_columns_inner(auth, id)
+            .await
+            .map_err(Into::into)
+    }
+    async fn configure_log_resource_column(
+        &self,
+        auth: AuthHeader,
+        id: SinkId,
+        column_name: String,
+        request: ConfigureLogResourceColumnRequest,
+    ) -> ApiResult<LogResourceColumnsResponse> {
+        self.configure_log_resource_column_inner(auth, id, column_name, request)
+            .await
+            .map_err(Into::into)
+    }
     async fn discover_metric_names(
         &self,
         auth: AuthHeader,

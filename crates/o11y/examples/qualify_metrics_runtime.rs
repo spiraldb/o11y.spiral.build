@@ -415,6 +415,7 @@ async fn prepare(
         installation_id: ClientId::from(fixture.resources.installation_id.clone()),
     };
     let named = NamedSink {
+        log_resource_columns: vec![],
         name: format!("metrics-runtime-{}", fixture.run_id),
         logs_binding: Some(
             LogsBinding::new(fixture.resources.project_id.clone(), "main", LOGS_PATH)

@@ -42,6 +42,12 @@ use an explicit installation fixture; human browser OAuth and live delegated-use
 remain separate qualification. Browser rendering has not been checked in the current locked
 and browser-disabled environment.
 
+The sink's [resource string column editor](docs/log-resource-columns-ui.md) configures exact
+resource attributes as native nullable columns for future accepted log requests. Definitions
+live in retained immutable app revisions; missing/non-string values become null and originals
+remain retained. Existing data is not automatically backfilled. Configuration uses delegated
+Table write authority, public schema changes and explicit conflict refresh.
+
 Writers [adapt to supported nullable column additions](docs/storage-adapter.md#appending-after-nullable-schema-additions)
 on the exact destination Table version, retaining existing native arrays and filling new
 columns with typed nulls. Incompatible changes fail before append. Promotion configuration,

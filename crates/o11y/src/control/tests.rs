@@ -59,6 +59,8 @@ struct Fixture {
     server: JoinHandle<()>,
     named: Vec<NamedSink>,
     versions: Vec<Uuid>,
+    commit: CommitId,
+    branch: BranchId,
 }
 impl Drop for Fixture {
     fn drop(&mut self) {
@@ -67,6 +69,12 @@ impl Drop for Fixture {
 }
 impl Fixture {
     async fn new() -> Self {
+        Self::with_remote_scandal(false).await
+    }
+    async fn new_with_remote_scandal() -> Self {
+        Self::with_remote_scandal(true).await
+    }
+    async fn with_remote_scandal(remote_scandal: bool) -> Self {
         let database = Database::start().await;
         let db = PostgresSinkDatabase::open(database.client().await)
             .await
@@ -139,12 +147,13 @@ impl Fixture {
                 .await;
         }
         let commit = CommitId(Uuid::now_v7());
+        let branch = BranchId(Uuid::now_v7());
         Mock::given(method("GET"))
             .and(path(format!(
                 "/api/catalog/projects/{PROJECT}/branches/by-name"
             )))
             .respond_with(ResponseTemplate::new(200).set_body_json(Branch {
-                branch_id: BranchId(Uuid::now_v7()),
+                branch_id: branch,
                 created_at_micros: 1_i64.into(),
                 deleted_at_micros: None,
                 head_commit_id: commit,
@@ -161,6 +170,7 @@ impl Fixture {
             let version = Uuid::new_v4();
             let locator = format!("logs_{index}");
             let value = NamedSink {
+                log_resource_columns: vec![],
                 traces_binding: None,
                 metrics_binding: None,
                 name: format!("sink-{index}"),
@@ -244,7 +254,7 @@ impl Fixture {
             ClientId::from("client_control"),
             Url::parse(&platform.uri()).unwrap(),
             Url::parse(&platform.uri()).unwrap(),
-            None,
+            remote_scandal.then(|| Url::parse(&platform.uri()).unwrap()),
         )
         .unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -265,6 +275,8 @@ impl Fixture {
             server,
             named,
             versions,
+            commit,
+            branch,
         }
     }
 }
@@ -1109,3 +1121,6 @@ async fn log_deadline_covers_authentication_and_visibility_and_releases_scope_ca
         drop((recovered, permits));
     }
 }
+
+#[path = "log_columns_tests.rs"]
+mod log_columns_tests;

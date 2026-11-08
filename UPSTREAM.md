@@ -64,6 +64,13 @@ were audited on draft PR #9788 head `55adb02`; they are absent from this pin and
 `8a35cf7`. Do not call the pin's first-party Tasks maintenance path from this app. These source
 facts establish integration boundaries, not a deployed schema/backfill/policy qualification.
 
+Arbitrary Arrow field metadata is not a durable configuration surface at this pin. AddColumn
+converts a field into native Vortex DType, whose ordinary struct fields retain name/type/
+nullability rather than arbitrary metadata; public schemas are reconstructed from that dtype.
+Promotion mappings therefore live once in retained app revisions. Native Table columns remain
+the typed data destination. This source boundary is distinct from codec/compressor or
+aggregate-statistics extension support.
+
 ## Vortex extension boundaries
 
 The 2026-11-08 source audit uses Spiral `effb33017e` and Vortex `7d003295`, as pinned by
