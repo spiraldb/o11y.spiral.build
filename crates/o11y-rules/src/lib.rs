@@ -118,6 +118,13 @@ pub struct AlertInstance {
     pub last_seen_ms: i64,
     pub value: String,
 }
+impl AlertInstance {
+    /// Validate standalone episode ordering, condition, complete labels and numeric value.
+    /// EvaluationState additionally checks episode timestamps against its last successful slot.
+    pub fn validate(&self) -> Result<(), RuleError> {
+        validation::validate_instance(self)
+    }
+}
 /// Condition and evaluation health are separate. A failed evaluation can leave a firing
 /// instance with its last successful value/source. Pending elapsed time is logical time,
 /// not proof of continuously observed telemetry during errors or missed evaluations.

@@ -90,18 +90,17 @@ pub(crate) fn validate_annotations(warnings: &[String], infos: &[String]) -> Res
     }
     Ok(())
 }
-fn validate_instance(instance: &AlertInstance, last_success: i64) -> Result<(), RuleError> {
+pub(crate) fn validate_instance(instance: &AlertInstance) -> Result<(), RuleError> {
     validate_labels(&instance.labels)?;
     validate_value(&instance.value)?;
     if instance.active_since_ms < 0
         || instance.active_since_ms > instance.last_seen_ms
-        || instance.last_seen_ms > last_success
         || instance
             .firing_since_ms
             .is_some_and(|time| time < instance.active_since_ms || time > instance.last_seen_ms)
         || instance
             .resolved_at_ms
-            .is_some_and(|time| time < instance.last_seen_ms || time > last_success)
+            .is_some_and(|time| time < instance.last_seen_ms)
         || match instance.condition {
             AlertCondition::Pending => {
                 instance.firing_since_ms.is_some() || instance.resolved_at_ms.is_some()
@@ -157,10 +156,15 @@ pub(crate) fn validate_state(state: &EvaluationState) -> Result<(), RuleError> {
     }
     let mut seen = BTreeSet::new();
     for instance in &state.instances {
-        validate_instance(
-            instance,
-            state.last_success_time_ms.ok_or(RuleError::Invalid)?,
-        )?;
+        instance.validate()?;
+        let last_success = state.last_success_time_ms.ok_or(RuleError::Invalid)?;
+        if instance.last_seen_ms > last_success
+            || instance
+                .resolved_at_ms
+                .is_some_and(|time| time > last_success)
+        {
+            return Err(RuleError::Invalid);
+        }
         if !seen.insert(&instance.labels) {
             return Err(RuleError::Invalid);
         }

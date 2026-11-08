@@ -545,3 +545,27 @@ fn persisted_success_requires_the_failure_header_reserve() {
     assert!(serde_json::to_vec(&state).unwrap().len() < MAX_STATE_BYTES);
     state.validate().unwrap();
 }
+
+#[test]
+fn standalone_episode_validation_keeps_the_additional_state_success_time_boundary() {
+    let mut state = run(
+        &definition(0),
+        &EvaluationState::default(),
+        15_000,
+        vec![sample("a", "0")],
+    );
+    let mut instance = state.instances[0].clone();
+    instance.condition = AlertCondition::Resolved;
+    instance.resolved_at_ms = Some(15_001);
+    instance.validate().unwrap();
+    state.instances = vec![instance.clone()];
+    assert_eq!(state.validate(), Err(RuleError::Invalid));
+    state.evaluation_time_ms = Some(15_001);
+    state.last_success_time_ms = Some(15_001);
+    state.validate().unwrap();
+    instance.firing_since_ms = Some(instance.active_since_ms - 1);
+    assert_eq!(instance.validate(), Err(RuleError::Invalid));
+    instance = state.instances[0].clone();
+    instance.labels.insert("large".into(), "x".repeat(4097));
+    assert_eq!(instance.validate(), Err(RuleError::BudgetExceeded));
+}
