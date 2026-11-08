@@ -90,6 +90,26 @@ impl LogsPublisher for Publisher {
     }
 }
 
+impl TracesPublisher for Publisher {
+    fn publish(
+        &self,
+        sink: AuthenticatedSink,
+        traces: Traces,
+    ) -> BoxFuture<'_, Result<(), PublishError>> {
+        Box::pin(async move {
+            self.captured.lock().push(PublishedRequest {
+                snapshot: sink.snapshot().clone(),
+                raw: traces.raw().to_vec(),
+            });
+            self.started.notify_one();
+            if self.block {
+                self.release.notified().await;
+            }
+            self.error.map_or(Ok(()), Err)
+        })
+    }
+}
+
 struct Fixture {
     _server: MockServer,
     router: Router,
@@ -101,6 +121,9 @@ struct Fixture {
 }
 impl Fixture {
     async fn new(publisher: Publisher, limits: IntakeLimits) -> Self {
+        Self::with_traces(publisher, limits, false).await
+    }
+    async fn with_traces(publisher: Publisher, limits: IntakeLimits, traces: bool) -> Self {
         let server = MockServer::start().await;
         let rsa = RsaKeyPair::generate(KeySize::Rsa2048).unwrap();
         Mock::given(method("GET"))
@@ -120,7 +143,7 @@ impl Fixture {
             organization_id: OrgId::from("org_fixture"),
             installation_id: ClientId::from("inst_fixture"),
         };
-        let snapshot = SinkSnapshot {
+        let mut snapshot = SinkSnapshot {
             version: ContractVersion::V1,
             reference: SinkReference {
                 id: SinkId(Uuid::new_v4()),
@@ -137,6 +160,12 @@ impl Fixture {
             }],
             allowed_producer_ids: vec![WorkloadId::from("work_fixture")],
         };
+        if traces {
+            let mut destination = snapshot.destinations[0].clone();
+            destination.signal = Signal::Traces;
+            destination.table_id = TableId(Uuid::new_v4());
+            snapshot.destinations.push(destination);
+        }
         let expires = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
@@ -179,7 +208,11 @@ impl Fixture {
         .unwrap();
         Self {
             _server: server,
-            router: router(auth, publisher.clone(), limits),
+            router: if traces {
+                signals_router(auth, publisher.clone(), publisher.clone(), limits)
+            } else {
+                router(auth, publisher.clone(), limits)
+            },
             token,
             snapshot,
             repository,
@@ -401,3 +434,6 @@ async fn failed_body_stream_is_retryable_and_unsupported_methods_use_protobuf() 
     status(fixture.send(request).await, StatusCode::METHOD_NOT_ALLOWED).await;
     assert!(fixture.publisher.captured.lock().is_empty());
 }
+
+#[path = "grpc_tests.rs"]
+mod grpc_tests;

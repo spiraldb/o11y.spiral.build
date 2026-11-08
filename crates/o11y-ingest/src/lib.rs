@@ -1,4 +1,4 @@
-//! Bounded OTLP/HTTP logs intake. Success follows synchronous publication, never a queue handoff.
+//! Bounded OTLP/HTTP and gRPC logs/traces intake. Success follows synchronous publication, never a queue handoff.
 
 use std::error::Error as _;
 use std::sync::Arc;
@@ -15,14 +15,17 @@ use futures::future::BoxFuture;
 use http_body_util::LengthLimitError;
 use o11y_auth::{AdmissionError, AuthenticatedSink, InstallationAdmission, ProducerAuthenticator};
 use o11y_model::{Signal, SinkId, SinkRepository};
-use o11y_telemetry::Logs;
 use o11y_telemetry::otlp::collector::logs::v1::ExportLogsServiceResponse;
+use o11y_telemetry::otlp::collector::trace::v1::ExportTraceServiceResponse;
+use o11y_telemetry::{Logs, Traces};
 use prost::Message;
 use tokio::sync::Semaphore;
 use tokio::time::timeout;
 use tonic::Code;
 use tonic_types::pb::Status;
 use uuid::Uuid;
+
+mod grpc;
 
 /// Publication failure without credential-bearing platform error text.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
@@ -47,6 +50,24 @@ pub trait LogsPublisher: Send + Sync + 'static {
         sink: AuthenticatedSink,
         logs: Logs,
     ) -> BoxFuture<'_, Result<(), PublishError>>;
+}
+
+/// Trace publication has the same synchronous, checked-revision contract as [`LogsPublisher`].
+/// HTTP wrappers retain received bytes; official tonic decoding normalizes gRPC requests
+/// to known protobuf fields. Neither transport grants query or configuration authority.
+pub trait TracesPublisher: Send + Sync + 'static {
+    fn publish(
+        &self,
+        sink: AuthenticatedSink,
+        traces: Traces,
+    ) -> BoxFuture<'_, Result<(), PublishError>>;
+}
+
+struct DisabledTraces;
+impl TracesPublisher for DisabledTraces {
+    fn publish(&self, _: AuthenticatedSink, _: Traces) -> BoxFuture<'_, Result<(), PublishError>> {
+        Box::pin(async { Err(PublishError::NotFound) })
+    }
 }
 
 /// Per-router bounds. Requests above the concurrency bound are rejected without waiting.
@@ -91,9 +112,10 @@ impl Default for IntakeLimits {
     }
 }
 
-struct Intake<R, I, P> {
+struct Intake<R, I, P, T> {
     authenticator: ProducerAuthenticator<R, I>,
     publisher: P,
+    traces: T,
     limits: IntakeLimits,
     permits: Semaphore,
 }
@@ -110,14 +132,59 @@ where
     I: InstallationAdmission + 'static,
     P: LogsPublisher,
 {
+    http_router(
+        Arc::new(Intake {
+            authenticator,
+            publisher,
+            traces: DisabledTraces,
+            limits,
+            permits: Semaphore::new(limits.max_concurrent_requests),
+        }),
+        false,
+    )
+}
+
+/// Compose HTTP logs/traces and the standard generated gRPC LogsService/TraceService.
+/// Both protocols share concurrency, byte and full-request deadline bounds. gRPC routing
+/// comes from the verified exact sink audience; standard clients need only Authorization.
+/// The host owns HTTP/2 support, connection/header limits and TLS at its public origin.
+pub fn signals_router<R, I, P, T>(
+    authenticator: ProducerAuthenticator<R, I>,
+    publisher: P,
+    traces: T,
+    limits: IntakeLimits,
+) -> Router
+where
+    R: SinkRepository + 'static,
+    I: InstallationAdmission + 'static,
+    P: LogsPublisher,
+    T: TracesPublisher,
+{
     let state = Arc::new(Intake {
         authenticator,
         publisher,
+        traces,
         limits,
         permits: Semaphore::new(limits.max_concurrent_requests),
     });
-    Router::new()
-        .route("/sinks/{sink_id}/v1/logs", post(export::<R, I, P>))
+    http_router(state.clone(), true).merge(grpc::router(state))
+}
+
+fn http_router<R, I, P, T>(state: Arc<Intake<R, I, P, T>>, include_traces: bool) -> Router
+where
+    R: SinkRepository + 'static,
+    I: InstallationAdmission + 'static,
+    P: LogsPublisher,
+    T: TracesPublisher,
+{
+    let mut router = Router::new().route("/sinks/{sink_id}/v1/logs", post(export::<R, I, P, T>));
+    if include_traces {
+        router = router.route(
+            "/sinks/{sink_id}/v1/traces",
+            post(export_traces::<R, I, P, T>),
+        );
+    }
+    router
         .fallback(|| async {
             failure(
                 StatusCode::NOT_FOUND,
@@ -130,8 +197,8 @@ where
         .with_state(state)
 }
 
-async fn export<R, I, P>(
-    State(state): State<Arc<Intake<R, I, P>>>,
+async fn export_traces<R, I, P, T>(
+    State(state): State<Arc<Intake<R, I, P, T>>>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response
@@ -139,6 +206,36 @@ where
     R: SinkRepository + 'static,
     I: InstallationAdmission + 'static,
     P: LogsPublisher,
+    T: TracesPublisher,
+{
+    export_signal(state, path, request, Signal::Traces).await
+}
+
+async fn export<R, I, P, T>(
+    State(state): State<Arc<Intake<R, I, P, T>>>,
+    path: Result<Path<String>, PathRejection>,
+    request: Request,
+) -> Response
+where
+    R: SinkRepository + 'static,
+    I: InstallationAdmission + 'static,
+    P: LogsPublisher,
+    T: TracesPublisher,
+{
+    export_signal(state, path, request, Signal::Logs).await
+}
+
+async fn export_signal<R, I, P, T>(
+    state: Arc<Intake<R, I, P, T>>,
+    path: Result<Path<String>, PathRejection>,
+    request: Request,
+    signal: Signal,
+) -> Response
+where
+    R: SinkRepository + 'static,
+    I: InstallationAdmission + 'static,
+    P: LogsPublisher,
+    T: TracesPublisher,
 {
     let Ok(_permit) = state.permits.try_acquire() else {
         return failure(
@@ -146,7 +243,12 @@ where
             "intake temporarily overloaded",
         );
     };
-    match timeout(state.limits.request_timeout, process(&state, path, request)).await {
+    match timeout(
+        state.limits.request_timeout,
+        process(&state, path, request, signal),
+    )
+    .await
+    {
         Ok(response) => response,
         Err(_) => failure(
             StatusCode::GATEWAY_TIMEOUT,
@@ -155,15 +257,17 @@ where
     }
 }
 
-async fn process<R, I, P>(
-    state: &Intake<R, I, P>,
+async fn process<R, I, P, T>(
+    state: &Intake<R, I, P, T>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
+    signal: Signal,
 ) -> Response
 where
     R: SinkRepository + 'static,
     I: InstallationAdmission + 'static,
     P: LogsPublisher,
+    T: TracesPublisher,
 {
     let Ok(Path(path)) = path else {
         return failure(StatusCode::BAD_REQUEST, "invalid sink identifier");
@@ -208,8 +312,18 @@ where
             );
         }
     };
-    let Ok(logs) = Logs::decode(body.to_vec()) else {
-        return failure(StatusCode::BAD_REQUEST, "invalid OTLP logs protobuf");
+    // Keep the decoded official message and its original HTTP bytes together.
+    enum Telemetry {
+        Logs(Logs),
+        Traces(Traces),
+    }
+    let payload = match signal {
+        Signal::Logs => Logs::decode(body.to_vec()).map(Telemetry::Logs),
+        Signal::Traces => Traces::decode(body.to_vec()).map(Telemetry::Traces),
+        _ => return admission_failure(AdmissionError::NotFound),
+    };
+    let Ok(payload) = payload else {
+        return failure(StatusCode::BAD_REQUEST, "invalid OTLP protobuf");
     };
     // Read the body first so authentication checks current authority immediately before dispatch.
     // authenticate_sink resolves one immutable revision; never reload it for publication.
@@ -225,17 +339,29 @@ where
         .snapshot()
         .destinations
         .iter()
-        .any(|destination| destination.signal == Signal::Logs)
+        .any(|destination| destination.signal == signal)
     {
         return admission_failure(AdmissionError::NotFound);
     }
-    match state.publisher.publish(sink, logs).await {
-        Ok(()) => protobuf(
-            StatusCode::OK,
-            ExportLogsServiceResponse {
-                partial_success: None,
-            },
-        ),
+    let result = match payload {
+        Telemetry::Logs(logs) => state.publisher.publish(sink, logs).await,
+        Telemetry::Traces(traces) => state.traces.publish(sink, traces).await,
+    };
+    match result {
+        Ok(()) => match signal {
+            Signal::Logs => protobuf(
+                StatusCode::OK,
+                ExportLogsServiceResponse {
+                    partial_success: None,
+                },
+            ),
+            _ => protobuf(
+                StatusCode::OK,
+                ExportTraceServiceResponse {
+                    partial_success: None,
+                },
+            ),
+        },
         Err(PublishError::Invalid) => failure(StatusCode::BAD_REQUEST, "invalid telemetry"),
         Err(PublishError::NotFound) => admission_failure(AdmissionError::NotFound),
         Err(PublishError::Unavailable | PublishError::Ambiguous) => failure(

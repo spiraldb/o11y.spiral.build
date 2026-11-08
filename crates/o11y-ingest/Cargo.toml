@@ -19,7 +19,10 @@ prost = "0.14"
 thiserror.workspace = true
 tokio = { workspace = true, features = ["sync", "time"] }
 tonic-types = "0.14"
-tonic = { version = "0.14", default-features = false }
+tonic = { version = "0.14", default-features = false, features = [
+  "codegen",
+  "transport",
+] }
 uuid.workspace = true
 
 [dev-dependencies]

@@ -482,3 +482,40 @@ async fn live_provider_maps_missing_denied_and_dependency_failures_without_detai
         assert_eq!(provider.current(&snapshot).await, Err(expected));
     }
 }
+
+#[tokio::test]
+async fn audience_routing_uses_only_verified_exact_single_sink_audience() {
+    let f = Fixture::new().await;
+    let claims = f.claims();
+    let admitted = f
+        .auth
+        .authenticate_audience(&f.token(&claims, true))
+        .await
+        .unwrap();
+    assert_eq!(admitted.snapshot(), &f.repo.0.lock().unwrap().snapshot);
+    for audience in [
+        json!(format!("https://o11y.example/sinks/{}/child", f.sink)),
+        json!(format!("https://o11y.example/sinks/{}?x=1", f.sink)),
+        json!(format!("https://o11y.example/sinks/{}#fragment", f.sink)),
+        json!(format!("https://o11y.example/sinks/{}/", f.sink)),
+        json!(format!("https://other.example/sinks/{}", f.sink)),
+        json!("https://o11y.example/sinks/not-a-uuid"),
+        json!([
+            format!("https://o11y.example/sinks/{}", f.sink),
+            "https://o11y.example"
+        ]),
+    ] {
+        let mut bad = claims.clone();
+        bad["aud"] = audience;
+        assert!(matches!(
+            f.auth.authenticate_audience(&f.token(&bad, false)).await,
+            Err(AdmissionError::Unauthorized)
+        ));
+    }
+    let mut forged = f.token(&claims, false);
+    forged.push('x');
+    assert!(matches!(
+        f.auth.authenticate_audience(&forged).await,
+        Err(AdmissionError::Unauthorized)
+    ));
+}

@@ -7,7 +7,7 @@ publish.workspace = true
 
 [dependencies]
 opentelemetry-proto = { version = "=0.32.0", default-features = false, features = [
-  "gen-tonic-messages",
+  "gen-tonic",
   "logs",
   "metrics",
   "trace",

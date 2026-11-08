@@ -19,8 +19,9 @@ use o11y_model::{
     DomainError, InstallationScope, ProducerAudience, SinkId, SinkLifecycle, SinkRepository,
     SinkSnapshot, VerifiedProducer, WorkloadId,
 };
-use spiral::auth::{AppTokenError, AppTokenVerifier};
+use spiral::auth::{AppTokenClaims, AppTokenError, AppTokenVerifier};
 use url::Url;
+use uuid::Uuid;
 
 /// Public failures deliberately omit SDK error text and claims.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
@@ -136,14 +137,42 @@ impl<R: SinkRepository, I: InstallationAdmission> ProducerAuthenticator<R, I> {
         sink: SinkId,
         token: &str,
     ) -> Result<AuthenticatedSink, AdmissionError> {
-        let claims = self
-            .verifier
+        let claims = self.verify(token).await?;
+        self.admit(sink, claims).await
+    }
+
+    /// Resolve a sink only from the verified exact audience, for standard fixed gRPC paths.
+    /// No unverified claims or caller metadata selects the authorized resource.
+    pub async fn authenticate_audience(
+        &self,
+        token: &str,
+    ) -> Result<AuthenticatedSink, AdmissionError> {
+        let claims = self.verify(token).await?;
+        let [audience] = claims.aud.as_slice() else {
+            return Err(AdmissionError::Unauthorized);
+        };
+        let suffix = audience
+            .strip_prefix(&format!("{}/sinks/", self.origin))
+            .ok_or(AdmissionError::Unauthorized)?;
+        let id = Uuid::parse_str(suffix).map_err(|_| AdmissionError::Unauthorized)?;
+        self.admit(SinkId(id), claims).await
+    }
+
+    async fn verify(&self, token: &str) -> Result<AppTokenClaims, AdmissionError> {
+        self.verifier
             .verify(token)
             .await
             .map_err(|error| match error {
                 AppTokenError::Invalid(_) => AdmissionError::Unauthorized,
                 AppTokenError::KeysUnavailable(_) => AdmissionError::Unavailable,
-            })?;
+            })
+    }
+
+    async fn admit(
+        &self,
+        sink: SinkId,
+        claims: AppTokenClaims,
+    ) -> Result<AuthenticatedSink, AdmissionError> {
         let audience = format!("{}/sinks/{}", self.origin, sink);
         // The SDK intentionally accepts descendants. Intake requires exactly this URL,
         // with no additional audiences, query, fragment, slash or descendant suffix.
