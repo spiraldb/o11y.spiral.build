@@ -62,7 +62,7 @@ export type O11yQueryMetricRangeRequest = { endTimeUnixMillis: string; metricNam
 
 export type O11yQueryMetricRangeResponse = { engine: string; infos: Array<string>; mapping: string; protocolVersion: number; series: Array<O11yMetricRangeSeries>; tableId: string; versionId: string; warnings: Array<string>; };
 
-export type O11ySearchLogsRequest = { bodyContains?: (string) | (null); endTimeUnixNano: string; limit?: (number) | (null); minimumSeverity?: (number) | (null); serviceName?: (string) | (null); startTimeUnixNano: string; };
+export type O11ySearchLogsRequest = { bodyContains?: (string) | (null); endTimeUnixNano: string; limit?: (number) | (null); minimumSeverity?: (number) | (null); serviceName?: (string) | (null); spanId?: (string) | (null); startTimeUnixNano: string; traceId?: (string) | (null); };
 
 export type O11ySearchLogsResponse = { order: O11yLogOrder; rows: Array<O11yLogRow>; tableId: string; truncation?: (O11yLogTruncation) | (null); versionId: string; };
 

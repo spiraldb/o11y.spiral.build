@@ -1311,7 +1311,7 @@ impl<'de> DeserializeStrict<'de> for QueryMetricRangeResponse {
     }
 }
 
-/// Search an inclusive start and exclusive end time window. Text matching is literal and case sensitive. Rows use stored order.
+/// Search an inclusive start and exclusive end time window. Text matching is literal and case sensitive. Optional traceId and spanId are exact nonzero hexadecimal IDs of 16 and 8 bytes; spanId requires traceId. All filters precede result limits. Rows use stored order.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SearchLogsRequest {
     /// Contract field bodyContains.
@@ -1333,9 +1333,17 @@ pub struct SearchLogsRequest {
     #[serde(rename = "serviceName")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub service_name: Option<String>,
+    /// Contract field spanId.
+    #[serde(rename = "spanId")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub span_id: Option<String>,
     /// Contract field startTimeUnixNano.
     #[serde(rename = "startTimeUnixNano")]
     pub start_time_unix_nano: SafeUnsignedLong,
+    /// Contract field traceId.
+    #[serde(rename = "traceId")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trace_id: Option<String>,
 }
 impl<'de> DeserializeStrict<'de> for SearchLogsRequest {
     fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
@@ -1356,8 +1364,14 @@ impl<'de> DeserializeStrict<'de> for SearchLogsRequest {
             #[serde(rename = "serviceName")]
             #[serde(default)]
             service_name: Strict<Option<String>>,
+            #[serde(rename = "spanId")]
+            #[serde(default)]
+            span_id: Strict<Option<String>>,
             #[serde(rename = "startTimeUnixNano")]
             start_time_unix_nano: Strict<SafeUnsignedLong>,
+            #[serde(rename = "traceId")]
+            #[serde(default)]
+            trace_id: Strict<Option<String>>,
         }
         let wire = __Wire::deserialize(deserializer)?;
         Ok(Self {
@@ -1366,7 +1380,9 @@ impl<'de> DeserializeStrict<'de> for SearchLogsRequest {
             limit: wire.limit.0,
             minimum_severity: wire.minimum_severity.0,
             service_name: wire.service_name.0,
+            span_id: wire.span_id.0,
             start_time_unix_nano: wire.start_time_unix_nano.0,
+            trace_id: wire.trace_id.0,
         })
     }
 }
