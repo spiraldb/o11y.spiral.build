@@ -1311,7 +1311,7 @@ impl<'de> DeserializeStrict<'de> for QueryMetricRangeResponse {
     }
 }
 
-/// Search an inclusive start and exclusive end time window. Text matching is literal and case sensitive. Optional traceId and spanId are exact nonzero hexadecimal IDs of 16 and 8 bytes; spanId requires traceId. An omitted serviceName is unconstrained, while an explicit empty string matches the present empty service name. All filters precede result limits. Rows use stored order.
+/// Search an inclusive start and exclusive end window using event time when nonzero, otherwise observed time, otherwise app ingestion time. Records with all three times zero are outside time-window searches; original timestamp fields are preserved. Text matching is literal and case sensitive. Optional traceId and spanId are exact nonzero hexadecimal IDs of 16 and 8 bytes; spanId requires traceId. An omitted serviceName is unconstrained, while an explicit empty string matches the present empty service name. All filters precede result limits. Rows use stored order.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SearchLogsRequest {
     /// Contract field bodyContains.

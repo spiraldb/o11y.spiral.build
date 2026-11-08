@@ -33,7 +33,10 @@ row limits. No residual scan or query-language parser is involved. Malformed IDs
 `serviceName` is an exact optional constraint: omission searches all services, an explicit
 empty string matches the present empty service name, and whitespace is preserved. An absent
 resource service does not match an empty-name filter. Body text still uses nonempty literal
-matching. The time interval remains inclusive-start/exclusive-end uint64 nanoseconds. A log operation's
+matching. The time interval remains inclusive-start/exclusive-end uint64 nanoseconds, using event time
+when nonzero and otherwise observed time, following the [OpenTelemetry timestamp recommendation](https://opentelemetry.io/docs/specs/otel/logs/data-model/#field-observedtimestamp).
+When both are absent, the app uses ingestion time and labels that source separately. All-zero
+records remain outside time-window searches; all three original timestamp fields stay intact. A log operation's
 20-second deadline covers delegated authentication, visibility, scan and response construction
 inside the outer 30-second HTTP request bound.
 

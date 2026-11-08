@@ -144,7 +144,13 @@ identity path are supplied by this module.
 
 `SearchLogsRequest` is an internal domain struct, not an HTTP DTO. It requires an exact
 unsigned nanosecond interval `[start_time_unix_nanos, end_time_unix_nanos)`, row and
-response budgets and an absolute monotonic deadline. Optional `service_name` is exact
+response budgets and an absolute monotonic deadline. The window uses nonzero event time,
+otherwise nonzero observed time, otherwise nonzero app ingestion time. Event/observed priority
+follows the [OpenTelemetry log model](https://opentelemetry.io/docs/specs/otel/logs/data-model/#field-observedtimestamp);
+ingestion fallback is the app's policy. All-zero times are unknown and cannot match a window.
+Three guarded native branches implement this priority before result limits: a higher-priority
+time outside the window cannot fall back to a lower-priority one inside it. No stored timestamp,
+protobuf, schema or response field is rewritten. Optional `service_name` is exact
 and case-sensitive: `None` is unconstrained, while `Some("")` matches only present empty
 service names, preserving the distinction from null. `minimum_severity` is inclusive
 (standard OTLP values 0–24); `body_contains` is a literal case-sensitive substring of string
