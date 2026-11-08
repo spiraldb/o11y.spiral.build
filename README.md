@@ -63,4 +63,3 @@ No GCP deployment is authorized before Monday, 2026-11-09, and renewed login.
   checks and cleanup limited to the run.
 - [Optional backend experiments](docs/local-integration.md): isolated PostgreSQL/JetStream,
   real restart/capacity checks and ownership-checked cleanup.
-
