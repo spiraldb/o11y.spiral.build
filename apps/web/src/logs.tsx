@@ -11,6 +11,12 @@ import {
 import type { BrowserRuntime } from "./auth.ts";
 import { errorMessage } from "./errors.ts";
 import { bestLogTime } from "./log-time.ts";
+import {
+  exportLogView,
+  importLogView,
+  logViewDraft,
+  MAX_LOG_VIEW_BYTES,
+} from "./log-view.ts";
 import { explicitQueryPolicy, useScopedQuery } from "./queries.ts";
 import {
   correlationIds,
@@ -135,7 +141,21 @@ export function LogsExplorer({
     request: searchRequest(filters, Date.now(), timeWindow),
     invocation: initialCorrelation?.invocation ?? crypto.randomUUID(),
   }));
-  const [correlationNotes] = useState(initialCorrelation?.notes ?? []);
+  const [correlationNotes, setCorrelationNotes] = useState(
+    initialCorrelation?.notes ?? [],
+  );
+  const [windowContext, setWindowContext] = useState<"correlation" | "import">(
+    "correlation",
+  );
+  const [viewMessage, setViewMessage] = useState<string>();
+  const [viewError, setViewError] = useState<string>();
+  const importGeneration = useRef(0);
+  useEffect(
+    () => () => {
+      importGeneration.current++;
+    },
+    [],
+  );
   const [validation, setValidation] = useState<string>();
   const results = useScopedQuery(
     ["logs", sink.id, selection],
@@ -144,6 +164,8 @@ export function LogsExplorer({
     explicitQueryPolicy,
   );
   const change = (field: keyof LogFilters, value: string) => {
+    importGeneration.current++;
+    setViewMessage(undefined);
     onCorrelationRetired?.();
     setSelection(undefined);
     setValidation(undefined);
@@ -154,6 +176,8 @@ export function LogsExplorer({
     }));
   };
   const clearCorrelation = () => {
+    importGeneration.current++;
+    setViewMessage(undefined);
     onCorrelationRetired?.();
     setSelection(undefined);
     setValidation(undefined);
@@ -162,6 +186,7 @@ export function LogsExplorer({
   };
   const submit = (event: FormEvent) => {
     event.preventDefault();
+    importGeneration.current++;
     setValidation(undefined);
     try {
       setSelection({
@@ -172,6 +197,55 @@ export function LogsExplorer({
       setValidation(
         error instanceof Error ? error.message : "Check the search filters.",
       );
+    }
+  };
+  const exportView = () => {
+    setViewError(undefined);
+    try {
+      const json = exportLogView(sink.id, filters, timeWindow);
+      const url = URL.createObjectURL(
+        new Blob([json], { type: "application/json" }),
+      );
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `o11y-log-view-${sink.id}.json`;
+      document.body.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 0);
+    } catch (error) {
+      setViewError(
+        error instanceof Error ? error.message : "Could not export this view.",
+      );
+    }
+  };
+  const importView = async (file: File) => {
+    const generation = ++importGeneration.current;
+    onCorrelationRetired?.();
+    setSelection(undefined);
+    setValidation(undefined);
+    setViewError(undefined);
+    setViewMessage(undefined);
+    try {
+      if (file.size > MAX_LOG_VIEW_BYTES)
+        throw new Error("Log view files must be 16 KiB or smaller.");
+      const json = await file.text();
+      if (generation !== importGeneration.current) return;
+      const draft = logViewDraft(importLogView(json, sink.id));
+      setFilters(draft.filters);
+      setTimeWindow(draft.timeWindow);
+      setWindowContext("import");
+      setCorrelationNotes([]);
+      setViewMessage(
+        "View imported. Review the filters, then Search logs to run it.",
+      );
+    } catch (error) {
+      if (generation === importGeneration.current)
+        setViewError(
+          error instanceof Error
+            ? error.message
+            : "Could not read this log view file.",
+        );
     }
   };
   const heading = useRef<HTMLHeadingElement>(null);
@@ -190,6 +264,37 @@ export function LogsExplorer({
         </h2>
         <span className="hint">Committed logs · stored order</span>
       </div>
+      <details>
+        <summary>Save or load view</summary>
+        <p>
+          Save this sink and its search settings, without records or
+          credentials. Relative windows are reevaluated when you Search logs;
+          fixed windows keep their exact bounds.
+        </p>
+        <Button type="button" variant="ghost" onClick={exportView}>
+          Export view
+        </Button>
+        <Field
+          label="Import view"
+          hint="JSON, up to 16 KiB. Select the matching sink first. Import fills the form without searching."
+        >
+          <TextField
+            type="file"
+            accept="application/json,.json"
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              event.target.value = "";
+              if (file) void importView(file);
+            }}
+          />
+        </Field>
+        {viewError ? (
+          <Callout tone="error" title="Could not load or save view">
+            {viewError}
+          </Callout>
+        ) : null}
+        {viewMessage ? <p role="status">{viewMessage}</p> : null}
+      </details>
       <form className="log-filters" onSubmit={submit}>
         <Field label="Time window">
           <NativeSelect
@@ -197,7 +302,11 @@ export function LogsExplorer({
             onChange={(event) => change("minutes", event.target.value)}
           >
             {timeWindow ? (
-              <option value="correlation">From selected trace or span</option>
+              <option value="correlation">
+                {windowContext === "import"
+                  ? "Imported fixed window"
+                  : "From selected trace or span"}
+              </option>
             ) : null}
             <option value="15">Last 15 minutes</option>
             <option value="60">Last hour</option>
@@ -297,18 +406,26 @@ export function LogsExplorer({
         </Callout>
       ) : null}
       {timeWindow ? (
-        <Callout title="Correlation time window">
+        <Callout
+          title={
+            windowContext === "import"
+              ? "Imported time window"
+              : "Correlation time window"
+          }
+        >
           Log time from{" "}
           {timeWindow.startTimeUnixNano === "0"
             ? "1970-01-01T00:00:00.000000000Z"
             : timestamp(timeWindow.startTimeUnixNano)}{" "}
-          to {timestamp(timeWindow.endTimeUnixNano)} (exclusive), with one
-          minute of padding where supported.
+          to {timestamp(timeWindow.endTimeUnixNano)} (exclusive).
+          {windowContext === "correlation"
+            ? " One minute of padding is included where supported."
+            : " These are the saved fixed bounds."}
           {correlationNotes.map((note, index) => (
             <p key={index}>{note}</p>
           ))}
           <details>
-            <summary>Exact correlation bounds</summary>
+            <summary>Exact time bounds</summary>
             <dl>
               <dt>Start nanoseconds</dt>
               <dd>{timeWindow.startTimeUnixNano}</dd>
@@ -322,7 +439,9 @@ export function LogsExplorer({
             size="sm"
             onClick={clearCorrelation}
           >
-            Clear correlation and use presets
+            {windowContext === "import"
+              ? "Clear imported window and use presets"
+              : "Clear correlation and use presets"}
           </Button>
         </Callout>
       ) : null}
