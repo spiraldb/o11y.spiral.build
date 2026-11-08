@@ -6,8 +6,14 @@
 
 mod projection;
 mod query;
+mod traces;
+mod traces_projection;
+mod traces_query;
 pub use projection::{logs_schema, project_logs};
 pub use query::*;
+pub use traces::SpiralTracesWriter;
+pub use traces_projection::{project_traces, traces_schema};
+pub use traces_query::*;
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
