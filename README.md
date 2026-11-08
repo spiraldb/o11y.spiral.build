@@ -42,6 +42,11 @@ use an explicit installation fixture; human browser OAuth and live delegated-use
 remain separate qualification. Browser rendering has not been checked in the current locked
 and browser-disabled environment.
 
+Writers [adapt to supported nullable column additions](docs/storage-adapter.md#appending-after-nullable-schema-additions)
+on the exact destination Table version, retaining existing native arrays and filling new
+columns with typed nulls. Incompatible changes fail before append. Promotion configuration,
+backfills and aligned enrichment remain separate capabilities.
+
 Each sink starts with logs; enabling traces provisions a stable spans Table in the same
 Project. Trace-ID and service/time searches return bounded committed spans, including explicit
 limits and missing-parent relationships. Native predicates precede result limits; no indexed
