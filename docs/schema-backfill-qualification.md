@@ -82,3 +82,20 @@ manifest/evidence identify the resources requiring cleanup.
 The new Arrow tests isolate UInt64 RowID/value pairing and partial/null coverage. They are
 not substitutes for installed-service execution. Actual execution results and any failure
 must be recorded separately after running this source checkpoint.
+
+## Recorded first execution and oracle correction
+
+Source `c738b08a3328ceb3cb69c513701db25253368cd0`, frozen binary SHA-256
+`66f83ade20a4b91e15cfa1cfdd97cc95ae964cb17fe64fdb11fb37a024287fa8`, exercised all
+operational steps on a fresh owned fixture. It observed the definite stale Catalog conflict,
+two filled real RowIDs, ten null values in the final twelve rows, retained exact snapshots
+and unchanged canonical values for retained RowIDs. Public fragment IDs stayed unchanged
+across schema addition and the patch, which remains weaker than raw-file identity.
+All four resources returned 404, its manifest emptied, and generated keys were destroyed.
+
+The first oracle verified expected-marker membership and total cardinality, but did not
+reject duplicate markers masking a missing expected marker. Its filtered record in
+[schema-backfill-evidence.json](schema-backfill-evidence.json) is retained as limited-oracle
+mechanics, not relabelled as the final complete-marker proof. A separate source checkpoint
+adds unique and complete expected-marker checks with a duplicate/missing regression. A
+fresh bounded execution of that corrected checkpoint is required for the stronger result.
