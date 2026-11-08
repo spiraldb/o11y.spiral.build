@@ -9,7 +9,7 @@ use tokio_postgres::{Client, NoTls};
 use uuid::Uuid;
 
 struct Database {
-    name: String,
+    container_id: String,
     port: String,
 }
 impl Database {
@@ -36,18 +36,26 @@ impl Database {
             output.status.success(),
             "Docker PostgreSQL must be available"
         );
+        // Own the exact created object before any fallible port/readiness work.
+        let mut db = Self {
+            container_id: String::from_utf8_lossy(&output.stdout).trim().to_owned(),
+            port: String::new(),
+        };
         let output = Command::new("docker")
-            .args(["port", &name, "5432/tcp"])
+            .args(["port", &db.container_id, "5432/tcp"])
             .output()
             .unwrap();
-        let port = String::from_utf8(output.stdout)
+        assert!(
+            output.status.success(),
+            "created PostgreSQL port lookup failed"
+        );
+        db.port = String::from_utf8(output.stdout)
             .unwrap()
             .trim()
             .rsplit(':')
             .next()
             .unwrap()
             .to_string();
-        let db = Self { name, port };
         for _ in 0..100 {
             if let Ok((client, connection)) = tokio_postgres::connect(&db.dsn(), NoTls).await {
                 tokio::spawn(async move {
@@ -82,7 +90,7 @@ impl Database {
 impl Drop for Database {
     fn drop(&mut self) {
         let _ = Command::new("docker")
-            .args(["rm", "--force", &self.name])
+            .args(["rm", "--force", &self.container_id])
             .output();
     }
 }
@@ -261,7 +269,7 @@ async fn upgrades_existing_v1_database_without_losing_history() {
     let checksum = Sha256::digest(sql.as_bytes()).to_vec();
     client
         .execute(
-            "INSERT INTO o11y_state_migrations VALUES (1,$1)",
+            "INSERT INTO o11y_state_migrations (version, checksum) VALUES (1, $1)",
             &[&checksum],
         )
         .await
@@ -275,7 +283,8 @@ async fn upgrades_existing_v1_database_without_losing_history() {
     let id = SinkId(Uuid::parse_str("01900000-0000-7000-8000-000000000001").unwrap());
     client
         .execute(
-            "INSERT INTO o11y_state_sinks VALUES ($1,$2,$3,2)",
+            "INSERT INTO o11y_state_sinks (sink_id, organization_id, installation_id, current_revision)
+             VALUES ($1, $2, $3, 2)",
             &[
                 &id.0,
                 &installation.organization_id.as_str(),
@@ -292,7 +301,8 @@ async fn upgrades_existing_v1_database_without_losing_history() {
         let revision = index as i64 + 1;
         client
             .execute(
-                "INSERT INTO o11y_state_sink_revisions VALUES ($1,$2,1,$3)",
+                "INSERT INTO o11y_state_sink_revisions (sink_id, revision, codec_version, payload)
+                 VALUES ($1, $2, 1, $3)",
                 &[&id.0, &revision, &fixture.as_bytes()],
             )
             .await
@@ -388,7 +398,7 @@ async fn rejects_migration_gaps_and_unknown_future_versions() {
             };
             client
                 .execute(
-                    "INSERT INTO o11y_state_migrations VALUES ($1,$2)",
+                    "INSERT INTO o11y_state_migrations (version, checksum) VALUES ($1, $2)",
                     &[&version, &checksum],
                 )
                 .await
@@ -467,7 +477,15 @@ async fn trusted_ingress_directory_routes_installations_and_rejects_corrupt_bind
         ("wrong_org", first_scope.installation_id.as_str()),
         (first_scope.organization_id.as_str(), "wrong_installation"),
     ] {
-        client.execute("UPDATE o11y_state_sinks SET organization_id=$2,installation_id=$3 WHERE sink_id=$1", &[&first_id.0,&organization,&installation]).await.unwrap();
+        client
+            .execute(
+                "UPDATE o11y_state_sinks
+                 SET organization_id=$2, installation_id=$3
+                 WHERE sink_id=$1",
+                &[&first_id.0, &organization, &installation],
+            )
+            .await
+            .unwrap();
         assert_eq!(
             directory.current(first_id.clone()).await,
             Err(DomainError::Invalid)
@@ -481,7 +499,9 @@ async fn trusted_ingress_directory_routes_installations_and_rejects_corrupt_bind
     }
     client
         .execute(
-            "UPDATE o11y_state_sinks SET organization_id=$2,installation_id=$3 WHERE sink_id=$1",
+            "UPDATE o11y_state_sinks
+             SET organization_id=$2, installation_id=$3
+             WHERE sink_id=$1",
             &[
                 &first_id.0,
                 &first_scope.organization_id.as_str(),

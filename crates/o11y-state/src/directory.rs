@@ -60,7 +60,20 @@ fn decode_directory_row(row: &Row, id: &SinkId) -> Result<CurrentSink, DomainErr
 impl SinkRepository for PostgresSinkDirectory {
     fn current(&self, sink: SinkId) -> BoxFuture<'_, Result<CurrentSink, DomainError>> {
         Box::pin(async move {
-            let row = self.client.query_opt("SELECT r.revision,r.codec_version,r.payload,s.organization_id,s.installation_id FROM o11y_state_sinks s JOIN o11y_state_sink_revisions r ON r.sink_id=s.sink_id AND r.revision=s.current_revision WHERE s.sink_id=$1", &[&sink.0]).await.map_err(database_error)?.ok_or(DomainError::NotFound)?;
+            let row = self
+                .client
+                .query_opt(
+                    "SELECT r.revision, r.codec_version, r.payload,
+                        s.organization_id, s.installation_id
+                 FROM o11y_state_sinks s
+                 JOIN o11y_state_sink_revisions r
+                   ON r.sink_id=s.sink_id AND r.revision=s.current_revision
+                 WHERE s.sink_id=$1",
+                    &[&sink.0],
+                )
+                .await
+                .map_err(database_error)?
+                .ok_or(DomainError::NotFound)?;
             decode_directory_row(&row, &sink)
         })
     }
@@ -72,7 +85,19 @@ impl SinkRepository for PostgresSinkDirectory {
         Box::pin(async move {
             let revision =
                 i64::try_from(reference.revision.0.0).map_err(|_| DomainError::Invalid)?;
-            let row = self.client.query_opt("SELECT r.revision,r.codec_version,r.payload,s.organization_id,s.installation_id FROM o11y_state_sinks s JOIN o11y_state_sink_revisions r USING(sink_id) WHERE s.sink_id=$1 AND r.revision=$2", &[&reference.id.0,&revision]).await.map_err(database_error)?.ok_or(DomainError::NotFound)?;
+            let row = self
+                .client
+                .query_opt(
+                    "SELECT r.revision, r.codec_version, r.payload,
+                        s.organization_id, s.installation_id
+                 FROM o11y_state_sinks s
+                 JOIN o11y_state_sink_revisions r USING(sink_id)
+                 WHERE s.sink_id=$1 AND r.revision=$2",
+                    &[&reference.id.0, &revision],
+                )
+                .await
+                .map_err(database_error)?
+                .ok_or(DomainError::NotFound)?;
             Ok(decode_directory_row(&row, &reference.id)?.snapshot)
         })
     }

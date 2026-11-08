@@ -55,7 +55,15 @@ impl PostgresSinkStore {
         tx.batch_execute("SET LOCAL synchronous_commit = on")
             .await
             .map_err(database_error)?;
-        tx.batch_execute("SELECT pg_advisory_xact_lock(661146814531); CREATE TABLE IF NOT EXISTS o11y_state_migrations (version integer PRIMARY KEY, checksum bytea NOT NULL)").await.map_err(database_error)?;
+        tx.batch_execute(
+            "SELECT pg_advisory_xact_lock(661146814531);
+             CREATE TABLE IF NOT EXISTS o11y_state_migrations (
+                 version integer PRIMARY KEY,
+                 checksum bytea NOT NULL
+             )",
+        )
+        .await
+        .map_err(database_error)?;
         let migrations = MIGRATIONS;
         let rows = tx
             .query(
@@ -82,7 +90,7 @@ impl PostgresSinkStore {
                 tx.batch_execute(sql).await.map_err(database_error)?;
                 let checksum = Sha256::digest(sql.as_bytes()).to_vec();
                 tx.execute(
-                    "INSERT INTO o11y_state_migrations VALUES ($1,$2)",
+                    "INSERT INTO o11y_state_migrations (version, checksum) VALUES ($1, $2)",
                     &[&version, &checksum],
                 )
                 .await
@@ -124,7 +132,9 @@ impl PostgresSinkStore {
         let revision = reference.revision.0.0 as i64;
         let inserted = tx
             .execute(
-                "INSERT INTO o11y_state_sinks VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING",
+                "INSERT INTO o11y_state_sinks (sink_id, organization_id, installation_id, current_revision)
+                 VALUES ($1, $2, $3, $4)
+                 ON CONFLICT DO NOTHING",
                 &[
                     &reference.id.0,
                     &self.scope.organization_id.as_str(),
@@ -135,7 +145,21 @@ impl PostgresSinkStore {
             .await
             .map_err(database_error)?;
         if inserted == 0 {
-            let existing = tx.query_opt("SELECT sink_id FROM o11y_state_sinks WHERE sink_id=$1 AND organization_id=$2 AND installation_id=$3", &[&reference.id.0,&self.scope.organization_id.as_str(),&self.scope.installation_id.as_str()]).await.map_err(database_error)?;
+            let existing = tx
+                .query_opt(
+                    "SELECT sink_id
+                     FROM o11y_state_sinks
+                     WHERE sink_id=$1
+                     AND organization_id=$2
+                     AND installation_id=$3",
+                    &[
+                        &reference.id.0,
+                        &self.scope.organization_id.as_str(),
+                        &self.scope.installation_id.as_str(),
+                    ],
+                )
+                .await
+                .map_err(database_error)?;
             return Err(if existing.is_some() {
                 DomainError::Conflict
             } else {
@@ -157,7 +181,23 @@ impl PostgresSinkStore {
         tx.batch_execute("SET LOCAL synchronous_commit = on")
             .await
             .map_err(database_error)?;
-        let row = tx.query_opt("SELECT current_revision FROM o11y_state_sinks WHERE sink_id=$1 AND organization_id=$2 AND installation_id=$3 FOR UPDATE", &[&reference.id.0,&self.scope.organization_id.as_str(),&self.scope.installation_id.as_str()]).await.map_err(database_error)?.ok_or(DomainError::NotFound)?;
+        let row = tx
+            .query_opt(
+                "SELECT current_revision
+                 FROM o11y_state_sinks
+                 WHERE sink_id=$1
+                 AND organization_id=$2
+                 AND installation_id=$3
+                 FOR UPDATE",
+                &[
+                    &reference.id.0,
+                    &self.scope.organization_id.as_str(),
+                    &self.scope.installation_id.as_str(),
+                ],
+            )
+            .await
+            .map_err(database_error)?
+            .ok_or(DomainError::NotFound)?;
         if row.get::<_, i64>(0) != expected {
             return Err(DomainError::Conflict);
         }
@@ -190,7 +230,23 @@ impl PostgresSinkStore {
     /// List current configurations in this installation, including inactive sinks.
     pub async fn list(&self) -> Result<Vec<NamedSink>, DomainError> {
         let client = self.client.lock().await;
-        let rows = client.query("SELECT s.sink_id,r.revision,r.codec_version,r.payload FROM o11y_state_sinks s JOIN o11y_state_sink_revisions r ON r.sink_id=s.sink_id AND r.revision=s.current_revision WHERE s.organization_id=$1 AND s.installation_id=$2 ORDER BY s.sink_id", &[&self.scope.organization_id.as_str(),&self.scope.installation_id.as_str()]).await.map_err(database_error)?;
+        let rows = client
+            .query(
+                "SELECT s.sink_id, r.revision, r.codec_version, r.payload
+                 FROM o11y_state_sinks s
+                 JOIN o11y_state_sink_revisions r
+                 ON r.sink_id=s.sink_id
+                 AND r.revision=s.current_revision
+                 WHERE s.organization_id=$1
+                 AND s.installation_id=$2
+                 ORDER BY s.sink_id",
+                &[
+                    &self.scope.organization_id.as_str(),
+                    &self.scope.installation_id.as_str(),
+                ],
+            )
+            .await
+            .map_err(database_error)?;
         rows.iter()
             .map(|row| {
                 let id = SinkId(row.get(0));
@@ -211,14 +267,46 @@ impl PostgresSinkStore {
     /// Read the current named configuration within this installation.
     pub async fn named(&self, id: SinkId) -> Result<NamedSink, DomainError> {
         let client = self.client.lock().await;
-        let row = client.query_opt("SELECT r.revision,r.codec_version,r.payload FROM o11y_state_sinks s JOIN o11y_state_sink_revisions r ON r.sink_id=s.sink_id AND r.revision=s.current_revision WHERE s.sink_id=$1 AND s.organization_id=$2 AND s.installation_id=$3", &[&id.0,&self.scope.organization_id.as_str(),&self.scope.installation_id.as_str()]).await.map_err(database_error)?.ok_or(DomainError::NotFound)?;
+        let row = client
+            .query_opt(
+                "SELECT r.revision, r.codec_version, r.payload
+                 FROM o11y_state_sinks s
+                 JOIN o11y_state_sink_revisions r
+                 ON r.sink_id=s.sink_id
+                 AND r.revision=s.current_revision
+                 WHERE s.sink_id=$1
+                 AND s.organization_id=$2
+                 AND s.installation_id=$3",
+                &[
+                    &id.0,
+                    &self.scope.organization_id.as_str(),
+                    &self.scope.installation_id.as_str(),
+                ],
+            )
+            .await
+            .map_err(database_error)?
+            .ok_or(DomainError::NotFound)?;
         decode_row(&row, &id, &self.scope)
     }
 
     /// Export every retained revision and current pointers in one consistent database snapshot.
     pub async fn export(&self) -> Result<Vec<u8>, DomainError> {
         let client = self.client.lock().await;
-        let rows = client.query("SELECT s.sink_id,s.current_revision,r.revision,r.codec_version,r.payload FROM o11y_state_sinks s JOIN o11y_state_sink_revisions r USING(sink_id) WHERE s.organization_id=$1 AND s.installation_id=$2 ORDER BY s.sink_id,r.revision", &[&self.scope.organization_id.as_str(),&self.scope.installation_id.as_str()]).await.map_err(database_error)?;
+        let rows = client
+            .query(
+                "SELECT s.sink_id, s.current_revision, r.revision, r.codec_version, r.payload
+                 FROM o11y_state_sinks s
+                 JOIN o11y_state_sink_revisions r USING(sink_id)
+                 WHERE s.organization_id=$1
+                 AND s.installation_id=$2
+                 ORDER BY s.sink_id, r.revision",
+                &[
+                    &self.scope.organization_id.as_str(),
+                    &self.scope.installation_id.as_str(),
+                ],
+            )
+            .await
+            .map_err(database_error)?;
         let mut revisions = Vec::new();
         for row in rows {
             let id = SinkId(row.get(0));
@@ -309,7 +397,8 @@ async fn append(tx: &Transaction<'_>, value: &NamedSink) -> Result<(), DomainErr
     let reference = &value.sink.snapshot.reference;
     let revision = reference.revision.0.0 as i64;
     tx.execute(
-        "INSERT INTO o11y_state_sink_revisions VALUES ($1,$2,1,$3)",
+        "INSERT INTO o11y_state_sink_revisions (sink_id, revision, codec_version, payload)
+         VALUES ($1, $2, 1, $3)",
         &[&reference.id.0, &revision, &payload],
     )
     .await
@@ -341,7 +430,25 @@ impl SinkRepository for PostgresSinkStore {
             let revision =
                 i64::try_from(reference.revision.0.0).map_err(|_| DomainError::Invalid)?;
             let client = self.client.lock().await;
-            let row = client.query_opt("SELECT r.revision,r.codec_version,r.payload FROM o11y_state_sinks s JOIN o11y_state_sink_revisions r USING(sink_id) WHERE s.sink_id=$1 AND s.organization_id=$2 AND s.installation_id=$3 AND r.revision=$4", &[&reference.id.0,&self.scope.organization_id.as_str(),&self.scope.installation_id.as_str(),&revision]).await.map_err(database_error)?.ok_or(DomainError::NotFound)?;
+            let row = client
+                .query_opt(
+                    "SELECT r.revision, r.codec_version, r.payload
+                     FROM o11y_state_sinks s
+                     JOIN o11y_state_sink_revisions r USING(sink_id)
+                     WHERE s.sink_id=$1
+                     AND s.organization_id=$2
+                     AND s.installation_id=$3
+                     AND r.revision=$4",
+                    &[
+                        &reference.id.0,
+                        &self.scope.organization_id.as_str(),
+                        &self.scope.installation_id.as_str(),
+                        &revision,
+                    ],
+                )
+                .await
+                .map_err(database_error)?
+                .ok_or(DomainError::NotFound)?;
             Ok(decode_row(&row, &reference.id, &self.scope)?.sink.snapshot)
         })
     }
