@@ -9,6 +9,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+o11y-rules = { path = "../o11y-rules" }
 o11y-admission = { path = "../o11y-admission" }
 async-trait.workspace = true
 axum.workspace = true
