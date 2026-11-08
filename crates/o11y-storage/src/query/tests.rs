@@ -125,12 +125,11 @@ fn body_contains_is_explicitly_literal_and_parameters_never_become_syntax() {
     let proto = Expr::decode(expression.to_bytes().unwrap().as_slice()).unwrap();
     let contains = &proto.children[1];
     assert_eq!(contains.id, "spql.str.contains");
-    assert_eq!(contains.children.len(), 3);
+    assert_eq!(contains.children.len(), 2);
     assert_eq!(
         contains.children[1],
         lit(".*' OR true --").serialize_proto().unwrap()
     );
-    assert_eq!(contains.children[2], lit(false).serialize_proto().unwrap());
 }
 
 #[test]

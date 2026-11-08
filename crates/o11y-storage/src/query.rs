@@ -259,7 +259,6 @@ fn scan_options(request: &SearchLogsRequest, sink: &SinkId) -> Result<ScanOption
             vec![
                 Expression::new(col("body_text")).map_err(|_| DomainError::Invalid)?,
                 Expression::new(lit(body.clone())).map_err(|_| DomainError::Invalid)?,
-                Expression::new(lit(false)).map_err(|_| DomainError::Invalid)?,
             ],
         )
         .map_err(|_| DomainError::Invalid)?;

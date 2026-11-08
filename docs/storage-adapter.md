@@ -152,7 +152,10 @@ filters, empty/reversed intervals and invalid budgets are rejected before I/O.
 
 The adapter serializes public Vortex `col`, `lit`, `gt_eq`, `lt`, `eq` and `and`
 expressions with SDK `Expression::new`. Body filtering uses the public
-`Expression::call("spql.str.contains", ...)` with an explicit false regex argument.
+`Expression::call("spql.str.contains", [field, literal])`, whose documented default is
+literal substring matching (`regex=false`). The optional third argument is omitted
+for compatibility with deployed services exposing the established two-argument
+overload.
 Values remain literal expression arguments; there is no SQL or regex parser. The
 public Vortex dependency is pinned to the same revision as the public SDK. No query
 engine or private SPQL implementation is linked. Unsupported predicates fail through
