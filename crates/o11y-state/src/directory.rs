@@ -1,25 +1,29 @@
+use std::sync::Arc;
+
 use futures::future::BoxFuture;
 use o11y_model::{
     ClientId, CurrentSink, DomainError, InstallationScope, OrgId, SinkId, SinkReference,
     SinkRepository, SinkSnapshot,
 };
 use sha2::{Digest, Sha256};
+use tokio::sync::Mutex;
 use tokio_postgres::{Client, Row};
 
-use crate::{MIGRATIONS, database_error, decode_row};
+use crate::{MIGRATIONS, NamedSink, database_error, decode_row};
 
 /// Read-only, app-wide directory for trusted producer ingress and internal replay routing.
 ///
 /// This directory is NOT authorization. A producer authenticator must independently verify
 /// the signed credential's installation, Organization, exact audience, allowed producer and
-/// current installation/grants. Browser reads require delegated user ∩ installation checks
+/// current installation admission. Browser reads require delegated user ∩ installation checks
 /// and the scoped store; never expose this directory as an anonymous API.
 ///
-/// Owns a separate connected client and supports concurrent pipelined reads without a
-/// transaction mutex. Production should supply a database role with SELECT privileges only.
+/// Can share the migrated database connection, or use a separate SELECT-only connection.
+/// Operations serialize through the same transaction mutex as scoped stores when shared.
 /// No configuration writes, exports, tenant creation or migrations are available here.
+#[derive(Clone)]
 pub struct PostgresSinkDirectory {
-    client: Client,
+    client: Arc<Mutex<Client>>,
 }
 
 impl PostgresSinkDirectory {
@@ -44,61 +48,71 @@ impl PostgresSinkDirectory {
                 return Err(DomainError::Invalid);
             }
         }
-        Ok(Self { client })
+        Ok(Self {
+            client: Arc::new(Mutex::new(client)),
+        })
+    }
+    pub(crate) fn from_shared(client: Arc<Mutex<Client>>) -> Self {
+        Self { client }
+    }
+
+    /// Trusted app-wide named lookup. It is not user/resource authorization.
+    pub async fn named(&self, sink: SinkId) -> Result<NamedSink, DomainError> {
+        let client = self.client.lock().await;
+        let row = client
+            .query_opt(
+                "SELECT r.revision, r.codec_version, r.payload,
+                    s.organization_id, s.installation_id
+             FROM o11y_state_sinks s
+             JOIN o11y_state_sink_revisions r
+               ON r.sink_id=s.sink_id AND r.revision=s.current_revision
+             WHERE s.sink_id=$1",
+                &[&sink.0],
+            )
+            .await
+            .map_err(database_error)?
+            .ok_or(DomainError::NotFound)?;
+        decode_directory_row(&row, &sink)
+    }
+    /// Read the exact retained named revision, including its historical logs locator.
+    /// Does not consult the current pointer or imply current installation authority.
+    pub async fn retained_named(&self, reference: SinkReference) -> Result<NamedSink, DomainError> {
+        let revision = i64::try_from(reference.revision.0.0).map_err(|_| DomainError::Invalid)?;
+        let client = self.client.lock().await;
+        let row = client
+            .query_opt(
+                "SELECT r.revision, r.codec_version, r.payload,
+                        s.organization_id, s.installation_id
+                 FROM o11y_state_sinks s
+                 JOIN o11y_state_sink_revisions r USING(sink_id)
+                 WHERE s.sink_id=$1 AND r.revision=$2",
+                &[&reference.id.0, &revision],
+            )
+            .await
+            .map_err(database_error)?
+            .ok_or(DomainError::NotFound)?;
+        decode_directory_row(&row, &reference.id)
     }
 }
 
-fn decode_directory_row(row: &Row, id: &SinkId) -> Result<CurrentSink, DomainError> {
+fn decode_directory_row(row: &Row, id: &SinkId) -> Result<NamedSink, DomainError> {
     let scope = InstallationScope {
         organization_id: OrgId::from(row.get::<_, String>(3)),
         installation_id: ClientId::from(row.get::<_, String>(4)),
     };
     // Relational sink/revision and tenant keys must agree with the retained payload.
-    Ok(decode_row(row, id, &scope)?.sink)
+    decode_row(row, id, &scope)
 }
 
 impl SinkRepository for PostgresSinkDirectory {
     fn current(&self, sink: SinkId) -> BoxFuture<'_, Result<CurrentSink, DomainError>> {
-        Box::pin(async move {
-            let row = self
-                .client
-                .query_opt(
-                    "SELECT r.revision, r.codec_version, r.payload,
-                        s.organization_id, s.installation_id
-                 FROM o11y_state_sinks s
-                 JOIN o11y_state_sink_revisions r
-                   ON r.sink_id=s.sink_id AND r.revision=s.current_revision
-                 WHERE s.sink_id=$1",
-                    &[&sink.0],
-                )
-                .await
-                .map_err(database_error)?
-                .ok_or(DomainError::NotFound)?;
-            decode_directory_row(&row, &sink)
-        })
+        Box::pin(async move { Ok(self.named(sink).await?.sink) })
     }
 
     fn retained(
         &self,
         reference: SinkReference,
     ) -> BoxFuture<'_, Result<SinkSnapshot, DomainError>> {
-        Box::pin(async move {
-            let revision =
-                i64::try_from(reference.revision.0.0).map_err(|_| DomainError::Invalid)?;
-            let row = self
-                .client
-                .query_opt(
-                    "SELECT r.revision, r.codec_version, r.payload,
-                        s.organization_id, s.installation_id
-                 FROM o11y_state_sinks s
-                 JOIN o11y_state_sink_revisions r USING(sink_id)
-                 WHERE s.sink_id=$1 AND r.revision=$2",
-                    &[&reference.id.0, &revision],
-                )
-                .await
-                .map_err(database_error)?
-                .ok_or(DomainError::NotFound)?;
-            Ok(decode_directory_row(&row, &reference.id)?.snapshot)
-        })
+        Box::pin(async move { Ok(self.retained_named(reference).await?.sink.snapshot) })
     }
 }

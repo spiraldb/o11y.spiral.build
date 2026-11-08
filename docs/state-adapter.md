@@ -9,8 +9,14 @@ It supplies no HTTP route, credential verifier, query authority, or publication 
 
 ## Authority and use
 
-Create a `PostgresSinkStore` with an authenticated PostgreSQL `Client` and the exact
-`InstallationScope`. The host owns the connection driver, TLS, connection renewal,
+At startup, open `PostgresSinkDatabase::open(client)` once with an authenticated
+PostgreSQL `Client`. It applies/checks committed migrations and owns the connection
+behind a shared transaction mutex. `database.installation(scope)` returns a cheap
+installation-scoped `PostgresSinkStore`; `database.directory()` returns a trusted
+global `PostgresSinkDirectory`. Neither selector performs I/O or reruns migrations.
+Database/store/directory handles clone the same shared connection. The existing
+`PostgresSinkStore::open(client, scope)` remains a compatibility wrapper that opens
+a database and selects its scope. The host owns the connection driver, TLS, connection renewal,
 credential handling, transport deadlines and request size/budget limits. Use separate
 clients/store instances when concurrency needs exceed one serialized connection.
 The adapter never logs database error details or exports connection credentials.
@@ -24,14 +30,35 @@ requires its own current renewable installation authorization. Do not accept an
 untrusted scope merely because a caller supplied it. The adapter is not a replacement
 for platform permission or suspension checks.
 
-Construct `NamedSink { name, sink: CurrentSink { snapshot, lifecycle } }` with domain
-models. `create` requires revision 1. `replace` takes the expected current reference,
+Construct `NamedSink { name, logs_binding, sink: CurrentSink { snapshot, lifecycle } }`
+with domain models. `logs_binding` is optional for historical configurations. A
+`LogsBinding { project_id, branch, path }` is an operational namespace locator,
+validated with the public SDK's Project ID, branch and resource-address types.
+The path cannot carry an `@ref` because branch is already explicit. The logs
+Table UUID in the snapshot remains the separate expected resource identity:
+resolve the locator through the authorized SDK and require that exact Table ID.
+A Project locator is not an authorization claim or a substitute for deriving the
+actual Table's ownership from SDK metadata. Do not fill a missing path with the
+Table UUID or silently route to a different Table if a namespace binding moves.
+A locator requires a logs destination; version 1 metadata without the optional
+field continues to decode as None. No committed migration was changed. `create` requires revision 1. `replace` takes the expected current reference,
 locks that sink row transactionally and assigns revision +1, returning the new value.
 Changing the name, destinations, processor, schema, producer allowlist or lifecycle
 uses the same CAS boundary. Concurrent writers return `Conflict`; reload and decide
 whether the intended update is still valid. `set_lifecycle` performs the same CAS.
-`named`, `list` and `SinkRepository::current` return current state. `retained` returns
-an exact historical snapshot, including after deletion or uninstall. Historical names
+`named`, `list` and `SinkRepository::current` return current state.
+`list_page(after: Option<SinkId>, limit: u32)` returns at most 101 rows using an
+exclusive UUID cursor, sorted by sink UUID and scoped to the exact installation.
+Zero and limits above 101 are rejected. This is a storage page, including inactive
+sinks, not an authorized public result page. The HTTP host owns cursor encoding,
+authority binding and filtering before public limits/counts; it may need several
+bounded storage pages to build an authorized result. Concurrent changes are not a
+multi-page snapshot. The legacy `list` remains available for internal callers. `retained` returns
+an exact historical snapshot, including after deletion or uninstall. The trusted
+directory additionally offers `named(id)` and `retained_named(reference)`, retaining
+the name, lifecycle and logs locator from that exact revision. Dynamic intake
+routing must use the admitted revision's retained locator and expected Table ID,
+not a second current-config read. These global reads are not browser authorization. Historical names
 and lifecycle are also preserved in the complete export.
 
 `Suspended` represents a disabled sink. Lifecycle is configuration, not authorization;
@@ -57,7 +84,8 @@ replication, disaster recovery, throughput or latency.
 
 Relational keys bind each payload to its installation, sink and revision. An owned,
 strict, versioned persistence codec stores the remaining configuration as bytes;
-it is not endpoint JSON or arbitrary claim storage. Unknown fields/versions, signals,
+it is not endpoint JSON or arbitrary claim storage. The optional logs locator is validated on encode/decode and retained by export/import.
+Unknown fields/versions, signals,
 duplicate signals/producers, zero/overflow revisions and invalid names are rejected.
 Reads verify payload identities against relational keys, failing closed on corruption.
 The app API must not give untrusted clients direct database access. Operators with

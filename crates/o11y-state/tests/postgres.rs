@@ -3,7 +3,9 @@ use std::process::Command;
 use std::time::Duration;
 
 use o11y_model::*;
-use o11y_state::{NamedSink, PostgresSinkDirectory, PostgresSinkStore};
+use o11y_state::{
+    LogsBinding, NamedSink, PostgresSinkDatabase, PostgresSinkDirectory, PostgresSinkStore,
+};
 use sha2::{Digest, Sha256};
 use tokio_postgres::{Client, NoTls};
 use uuid::Uuid;
@@ -103,6 +105,7 @@ fn scope() -> InstallationScope {
 fn sink(scope: &InstallationScope) -> NamedSink {
     NamedSink {
         name: "production".into(),
+        logs_binding: None,
         sink: CurrentSink {
             lifecycle: SinkLifecycle::Active,
             snapshot: SinkSnapshot {
@@ -327,6 +330,7 @@ async fn upgrades_existing_v1_database_without_losing_history() {
     );
     let current = store.named(id.clone()).await.unwrap();
     assert_eq!(current.name, "after rename");
+    assert_eq!(current.logs_binding, None);
     assert_eq!(current.sink.lifecycle, SinkLifecycle::Suspended);
     assert_eq!(
         current.sink.snapshot.reference.revision,
@@ -545,4 +549,133 @@ async fn trusted_ingress_directory_routes_installations_and_rejects_corrupt_bind
         );
     }
     assert_eq!(directory.current(second_id).await.unwrap(), second.sink);
+}
+
+#[test]
+fn logs_locator_uses_sdk_project_branch_and_address_validation() {
+    assert!(LogsBinding::new("project", "main", "telemetry/logs").is_ok());
+    for (project, branch, path) in [
+        ("", "main", "logs"),
+        ("project", "..", "logs"),
+        ("project", "main", ""),
+        ("project", "main", "logs@other"),
+        ("project", "main", "telemetry/../logs"),
+    ] {
+        assert_eq!(
+            LogsBinding::new(project, branch, path),
+            Err(DomainError::Invalid)
+        );
+    }
+}
+
+#[tokio::test]
+async fn shared_database_scopes_page_locators_and_retained_codec_roundtrip() {
+    let db = Database::start().await;
+    let database = PostgresSinkDatabase::open(db.client().await).await.unwrap();
+    let installation = scope();
+    let foreign = scope();
+    let store = database.installation(installation.clone());
+    let other = database.clone().installation(foreign.clone());
+    let directory = database.directory();
+    let old_binding = LogsBinding::new("project-fixture", "main", "telemetry/logs").unwrap();
+    let mut ids = Vec::new();
+    for number in [4_u128, 2, 5, 1, 3] {
+        let mut value = sink(&installation);
+        value.sink.snapshot.reference.id = SinkId(Uuid::from_u128(number));
+        value.logs_binding = Some(old_binding.clone());
+        ids.push(value.sink.snapshot.reference.id.clone());
+        store.create(value).await.unwrap();
+    }
+    let foreign_sink = sink(&foreign);
+    other.create(foreign_sink.clone()).await.unwrap();
+    assert_eq!(
+        store.named(foreign_sink.sink.snapshot.reference.id).await,
+        Err(DomainError::NotFound)
+    );
+    ids.sort_by_key(|id| id.0);
+    let mut seen = Vec::new();
+    let mut after = None;
+    loop {
+        let page = store.list_page(after, 2).await.unwrap();
+        assert!(page.len() <= 2);
+        if page.is_empty() {
+            break;
+        }
+        after = Some(page.last().unwrap().sink.snapshot.reference.id.clone());
+        seen.extend(
+            page.into_iter()
+                .map(|value| value.sink.snapshot.reference.id),
+        );
+    }
+    assert_eq!(seen, ids);
+    assert_eq!(store.list_page(None, 0).await, Err(DomainError::Invalid));
+    assert_eq!(store.list_page(None, 102).await, Err(DomainError::Invalid));
+    assert_eq!(store.list_page(None, 101).await.unwrap().len(), 5);
+    assert_eq!(other.list_page(None, 101).await.unwrap().len(), 1);
+    let id = ids[0].clone();
+    let original = directory.named(id.clone()).await.unwrap();
+    assert_eq!(original.logs_binding, Some(old_binding));
+    let mut changed = original.clone();
+    changed.logs_binding =
+        Some(LogsBinding::new("project-fixture", "main", "telemetry/renamed").unwrap());
+    let changed = database
+        .installation(installation.clone())
+        .replace(changed)
+        .await
+        .unwrap();
+    assert_eq!(directory.named(id.clone()).await.unwrap(), changed);
+    assert_eq!(
+        directory
+            .retained_named(original.sink.snapshot.reference.clone())
+            .await
+            .unwrap(),
+        original
+    );
+    assert_eq!(
+        store
+            .retained(original.sink.snapshot.reference.clone())
+            .await
+            .unwrap(),
+        original.sink.snapshot
+    );
+    let bytes = store.export().await.unwrap();
+    let imported_db = Database::start().await;
+    let imported_database = PostgresSinkDatabase::open(imported_db.client().await)
+        .await
+        .unwrap();
+    let imported = imported_database.installation(installation);
+    imported.import(&bytes).await.unwrap();
+    assert_eq!(imported.export().await.unwrap(), bytes);
+    assert_eq!(
+        imported_database
+            .directory()
+            .named(id)
+            .await
+            .unwrap()
+            .logs_binding,
+        changed.logs_binding
+    );
+    // Handle selection stays query/migration-free after startup. Deliberate ledger
+    // corruption is detected by a NEW database open, not by each request's scope selection.
+    db.client()
+        .await
+        .execute(
+            "UPDATE o11y_state_migrations SET checksum=$1",
+            &[&vec![0_u8]],
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        database
+            .installation(foreign)
+            .list_page(None, 1)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(matches!(
+        PostgresSinkDatabase::open(db.client().await).await,
+        Err(DomainError::Invalid)
+    ));
 }

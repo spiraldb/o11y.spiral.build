@@ -9,6 +9,7 @@ mod directory;
 pub use directory::PostgresSinkDirectory;
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use futures::future::BoxFuture;
 use o11y_model::{
@@ -17,6 +18,8 @@ use o11y_model::{
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use spiral::ResourceAddress;
+use spiral::catalog_types::{ProjectBranchName, ProjectId};
 use tokio::sync::Mutex;
 use tokio_postgres::{Client, Row, Transaction};
 
@@ -24,13 +27,61 @@ use tokio_postgres::{Client, Row, Transaction};
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct NamedSink {
     pub name: String,
+    pub logs_binding: Option<LogsBinding>,
     pub sink: CurrentSink,
+}
+
+/// Operational namespace locator. The snapshot's logs Table ID is the separate expected
+/// identity; callers must resolve this locator and verify that exact ID with the SDK.
+/// This is never an authorization claim or a caller-supplied parent used for permission.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LogsBinding {
+    pub project_id: String,
+    pub branch: String,
+    pub path: String,
+}
+impl LogsBinding {
+    pub fn new(
+        project_id: impl Into<String>,
+        branch: impl Into<String>,
+        path: impl Into<String>,
+    ) -> Result<Self, DomainError> {
+        let binding = Self {
+            project_id: project_id.into(),
+            branch: branch.into(),
+            path: path.into(),
+        };
+        binding.validate()?;
+        Ok(binding)
+    }
+    pub fn validate(&self) -> Result<(), DomainError> {
+        ProjectId::new(&self.project_id).map_err(|_| DomainError::Invalid)?;
+        ProjectBranchName::new(&self.branch).map_err(|_| DomainError::Invalid)?;
+        let address = self
+            .path
+            .parse::<ResourceAddress>()
+            .map_err(|_| DomainError::Invalid)?;
+        if address.reference().is_some() {
+            return Err(DomainError::Invalid);
+        }
+        Ok(())
+    }
+}
+
+/// Migrated database connection shared by cheap installation-scoped handles.
+/// The host owns its driver, TLS and lifetime. One connection serializes operations;
+/// use a database instance per connection when the deployment needs more concurrency.
+#[derive(Clone)]
+pub struct PostgresSinkDatabase {
+    client: Arc<Mutex<Client>>,
 }
 
 /// One installation-scoped store. Supply a TLS-configured connected PostgreSQL client in
 /// production; the adapter does not choose transport security or store connection secrets.
+#[derive(Clone)]
 pub struct PostgresSinkStore {
-    client: Mutex<Client>,
+    client: Arc<Mutex<Client>>,
     scope: InstallationScope,
 }
 
@@ -47,10 +98,10 @@ fn database_error(error: tokio_postgres::Error) -> DomainError {
     }
 }
 
-impl PostgresSinkStore {
+impl PostgresSinkDatabase {
     /// Run checksum-verified committed migrations under a transaction advisory lock.
     /// A database role must have schema privileges on first installation/upgrade.
-    pub async fn open(mut client: Client, scope: InstallationScope) -> Result<Self, DomainError> {
+    pub async fn open(mut client: Client) -> Result<Self, DomainError> {
         let tx = client.transaction().await.map_err(database_error)?;
         tx.batch_execute("SET LOCAL synchronous_commit = on")
             .await
@@ -99,9 +150,30 @@ impl PostgresSinkStore {
         }
         tx.commit().await.map_err(database_error)?;
         Ok(Self {
-            client: Mutex::new(client),
-            scope,
+            client: Arc::new(Mutex::new(client)),
         })
+    }
+
+    /// Select a scope without opening a connection, querying, or rerunning migrations.
+    pub fn installation(&self, scope: InstallationScope) -> PostgresSinkStore {
+        PostgresSinkStore {
+            client: Arc::clone(&self.client),
+            scope,
+        }
+    }
+
+    /// Trusted global ingress lookup on the same migrated connection, not tenant authority.
+    pub fn directory(&self) -> PostgresSinkDirectory {
+        PostgresSinkDirectory::from_shared(Arc::clone(&self.client))
+    }
+}
+
+impl PostgresSinkStore {
+    /// Compatibility wrapper for a host that owns one connection for this scope.
+    pub async fn open(client: Client, scope: InstallationScope) -> Result<Self, DomainError> {
+        Ok(PostgresSinkDatabase::open(client)
+            .await?
+            .installation(scope))
     }
 
     fn require_scope(&self, value: &NamedSink) -> Result<(), DomainError> {
@@ -248,19 +320,43 @@ impl PostgresSinkStore {
             .await
             .map_err(database_error)?;
         rows.iter()
-            .map(|row| {
-                let id = SinkId(row.get(0));
-                let payload: Vec<u8> = row.get(3);
-                let value = codec::decode(&payload)?;
-                if row.get::<_, i32>(2) != 1
-                    || value.sink.snapshot.reference.id != id
-                    || value.sink.snapshot.installation != self.scope
-                    || value.sink.snapshot.reference.revision.0.0 != row.get::<_, i64>(1) as u64
-                {
-                    return Err(DomainError::Invalid);
-                }
-                Ok(value)
-            })
+            .map(|row| decode_list_row(row, &self.scope))
+            .collect()
+    }
+
+    /// Read at most 101 scoped rows after an exclusive UUID cursor. The host owns HTTP
+    /// cursor encoding and resource authorization; this database page is not an auth filter.
+    pub async fn list_page(
+        &self,
+        after: Option<SinkId>,
+        limit: u32,
+    ) -> Result<Vec<NamedSink>, DomainError> {
+        if !(1..=101).contains(&limit) {
+            return Err(DomainError::Invalid);
+        }
+        let after = after.map(|id| id.0);
+        let limit = i64::from(limit);
+        let client = self.client.lock().await;
+        let rows = client
+            .query(
+                "SELECT s.sink_id, r.revision, r.codec_version, r.payload
+             FROM o11y_state_sinks s
+             JOIN o11y_state_sink_revisions r
+               ON r.sink_id=s.sink_id AND r.revision=s.current_revision
+             WHERE s.organization_id=$1 AND s.installation_id=$2
+               AND ($3::uuid IS NULL OR s.sink_id > $3)
+             ORDER BY s.sink_id LIMIT $4",
+                &[
+                    &self.scope.organization_id.as_str(),
+                    &self.scope.installation_id.as_str(),
+                    &after,
+                    &limit,
+                ],
+            )
+            .await
+            .map_err(database_error)?;
+        rows.iter()
+            .map(|row| decode_list_row(row, &self.scope))
             .collect()
     }
 
@@ -404,6 +500,18 @@ async fn append(tx: &Transaction<'_>, value: &NamedSink) -> Result<(), DomainErr
     .await
     .map_err(database_error)?;
     Ok(())
+}
+fn decode_list_row(row: &Row, scope: &InstallationScope) -> Result<NamedSink, DomainError> {
+    let id = SinkId(row.get(0));
+    let value = codec::decode(&row.get::<_, Vec<u8>>(3))?;
+    if row.get::<_, i32>(2) != 1
+        || value.sink.snapshot.reference.id != id
+        || value.sink.snapshot.installation != *scope
+        || value.sink.snapshot.reference.revision.0.0 != row.get::<_, i64>(1) as u64
+    {
+        return Err(DomainError::Invalid);
+    }
+    Ok(value)
 }
 fn decode_row(row: &Row, id: &SinkId, scope: &InstallationScope) -> Result<NamedSink, DomainError> {
     if row.get::<_, i32>(1) != 1 {
