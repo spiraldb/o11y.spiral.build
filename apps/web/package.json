@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@o11y/api": "0.1.0-dev",
+    "@spiraldb/react": "0.1.3",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   }

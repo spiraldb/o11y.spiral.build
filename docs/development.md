@@ -52,6 +52,12 @@ Vite serves the UI on `127.0.0.1:5173` and proxies `/api` to
 `http://127.0.0.1:8080`. `O11Y_API_ORIGIN` changes this development proxy target.
 Production web serving is not configured by the Vite development proxy.
 
+The shell uses the released `@spiraldb/react` package: `Theme`, shared `Button` and
+`Status` controls, and `styles.css`. Layout styles use its `--sp-*` theme tokens.
+It does not depend on Studio's private UI or visualization packages. The Spiral
+TypeScript SDK's authentication/data APIs are not used by the health-only shell;
+the application session integration remains separate work.
+
 ## Change the API
 
 Author changes in `contracts/o11y.yaml`, then regenerate all bindings:

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { O11yClient } from "@o11y/api";
+import { Button, Status } from "@spiraldb/react/controls";
 
 type Availability = "checking" | "online" | "unavailable";
 
@@ -30,10 +31,9 @@ export function App() {
           <span className="brand-mark" aria-hidden="true">S</span>
           <span>Spiral <strong>Observability</strong></span>
         </a>
-        <span className={`availability ${availability}`} role="status">
-          <span className="status-dot" aria-hidden="true" />
+        <Status tone={availability === "online" ? "ok" : availability === "unavailable" ? "warn" : "idle"} role="status">
           {availability === "checking" ? "Connecting" : availability === "online" ? "Application online" : "Application unavailable"}
-        </span>
+        </Status>
       </header>
       <main>
         <span className="eyebrow">Your telemetry. Your Spiral Organization.</span>
@@ -46,7 +46,7 @@ export function App() {
             <h2 id="connect-heading">Connect your Organization</h2>
             <p>Sign in with Spiral to configure sinks and open your observability workspace.</p>
           </div>
-          <button type="button" disabled aria-describedby="sign-in-status">Sign in with Spiral</button>
+          <Button variant="primary" className="connect-action" disabled aria-describedby="sign-in-status">Sign in with Spiral</Button>
           <p id="sign-in-status" className="connection-note">Sign-in is not configured for this deployment.</p>
         </section>
       </main>

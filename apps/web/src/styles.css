@@ -1,7 +1,4 @@
 :root {
-  font-family: "DM Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  color: #f4f1f8;
-  background: #141219;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
@@ -10,34 +7,28 @@
 * { box-sizing: border-box; }
 body { margin: 0; min-width: 320px; }
 a { color: inherit; text-decoration: none; }
-button { font: inherit; }
 .application { min-height: 100vh; display: flex; flex-direction: column; }
-.masthead { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 26px 44px; border-bottom: 1px solid #302b39; }
-.brand { display: inline-flex; align-items: center; gap: 12px; font-size: 16px; color: #b7b0c3; }
-.brand strong { color: #f4f1f8; font-weight: 500; margin-left: 8px; }
-.brand-mark { display: grid; place-items: center; width: 32px; height: 32px; border: 1px solid #a88dd5; border-radius: 10px; color: #d0b7f7; font-weight: 700; }
-.availability { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; color: #aaa2b6; }
-.status-dot { width: 6px; height: 6px; border-radius: 50%; background: #88818f; }
-.online .status-dot { background: #a8d1b4; }
-.unavailable .status-dot { background: #ddb183; }
+.masthead { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 26px 44px; border-bottom: 1px solid var(--sp-line); }
+.brand { display: inline-flex; align-items: center; gap: 12px; font-size: 16px; color: var(--sp-ink-muted); }
+.brand strong { color: var(--sp-ink); font-weight: 500; margin-left: 8px; }
+.brand-mark { display: grid; place-items: center; width: 32px; height: 32px; border: 1px solid var(--sp-control-border); border-radius: var(--sp-radius); color: var(--sp-ink); font-weight: 700; }
 main { width: min(100%, 1020px); padding: 104px 44px 80px; margin: 0 auto; flex: 1; }
-.eyebrow { color: #c0a2e9; font-size: 13px; letter-spacing: .035em; }
-h1 { font-size: clamp(42px, 6vw, 66px); line-height: 1.08; font-weight: 500; letter-spacing: -.045em; margin: 26px 0; }
-.introduction { color: #b4adbf; font-size: 18px; line-height: 1.65; max-width: 550px; }
-.connect-card { margin-top: 54px; padding: 28px; display: grid; grid-template-columns: 1fr auto; column-gap: 30px; border: 1px solid #3b3346; border-radius: 12px; background: #1c1823; }
-h2 { margin: 0 0 10px; font-size: 17px; font-weight: 600; }
-.connect-card p { margin: 0; color: #b4adbf; font-size: 14px; line-height: 1.6; }
-button { align-self: center; padding: 11px 18px; border: 1px solid #59476b; border-radius: 7px; background: #3b2e49; color: #c5b3d7; }
-button:disabled { cursor: not-allowed; }
-.connect-card .connection-note { grid-column: 1 / -1; font-size: 12px; color: #90859f; margin-top: 20px; }
-footer { padding: 22px 44px; border-top: 1px solid #302b39; font-size: 12px; color: #8c8498; }
+.eyebrow { color: var(--sp-accent-ink); font-size: var(--sp-text-small); letter-spacing: .035em; }
+h1 { color: var(--sp-ink); font-family: var(--sp-font-display); font-size: clamp(42px, 6vw, 66px); line-height: 1.08; font-weight: 500; letter-spacing: -.045em; margin: 26px 0; }
+.introduction { color: var(--sp-ink-muted); font-size: var(--sp-text-heading); line-height: 1.65; max-width: 550px; }
+.connect-card { margin-top: 54px; padding: 28px; display: grid; grid-template-columns: 1fr auto; column-gap: 30px; border: 1px solid var(--sp-line-raised); border-radius: var(--sp-radius); background: var(--sp-surface-raised); }
+h2 { color: var(--sp-ink); margin: 0 0 10px; font-size: var(--sp-text-heading); font-weight: 600; }
+.connect-card p { margin: 0; color: var(--sp-ink-muted); font-size: var(--sp-text-body); line-height: 1.6; }
+.connect-action { align-self: center; }
+.connect-card .connection-note { grid-column: 1 / -1; font-size: var(--sp-text-caption); color: var(--sp-ink-muted); margin-top: 20px; }
+footer { padding: 22px 44px; border-top: 1px solid var(--sp-line); font-size: var(--sp-text-caption); color: var(--sp-ink-muted); }
 
 @media (max-width: 640px) {
   .masthead { padding: 20px; flex-wrap: wrap; }
   .brand strong { display: block; margin-left: 0; margin-top: 2px; }
   main { padding: 64px 20px; }
   .connect-card { grid-template-columns: 1fr; padding: 22px; gap: 22px; }
-  button { justify-self: start; }
+  .connect-action { justify-self: start; }
   .connect-card .connection-note { margin-top: 0; }
   footer { padding: 22px 20px; }
 }
