@@ -13,9 +13,10 @@ Configure public build-time settings before running Vite or building the static 
 | `VITE_SPIRAL_API_URL`      | Public stack API base URL; defaults to `https://api.spiraldb.dev`.                                   |
 | `VITE_SPIRAL_AUTH_URL`     | Authorization server base URL; defaults to `https://auth.spiraldb.com`.                              |
 | `VITE_SPIRAL_RESOURCE_URL` | Exact approved OAuth resource audience; defaults to the API URL. Set explicitly when those differ.   |
-| `VITE_O11Y_ORIGIN`         | Canonical ingest origin; defaults to the page origin. Must match the producer audience registration. |
+| `VITE_O11Y_ORIGIN`         | HTTPS ingest origin; defaults to the page origin. Set for an HTTP UI to backend `O11Y_PUBLIC_ORIGIN`. |
 
-Endpoints use HTTPS, or HTTP on loopback for local development. The Application must
+Endpoints use HTTPS, or HTTP on loopback for local development. The public ingest origin
+uses HTTPS. The Application must
 register the UI's exact `/oauth/callback` redirect URL and exact browser CORS origin.
 Use the same Application ID for `VITE_SPIRAL_CLIENT_ID` and the backend
 `O11Y_APP_CLIENT_ID`. Its approved scopes must cover `openid profile email projects:read catalog:read
@@ -24,7 +25,8 @@ that registered origin. Serve the static application's callback path through its
 fallback. The OAuth resource is the actual stack audience, not an invented app proxy.
 
 ```sh
-VITE_SPIRAL_CLIENT_ID=client_example npm run dev
+VITE_SPIRAL_CLIENT_ID=client_example \
+VITE_O11Y_ORIGIN=https://YOUR_APP_ORIGIN npm run dev
 npm run typecheck
 npm test
 npm run build
@@ -36,7 +38,11 @@ Local `/api` and `/sinks` requests are forwarded to `O11Y_API_ORIGIN`, defaultin
 `http://127.0.0.1:8080`. Production hosting must likewise route those application
 paths to its backend. `VITE_O11Y_ORIGIN` controls the canonical displayed Collector
 endpoint/audience independently of that UI transport; a local test can use an HTTP
-proxy with an HTTPS audience registered for the fixture.
+proxy with an HTTPS audience registered for the fixture. Set it to exactly the backend’s
+`O11Y_PUBLIC_ORIGIN`. When the UI uses HTTP and this setting is missing, Collector setup
+shows configuration guidance until a public HTTPS ingest address is supplied; sign-in and
+exploration remain available. Restart Vite or rebuild the static client after changing
+this build-time setting.
 
 The callback is completed once using the SDK before React effects mount. The response
 URL is removed before rendering, including after a failed exchange. `SpiralProvider`

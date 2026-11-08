@@ -5,7 +5,12 @@ import { vi } from "vitest";
 import type { Objects } from "@o11y/api";
 
 import { App } from "./App.tsx";
-import { configuration, createRuntime, type BrowserRuntime } from "./auth.ts";
+import {
+  configuration,
+  createRuntime,
+  type BrowserRuntime,
+  type WebEnvironment,
+} from "./auth.ts";
 
 // JSDOM has no layout scrolling; the public Radix picker focuses its selected item.
 Object.defineProperty(Element.prototype, "scrollIntoView", {
@@ -105,10 +110,15 @@ export async function platformResponse(
 export function fixture(
   initial: AuthState = { status: "signed-out" },
   fetcher: typeof fetch = platformResponse,
+  environment: WebEnvironment = {},
 ) {
   const request = vi.fn(fetcher);
   const config = configuration(
-    { VITE_SPIRAL_CLIENT_ID: "client_ui" },
+    {
+      VITE_SPIRAL_CLIENT_ID: "client_ui",
+      VITE_O11Y_ORIGIN: "https://ingest.example",
+      ...environment,
+    },
     window.location.origin,
   )!;
   const runtime = createRuntime(config, request);

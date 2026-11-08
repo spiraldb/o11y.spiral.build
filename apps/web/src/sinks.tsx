@@ -563,6 +563,17 @@ function SinkDetails({
 }
 function CollectorSetup({ sink, origin }: { sink: Sink; origin: string }) {
   const [copyStatus, setCopyStatus] = useState<string>();
+  if (!origin.startsWith("https://")) {
+    return (
+      <Callout tone="info" title="Set a public ingest address">
+        <p>
+          This deployment needs its public HTTPS ingest address configured
+          before Collector setup is available. Sign-in and exploration can
+          continue over HTTP.
+        </p>
+      </Callout>
+    );
+  }
   const audience = `${origin}/sinks/${sink.id}`;
   const config = `extensions:
   bearertokenauth/spiral:

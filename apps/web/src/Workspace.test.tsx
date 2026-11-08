@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   deferred,
   fixture,
@@ -261,5 +261,94 @@ describe("search and producer input semantics", () => {
     expect(() =>
       producerIds(Array.from({ length: 65 }, (_, i) => `work_${i}`).join(",")),
     ).toThrow(/64/);
+  });
+});
+
+describe("Collector producer origin", () => {
+  it("keeps HTTP local exploration usable while withholding invalid producer setup", async () => {
+    const f = fixture(
+      signedIn,
+      async (input) =>
+        String(input).endsWith("/logs/search")
+          ? Response.json(logResponse([row("local HTTP exploration")]))
+          : withSink(input),
+      { VITE_O11Y_ORIGIN: undefined },
+    );
+    expect(f.runtime.config.o11yOrigin).toBe(window.location.origin);
+    expect(window.location.protocol).toBe("http:");
+    show(f.runtime);
+    await screen.findByText("local HTTP exploration");
+    fireEvent.click(screen.getByText("Collector setup", { selector: "summary" }));
+    await screen.findByText("Set a public ingest address");
+    expect(
+      screen.getByText(/This deployment needs its public HTTPS ingest address/),
+    ).toBeTruthy();
+    expect(document.querySelector(".collector-setup pre")).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Copy Collector configuration" }),
+    ).toBeNull();
+    expect(
+      screen.queryByText(`${window.location.origin}/sinks/${sink.id}`),
+    ).toBeNull();
+    const calls = f.request.mock.calls.filter(([input]) =>
+      new URL(String(input)).pathname.startsWith("/api/sinks"),
+    );
+    expect(calls.length).toBeGreaterThan(0);
+    expect(
+      calls.every(
+        ([input]) => new URL(String(input)).origin === window.location.origin,
+      ),
+    ).toBe(true);
+  });
+
+  it("copies the exact HTTPS audience and enabled stock Collector pipelines", async () => {
+    const enabled = {
+      ...sink,
+      traces: {
+        tableId: "00000000-0000-4000-8000-000000000004",
+        binding: { ...sink.logsBinding, path: "spans" },
+      },
+      metrics: {
+        tableId: "00000000-0000-4000-8000-000000000005",
+        binding: { ...sink.logsBinding, path: "points" },
+      },
+    };
+    const f = fixture(signedIn, async (input) => {
+      const path = new URL(String(input)).pathname;
+      if (path === "/api/sinks/list") return Response.json({ sinks: [enabled] });
+      if (path === `/api/sinks/${sink.id}`) return Response.json(enabled);
+      return withSink(input);
+    });
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    const previous = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+    try {
+      show(f.runtime);
+      fireEvent.click(
+        await screen.findByText("Collector setup", { selector: "summary" }),
+      );
+      fireEvent.click(
+        screen.getByRole("button", { name: "Copy Collector configuration" }),
+      );
+      await screen.findByText("Configuration copied.");
+      const config = document.querySelector(".collector-setup pre")!.textContent!;
+      expect(writeText).toHaveBeenCalledExactlyOnceWith(config);
+      expect(config).toContain(
+        `endpoint: "https://ingest.example/sinks/${sink.id}"`,
+      );
+      expect(config).toContain("filename: /var/run/o11y-token/access.token");
+      expect(config).toContain("compression: none");
+      expect(config).toContain("sending_queue:\n      enabled: false");
+      for (const signal of ["logs", "traces", "metrics"])
+        expect(config).toContain(`    ${signal}:`);
+      expect(config).not.toContain("delegated-user-token");
+      expect(screen.queryByText("Set a public ingest address")).toBeNull();
+    } finally {
+      if (previous) Object.defineProperty(navigator, "clipboard", previous);
+      else Reflect.deleteProperty(navigator, "clipboard");
+    }
   });
 });
