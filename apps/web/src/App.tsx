@@ -1,56 +1,287 @@
-import { useEffect, useState } from "react";
+import { useMemo, useState } from "react";
+import { QueryClient } from "@tanstack/react-query";
+import { Button, Callout, Status } from "@spiraldb/react/controls";
+import { SignInButton } from "@spiraldb/react/sign-in-button";
+import {
+  SpiralProvider,
+  useAuth,
+  useInstallation,
+  useSpiralQueryScope,
+  useUser,
+} from "@spiraldb/react/spiral";
 
-import { O11yClient } from "@o11y/api";
-import { Button, Status } from "@spiraldb/react/controls";
+import type { BrowserRuntime } from "./auth.ts";
+import { authMessage, errorMessage } from "./errors.ts";
+import { SinkWorkspace } from "./sinks.tsx";
 
-type Availability = "checking" | "online" | "unavailable";
+export function Brand() {
+  return (
+    <a className="brand" href="/" aria-label="Spiral Observability home">
+      <span className="brand-mark" aria-hidden="true">
+        S
+      </span>
+      <span>
+        Spiral <strong>Observability</strong>
+      </span>
+    </a>
+  );
+}
 
-export function App() {
-  const [availability, setAvailability] = useState<Availability>("checking");
-
-  useEffect(() => {
-    const controller = new AbortController();
-    const client = new O11yClient(window.location.origin);
-    client.getHealth({ signal: controller.signal }).then(
-      (health) => {
-        if (!controller.signal.aborted) {
-          setAvailability(health.status === "alive" ? "online" : "unavailable");
-        }
-      },
-      () => {
-        if (!controller.signal.aborted) setAvailability("unavailable");
-      },
+export function App({
+  runtime,
+  configurationError,
+  callbackFailure,
+}: {
+  runtime?: BrowserRuntime;
+  configurationError?: string;
+  callbackFailure?: unknown;
+}) {
+  const [cache] = useState(
+    () => new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+  );
+  if (!runtime)
+    return (
+      <div className="application">
+        <header className="masthead">
+          <Brand />
+          <Status tone="idle">Setup needed</Status>
+        </header>
+        <main className="welcome">
+          <span className="eyebrow">
+            Your telemetry. Your Spiral Organization.
+          </span>
+          <h1>
+            A connected view of
+            <br />
+            your systems.
+          </h1>
+          <p className="introduction">
+            Explore logs stored in your own Spiral Projects.
+          </p>
+          <section className="connect-card">
+            <h2>Connect your Organization</h2>
+            <p>
+              {configurationError ??
+                "Sign-in is not configured for this deployment. Set VITE_SPIRAL_CLIENT_ID to connect a registered Spiral Application."}
+            </p>
+            <Button variant="primary" disabled>
+              Sign in with Spiral
+            </Button>
+          </section>
+        </main>
+        <Footer />
+      </div>
     );
-    return () => controller.abort();
-  }, []);
+  return (
+    <SpiralProvider
+      auth={runtime.auth}
+      apiUrl={runtime.config.apiUrl}
+      client={runtime.sdk}
+      queryClient={cache}
+      brand={{ name: "Observability" }}
+    >
+      <ConnectedApp runtime={runtime} callbackFailure={callbackFailure} />
+    </SpiralProvider>
+  );
+}
 
+function Footer() {
+  return <footer>Built on Spiral · Open source observability</footer>;
+}
+
+function ConnectedApp({
+  runtime,
+  callbackFailure,
+}: {
+  runtime: BrowserRuntime;
+  callbackFailure?: unknown;
+}) {
+  const auth = useAuth();
+  const user = useUser();
+  const installation = useInstallation();
+  const [actionError, setActionError] = useState<string>();
+  const busy = auth.status === "restoring";
+  const organization =
+    installation.data?.installation?.organizationId ?? auth.organizationId;
+  const identity = useMemo(
+    () => user.data?.name ?? user.data?.email,
+    [user.data],
+  );
   return (
     <div className="application">
       <header className="masthead">
-        <a className="brand" href="/" aria-label="Spiral Observability home">
-          <span className="brand-mark" aria-hidden="true">S</span>
-          <span>Spiral <strong>Observability</strong></span>
-        </a>
-        <Status tone={availability === "online" ? "ok" : availability === "unavailable" ? "warn" : "idle"} role="status">
-          {availability === "checking" ? "Connecting" : availability === "online" ? "Application online" : "Application unavailable"}
-        </Status>
+        <Brand />
+        <div className="account-actions">
+          {auth.status === "signed-in" ? (
+            <>
+              <span className="account-name">
+                {identity ?? "Signed in with Spiral"}
+              </span>
+              <Button
+                size="sm"
+                onClick={() => {
+                  setActionError(undefined);
+                  void auth
+                    .signIn({ prompt: "consent", returnTo: "/" })
+                    .catch(() =>
+                      setActionError(
+                        "Could not open Spiral sign-in. Try again.",
+                      ),
+                    );
+                }}
+              >
+                Change Organization
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  setActionError(undefined);
+                  void auth
+                    .signOut()
+                    .catch(() =>
+                      setActionError(
+                        "Could not finish signing out. Try again.",
+                      ),
+                    );
+                }}
+              >
+                Sign out
+              </Button>
+            </>
+          ) : (
+            <Status tone="idle">
+              {busy
+                ? "Restoring session"
+                : auth.status === "error"
+                  ? "Session needs attention"
+                  : "Signed out"}
+            </Status>
+          )}
+        </div>
       </header>
-      <main>
-        <span className="eyebrow">Your telemetry. Your Spiral Organization.</span>
-        <h1>A connected view of<br />your systems.</h1>
-        <p className="introduction">
-          Explore logs, metrics, and traces together, with data stored in your own Spiral Projects.
-        </p>
-        <section className="connect-card" aria-labelledby="connect-heading">
-          <div>
-            <h2 id="connect-heading">Connect your Organization</h2>
-            <p>Sign in with Spiral to configure sinks and open your observability workspace.</p>
-          </div>
-          <Button variant="primary" className="connect-action" disabled aria-describedby="sign-in-status">Sign in with Spiral</Button>
-          <p id="sign-in-status" className="connection-note">Sign-in is not configured for this deployment.</p>
-        </section>
+      <main className={auth.status === "signed-in" ? "workspace" : "welcome"}>
+        {callbackFailure && auth.status !== "error" ? (
+          <Callout tone="error" title="Spiral sign-in did not complete">
+            {authMessage(callbackFailure)}
+          </Callout>
+        ) : null}
+        {actionError ? (
+          <Callout tone="error" title="Account action failed">
+            {actionError}
+          </Callout>
+        ) : null}
+        {auth.status !== "signed-in" ? (
+          <>
+            <span className="eyebrow">
+              Your telemetry. Your Spiral Organization.
+            </span>
+            <h1>
+              A connected view of
+              <br />
+              your systems.
+            </h1>
+            <p className="introduction">
+              Connect an Organization, choose a logs sink, and explore your
+              telemetry.
+            </p>
+            {auth.status === "error" ? (
+              <Callout tone="error" title="Sign-in needs attention">
+                {authMessage(auth.error)}
+              </Callout>
+            ) : null}
+            <section className="connect-card">
+              <h2>Connect your Organization</h2>
+              <p>
+                Sign in with Spiral. An Organization owner chooses the Projects
+                this Application can use.
+              </p>
+              <SignInButton returnTo="/" />
+            </section>
+          </>
+        ) : (
+          <>
+            <div className="workspace-heading">
+              <div>
+                <span className="eyebrow">Organization</span>
+                <h1>{organization ?? "Loading Organization"}</h1>
+              </div>
+              <Status
+                tone={
+                  installation.data?.installation?.status === "active"
+                    ? "ok"
+                    : "idle"
+                }
+              >
+                {installation.isPending
+                  ? "Checking access"
+                  : (installation.data?.installation?.status ??
+                    "Installation needed")}
+              </Status>
+            </div>
+            {installation.isPending ? (
+              <p role="status">Checking your Application installation…</p>
+            ) : installation.isError ? (
+              <Callout tone="error" title="Could not check installation">
+                <p>{errorMessage(installation.error)}</p>
+                <Button onClick={() => void installation.refetch()}>
+                  Try again
+                </Button>
+              </Callout>
+            ) : (
+              <InstallationAccess runtime={runtime} />
+            )}
+          </>
+        )}
       </main>
-      <footer>Built on Spiral · Open source observability</footer>
+      <Footer />
     </div>
+  );
+}
+
+function InstallationAccess({ runtime }: { runtime: BrowserRuntime }) {
+  const installation = useInstallation();
+  const scope = useSpiralQueryScope();
+  const summary = installation.data?.installation;
+  const link = installation.data?.configurationUrl;
+  const active = summary?.status === "active";
+  return (
+    <>
+      <section className="installation-card" aria-label="Application access">
+        <div>
+          <h2>
+            {active
+              ? "Application access"
+              : summary?.status === "requested"
+                ? "Waiting for approval"
+                : summary?.status === "suspended"
+                  ? "Application suspended"
+                  : "Install Observability"}
+          </h2>
+          <p>
+            {active
+              ? "Project choices follow your permissions and the installation’s approved access."
+              : "An Organization owner must approve the installation and its Projects in Spiral."}
+          </p>
+        </div>
+        <div className="inline-actions">
+          {link ? (
+            <Button asChild>
+              <a href={link} target="_blank" rel="noopener noreferrer">
+                {active ? "Configure access" : "Open installation setup"}
+              </a>
+            </Button>
+          ) : (
+            <span>No installation setup link is available.</span>
+          )}
+          <Button variant="ghost" onClick={() => void installation.refetch()}>
+            Recheck access
+          </Button>
+        </div>
+      </section>
+      {active ? (
+        <SinkWorkspace key={JSON.stringify(scope.key)} runtime={runtime} />
+      ) : null}
+    </>
   );
 }

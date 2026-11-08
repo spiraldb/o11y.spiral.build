@@ -1,0 +1,265 @@
+// @vitest-environment jsdom
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  deferred,
+  fixture,
+  installation,
+  logResponse,
+  platformResponse,
+  resetRuntimeFixtures,
+  row,
+  show,
+  signedIn,
+  sink,
+} from "./test-support.tsx";
+import { searchRequest, timestamp } from "./logs.tsx";
+import { producerIds } from "./sinks.tsx";
+
+afterEach(resetRuntimeFixtures);
+async function withSink(input: RequestInfo | URL) {
+  const path = new URL(String(input)).pathname;
+  if (path === "/api/sinks/list") return Response.json({ sinks: [sink] });
+  if (path === `/api/sinks/${sink.id}`) return Response.json(sink);
+  if (path.endsWith("/logs/search")) return Response.json(logResponse());
+  return platformResponse(input);
+}
+
+describe("sink and logs workspace", () => {
+  it("renders real API rows, exact timestamp fractions and explicit response truncation", async () => {
+    const f = fixture(signedIn, async (input) =>
+      String(input).endsWith("/logs/search")
+        ? Response.json(
+            logResponse([row("payment declined")], "response_bytes"),
+          )
+        : withSink(input),
+    );
+    show(f.runtime);
+    await screen.findByText("payment declined");
+    expect(screen.getByText("2023-11-14T22:13:20.000000001Z")).toBeTruthy();
+    expect(screen.getByText(/response size limit was reached/)).toBeTruthy();
+    expect(screen.getByText(/Rows use stored order/)).toBeTruthy();
+    const call = f.request.mock.calls.find(([input]) =>
+      String(input).endsWith("/logs/search"),
+    )!;
+    expect(new Headers(call[1]?.headers).get("authorization")).toBe(
+      "Bearer delegated-user-token",
+    );
+    expect(JSON.parse(String(call[1]?.body)).limit).toBe(100);
+  });
+
+  it("aborts an old search and never replaces the current results with a late response", async () => {
+    const old = deferred<Response>();
+    let oldSignal: AbortSignal | undefined;
+    const f = fixture(signedIn, async (input, init) => {
+      if (String(input).endsWith("/logs/search")) {
+        const query = JSON.parse(String(init?.body));
+        if (!query.bodyContains) {
+          oldSignal = init?.signal ?? undefined;
+          return old.promise;
+        }
+        return Response.json(logResponse([row("current result")]));
+      }
+      return withSink(input);
+    });
+    show(f.runtime);
+    await screen.findByLabelText("Body contains");
+    await waitFor(() => expect(oldSignal).toBeDefined());
+    fireEvent.change(screen.getByLabelText("Body contains"), {
+      target: { value: "current" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Search logs" }));
+    await screen.findByText("current result");
+    expect(oldSignal!.aborted).toBe(true);
+    await act(async () => {
+      old.resolve(Response.json(logResponse([row("retired result")])));
+      await old.promise;
+    });
+    expect(screen.queryByText("retired result")).toBeNull();
+    expect(screen.getByText("current result")).toBeTruthy();
+  });
+
+  it("shows search failures instead of stale rows or fabricated results", async () => {
+    const f = fixture(signedIn, async (input, init) => {
+      if (String(input).endsWith("/logs/search"))
+        return JSON.parse(String(init?.body)).bodyContains
+          ? new Response("unavailable", { status: 503 })
+          : Response.json(logResponse([row("previous result")]));
+      return withSink(input);
+    });
+    show(f.runtime);
+    await screen.findByText("previous result");
+    fireEvent.change(screen.getByLabelText("Body contains"), {
+      target: { value: "new search" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Search logs" }));
+    await screen.findByText("Could not search logs");
+    expect(
+      screen.getByText("The service is unavailable. Try again shortly."),
+    ).toBeTruthy();
+    expect(screen.queryByText("previous result")).toBeNull();
+  });
+
+  it("never opens tenant screens before installation approval", async () => {
+    const f = fixture(signedIn, async (input) =>
+      String(input).includes("/api/apps/user/installation")
+        ? Response.json({
+            ...installation,
+            installation: { ...installation.installation, status: "requested" },
+          })
+        : platformResponse(input),
+    );
+    show(f.runtime);
+    await screen.findByText("Waiting for approval");
+    expect(
+      screen
+        .getByRole("link", { name: "Open installation setup" })
+        .getAttribute("href"),
+    ).toBe(installation.configurationUrl);
+    expect(
+      f.request.mock.calls.some(([input]) =>
+        String(input).includes("/api/sinks"),
+      ),
+    ).toBe(false);
+  });
+
+  it("clears sink and log data on a session change even with work in flight", async () => {
+    const f = fixture(signedIn, withSink);
+    show(f.runtime);
+    await screen.findByRole("heading", { name: "Explore logs" });
+    act(() => f.emit({ status: "signed-out" }));
+    expect(screen.queryByRole("heading", { name: "Explore logs" })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: /Production active/ }),
+    ).toBeNull();
+  });
+
+  it("updates settings with the exact expected revision through the generated PATCH route", async () => {
+    const updates: unknown[] = [];
+    const f = fixture(signedIn, async (input, init) => {
+      if (init?.method === "PATCH") {
+        const request = JSON.parse(String(init.body));
+        updates.push(request);
+        return Response.json({ ...sink, ...request, revision: "2" });
+      }
+      return withSink(input);
+    });
+    show(f.runtime);
+    await screen.findByText("Sink settings");
+    fireEvent.click(screen.getByText("Sink settings"));
+    fireEvent.change(screen.getByLabelText("Sink name"), {
+      target: { value: "Production paused" },
+    });
+    fireEvent.change(screen.getByLabelText("Intake state"), {
+      target: { value: "suspended" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    await screen.findByRole("heading", { name: "Production paused" });
+    expect(updates).toEqual([
+      {
+        expectedRevision: "1",
+        name: "Production paused",
+        allowedProducerIds: ["work_producer"],
+        lifecycle: "suspended",
+      },
+    ]);
+  });
+
+  it("preserves the creation ID across an unchanged retry and sends no credentials in the payload", async () => {
+    const requests: { id: string; body: unknown }[] = [];
+    let created = false;
+    const f = fixture(signedIn, async (input, init) => {
+      const path = new URL(String(input)).pathname;
+      if (path === "/api/sinks/list")
+        return Response.json({ sinks: created ? [sink] : [] });
+      if (init?.method === "PUT" && path.startsWith("/api/sinks/")) {
+        requests.push({
+          id: path.split("/").at(-1)!,
+          body: JSON.parse(String(init.body)),
+        });
+        if (requests.length === 1)
+          return new Response("unavailable", {
+            status: 503,
+            headers: { "retry-after": "120" },
+          });
+        created = true;
+        return Response.json({ ...sink, id: requests[0].id });
+      }
+      if (path.startsWith("/api/sinks/") && init?.method === "GET")
+        return Response.json({ ...sink, id: requests[0]?.id ?? sink.id });
+      if (path.endsWith("/logs/search")) return Response.json(logResponse());
+      return platformResponse(input);
+    });
+    show(f.runtime);
+    await screen.findByRole("heading", { name: "Create a logs sink" });
+    fireEvent.change(screen.getByLabelText("Sink name"), {
+      target: { value: "Production" },
+    });
+    const project = await screen.findByRole("combobox", { name: "Project" });
+    fireEvent.keyDown(project, { key: "ArrowDown" });
+    const option = await screen.findByRole("option", {
+      name: /Production.*project_one/,
+    });
+    fireEvent.click(option);
+    fireEvent.change(screen.getByLabelText("Producer Workload IDs"), {
+      target: { value: "work_one, work_two" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Create sink" }));
+    await screen.findByText("Could not create sink");
+    fireEvent.click(screen.getByRole("button", { name: "Create sink" }));
+    await screen.findByRole("heading", { name: "Explore logs" });
+    expect(requests).toHaveLength(2);
+    expect(requests[1].id).toBe(requests[0].id);
+    expect(requests[0].body).toEqual({
+      name: "Production",
+      projectId: "project_one",
+      allowedProducerIds: ["work_one", "work_two"],
+    });
+  });
+});
+
+describe("search and producer input semantics", () => {
+  it("preserves nanoseconds and literal case-sensitive body text", () => {
+    const query = searchRequest(
+      {
+        minutes: "60",
+        service: " checkout ",
+        severity: "17",
+        body: "  literal ",
+        limit: "250",
+      },
+      1_700_000_000_000,
+    );
+    expect(query).toEqual({
+      startTimeUnixNano: "1699996400000000000",
+      endTimeUnixNano: "1700000000000000000",
+      serviceName: "checkout",
+      minimumSeverity: 17,
+      bodyContains: "  literal ",
+      limit: 250,
+    });
+    expect(timestamp("1700000000000000001")).toBe(
+      "2023-11-14T22:13:20.000000001Z",
+    );
+    expect(timestamp("0")).toBe("Unknown time");
+  });
+  it("rejects invalid bounds and normalizes a bounded Workload allowlist", () => {
+    expect(() =>
+      searchRequest({
+        minutes: "60",
+        service: "",
+        severity: "0",
+        body: "",
+        limit: "1001",
+      }),
+    ).toThrow(/row limit/);
+    expect(producerIds("work_one, work_two work_one")).toEqual([
+      "work_one",
+      "work_two",
+    ]);
+    expect(() => producerIds("user_not_a_producer")).toThrow(/work_/);
+    expect(() =>
+      producerIds(Array.from({ length: 65 }, (_, i) => `work_${i}`).join(",")),
+    ).toThrow(/64/);
+  });
+});

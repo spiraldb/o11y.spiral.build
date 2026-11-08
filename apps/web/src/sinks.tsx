@@ -1,0 +1,481 @@
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
+import { continuationToken, type Objects } from "@o11y/api";
+import {
+  Button,
+  Callout,
+  Field,
+  NativeSelect,
+  Status,
+  TextField,
+} from "@spiraldb/react/controls";
+import { ProjectPicker } from "@spiraldb/react/project-picker";
+import { useSpiralQueryScope } from "@spiraldb/react/spiral";
+
+import type { BrowserRuntime } from "./auth.ts";
+import { errorMessage } from "./errors.ts";
+import { useScopedQuery } from "./queries.ts";
+import { LogsExplorer } from "./logs.tsx";
+
+type Sink = Objects.O11ySink;
+
+export function producerIds(text: string): string[] {
+  const ids = [...new Set(text.split(/[\s,]+/).filter(Boolean))];
+  if (ids.length > 64) throw new Error("Choose at most 64 producer Workloads.");
+  if (ids.some((id) => !id.startsWith("work_") || id.length === 5))
+    throw new Error("Each producer ID must start with work_.");
+  return ids;
+}
+function sinkName(value: string): string {
+  const name = value.trim();
+  if (!name || new TextEncoder().encode(name).length > 256)
+    throw new Error("Use a name between 1 and 256 UTF-8 bytes.");
+  return name;
+}
+function useSave() {
+  const scope = useSpiralQueryScope();
+  const pending = useRef<AbortController | undefined>(undefined);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  useEffect(() => () => pending.current?.abort(), []);
+  const run = async (
+    operation: (signal: AbortSignal) => Promise<Sink>,
+    success: (sink: Sink) => void,
+  ) => {
+    pending.current?.abort();
+    const controller = new AbortController();
+    pending.current = controller;
+    setBusy(true);
+    setError(undefined);
+    try {
+      const result = await scope.run(
+        () => operation(controller.signal),
+        controller.signal,
+      );
+      if (!controller.signal.aborted) success(result);
+    } catch (error) {
+      if (!controller.signal.aborted) setError(errorMessage(error));
+    } finally {
+      if (!controller.signal.aborted) setBusy(false);
+    }
+  };
+  return { busy, error, run };
+}
+
+export function SinkWorkspace({ runtime }: { runtime: BrowserRuntime }) {
+  const scope = useSpiralQueryScope();
+  const cache = useQueryClient();
+  const [selectedId, setSelectedId] = useState<string>();
+  const [creating, setCreating] = useState(false);
+  const listKey = [...scope.key, "o11y", "sinks"];
+  const list = useInfiniteQuery({
+    queryKey: listKey,
+    enabled: scope.enabled,
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ signal, pageParam }) =>
+      scope.run(
+        () =>
+          runtime.api.listSinks(
+            { pageSize: 50, pageToken: pageParam },
+            { signal },
+          ),
+        signal,
+      ),
+    getNextPageParam: (page, _pages, previous) =>
+      continuationToken(page.nextPageToken, previous),
+  });
+  const sinks = list.data?.pages.flatMap((page) => page.sinks) ?? [];
+  const activeId = selectedId ?? sinks[0]?.id;
+  const detailKey = [...scope.key, "o11y", "sink", activeId];
+  const selected = useScopedQuery(
+    ["sink", activeId],
+    (signal) => runtime.api.getSink(activeId!, { signal }),
+    activeId !== undefined,
+  );
+  const saved = (sink: Sink) => {
+    cache.setQueryData([...scope.key, "o11y", "sink", sink.id], sink);
+    void cache.invalidateQueries({ queryKey: listKey });
+    setSelectedId(sink.id);
+    setCreating(false);
+  };
+  const showCreate = creating || (list.isSuccess && sinks.length === 0);
+  return (
+    <div className="sink-workspace">
+      <aside className="panel sink-sidebar" aria-label="Sinks">
+        <div className="section-heading">
+          <h2>Logs sinks</h2>
+          <Button size="sm" onClick={() => setCreating(true)}>
+            New sink
+          </Button>
+        </div>
+        {list.isPending ? (
+          <p role="status">Loading sinks…</p>
+        ) : list.isError ? (
+          <Callout tone="error" title="Could not load sinks">
+            <p>{errorMessage(list.error)}</p>
+            <Button onClick={() => void list.refetch()}>Retry sink list</Button>
+          </Callout>
+        ) : (
+          <>
+            {sinks.length === 0 ? (
+              <p>No sinks yet. Create one to collect logs.</p>
+            ) : (
+              <ul className="sink-list">
+                {sinks.map((sink) => (
+                  <li key={sink.id}>
+                    <Button
+                      className="sink-choice"
+                      variant={
+                        activeId === sink.id && !showCreate
+                          ? "secondary"
+                          : "ghost"
+                      }
+                      aria-pressed={activeId === sink.id && !showCreate}
+                      onClick={() => {
+                        setSelectedId(sink.id);
+                        setCreating(false);
+                      }}
+                    >
+                      {sink.name}
+                      <span className="sink-state">{sink.lifecycle}</span>
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {list.hasNextPage ? (
+              <Button
+                loading={list.isFetchingNextPage}
+                onClick={() => void list.fetchNextPage()}
+              >
+                Load more sinks
+              </Button>
+            ) : null}
+          </>
+        )}
+      </aside>
+      <div className="sink-content">
+        {showCreate ? (
+          <CreateSink
+            runtime={runtime}
+            onSaved={saved}
+            onCancel={sinks.length ? () => setCreating(false) : undefined}
+          />
+        ) : activeId ? (
+          selected.isPending ? (
+            <p role="status">Loading sink…</p>
+          ) : selected.isError ? (
+            <Callout tone="error" title="Could not open sink">
+              <p>{errorMessage(selected.error)}</p>
+              <Button
+                onClick={() =>
+                  void cache.invalidateQueries({ queryKey: detailKey })
+                }
+              >
+                Retry sink
+              </Button>
+            </Callout>
+          ) : selected.data ? (
+            <>
+              <SinkDetails
+                key={`${selected.data.id}:${selected.data.revision}`}
+                sink={selected.data}
+                runtime={runtime}
+                onSaved={saved}
+                onReload={() => void selected.refetch()}
+              />
+              <LogsExplorer
+                key={selected.data.id}
+                sink={selected.data}
+                runtime={runtime}
+              />
+            </>
+          ) : null
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+function CreateSink({
+  runtime,
+  onSaved,
+  onCancel,
+}: {
+  runtime: BrowserRuntime;
+  onSaved: (sink: Sink) => void;
+  onCancel?: () => void;
+}) {
+  const [name, setName] = useState("");
+  const [projectId, setProjectId] = useState<string>();
+  const [producers, setProducers] = useState("");
+  const [validation, setValidation] = useState<string>();
+  const attempt = useRef<{ fingerprint: string; id: string } | undefined>(
+    undefined,
+  );
+  const save = useSave();
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    setValidation(undefined);
+    try {
+      if (!projectId) throw new Error("Choose an approved Project.");
+      const request: Objects.O11yCreateSinkRequest = {
+        name: sinkName(name),
+        projectId,
+        allowedProducerIds: producerIds(producers),
+      };
+      const fingerprint = JSON.stringify(request);
+      if (attempt.current?.fingerprint !== fingerprint)
+        attempt.current = { fingerprint, id: crypto.randomUUID() };
+      const id = attempt.current.id;
+      void save.run(
+        (signal) => runtime.api.createSink(id, request, { signal }),
+        onSaved,
+      );
+    } catch (error) {
+      setValidation(
+        error instanceof Error ? error.message : "Check the sink fields.",
+      );
+    }
+  };
+  return (
+    <section className="panel" aria-labelledby="create-sink-heading">
+      <h2 id="create-sink-heading">Create a logs sink</h2>
+      <p>A sink writes to one stable Table in your chosen Project.</p>
+      <form className="stack-form" onSubmit={submit}>
+        <Field label="Sink name">
+          <TextField
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            placeholder="Production"
+            required
+          />
+        </Field>
+        <ProjectPicker
+          value={projectId}
+          onValueChange={setProjectId}
+          appName="Observability"
+          openLinksInNewTab
+        />
+        <Field
+          label="Producer Workload IDs"
+          hint="Separate IDs with commas or spaces. Manage Workloads in Spiral; this app does not create credentials."
+        >
+          <TextField
+            mono
+            value={producers}
+            onChange={(event) => setProducers(event.target.value)}
+            placeholder="work_…"
+          />
+        </Field>
+        <p className="hint">
+          You can leave producers empty and configure them later. No producer is
+          admitted until its Workload ID is allowed.
+        </p>
+        {validation || save.error ? (
+          <Callout tone="error" title="Could not create sink">
+            {validation ?? save.error}
+          </Callout>
+        ) : null}
+        <div className="inline-actions">
+          <Button type="submit" variant="primary" loading={save.busy}>
+            Create sink
+          </Button>
+          {onCancel ? <Button onClick={onCancel}>Cancel</Button> : null}
+        </div>
+      </form>
+    </section>
+  );
+}
+
+function SinkDetails({
+  sink,
+  runtime,
+  onSaved,
+  onReload,
+}: {
+  sink: Sink;
+  runtime: BrowserRuntime;
+  onSaved: (sink: Sink) => void;
+  onReload: () => void;
+}) {
+  const [name, setName] = useState(sink.name);
+  const [producers, setProducers] = useState(
+    sink.allowedProducerIds.join(", "),
+  );
+  const [lifecycle, setLifecycle] = useState(sink.lifecycle);
+  const [validation, setValidation] = useState<string>();
+  const save = useSave();
+  const editable =
+    sink.lifecycle === "active" || sink.lifecycle === "suspended";
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    setValidation(undefined);
+    try {
+      const request: Objects.O11yUpdateSinkRequest = {
+        expectedRevision: sink.revision,
+        name: sinkName(name),
+        allowedProducerIds: producerIds(producers),
+        lifecycle,
+      };
+      void save.run(
+        (signal) => runtime.api.updateSink(sink.id, request, { signal }),
+        onSaved,
+      );
+    } catch (error) {
+      setValidation(
+        error instanceof Error ? error.message : "Check the sink fields.",
+      );
+    }
+  };
+  return (
+    <section className="panel sink-details">
+      <div className="section-heading">
+        <h2>{sink.name}</h2>
+        <Status tone={sink.lifecycle === "active" ? "ok" : "warn"}>
+          {sink.lifecycle}
+        </Status>
+      </div>
+      <p className="destination">
+        {sink.logsBinding.projectId} <span aria-hidden="true">/</span>{" "}
+        {sink.logsBinding.branch} <span aria-hidden="true">/</span>{" "}
+        {sink.logsBinding.path}
+      </p>
+      <details>
+        <summary>Collector setup</summary>
+        <CollectorSetup sink={sink} origin={runtime.config.o11yOrigin} />
+      </details>
+      {editable ? (
+        <details>
+          <summary>Sink settings</summary>
+          <form className="stack-form" onSubmit={submit}>
+            <Field label="Sink name">
+              <TextField
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                required
+              />
+            </Field>
+            <Field label="Producer Workload IDs">
+              <TextField
+                mono
+                value={producers}
+                onChange={(event) => setProducers(event.target.value)}
+              />
+            </Field>
+            <Field label="Intake state">
+              <NativeSelect
+                value={lifecycle}
+                onChange={(event) => setLifecycle(event.target.value)}
+              >
+                <option value="active">Active</option>
+                <option value="suspended">Suspended</option>
+              </NativeSelect>
+            </Field>
+            <p className="hint">
+              Suspending stops new intake. Existing logs stay in the Project.
+            </p>
+            {validation || save.error ? (
+              <Callout tone="error" title="Could not update sink">
+                <p>{validation ?? save.error}</p>
+                {save.error ? (
+                  <Button onClick={onReload}>Reload sink</Button>
+                ) : null}
+              </Callout>
+            ) : null}
+            <Button type="submit" loading={save.busy}>
+              Save settings
+            </Button>
+          </form>
+        </details>
+      ) : null}
+    </section>
+  );
+}
+function CollectorSetup({ sink, origin }: { sink: Sink; origin: string }) {
+  const [copyStatus, setCopyStatus] = useState<string>();
+  const audience = `${origin}/sinks/${sink.id}`;
+  const config = `receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 127.0.0.1:4317
+      http:
+        endpoint: 127.0.0.1:4318
+exporters:
+  otlphttp/o11y:
+    endpoint: ${JSON.stringify(audience)}
+    compression: none
+    headers:
+      Authorization: "Bearer \${env:O11Y_PRODUCER_TOKEN}"
+    sending_queue:
+      enabled: false
+service:
+  pipelines:
+    logs:
+      receivers: [otlp]
+      exporters: [otlphttp/o11y]
+`;
+  return (
+    <div className="collector-setup">
+      <ol>
+        <li>
+          In Spiral, configure{" "}
+          {sink.allowedProducerIds.length
+            ? sink.allowedProducerIds.join(", ")
+            : "a producer Workload, then add its ID to this sink"}{" "}
+          with the exact audience <code>{audience}</code>.
+        </li>
+        <li>
+          Obtain a short-lived producer token using that Workload’s credentials.
+          Supply it as <code>O11Y_PRODUCER_TOKEN</code> through your Collector’s
+          secret configuration.
+        </li>
+        <li>
+          Forward logs with the stock OpenTelemetry Collector. This minimal
+          synchronous configuration waits for publication and uses no local
+          export queue.
+        </li>
+      </ol>
+      <pre tabIndex={0}>
+        <code>{config}</code>
+      </pre>
+      <div className="inline-actions">
+        <Button
+          onClick={() => {
+            void (async () => {
+              try {
+                await navigator.clipboard.writeText(config);
+                setCopyStatus("Configuration copied.");
+              } catch {
+                setCopyStatus(
+                  "Clipboard unavailable. Select and copy the configuration above.",
+                );
+              }
+            })();
+          }}
+        >
+          Copy Collector configuration
+        </Button>
+        <span role="status">{copyStatus}</span>
+      </div>
+      <p className="hint">
+        Keep your existing qualified retry and persistent-queue policy for
+        outage and restart tolerance. See the{" "}
+        <a
+          className="sp-link"
+          href="https://github.com/spiraldb/o11y.spiral.build/blob/feat/installed-observability/deploy/local/collector-qualification.md"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          Collector persistent-queue reference
+        </a>
+        .
+      </p>
+      <p className="hint">
+        Keep the producer credential renewed. This sink accepts OTLP HTTP
+        Protobuf logs; the Collector can receive SDK traffic over HTTP or gRPC.
+      </p>
+    </div>
+  );
+}

@@ -11,7 +11,13 @@
   "dependencies": {
     "@o11y/api": "0.1.0-dev",
     "@spiraldb/react": "0.1.3",
+    "@spiraldb/sdk": "0.1.8",
+    "@tanstack/react-query": "5.107.1",
     "react": "19.3.1",
     "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@testing-library/dom": "10.4.1",
+    "@testing-library/react": "16.3.3"
   }
 }

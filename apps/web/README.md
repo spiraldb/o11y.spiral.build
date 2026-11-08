@@ -1,0 +1,77 @@
+# Observability web client
+
+The web client signs users in with the public `@spiraldb/sdk` `BrowserAuth` authorization
+code + PKCE flow. The SDK restores and refreshes the browser session and revokes it on
+sign-out. The refresh credential uses tab-scoped session storage; access tokens stay in
+SDK memory. Do not place client secrets or Workload private keys in Vite variables.
+
+Configure public build-time settings before running Vite or building the static client:
+
+| Variable                   | Value                                                                                                |
+| -------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `VITE_SPIRAL_CLIENT_ID`    | Registered Observability Application client ID; required to enable sign-in.                          |
+| `VITE_SPIRAL_API_URL`      | Public stack API base URL; defaults to `https://api.spiraldb.dev`.                                   |
+| `VITE_SPIRAL_AUTH_URL`     | Authorization server base URL; defaults to `https://auth.spiraldb.com`.                              |
+| `VITE_SPIRAL_RESOURCE_URL` | Exact approved OAuth resource audience; defaults to the API URL. Set explicitly when those differ.   |
+| `VITE_O11Y_ORIGIN`         | Canonical ingest origin; defaults to the page origin. Must match the producer audience registration. |
+
+Endpoints use HTTPS, or HTTP on loopback for local development. The Application must
+register the UI's exact `/oauth/callback` redirect URL and exact browser CORS origin.
+Its approved scopes must cover `openid profile email projects:read catalog:read
+catalog:write tables:read tables:write`. The stack must allow browser API access for
+that registered origin. Serve the static application's callback path through its SPA
+fallback. The OAuth resource is the actual stack audience, not an invented app proxy.
+
+```sh
+VITE_SPIRAL_CLIENT_ID=client_example npm run dev
+npm run typecheck
+npm test
+npm run build
+```
+
+Vite listens on `http://127.0.0.1:5183` with a strict port to match the registered
+local callback. The generated application client always calls the UI's origin.
+Local `/api` and `/sinks` requests are forwarded to `O11Y_API_ORIGIN`, defaulting to
+`http://127.0.0.1:8080`. Production hosting must likewise route those application
+paths to its backend. `VITE_O11Y_ORIGIN` controls the canonical displayed Collector
+endpoint/audience independently of that UI transport; a local test can use an HTTP
+proxy with an HTTPS audience registered for the fixture.
+
+The callback is completed once using the SDK before React effects mount. The response
+URL is removed before rendering, including after a failed exchange. `SpiralProvider`
+and its public hooks supply auth, profile, installation and authorized Project choices.
+Organization membership enumeration is first-party only, so Change Organization
+returns to Spiral's supported consent/sign-in flow rather than inventing a membership
+API. Installation setup links come from the verified API response. Returning from
+Studio does not approve access locally: Recheck access fetches the actual grant again.
+
+Every generated `O11yClient` request obtains its delegated access token from the SDK
+asynchronously. It has no producer or background-installation credential fallback.
+Account/Organization changes retire the public SDK query scope, abort old reads and
+clear their cache; private screens remount for the new scope. A completed old request
+cannot replace the new account's state. Cancellation does not undo an already admitted
+server mutation. A sink creation retry retains its generated UUID while its request
+fields remain unchanged.
+
+The initial workspace supports logs sinks, name/producer/state edits and committed log
+search. Workloads and credentials are managed through Spiral under their existing
+privileged setup flow. Collector instructions contain a secret placeholder, never a
+browser token; operators supply and renew the exact-sink producer credential. The
+minimal forwarding configuration accepts SDK OTLP HTTP/gRPC at the stock Collector
+and sends uncompressed OTLP HTTP logs to the application, with its export queue off.
+It is not a fleet credential-renewal or persistent-queue configuration.
+Keep an existing qualified queue/retry policy for outage and restart tolerance; see the
+[Collector persistent-queue reference](../../deploy/local/collector-qualification.md).
+
+Log searches default to the last hour and use inclusive start/exclusive end event time.
+Service and body filters are literal and case sensitive. Rows keep stored order from
+one committed Table version; they are not claimed to be newest-first or a live tail.
+The client reports row/response-byte truncation and preserves nanosecond timestamp
+fractions with integer arithmetic. Only string bodies appear in this first table view.
+No sample production data or successful empty fallback is supplied when a service fails.
+
+DOM tests use real published components and generated clients with explicit test
+transports/auth-state doubles. They cover auth rendering, callback handoff, delegated
+headers, installation failures, stale-request cancellation, creation retry identity and
+bounded log results. They do not establish a live browser sign-in or deployed end-to-end
+journey. Full browser/real-service qualification is a separate check.
