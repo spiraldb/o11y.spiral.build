@@ -5,7 +5,7 @@ use o11y_model::{InstallationScope, Signal, SinkSnapshot, TableId};
 use o11y_telemetry::Metrics;
 use spiral::{Project, PublishError};
 
-use crate::{StorageError, project_metrics, storage_error};
+use crate::{StorageError, align_append, project_metrics, storage_error};
 
 /// Host-resolved authorized metrics points target. The host supplies current installation credentials
 /// and a freshly authenticated sink snapshot; this type does not confer authorization.
@@ -75,6 +75,7 @@ impl SpiralMetricsWriter {
         if table.identity().resource_id != self.table_id.0 {
             return Err(StorageError::NotFound);
         }
+        let batch = align_append(&table, batch).await?;
         let next = table.append(batch).await.map_err(storage_error)?;
         let mut commit = head.commit();
         commit

@@ -4,6 +4,9 @@
 //! means the Table append and Catalog publish returned successfully. Ambiguous failures may
 //! produce duplicate logs when the Collector retries. No broker or publication journal exists.
 
+mod append_schema;
+use append_schema::align_append;
+
 mod metrics;
 mod metrics_discovery;
 pub use metrics_discovery::*;
@@ -121,6 +124,7 @@ impl SpiralLogsWriter {
         if table.identity().resource_id != self.table_id.0 {
             return Err(StorageError::NotFound);
         }
+        let batch = align_append(&table, batch).await?;
         let next = table.append(batch).await.map_err(storage_error)?;
         let mut commit = head.commit();
         commit

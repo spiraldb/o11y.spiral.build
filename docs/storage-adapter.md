@@ -309,3 +309,30 @@ Quantile ranks still require ordered values in [0,1], and negative quantile valu
 The [configured metric evaluation APIs](metrics-evaluation.md) now compose the complete
 reader with the official worker and delegated user client. Their 20,000-point/8-MiB input
 bounds fail rather than approximating mathematical results.
+
+## Appending after nullable schema additions
+
+All three synchronous writers resolve `Table::schema()` on the exact immutable Table handle
+opened for that append. Every canonical V1 field must retain its name, native type,
+nullability and field metadata. Fields may be reordered. Additional nullable fields receive
+typed all-null arrays; canonical arrays and known protobuf payloads are reused without casts.
+The resulting batch uses the destination's field order and schema metadata. A null supplied
+for an additional field is an unfilled value, not evidence that an enrichment ran.
+
+Schema adaptation accepts ordinary numeric/Boolean/null, binary/UTF8, list and struct types.
+Fixed-size lists, dictionaries, unions, maps, extensions and other unsupported layouts fail
+safely. Validation permits at most 256 field nodes, eight nested levels and 64 KiB of field
+names/schema metadata, with a checked conservative 16 MiB bound on additional null buffers.
+Missing or changed canonical fields, nonnullable additions, duplicate names and exceeded
+bounds return the opaque temporary storage/configuration failure. Schema authorization
+failures retain the concealed not-found mapping. A schema lookup failure never falls back to
+writing the old schema. Schema lookup, append and publication remain under the host's existing
+request deadline, with normal concurrent-publication conflict behavior.
+
+Authenticated zero-row exports keep their existing successful no-I/O behavior: they do not
+validate the current destination schema. Nonempty exports fetch and validate it before any
+append. Native Arrow tests and generated public-service HTTP fixtures cover all three writers,
+exact-version schema lookup, ordering, null filling, failure/denial handling and write counts.
+This is local schema-aware append qualification, not remote schema-evolution qualification.
+Promotion configuration/backfills, additional-Table aligned enrichment and Table-policy
+integration remain separate work; this adapter neither alters schemas nor rewrites raw files.
