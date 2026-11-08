@@ -1,0 +1,26 @@
+[package]
+name = "o11y-storage"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+arrow-array = "59.2"
+arrow-schema = "59.2"
+o11y-model = { path = "../o11y-model" }
+o11y-telemetry = { path = "../o11y-telemetry" }
+spiral-sdk = { path = "../../.upstream/spiraldb/lang/rust/spiral-sdk", default-features = false, features = [
+  "tables",
+  "ring",
+] }
+thiserror.workspace = true
+spiral-contract.workspace = true
+prost = "0.14"
+
+[dev-dependencies]
+uuid.workspace = true
+tokio.workspace = true

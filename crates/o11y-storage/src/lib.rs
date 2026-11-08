@@ -1,0 +1,151 @@
+//! Synchronous, conventional at-least-once logs storage through public Spiral APIs.
+//!
+//! A host supplies an authorized target and a freshly authenticated sink snapshot. Success
+//! means the Table append and Catalog publish returned successfully. Ambiguous failures may
+//! produce duplicate logs when the Collector retries. No broker or publication journal exists.
+
+mod projection;
+pub use projection::{logs_schema, project_logs};
+
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use o11y_model::{InstallationScope, Signal, SinkSnapshot, TableId};
+use o11y_telemetry::Logs;
+use spiral::api::scandal::objects::ScandalError;
+use spiral::{Error as SdkError, Project, PublishError};
+use spiral_contract::call::CallError;
+
+/// Opaque failures safe for an intake adapter to map without logging upstream payloads.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum StorageError {
+    #[error("invalid or oversized logs batch")]
+    Invalid,
+    #[error("resource not found or not authorized")]
+    NotFound,
+    #[error("storage temporarily unavailable")]
+    Unavailable,
+    #[error("publication outcome unknown; retry may duplicate logs")]
+    Ambiguous,
+}
+
+/// Host-resolved destination, never a request DTO or authorization grant.
+///
+/// The trusted host resolves real Project/branch/path ownership with public APIs and current
+/// installation credentials. No caller-provided Project ID is trusted beside a Table ID.
+/// The writer reopens the branch/path and verifies the stable Table ID on every publish.
+/// Configure the Project's client with remote ScanDAL and renewable installation credentials;
+/// this adapter never initializes an embedded runtime or desktop disk cache.
+pub struct SpiralLogsWriter {
+    project: Project,
+    branch: String,
+    path: String,
+    installation: InstallationScope,
+    table_id: TableId,
+}
+
+impl SpiralLogsWriter {
+    pub fn new(
+        project: Project,
+        branch: String,
+        path: String,
+        installation: InstallationScope,
+        table_id: TableId,
+    ) -> Result<Self, StorageError> {
+        if branch.is_empty() || path.is_empty() {
+            return Err(StorageError::Invalid);
+        }
+        Ok(Self {
+            project,
+            branch,
+            path,
+            installation,
+            table_id,
+        })
+    }
+
+    /// Validate the authenticated snapshot against the host-resolved target before any I/O.
+    /// This does not authenticate a producer or check current platform installation grants.
+    pub fn validate_snapshot(&self, snapshot: &SinkSnapshot) -> Result<(), StorageError> {
+        snapshot.validate().map_err(|_| StorageError::Invalid)?;
+        let destination = snapshot
+            .destinations
+            .iter()
+            .find(|d| d.signal == Signal::Logs)
+            .ok_or(StorageError::Invalid)?;
+        if snapshot.installation != self.installation || destination.table_id != self.table_id {
+            return Err(StorageError::NotFound);
+        }
+        Ok(())
+    }
+
+    /// Await append then Catalog publication. The host bounds concurrent calls and the entire
+    /// future with its request deadline. A timeout must never be converted into success.
+    pub async fn publish(&self, snapshot: &SinkSnapshot, logs: &Logs) -> Result<(), StorageError> {
+        self.validate_snapshot(snapshot)?;
+        let ingested_at = u64::try_from(
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_err(|_| StorageError::Unavailable)?
+                .as_nanos(),
+        )
+        .map_err(|_| StorageError::Unavailable)?;
+        let batch = project_logs(logs, snapshot, ingested_at)?;
+        if batch.num_rows() == 0 {
+            return Ok(());
+        }
+        let head = self
+            .project
+            .branch(&self.branch)
+            .await
+            .map_err(storage_error)?;
+        let table = head.table(&self.path).await.map_err(storage_error)?;
+        if table.identity().resource_id != self.table_id.0 {
+            return Err(StorageError::NotFound);
+        }
+        let next = table.append(batch).await.map_err(storage_error)?;
+        let mut commit = head.commit();
+        commit
+            .update_table(&next)
+            .map_err(|_| StorageError::Unavailable)?;
+        commit.publish().await.map_err(|error| match error {
+            PublishError::Unknown { .. } => StorageError::Ambiguous,
+            PublishError::Failed(error) => storage_error(error),
+            _ => StorageError::Unavailable,
+        })?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests;
+
+fn call_error<E>(error: &CallError<E>) -> StorageError {
+    let status = match error {
+        CallError::Service(failure) => Some(failure.status()),
+        CallError::UnknownRemote(failure) => Some(failure.status()),
+        _ => None,
+    };
+    if matches!(status, Some(401 | 403 | 404)) {
+        StorageError::NotFound
+    } else {
+        StorageError::Unavailable
+    }
+}
+
+fn storage_error(error: SdkError) -> StorageError {
+    match error {
+        SdkError::NotFound(_) => StorageError::NotFound,
+        SdkError::Rejected { status, .. } if matches!(status.as_u16(), 401 | 403 | 404) => {
+            StorageError::NotFound
+        }
+        SdkError::Arbor(error) => call_error(&error),
+        SdkError::Catalog(error) => call_error(&error),
+        SdkError::Project(error) => call_error(&error),
+        SdkError::Scandal(
+            ScandalError::NotFound { .. }
+            | ScandalError::PermissionDenied { .. }
+            | ScandalError::Unauthenticated { .. },
+        ) => StorageError::NotFound,
+        _ => StorageError::Unavailable,
+    }
+}
