@@ -208,9 +208,10 @@ types:
       points: list<MetricPoint>
       truncation: optional<MetricTruncation>
   DescribeMetricRequest:
-    docs: Resolve one exact raw OTLP metric name to the pinned official Prometheus aliases from complete bounded metadata. No independent name translation or unbounded catalog enumeration is implied.
+    docs: Resolve one exact raw OTLP metric name to the pinned official Prometheus aliases from complete bounded metadata. Optional serviceName selects the exact native resource service.name universe; it is not an inferred PromQL label matcher. No independent name translation or unbounded catalog enumeration is implied.
     fields:
       metricName: string
+      serviceName: optional<string>
   MetricDefinitionResponse:
     docs: Descriptor metadata and official aliases from one immutable Table version. Unsupported or ambiguous definitions fail explicitly.
     fields:
@@ -232,12 +233,15 @@ types:
       and millisecond timestamps; it does not preserve raw int64 precision. Start and end
       are inclusive, currently nonnegative, step must be positive. Range/lookback/source
       and result budgets fail the request rather than returning truncated successful math.
+      Optional serviceName selects the exact native resource service.name universe before
+      input limits; it is separate from PromQL label matching and applies to empty metadata too.
     fields:
       metricName: string
       query: string
       startTimeUnixMillis: int64
       endTimeUnixMillis: int64
       stepMillis: int64
+      serviceName: optional<string>
   MetricLabel:
     fields:
       name: string
@@ -262,6 +266,32 @@ types:
       series: list<MetricRangeSeries>
       warnings: list<string>
       infos: list<string>
+  DiscoverMetricNamesRequest:
+    docs: Discover identifying metric definitions observed in a nonempty inclusive-start exclusive-end window of at most seven days. Optional namePrefix is literal and case sensitive; serviceName selects exact native resource service.name. All predicates precede bounded candidate inspection.
+    fields:
+      startTimeUnixNano: uint64
+      endTimeUnixNano: uint64
+      namePrefix: optional<string>
+      serviceName: optional<string>
+      limit: optional<int32>
+  MetricNameDescriptor:
+    docs: Native identifying descriptor tuple. Repeated observations and descriptions do not create duplicate entries; variants in unit/family/temporality/monotonicity remain separate.
+    fields:
+      metricName: string
+      unit: string
+      family: MetricFamily
+      aggregationTemporality: optional<int32>
+      isMonotonic: optional<boolean>
+  MetricDiscoveryTruncation:
+    enum: [rows, definitions, response_bytes]
+  DiscoverMetricNamesResponse:
+    docs: Definitions from one exact immutable Table version, sorted within the observed subset. Truncation means incomplete discovery; these are not globally first names, a persistent catalog, a total count or a cursor page. inspectedRows counts post-native-filter candidates, not physical rows/bytes scanned.
+    fields:
+      tableId: uuid
+      versionId: uuid
+      definitions: list<MetricNameDescriptor>
+      inspectedRows: uint32
+      truncation: optional<MetricDiscoveryTruncation>
 errors:
   Unavailable:
     code: UNAVAILABLE
@@ -410,3 +440,13 @@ services:
         response: QueryMetricRangeResponse
         paginationExemption: Evaluation is bounded and complete or fails; mathematical results cannot be paginated or truncated silently.
         errors: [Unauthenticated, NotFound, InvalidArgument, UnsupportedQuery, QueryBudgetExceeded, Unavailable, DeadlineExceeded]
+      discover_metric_names:
+        docs: Discover native metric definitions observed in a bounded window using the current delegated user credential and exact source version. It does not decode point protobufs or enumerate an unbounded catalog.
+        method: POST
+        path: /api/sinks/{sink_id}/metrics/names/search
+        pathParameters:
+          sink_id: SinkId
+        request: DiscoverMetricNamesRequest
+        response: DiscoverMetricNamesResponse
+        paginationExemption: Bounded exploration reports incomplete results explicitly; no global order, total or cursor pagination is implied.
+        errors: [Unauthenticated, NotFound, InvalidArgument, Unavailable, DeadlineExceeded]

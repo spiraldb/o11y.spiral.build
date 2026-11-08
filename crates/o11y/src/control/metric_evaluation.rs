@@ -42,6 +42,9 @@ impl ControlPlane {
     ) -> ControlResult<MetricDefinitionResponse> {
         // Resolve authority before exposing operator feature configuration or metric metadata.
         let (project, source) = self.metric_source(&auth, id).await?;
+        if request.service_name.is_some() {
+            return Err(unavailable());
+        }
         let host = self.query_host.as_ref().ok_or_else(unavailable)?;
         let result = host
             .describe(
@@ -80,6 +83,9 @@ impl ControlPlane {
         request: QueryMetricRangeRequest,
     ) -> ControlResult<QueryMetricRangeResponse> {
         let (project, source) = self.metric_source(&auth, id).await?;
+        if request.service_name.is_some() {
+            return Err(unavailable());
+        }
         let host = self.query_host.as_ref().ok_or_else(unavailable)?;
         let result = host
             .execute_range(

@@ -6,7 +6,11 @@ export type O11y = null;
 
 export type O11yCreateSinkRequest = { allowedProducerIds: Array<string>; name: string; projectId: string; };
 
-export type O11yDescribeMetricRequest = { metricName: string; };
+export type O11yDescribeMetricRequest = { metricName: string; serviceName?: (string) | (null); };
+
+export type O11yDiscoverMetricNamesRequest = { endTimeUnixNano: string; limit?: (number) | (null); namePrefix?: (string) | (null); serviceName?: (string) | (null); startTimeUnixNano: string; };
+
+export type O11yDiscoverMetricNamesResponse = { definitions: Array<O11yMetricNameDescriptor>; inspectedRows: number; tableId: string; truncation?: (O11yMetricDiscoveryTruncation) | (null); versionId: string; };
 
 export type O11yEditableSinkLifecycle = "active" | "suspended" | (string & {});
 
@@ -34,9 +38,13 @@ export type O11yLookupTraceRequest = { limit?: (number) | (null); traceId: strin
 
 export type O11yMetricDefinitionResponse = { aggregationTemporality?: (string) | (null); aliases: Array<string>; engine: string; family: O11yMetricFamily; isMonotonic?: (boolean) | (null); mapping: string; metricName: string; protocolVersion: number; tableId: string; unit: string; versionId: string; };
 
+export type O11yMetricDiscoveryTruncation = "rows" | "definitions" | "response_bytes" | (string & {});
+
 export type O11yMetricFamily = "gauge" | "sum" | "histogram" | "exponential_histogram" | "summary" | (string & {});
 
 export type O11yMetricLabel = { name: string; value: string; };
+
+export type O11yMetricNameDescriptor = { aggregationTemporality?: (number) | (null); family: O11yMetricFamily; isMonotonic?: (boolean) | (null); metricName: string; unit: string; };
 
 export type O11yMetricOrder = "stored" | (string & {});
 
@@ -50,7 +58,7 @@ export type O11yMetricTruncation = "points" | "response_bytes" | (string & {});
 
 export type O11yMetricsDestination = { binding: O11yLogsBinding; tableId: string; };
 
-export type O11yQueryMetricRangeRequest = { endTimeUnixMillis: string; metricName: string; query: string; startTimeUnixMillis: string; stepMillis: string; };
+export type O11yQueryMetricRangeRequest = { endTimeUnixMillis: string; metricName: string; query: string; serviceName?: (string) | (null); startTimeUnixMillis: string; stepMillis: string; };
 
 export type O11yQueryMetricRangeResponse = { engine: string; infos: Array<string>; mapping: string; protocolVersion: number; series: Array<O11yMetricRangeSeries>; tableId: string; versionId: string; warnings: Array<string>; };
 

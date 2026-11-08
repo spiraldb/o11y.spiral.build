@@ -5,14 +5,15 @@ use arrow_array::RecordBatch;
 use async_trait::async_trait;
 use o11y_api::O11yApi;
 use o11y_api::objects::{
-    CreateSinkRequest, DescribeMetricRequest, EditableSinkLifecycle, EnableMetricsRequest,
-    EnableTracesRequest, Float64Bits, HealthResponse, HealthStatus, ListSinksRequest, LogOrder,
-    LogRow, LogTruncation, LogsBinding as WireLogsBinding, LookupTraceRequest,
-    MetricDefinitionResponse, MetricFamily, MetricOrder, MetricPoint, MetricTruncation,
-    MetricsDestination, O11yError, QueryMetricRangeRequest, QueryMetricRangeResponse,
-    SearchLogsRequest, SearchLogsResponse, SearchMetricPointsRequest, SearchMetricPointsResponse,
-    SearchTracesRequest, SearchTracesResponse, Sink, SinkId, SinkLifecycle as WireLifecycle,
-    SinkPage, SpanRow, TraceDestination, TraceOrder, TraceTruncation, UpdateSinkRequest,
+    CreateSinkRequest, DescribeMetricRequest, DiscoverMetricNamesRequest,
+    DiscoverMetricNamesResponse, EditableSinkLifecycle, EnableMetricsRequest, EnableTracesRequest,
+    Float64Bits, HealthResponse, HealthStatus, ListSinksRequest, LogOrder, LogRow, LogTruncation,
+    LogsBinding as WireLogsBinding, LookupTraceRequest, MetricDefinitionResponse, MetricFamily,
+    MetricOrder, MetricPoint, MetricTruncation, MetricsDestination, O11yError,
+    QueryMetricRangeRequest, QueryMetricRangeResponse, SearchLogsRequest, SearchLogsResponse,
+    SearchMetricPointsRequest, SearchMetricPointsResponse, SearchTracesRequest,
+    SearchTracesResponse, Sink, SinkId, SinkLifecycle as WireLifecycle, SinkPage, SpanRow,
+    TraceDestination, TraceOrder, TraceTruncation, UpdateSinkRequest,
 };
 use o11y_auth::{DelegatedAuthError, DelegatedAuthenticator, DelegatedContext};
 use o11y_model::{
@@ -677,6 +678,14 @@ impl ControlPlane {
 
 #[async_trait]
 impl O11yApi for ControlPlane {
+    async fn discover_metric_names(
+        &self,
+        _: AuthHeader,
+        _: SinkId,
+        _: DiscoverMetricNamesRequest,
+    ) -> Result<DiscoverMetricNamesResponse, CallError<O11yError>> {
+        Err(O11yError::Unavailable {}.into())
+    }
     async fn describe_metric(
         &self,
         auth: AuthHeader,

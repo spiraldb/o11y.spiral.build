@@ -474,6 +474,7 @@ async fn evaluated_routes_conceal_resources_before_exposing_missing_worker_confi
     let before = fixture.named[1].sink.snapshot.reference.id.clone();
     let definition = || DescribeMetricRequest {
         metric_name: "requests".into(),
+        service_name: None,
     };
     assert_eq!(
         error_status(
@@ -513,6 +514,7 @@ async fn evaluated_routes_conceal_resources_before_exposing_missing_worker_confi
                         auth("delegate-b"),
                         hidden,
                         QueryMetricRangeRequest {
+                            service_name: None,
                             metric_name: "requests".into(),
                             query: "rate(requests_total[5m])".into(),
                             start_time_unix_millis: 1_i64.into(),

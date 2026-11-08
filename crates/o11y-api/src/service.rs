@@ -22,6 +22,13 @@ pub trait O11yApi: Send + Sync + 'static {
         sink_id: SinkId,
         request: DescribeMetricRequest,
     ) -> Result<MetricDefinitionResponse, CallError<O11yError>>;
+    /// Discover native metric definitions observed in a bounded window using the current delegated user credential and exact source version. It does not decode point protobufs or enumerate an unbounded catalog.
+    async fn discover_metric_names(
+        &self,
+        auth_header: AuthHeader,
+        sink_id: SinkId,
+        request: DiscoverMetricNamesRequest,
+    ) -> Result<DiscoverMetricNamesResponse, CallError<O11yError>>;
     /// Enable a stable raw-points Table after checking current delegated write authority to all configured destinations and the newly provisioned Table.
     async fn enable_metrics(
         &self,

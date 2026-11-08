@@ -19,6 +19,11 @@ export class O11yClient extends RawClient {
     return this.request<Types.O11yMetricDefinitionResponse>("POST", `/api/sinks/${encodePathSegment(String(sinkId))}/metrics/definition`, request, { ...options, authenticated: true });
   }
 
+  /** POST /api/sinks/{sink_id}/metrics/names/search. */
+  discoverMetricNames(sinkId: Types.O11ySinkId, request: Types.O11yDiscoverMetricNamesRequest, options: CallOptions = {}): Promise<Types.O11yDiscoverMetricNamesResponse> {
+    return this.request<Types.O11yDiscoverMetricNamesResponse>("POST", `/api/sinks/${encodePathSegment(String(sinkId))}/metrics/names/search`, request, { ...options, authenticated: true });
+  }
+
   /** PUT /api/sinks/{sink_id}/metrics. */
   enableMetrics(sinkId: Types.O11ySinkId, request: Types.O11yEnableMetricsRequest, options: CallOptions = {}): Promise<Types.O11ySink> {
     return this.request<Types.O11ySink>("PUT", `/api/sinks/${encodePathSegment(String(sinkId))}/metrics`, request, { ...options, authenticated: true });

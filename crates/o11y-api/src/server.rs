@@ -23,6 +23,10 @@ pub fn router<S: O11yApi + ?Sized>(service: Arc<S>) -> Router {
             post(handle_describe_metric::<S>),
         )
         .route(
+            "/api/sinks/{sink_id}/metrics/names/search",
+            post(handle_discover_metric_names::<S>),
+        )
+        .route(
             "/api/sinks/{sink_id}/metrics",
             put(handle_enable_metrics::<S>),
         )
@@ -74,6 +78,18 @@ async fn handle_describe_metric<S: O11yApi + ?Sized>(
     StrictJson(request): StrictJson<DescribeMetricRequest>,
 ) -> Result<Response, RequestError> {
     let result = service.describe_metric(auth_header, sink_id, request).await;
+    Ok(json_response(result))
+}
+
+async fn handle_discover_metric_names<S: O11yApi + ?Sized>(
+    State(service): State<Arc<S>>,
+    Authorization(auth_header): Authorization,
+    ContractPath((sink_id,)): ContractPath<(SinkId,)>,
+    StrictJson(request): StrictJson<DiscoverMetricNamesRequest>,
+) -> Result<Response, RequestError> {
+    let result = service
+        .discover_metric_names(auth_header, sink_id, request)
+        .await;
     Ok(json_response(result))
 }
 

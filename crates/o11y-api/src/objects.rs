@@ -43,12 +43,16 @@ impl<'de> DeserializeStrict<'de> for CreateSinkRequest {
     }
 }
 
-/// Resolve one exact raw OTLP metric name to the pinned official Prometheus aliases from complete bounded metadata. No independent name translation or unbounded catalog enumeration is implied.
+/// Resolve one exact raw OTLP metric name to the pinned official Prometheus aliases from complete bounded metadata. Optional serviceName selects the exact native resource service.name universe; it is not an inferred PromQL label matcher. No independent name translation or unbounded catalog enumeration is implied.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DescribeMetricRequest {
     /// Contract field metricName.
     #[serde(rename = "metricName")]
     pub metric_name: String,
+    /// Contract field serviceName.
+    #[serde(rename = "serviceName")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service_name: Option<String>,
 }
 impl<'de> DeserializeStrict<'de> for DescribeMetricRequest {
     fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
@@ -57,10 +61,114 @@ impl<'de> DeserializeStrict<'de> for DescribeMetricRequest {
         struct __Wire {
             #[serde(rename = "metricName")]
             metric_name: Strict<String>,
+            #[serde(rename = "serviceName")]
+            #[serde(default)]
+            service_name: Strict<Option<String>>,
         }
         let wire = __Wire::deserialize(deserializer)?;
         Ok(Self {
             metric_name: wire.metric_name.0,
+            service_name: wire.service_name.0,
+        })
+    }
+}
+
+/// Discover identifying metric definitions observed in a nonempty inclusive-start exclusive-end window of at most seven days. Optional namePrefix is literal and case sensitive; serviceName selects exact native resource service.name. All predicates precede bounded candidate inspection.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiscoverMetricNamesRequest {
+    /// Contract field endTimeUnixNano.
+    #[serde(rename = "endTimeUnixNano")]
+    pub end_time_unix_nano: SafeUnsignedLong,
+    /// Contract field limit.
+    #[serde(rename = "limit")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<i32>,
+    /// Contract field namePrefix.
+    #[serde(rename = "namePrefix")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name_prefix: Option<String>,
+    /// Contract field serviceName.
+    #[serde(rename = "serviceName")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service_name: Option<String>,
+    /// Contract field startTimeUnixNano.
+    #[serde(rename = "startTimeUnixNano")]
+    pub start_time_unix_nano: SafeUnsignedLong,
+}
+impl<'de> DeserializeStrict<'de> for DiscoverMetricNamesRequest {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "endTimeUnixNano")]
+            end_time_unix_nano: Strict<SafeUnsignedLong>,
+            #[serde(rename = "limit")]
+            #[serde(default)]
+            limit: Strict<Option<i32>>,
+            #[serde(rename = "namePrefix")]
+            #[serde(default)]
+            name_prefix: Strict<Option<String>>,
+            #[serde(rename = "serviceName")]
+            #[serde(default)]
+            service_name: Strict<Option<String>>,
+            #[serde(rename = "startTimeUnixNano")]
+            start_time_unix_nano: Strict<SafeUnsignedLong>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            end_time_unix_nano: wire.end_time_unix_nano.0,
+            limit: wire.limit.0,
+            name_prefix: wire.name_prefix.0,
+            service_name: wire.service_name.0,
+            start_time_unix_nano: wire.start_time_unix_nano.0,
+        })
+    }
+}
+
+/// Definitions from one exact immutable Table version, sorted within the observed subset. Truncation means incomplete discovery; these are not globally first names, a persistent catalog, a total count or a cursor page. inspectedRows counts post-native-filter candidates, not physical rows/bytes scanned.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiscoverMetricNamesResponse {
+    /// Contract field definitions.
+    #[serde(rename = "definitions")]
+    pub definitions: Vec<MetricNameDescriptor>,
+    /// Contract field inspectedRows.
+    #[serde(rename = "inspectedRows")]
+    pub inspected_rows: u32,
+    /// Contract field tableId.
+    #[serde(rename = "tableId")]
+    pub table_id: Uuid,
+    /// Contract field truncation.
+    #[serde(rename = "truncation")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub truncation: Option<MetricDiscoveryTruncation>,
+    /// Contract field versionId.
+    #[serde(rename = "versionId")]
+    pub version_id: Uuid,
+}
+impl<'de> DeserializeStrict<'de> for DiscoverMetricNamesResponse {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "definitions")]
+            definitions: Strict<Vec<MetricNameDescriptor>>,
+            #[serde(rename = "inspectedRows")]
+            inspected_rows: Strict<u32>,
+            #[serde(rename = "tableId")]
+            table_id: Strict<Uuid>,
+            #[serde(rename = "truncation")]
+            #[serde(default)]
+            truncation: Strict<Option<MetricDiscoveryTruncation>>,
+            #[serde(rename = "versionId")]
+            version_id: Strict<Uuid>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            definitions: wire.definitions.0,
+            inspected_rows: wire.inspected_rows.0,
+            table_id: wire.table_id.0,
+            truncation: wire.truncation.0,
+            version_id: wire.version_id.0,
         })
     }
 }
@@ -584,6 +692,57 @@ impl<'de> DeserializeStrict<'de> for MetricDefinitionResponse {
     }
 }
 
+/// MetricDiscoveryTruncation contract value.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MetricDiscoveryTruncation {
+    /// A known contract value.
+    Rows,
+    /// A known contract value.
+    Definitions,
+    /// A known contract value.
+    ResponseBytes,
+    /// A value introduced by a newer server.
+    Unknown(String),
+}
+impl Serialize for MetricDiscoveryTruncation {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(match self {
+            Self::Rows => "rows",
+            Self::Definitions => "definitions",
+            Self::ResponseBytes => "response_bytes",
+            Self::Unknown(value) => value,
+        })
+    }
+}
+impl<'de> Deserialize<'de> for MetricDiscoveryTruncation {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(match String::deserialize(deserializer)?.as_str() {
+            "rows" => Self::Rows,
+            "definitions" => Self::Definitions,
+            "response_bytes" => Self::ResponseBytes,
+            value => Self::Unknown(value.to_owned()),
+        })
+    }
+}
+impl<'de> DeserializeStrict<'de> for MetricDiscoveryTruncation {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        enum __Known {
+            #[serde(rename = "rows")]
+            Rows,
+            #[serde(rename = "definitions")]
+            Definitions,
+            #[serde(rename = "response_bytes")]
+            ResponseBytes,
+        }
+        Ok(match __Known::deserialize(deserializer)? {
+            __Known::Rows => Self::Rows,
+            __Known::Definitions => Self::Definitions,
+            __Known::ResponseBytes => Self::ResponseBytes,
+        })
+    }
+}
+
 /// MetricFamily contract value.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MetricFamily {
@@ -673,6 +832,56 @@ impl<'de> DeserializeStrict<'de> for MetricLabel {
         Ok(Self {
             name: wire.name.0,
             value: wire.value.0,
+        })
+    }
+}
+
+/// Native identifying descriptor tuple. Repeated observations and descriptions do not create duplicate entries; variants in unit/family/temporality/monotonicity remain separate.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MetricNameDescriptor {
+    /// Contract field aggregationTemporality.
+    #[serde(rename = "aggregationTemporality")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aggregation_temporality: Option<i32>,
+    /// Contract field family.
+    #[serde(rename = "family")]
+    pub family: MetricFamily,
+    /// Contract field isMonotonic.
+    #[serde(rename = "isMonotonic")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_monotonic: Option<bool>,
+    /// Contract field metricName.
+    #[serde(rename = "metricName")]
+    pub metric_name: String,
+    /// Contract field unit.
+    #[serde(rename = "unit")]
+    pub unit: String,
+}
+impl<'de> DeserializeStrict<'de> for MetricNameDescriptor {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "aggregationTemporality")]
+            #[serde(default)]
+            aggregation_temporality: Strict<Option<i32>>,
+            #[serde(rename = "family")]
+            family: Strict<MetricFamily>,
+            #[serde(rename = "isMonotonic")]
+            #[serde(default)]
+            is_monotonic: Strict<Option<bool>>,
+            #[serde(rename = "metricName")]
+            metric_name: Strict<String>,
+            #[serde(rename = "unit")]
+            unit: Strict<String>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            aggregation_temporality: wire.aggregation_temporality.0,
+            family: wire.family.0,
+            is_monotonic: wire.is_monotonic.0,
+            metric_name: wire.metric_name.0,
+            unit: wire.unit.0,
         })
     }
 }
@@ -984,7 +1193,7 @@ impl<'de> DeserializeStrict<'de> for MetricsDestination {
     }
 }
 
-/// Evaluate PromQL over exactly one explicit raw OTLP metric name. Every selector must select an official alias of that metric. Evaluation uses Prometheus binary64 values and millisecond timestamps; it does not preserve raw int64 precision. Start and end are inclusive, currently nonnegative, step must be positive. Range/lookback/source and result budgets fail the request rather than returning truncated successful math.
+/// Evaluate PromQL over exactly one explicit raw OTLP metric name. Every selector must select an official alias of that metric. Evaluation uses Prometheus binary64 values and millisecond timestamps; it does not preserve raw int64 precision. Start and end are inclusive, currently nonnegative, step must be positive. Range/lookback/source and result budgets fail the request rather than returning truncated successful math. Optional serviceName selects the exact native resource service.name universe before input limits; it is separate from PromQL label matching and applies to empty metadata too.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QueryMetricRangeRequest {
     /// Contract field endTimeUnixMillis.
@@ -996,6 +1205,10 @@ pub struct QueryMetricRangeRequest {
     /// Contract field query.
     #[serde(rename = "query")]
     pub query: String,
+    /// Contract field serviceName.
+    #[serde(rename = "serviceName")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service_name: Option<String>,
     /// Contract field startTimeUnixMillis.
     #[serde(rename = "startTimeUnixMillis")]
     pub start_time_unix_millis: SafeLong,
@@ -1014,6 +1227,9 @@ impl<'de> DeserializeStrict<'de> for QueryMetricRangeRequest {
             metric_name: Strict<String>,
             #[serde(rename = "query")]
             query: Strict<String>,
+            #[serde(rename = "serviceName")]
+            #[serde(default)]
+            service_name: Strict<Option<String>>,
             #[serde(rename = "startTimeUnixMillis")]
             start_time_unix_millis: Strict<SafeLong>,
             #[serde(rename = "stepMillis")]
@@ -1024,6 +1240,7 @@ impl<'de> DeserializeStrict<'de> for QueryMetricRangeRequest {
             end_time_unix_millis: wire.end_time_unix_millis.0,
             metric_name: wire.metric_name.0,
             query: wire.query.0,
+            service_name: wire.service_name.0,
             start_time_unix_millis: wire.start_time_unix_millis.0,
             step_millis: wire.step_millis.0,
         })

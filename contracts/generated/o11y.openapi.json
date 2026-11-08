@@ -56,14 +56,145 @@
       },
       "o11y.DescribeMetricRequest": {
         "additionalProperties": false,
-        "description": "Resolve one exact raw OTLP metric name to the pinned official Prometheus aliases from complete bounded metadata. No independent name translation or unbounded catalog enumeration is implied.",
+        "description": "Resolve one exact raw OTLP metric name to the pinned official Prometheus aliases from complete bounded metadata. Optional serviceName selects the exact native resource service.name universe; it is not an inferred PromQL label matcher. No independent name translation or unbounded catalog enumeration is implied.",
         "properties": {
           "metricName": {
             "type": "string"
+          },
+          "serviceName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
           "metricName"
+        ],
+        "type": "object",
+        "x-spiral-kind": "object"
+      },
+      "o11y.DiscoverMetricNamesRequest": {
+        "additionalProperties": false,
+        "description": "Discover identifying metric definitions observed in a nonempty inclusive-start exclusive-end window of at most seven days. Optional namePrefix is literal and case sensitive; serviceName selects exact native resource service.name. All predicates precede bounded candidate inspection.",
+        "properties": {
+          "endTimeUnixNano": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9]+$",
+                "type": "string"
+              },
+              {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            ],
+            "x-spiral-safelong": "uint64",
+            "x-spiral-safelong-output": "string",
+            "x-spiral-wire-type": "uint64"
+          },
+          "limit": {
+            "anyOf": [
+              {
+                "format": "int32",
+                "maximum": 2147483647,
+                "minimum": -2147483648,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "namePrefix": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "serviceName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "startTimeUnixNano": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9]+$",
+                "type": "string"
+              },
+              {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            ],
+            "x-spiral-safelong": "uint64",
+            "x-spiral-safelong-output": "string",
+            "x-spiral-wire-type": "uint64"
+          }
+        },
+        "required": [
+          "endTimeUnixNano",
+          "startTimeUnixNano"
+        ],
+        "type": "object",
+        "x-spiral-kind": "object"
+      },
+      "o11y.DiscoverMetricNamesResponse": {
+        "additionalProperties": false,
+        "description": "Definitions from one exact immutable Table version, sorted within the observed subset. Truncation means incomplete discovery; these are not globally first names, a persistent catalog, a total count or a cursor page. inspectedRows counts post-native-filter candidates, not physical rows/bytes scanned.",
+        "properties": {
+          "definitions": {
+            "items": {
+              "$ref": "#/components/schemas/o11y.MetricNameDescriptor"
+            },
+            "type": "array"
+          },
+          "inspectedRows": {
+            "format": "uint32",
+            "maximum": 4294967295,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "tableId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "truncation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/o11y.MetricDiscoveryTruncation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "versionId": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "definitions",
+          "inspectedRows",
+          "tableId",
+          "versionId"
         ],
         "type": "object",
         "x-spiral-kind": "object"
@@ -427,6 +558,15 @@
         "type": "object",
         "x-spiral-kind": "object"
       },
+      "o11y.MetricDiscoveryTruncation": {
+        "enum": [
+          "rows",
+          "definitions",
+          "response_bytes"
+        ],
+        "type": "string",
+        "x-spiral-kind": "enum"
+      },
       "o11y.MetricFamily": {
         "enum": [
           "gauge",
@@ -451,6 +591,51 @@
         "required": [
           "name",
           "value"
+        ],
+        "type": "object",
+        "x-spiral-kind": "object"
+      },
+      "o11y.MetricNameDescriptor": {
+        "additionalProperties": false,
+        "description": "Native identifying descriptor tuple. Repeated observations and descriptions do not create duplicate entries; variants in unit/family/temporality/monotonicity remain separate.",
+        "properties": {
+          "aggregationTemporality": {
+            "anyOf": [
+              {
+                "format": "int32",
+                "maximum": 2147483647,
+                "minimum": -2147483648,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "family": {
+            "$ref": "#/components/schemas/o11y.MetricFamily"
+          },
+          "isMonotonic": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "metricName": {
+            "type": "string"
+          },
+          "unit": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "family",
+          "metricName",
+          "unit"
         ],
         "type": "object",
         "x-spiral-kind": "object"
@@ -752,7 +937,7 @@
       },
       "o11y.QueryMetricRangeRequest": {
         "additionalProperties": false,
-        "description": "Evaluate PromQL over exactly one explicit raw OTLP metric name. Every selector must select an official alias of that metric. Evaluation uses Prometheus binary64 values and millisecond timestamps; it does not preserve raw int64 precision. Start and end are inclusive, currently nonnegative, step must be positive. Range/lookback/source and result budgets fail the request rather than returning truncated successful math.",
+        "description": "Evaluate PromQL over exactly one explicit raw OTLP metric name. Every selector must select an official alias of that metric. Evaluation uses Prometheus binary64 values and millisecond timestamps; it does not preserve raw int64 precision. Start and end are inclusive, currently nonnegative, step must be positive. Range/lookback/source and result budgets fail the request rather than returning truncated successful math. Optional serviceName selects the exact native resource service.name universe before input limits; it is separate from PromQL label matching and applies to empty metadata too.",
         "properties": {
           "endTimeUnixMillis": {
             "anyOf": [
@@ -775,6 +960,16 @@
           },
           "query": {
             "type": "string"
+          },
+          "serviceName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "startTimeUnixMillis": {
             "anyOf": [
@@ -2322,6 +2517,104 @@
         "x-spiral-request-type": "DescribeMetricRequest",
         "x-spiral-response-body": "json",
         "x-spiral-response-type": "MetricDefinitionResponse"
+      }
+    },
+    "/api/sinks/{sink_id}/metrics/names/search": {
+      "post": {
+        "description": "Discover native metric definitions observed in a bounded window using the current delegated user credential and exact source version. It does not decode point protobufs or enumerate an unbounded catalog.",
+        "operationId": "o11y.discover_metric_names",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sink_id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/o11y.SinkId"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/o11y.DiscoverMetricNamesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/o11y.DiscoverMetricNamesResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:InvalidArgument"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:Unauthenticated"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:NotFound"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:Unavailable"
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:DeadlineExceeded"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-spiral-pagination-exemption": "Bounded exploration reports incomplete results explicitly; no global order, total or cursor pagination is implied.",
+        "x-spiral-request-body": "json",
+        "x-spiral-request-type": "DiscoverMetricNamesRequest",
+        "x-spiral-response-body": "json",
+        "x-spiral-response-type": "DiscoverMetricNamesResponse"
       }
     },
     "/api/sinks/{sink_id}/metrics/points/search": {
