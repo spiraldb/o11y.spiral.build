@@ -6,8 +6,10 @@ not an HTTP API, query engine fork or control-plane service.
 
 Construct one long-lived `QueryHost::new(absolute_executable_path)` and share its clones. Its
 two-request semaphore covers planning, source reads and evaluation. The caller must perform
-current delegated user/Application/installation admission and supply that same delegated SDK
-`Project`. `QuerySource` carries the expected immutable sink snapshot, metrics binding and
+current Application/installation and operation admission. Interactive evaluation supplies the
+current delegated user ∩ installation SDK `Project`; an explicitly authorized background role
+may supply its renewable installation Project. The library never obtains or swaps credentials.
+`QuerySource` carries the expected immutable sink snapshot, metrics binding and
 branch/path locator. These are consistency checks, not resource authorization grants; SDK
 reads enforce the supplied caller's actual Table access. There is no installation fallback.
 
@@ -27,6 +29,22 @@ reads enforce the supplied caller's actual Table access. There is no installatio
 5. Parses a standard successful Prometheus matrix into typed domain series. Bounded warnings/infos are retained for callers to display;
    other result kinds, malformed values, off-grid/unsorted timestamps and protocol mismatches
    fail closed. The result includes exact Table/version and protocol/engine/mapping provenance.
+
+`execute_instant(project, source, InstantQuery)` evaluates one exact millisecond through the
+worker's official `NewInstantQuery`. `InstantResult` includes exact Table/version and
+protocol/engine/mapping provenance, complete output labels, timestamp/value strings and bounded
+warnings/infos. Only vectors are supported by this alert-oriented path; valid scalar/string/
+matrix results return Unsupported, while malformed or mismatched output returns Corrupt.
+Duplicate label keys or label sets, wrong timestamps, bad values and exceeded output limits
+fail without partial results. Empty vectors remain successful empty results.
+
+This path always plans and opens/reads the complete pinned source, including literal expressions
+such as `vector(0)`. It shares range admission, deadlines, input limits and child cancellation/
+reaping. It does not synthesize an instant from a range or implement threshold math. Samples
+with zero, negative zero, NaN or infinity remain present; conventional Prometheus alerts use
+vector presence, not a second nonzero test. Service selection has the same nonempty exact
+native semantics as ranges. This is a Rust execution primitive: the app's HTTP API/UI still
+expose ranges, and durable rule definitions/state/workers/notifications remain Task #15.
 
 `describe(project, source, raw_metric_name, deadline)` uses a zero-point window to exhaust
 complete bounded same-version metadata and invokes the official worker `describe` command.
@@ -81,7 +99,14 @@ O11Y_TEST_PROMETHEUS_WORKER=/private/tmp/o11y-prometheus \
   CARGO_UNSTABLE_BINDEPS=true cargo test -p o11y-query real_worker -- --ignored
 ```
 
-The explicit opt-in test executes the real Go CLI plan/eval over official typed OTLP input,
+Four explicit opt-in tests execute the real Go CLI. Three instant cases check vector
+comparisons (including present zero), exact float strings, filtered empty vectors, reset-aware
+rate/staleness, unsupported result kinds, and source-binding/admission/deadline validation.
+The existing range control also remains covered. Ordinary instant tests check strict protocol
+values/labels/timestamps/annotations. The constant-vector source test uses invalid bindings;
+a valid-binding remote authorization/positive instant run was not newly performed.
+
+The original opt-in test executes the real Go CLI plan/eval over official typed OTLP input,
 checks range source bounds, plan mismatch rejection, exact millisecond output/negative zero,
 unrelated selector denial, and real metadata describe/nonempty-input refusal. Ordinary tests isolate process behavior with private temporary
 Python children: environment clearing, EOF, closed stdin, stdout/stderr overflow, deadlines,

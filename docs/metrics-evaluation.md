@@ -84,3 +84,20 @@ warnings/infos are preserved for clients. Raw duplicate observations remain in c
 describe exact bounds, tested behavior and remaining conformance. This is a qualified subset,
 not unrestricted Prometheus HTTP API/Grafana compatibility, a performance claim or a release gate
 waiver. Sustained load, optimized public layouts and broader conformance remain separate work.
+
+## Instant execution prerequisite for rules
+
+The Rust `QueryHost::execute_instant` library method now uses the pinned official worker's
+instant evaluator with the same complete immutable input, source identity, admission,
+deadline and child cleanup as ranges. It returns a bounded complete vector with exact
+millisecond timestamps, Prometheus float strings, full labels and source provenance.
+Zero/negative-zero/NaN/infinity samples remain present; empty vectors are successful empty
+results, while failed or incomplete input cannot become an empty success. Scalar/string/
+matrix instant results are unsupported by this vector path.
+
+There is no instant HTTP endpoint, rule worker or alert state implied by this primitive.
+[Task #15](https://github.com/spiraldb/o11y.spiral.build/issues/15) owns durable definitions,
+pending/firing/resolved state, health, recording rules, silences and notification delivery.
+The existing range API/UI stays unchanged. Four real credentialless CLI tests include three
+instant cases and the existing range control; source/protocol tests are separate from a live
+SDK/delegated-human instant workflow, which has not been qualified.
