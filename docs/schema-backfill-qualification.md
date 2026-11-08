@@ -146,5 +146,30 @@ Independent review found that the marker-corrected source's eight-row historical
 not assert full schema equality. The six-row read already did. A separate source checkpoint
 now checks the eight-row schema explicitly, with a regression for a missing added field or
 changed nullability. Both existing runs retain their original source/hash and narrower
-coverage. A third fresh twelve-log execution is required for the full two-snapshot schema
-and value claim; the combined authorized fixture load remains below 500 rows.
+coverage. The third fresh twelve-log execution below supplies the full two-snapshot schema
+and value claim; the combined fixture load remains below 500 rows.
+
+
+## Final full-schema installed-service result
+
+Source checkpoint `1377d70bdd415fbfccf3b24a7d769aa12750c351` passed the third fresh
+execution on 2026-11-08. Its exact frozen binary SHA-256 is
+`13ae3b8ad000399e7dd333d635ab3c6f980a163b9cdd631934d8a22c2a5a81c4`.
+The binary/source and clean pinned SDK identity are recorded independently of the earlier
+checkpoints. No existing proof is relabelled as execution of this corrected source.
+
+The final proof includes the complete unique marker set, exact known protobuf/context,
+all canonical Arrow values for retained RowIDs, and explicit **whole-schema equality for
+both** reopened six-row and eight-row snapshots. The new missing-field/nullability
+regression passes. A definite stale Catalog conflict preceded a fresh repinned patch;
+final coverage was two filled values and ten nulls among twelve logs. Stable Table
+`0258bd1c-c83b-49f0-ab49-0783582ebd84` kept its binding and RowIDs. Public fragment UUIDs
+were unchanged across alteration and patch, without asserting physical raw-file identity.
+
+All three fixtures together published 36 logs. After their ownership-checked cleanup,
+all twelve Project/Application/installation/Workload reads were independently rechecked
+as 404; all manifests were empty and all generated-key directories absent. No local
+server/container/database process was created or left running. Four scoped Rust example
+tests and scoped clippy, formatting, ruff and type checks pass. The final source audit found
+no further material issue. Configured promotions, additional-Table enrichment, policies,
+physical no-rewrite and human OAuth remain outside this operational proof.
