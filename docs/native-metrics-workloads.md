@@ -1,0 +1,54 @@
+# Native metrics workload baseline
+
+[Platform PR #9831](https://github.com/spiraldb/spiraldb/pull/9831) adds an opt-in
+observability metrics suite to Spiral's existing answer-checking benchmark runner. The app
+continues to use its clean pinned SDK source; it does not acquire a benchmark-only dependency.
+The [protocol](https://github.com/spiraldb/spiraldb/blob/agent/observability-metrics-bench-current/benchmarks-website/OBSERVABILITY.md)
+and [sanitized evidence](https://github.com/spiraldb/spiraldb/blob/agent/observability-metrics-evidence/benchmarks-website/observability-metrics-qualification-20261108.json)
+retain the exact configuration and per-query statuses/timings.
+
+The measured source is `3eb358fb4f` on platform `effb33017e`, Vortex `7d003295`,
+DataFusion 55.2.0 and Rust nightly 2026-10-23. It ran locally on an Apple M5 Max,
+18 logical CPUs, 128 GiB memory, with native CPU compilation. The fixture has one million
+points: 16 services, 32 names, 90% cumulative integer sums and 10% explicit histograms.
+It mirrors the app's 40 nullable native columns and known official protobufs. Generated
+Arrow data totals 743,675,000 bytes. Independent arithmetic/selection oracles and complete
+answer verification passed before timing. All seven queries on all three lanes passed in
+both sequential orders; first records were retained.
+
+These are verified executions followed by three timed iterations per query. Process/OS cache
+state was uncontrolled and warm; no cold-cache claim is supported. Preparation and reference
+generation were outside timing. The file lanes use the same DataFusion engine. Selected
+per-query medians from the two orders, in milliseconds:
+
+| Workload | Plain Vortex | Parquet | Public SDK/native Table |
+| --- | --- | --- | --- |
+| Full integer count/sum | 1.34–1.39 | 3.25–3.29 | 3.43–3.44 |
+| Exact name/service/time projection | 1.57–1.61 | 1.44–1.52 | 1.08–1.28 |
+| Histogram array projection | 1.72–1.74 | 1.78–1.88 | 7.68–7.75 |
+| Grouped integer aggregation | 3.59–3.62 | 7.25–7.29 | 20.45–20.69 |
+
+The SDK lane exercises an additional execution path; it is not an isolated file-format
+comparison. Its fixture preparation uses the framework's local Arbor writer, so it qualifies
+public SDK reads rather than public ingestion, authorization, hosted ScanDAL or PromQL.
+The fixture uses ingestion/time ordering, highly repeated contexts and one native Arbor
+fragment. Results differ by query and do not establish a universal speed advantage. The
+SDK path's array/grouping overhead warrants profiling before attributing it to file encoding.
+
+Default physical configurations also differ. Parquet uses Zstd and 4,096-row groups;
+Vortex uses the pinned default conversion. Fixture files occupy 21,588,707 bytes for
+Parquet and 42,136,528 for plain Vortex; Arbor payloads total 42,081,160 excluding metadata.
+These values do not establish a Vortex compression win or production storage cost.
+
+Separate untimed direct-Arbor diagnostics verified the disjoint empty-window query could
+prune its one fragment, three files and one range without payload reads. Nonempty queries
+reported zero fragment pruning. Those counters belong to the direct-Arbor adapter, not the
+SDK lane. Native projection read fewer object bytes than retained-context projection in
+that diagnostic, but it does not prove production scan bytes, hard RSS or customer billing.
+
+The benchmark was forward-ported onto current platform `8a35cf7` in PR #9831, preserving
+newer runner/ColdFusion/narrow-drain behavior. All 21 scale-1 answers and scoped validation
+passed on that forward port. Its source is `566a3cc`; the earlier scale-10 timings are not
+measurements of this newer source. Future layout/encoding/statistics changes need paired
+same-host runs with explicit source/configuration/fixture identities and checked answers.
+No paid runner, benchmark label, cloud deployment or automatic publication was used.

@@ -98,3 +98,10 @@ source/artifact inputs, not a host symlink or macOS wheel.
 No GCP deployment before Monday, 2026-11-09, and renewed login. Local Orb tests and bounded
 Spiral Organization fixtures are authorized. Do not infer production durability, pricing or
 physical-retention convergence from local query success.
+
+The first answer-checked native metrics workload is now in
+[platform PR #9831](https://github.com/spiraldb/spiraldb/pull/9831). It adds no app dependency
+or source-pin change. [Local baseline evidence](docs/native-metrics-workloads.md) separates
+same-engine Vortex/Parquet files, public SDK/native reads and untimed direct-Arbor diagnostics.
+Results are workload-specific; SDK array/grouping overhead and default physical layout deserve
+measurement before custom codecs/statistics or broad Vortex speed/compression claims.
