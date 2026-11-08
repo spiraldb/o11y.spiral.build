@@ -1,5 +1,6 @@
 """Recursive-descent parser for the LogQL subset in DESIGN.md."""
 
+import re
 from typing import cast
 
 from o11y_logs.logql.ast import (
@@ -11,7 +12,6 @@ from o11y_logs.logql.ast import (
     Matcher,
     MatchOp,
     MetricQuery,
-    ParserName,
     ParserStage,
     Query,
     RangeFunction,
@@ -27,7 +27,7 @@ _LABEL_OPS = ("=", "!=", "=~", "!~", "==", ">", ">=", "<", "<=")
 _NUMERIC_ONLY_OPS = (">", ">=", "<", "<=", "==")
 _STRING_ONLY_OPS = ("=~", "!~")
 _RANGE_FUNCTIONS = ("count_over_time", "rate")
-_PARSERS = ("json", "logfmt")
+_JSON_KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 
 def parse(text: str) -> Query:
@@ -165,15 +165,34 @@ class _Parser:
             return None
         self._advance()
         name = self._expect("ident")
-        if name.text in _PARSERS:
-            return ParserStage(cast(ParserName, name.text))
+        if name.text == "json":
+            return self._json_stage()
+        if name.text == "logfmt":
+            raise LogQLSyntaxError("logfmt parsing is not supported", name.position)
         if not self._is("op"):
             raise LogQLSyntaxError(
-                f"unsupported pipeline stage {name.text!r}; supported: json, logfmt, "
+                f"unsupported pipeline stage {name.text!r}; supported: named json extraction "
                 "and label filters",
                 name.position,
             )
         return self._label_filter(name.text)
+
+    def _json_stage(self) -> ParserStage:
+        if not self._is("ident"):
+            raise self._error('json requires named extraction, for example json status="status"')
+        fields: list[tuple[str, str]] = []
+        while True:
+            name = self._expect("ident").text
+            self._expect("op", "=")
+            key = self._expect("string")
+            if _JSON_KEY.fullmatch(key.text) is None:
+                raise LogQLSyntaxError(
+                    "json extraction supports top-level identifier keys only", key.position
+                )
+            fields.append((name, key.text))
+            if not self._is("punct", ","):
+                return ParserStage("json", tuple(fields))
+            self._advance()
 
     def _label_filter(self, label: str) -> LabelFilter:
         op_token = self._token
@@ -182,13 +201,19 @@ class _Parser:
         if self._is("string"):
             if op in _NUMERIC_ONLY_OPS:
                 raise LogQLSyntaxError(f"operator {op} needs a number", value_token.position)
-            value: str | float = self._advance().text
+            value: str | int | float = self._advance().text
         elif self._is("number"):
             if op in _STRING_ONLY_OPS:
                 raise LogQLSyntaxError(f"operator {op} needs a string", value_token.position)
-            value = float(self._advance().text)
+            text = self._advance().text
+            try:
+                value = float(text) if any(c in text for c in ".eE") else int(text)
+            except ValueError:
+                raise LogQLSyntaxError(
+                    "numeric literal is out of range", value_token.position
+                ) from None
         else:
             raise self._error("expected a string or number")
-        if op == "==" and not isinstance(value, float):
+        if op == "==" and isinstance(value, str):
             raise LogQLSyntaxError("operator == needs a number", op_token.position)
         return LabelFilter(label, cast(LabelOp, op), value)

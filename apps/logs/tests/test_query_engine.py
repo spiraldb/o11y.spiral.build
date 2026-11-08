@@ -111,7 +111,7 @@ def test_metric_range_spans_day_tables(engine):
     assert [(s.metric, s.points) for s in series] == [({}, [(at, 10.0)])]
 
 
-def test_rate_divides_by_the_range_and_regex_metrics_count_in_python(engine):
+def test_rate_divides_by_the_range_after_regex_filtering(engine):
     query = parse('sum(rate({} |~ "took [0-9]ms" [10m]))')
     series = engine.metric_instant(query, DAY1 + 10 * MINUTE)
     assert [(s.metric, s.points) for s in series] == [({}, [(DAY1 + 10 * MINUTE, 10 / 600)])]

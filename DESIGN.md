@@ -2,7 +2,9 @@
 
 Observability apps (logs, traces, metrics) built on the Spiral platform. This document is
 the source of truth for the repository's structure and the decisions behind it. Keep it
-current when a decision changes.
+current when a decision changes. Sections describing sinks, their gateway and installation UI
+are target behavior. The current implementation and review evidence are called out below;
+a design decision or merged platform PR does not mean the app implements it.
 
 ## Thesis
 
@@ -32,8 +34,10 @@ rollups in the platform).
   ScanDAL) hosts the ingest gateway, Pub/Sub, the writer and the query service.
 - **Sinks.** An installation configures any number of sinks. A sink is one destination
   table in one of the customer's Projects (on its own Volume), with its retention in days,
-  promoted attribute keys, and exactly one fleet Workload that may write to it. Data never
-  leaves the customer's Project. The word follows
+  promoted attribute keys, and exactly one fleet Workload that may write to it. The Table
+  belongs to the customer's Project. OTLP payloads also pass through the app's GCP Pub/Sub
+  buffer and the Collector debug exporter; this is not a customer-only storage guarantee.
+  The word follows
   GCP's Log Router, whose sink routes logs to a destination; Datadog's index and
   CloudWatch's log group are the same unit. "Pipeline" is reserved for the Collector's
   processor chains.
@@ -52,9 +56,9 @@ rollups in the platform).
   project selection bounds where sinks may point. `SPIRAL_TOKEN` (from `spiral login`) is
   for local development only. Users sign in to the app's own UI through the Application's
   OAuth PKCE flow. Agents authenticate with Spiral tokens whose audience is the sink's URL
-  (ADR 077, with app audiences matched by prefix); until that lands, the gateway accepts
-  Google invoker tokens and Grafana (the v0 UI) talks to the query service with a static
-  bearer token.
+  (ADR 077, with app audiences matched by prefix). Platform support merged in #9784;
+  the app has not adopted it. The v0 gateway accepts Google invoker tokens and Grafana
+  talks to the query service with a static bearer token.
 
 ## Installation flow
 
@@ -81,8 +85,9 @@ own user model: every actor is a Spiral principal.
    (UPSTREAM.md).
 4. **Configure the agents.** The sink page shows the Collector exporter configuration:
    the gateway endpoint and the token request for the Workload with `resource` set to the
-   sink's URL (the `oauth2client` extension once spiraldb#9785 lands, a refreshed token
-   file before that). The token's `aud` names the sink, so the agent carries nothing else:
+   sink's URL (`oauth2client` JWT-bearer support merged in spiraldb#9787, closing
+   #9785; the deployed service and Collector mint/refresh still need qualification).
+   The token's `aud` names the sink, so the agent carries nothing else:
    routing is by audience. The gateway verifies the token offline against Spiral's
    discovery document and admits the request when `aud` is a sink that exists, `sub` is
    that sink's Workload, and `inst` is the sink's installation. Spiral's side of this is
@@ -110,8 +115,9 @@ work is choosing which columns exist and the sort order, not writing compressors
 
 - **Shredded columns** (`service_name`, `severity_number`, the `k8s_*` and `host_name`
   block, `attr_<key>` promotions) are low-cardinality or sortable. Under the
-  `(service_name, severity_number, ts)` sort they land as dictionary, run-end and
-  constant encodings, and their fragment statistics prune scans. This is the same
+  current `(service_name, severity_number, ts)` batch sort they can use dictionary,
+  run-end and constant encodings. The target batch sort is `ts`; compression and pruning
+  behavior must be measured for that layout. This is the same
   decision Datadog makes with facets and ClickHouse-based stacks make with
   materialized columns; promotion is the knob an installation turns.
 - **`body`** stays a plain string column. FSST and zstd are already in Vortex's compressor
@@ -121,8 +127,8 @@ work is choosing which columns exist and the sort order, not writing compressors
   SPQL and Spiral's DataFusion path do not expose Vortex's `variant` array yet. The target
   is one `attributes` column of Vortex variant with shredding
   (`parquet-variant`): shredded fields become real columns inside the variant, so
-  promotion turns into a per-table layout choice instead of a schema change across day
-  tables, and unpromoted keys stay queryable through variant path extraction. That is the
+  promotion turns into a per-table layout choice instead of a schema change, and
+  unpromoted keys stay queryable through variant path extraction. That is the
   platform feature to ask for; the JSON string is the forward-compatible stand-in and
   carries the same bytes.
 - **No custom compressors.** Tag-shaped columns (list of strings) are a `listview` with a
@@ -148,9 +154,10 @@ work is choosing which columns exist and the sort order, not writing compressors
   small-file coalesce keeping commit order.
 - Retention is a row delete: a daily job runs `delete_rows(ts < now - retention)`, and
   automatic maintenance materializes the delete and purges the dead fragments. Reclaiming
-  the bytes of old versions is the platform's job (ADR 075, spiraldb#9547); nothing frees
-  storage today under either layout, and the earlier day-table design never verified that
-  dropping a table did.
+  the bytes of old versions is the platform's job (ADR 075, spiraldb#9547, still open).
+  The earlier day-table deployment never verified that dropping a table freed its files.
+  Physical reclamation does not replace the app's logical row-expiry schedule; age-only
+  bucket lifecycle rules cannot establish that a file is no longer referenced.
 - Promoting an attribute is a column append on the one table. Existing rows read null for
   the new column; the JSON long tail keeps the old values.
 - Maintenance is the platform's (ADR 076): Arbor submits `spiral.table.maintenance@2`
@@ -221,10 +228,10 @@ Stand-ins and what replaces them:
 | stand-in | replaced by |
 |---|---|
 | Pub/Sub plus writer | live ingestion resource (ADR 074) |
-| daily filtered delete | version and file reclamation (ADR 075, spiraldb#9547) |
-| query service fan-out and cache | hosted scan fleet with split-result cache (#8618) |
+| unreclaimed obsolete versions/files | safe version and file reclamation (ADR 075, spiraldb#9547); logical row-expiry scheduling remains app work |
+| query service fan-out and cache | possible shared split-result caching; no dedicated owner verified (#8618 is managed storage, not a cache task) |
 | Grafana | Studio charts (#9231) or `@spiraldb/react` |
-| Cloud Scheduler alert evaluation (via Grafana for now) | Automations running user code |
+| Grafana alert evaluation | supported resource-owned alert capability, if defined; generic user-code Automations are not the ADR 076 path |
 
 ## Writer
 
@@ -254,7 +261,8 @@ a switch (an empty `O11Y_SCANDAL_URL`).
 - `GET /loki/api/v1/tail` (websocket), `GET /ready`, `GET /metrics` (optional)
 
 LogQL subset: stream selector with `=`, `!=`, `=~`, `!~`; line filters `|=`, `!=`, `|~`,
-`!~`; label filters after `| json` or on their own (`| k="v"`, `| k>=5`); metric queries
+`!~`; named top-level JSON extraction (`| json status="status"`), string label filters,
+numeric filters on integer columns (`| severity_number>=17`); metric queries
 `count_over_time(...[range])`, `rate(...[range])`, `sum by (labels) (...)`. Anything else
 returns a clear 400.
 
@@ -263,13 +271,22 @@ Translation:
 - Loki labels are the table's column names (`service_name`, `k8s_namespace`,
   `severity_text`, promoted `attr_*`). `detected_level` maps to `severity_text`.
 - Selector and label filters become SPQL filter expressions on the promoted columns.
-- `|=` becomes `spql.str.contains(body, literal)`. Regex filters use any literal substring
-  of the regex as a contains prefilter, then apply the regex in Python on the returned
-  rows; the service over-fetches (4x `limit`) to compensate. SPQL has no regex match yet.
+- All supported predicates run in the scan before top-k/aggregation. Whole-string label
+  regexes use `spql.str.matches`; line regexes use `spql.str.contains(..., regex => true)`
+  with newline matching enabled. Missing string values are normalized to empty strings.
+- Named JSON stages read top-level identifier keys through `spql.json.get(..., 'coerce')`.
+  Their text values are available only after extraction and can label/group results.
+  A collision with an existing column uses an `_extracted` suffix. Missing, null,
+  non-object or malformed JSON yields absent fields. Automatic bare `| json`, `| logfmt`,
+  nested JSON paths and numeric text coercion return 400; automatic discovery and the
+  Loki `__error__` pipeline remain unsupported. [apps/logs/README.md](apps/logs/README.md#query-service)
+  documents the supported subset.
 - Log queries run one scan with the time range as a filter and `TopK(limit, ts desc)` (or
   asc for `direction=forward`); fragment statistics prune the rest of the table.
 - Metric queries run `Aggregate` grouped by the time bucket (a projected
-  `spql.dt.floor(ts, step)` column) and the `by` labels, with `count`. Group cap 100k.
+  `spql.dt.floor(ts, step)` column) and the `by` labels, with `count`. Group cap 100k;
+  exceeding it returns a query error instead of a partial success. The capped Python row
+  aggregation fallback has been removed.
 - Cache: results keyed by `(table version_id, normalized plan hash)`; entries turn over on
   each writer commit, so the cache only helps repeated panels between commits. Upgrade
   path: key by `fragment_id` from `Scan.splits()` and drive `read_work` directly, which is
@@ -283,8 +300,8 @@ Translation:
 Each query process creates its own subscription `o11y-logs-tail-<id>` on first use (short
 retention, 1-day expiration policy) and deletes it on shutdown, because Pub/Sub splits one
 subscription's messages between its subscribers. A fixed shared subscription is a switch for
-single-instance deployments. The tailer pulls it, flattens batches, evaluates the LogQL
-selector and line filters in Python, samples when the rate exceeds a cap, and streams
+single-instance deployments. The tailer pulls it, flattens batches, evaluates the same prepared SPQL predicates and
+JSON projections as historical queries, samples when the rate exceeds a cap, and streams
 Loki tail frames over the websocket.
 
 ## Repository layout
@@ -306,10 +323,42 @@ scripts/                       sample log generators, smoke checks
 
 Python 3.12, `uv` workspace, `ruff`, `pytest`. Dependencies: `spiral-sdk`,
 `opentelemetry-proto`, `google-cloud-pubsub`, `pyarrow`, `fastapi`, `uvicorn`,
-`websockets`, `pyyaml`. Unit tests must run without Spiral credentials; integration
-tests skip unless `SPIRAL_TOKEN` and `O11Y_TARGET_PROJECT` are set.
+`websockets`, `pyyaml`. Tests run without Spiral credentials using fakes and local
+native Tables. Deployed integration checks are separate manual smoke scripts; no
+credential-gated integration tests exist in this checkout.
 
-## Status
+## Implementation review — 2026-11-07
+
+Reviewed local app commit `e3dc0d9`; the GitHub repository was empty at review time.
+The implementation is still the single-Project, daily-table prototype: no sink store,
+per-sink audience verification/routing, sink CRUD/setup UI or delegated per-user query
+path exists. The writer still sorts by `(service_name, severity_number, ts)`, tries a
+maintenance Automation, and uses a periodic maintain-now fallback. The retention job
+still drops day-table names. The target layout and flows above have not been implemented.
+
+The review began on SDK 0.16.59. Development now uses the locally rebuilt editable SDK
+(`0.0.0+dev`, Spiral commit `effb33017e`) through `.upstream/spiraldb`. Local uv/Cargo path
+dependencies are explicitly approved for development; migration to a selected released
+SDK remains required before release. See [README.md](README.md#local-spiral-sdk) for setup.
+`Client.installation` and `AppTokenVerifier` are available; four existing SDK tests cover
+Application credentials, installation-token renewal and token verification against local
+fake servers. Native-table checks verify regex/JSON filters before top-k.
+
+SPQL regex/JSON (#9768) now has local app integration for the supported regex/named-JSON
+subset. Python installation authentication (#9766), app-audience verification (#9784),
+self-signed JWT-bearer grants (#9787) and embedded storage-binding fixes (#9765/#9777)
+still require the remaining app integration and verification of deployed services. Maintain-now
+resource routes merged in #9786; automatic Arbor maintenance (#9788) remains a draft.
+See [UPSTREAM.md](UPSTREAM.md) for open tasks, rollout prerequisites and deferred proposals.
+
+Validation: the query-correctness regressions first reproduced missing matches in both
+query directions and silent aggregation overflow. Exact scan predicates, named JSON
+extraction and prepared tail evaluation now pass the native-table regression checks.
+Obsolete prefilter tests were retired with the fallback. See UPSTREAM.md for the final
+suite/check results. No deployed stack, retention run or Grafana integration was
+revalidated. Traces and metrics remain README stubs.
+
+## Last recorded deployment — historical evidence
 
 Deployed to GCP project `spiral-o11y` (us-east4) on 2026-11-05 and verified end to end:
 the Collector gateway (`o11y-collector`, authenticated OTLP/HTTP) published 600 sample
@@ -333,9 +382,9 @@ commits; without them every write fails with `service call rejected`.
 
 ## Open items
 
-- Embedded ScanDAL fails `write_table` on new Volume projects
-  ([spiraldb#9742](https://github.com/spiraldb/spiraldb/issues/9742)); the apps default
-  to hosted ScanDAL until it is fixed.
+- Adopt and qualify the merged embedded ScanDAL binding fixes (#9765/#9777, closed
+  [spiraldb#9742](https://github.com/spiraldb/spiraldb/issues/9742)); the app still defaults
+  to hosted ScanDAL on its old SDK.
 - Fragment pruning on `ts` could not be confirmed from local scan metrics; check on a real
   table with several fragments using `collect_metrics=True`.
 - Commits per minute a table tolerates before Catalog CAS contention: measure at the

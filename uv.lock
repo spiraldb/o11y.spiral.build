@@ -1148,23 +1148,39 @@ requires-dist = [
     { name = "opentelemetry-proto" },
     { name = "otel-schema", editable = "packages/otel_schema" },
     { name = "pyyaml" },
-    { name = "spiral-sdk" },
+    { name = "spiral-sdk", editable = ".upstream/spiraldb/lang/python/spiral-sdk" },
     { name = "uvicorn", extras = ["standard"] },
     { name = "websockets" },
 ]
 
 [[package]]
 name = "spiral-sdk"
-version = "0.16.59"
-source = { registry = "https://pypi.org/simple" }
+source = { editable = ".upstream/spiraldb/lang/python/spiral-sdk" }
 dependencies = [
     { name = "opentelemetry-api" },
     { name = "pyarrow" },
 ]
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/be/5f/73a145260285309080e75f10b4ec04d20683713d4c544ad9ba7f065a03ce/spiral_sdk-0.16.59-cp311-abi3-macosx_11_0_arm64.whl", hash = "sha256:a9822119cb82baee40bd25b7dd2e502151219baa9363927f717ca6eabb690f82", size = 33128434, upload-time = "2026-11-05T18:08:59.377Z" },
-    { url = "https://files.pythonhosted.org/packages/78/6d/06c3e6a62d3cf4858bbffc1239be595e2222212d376d58f20d023e14a258/spiral_sdk-0.16.59-cp311-abi3-manylinux_2_28_aarch64.whl", hash = "sha256:ff1a9daea1e0e46fa5f659ce216ea2276a7bbe69981f3f0fbf3fa285c13df7c8", size = 34596913, upload-time = "2026-11-05T18:09:02.497Z" },
-    { url = "https://files.pythonhosted.org/packages/09/25/ff5be4b9fdb4641d9858ba571075575ebcd636c046d7632d33f2c08e25ce/spiral_sdk-0.16.59-cp311-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:045cc1c3a11e471f395c06ec26bbabc309ba536f1b0ac3346be4794c86a68c19", size = 37543482, upload-time = "2026-11-05T18:09:05.53Z" },
+
+[package.metadata]
+requires-dist = [
+    { name = "opentelemetry-api", specifier = ">=1.38,<2" },
+    { name = "pyarrow", specifier = ">=19.0.0" },
+    { name = "spiral-cli", marker = "extra == 'cli'", editable = ".upstream/spiraldb/lang/python/spiral-cli" },
+    { name = "spiral-sql", marker = "extra == 'adbc'", editable = ".upstream/spiraldb/lang/python/spiral-sql" },
+    { name = "spiral-sql", marker = "extra == 'sql'", editable = ".upstream/spiraldb/lang/python/spiral-sql" },
+    { name = "spiral-sql", extras = ["harlequin"], marker = "extra == 'harlequin'", editable = ".upstream/spiraldb/lang/python/spiral-sql" },
+    { name = "torch", marker = "extra == 'torch'", specifier = ">=2.9" },
+]
+provides-extras = ["adbc", "cli", "harlequin", "sql", "torch"]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "maturin", specifier = ">=1.16.0" },
+    { name = "numpy", specifier = ">=2" },
+    { name = "pytest", specifier = ">=8.3.3" },
+    { name = "pytest-timeout", specifier = ">=2.3.1" },
+    { name = "torch", specifier = ">=2.9" },
+    { name = "ty", specifier = ">=0.0.95,<0.0.96" },
 ]
 
 [[package]]

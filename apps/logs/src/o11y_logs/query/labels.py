@@ -23,16 +23,11 @@ class LabelRef:
     column: str
     type: pa.DataType
     lowercase: bool = False
+    source: Expression | None = None
 
     def expression(self) -> Expression:
-        value = column(self.column)
+        value = self.source if self.source is not None else column(self.column)
         return call("spql.str.lower", value) if self.lowercase else value
-
-    def value(self, row: dict[str, object]) -> object:
-        value = row.get(self.column)
-        if self.lowercase and isinstance(value, str):
-            return value.lower()
-        return value
 
 
 def label_names(schema: pa.Schema) -> list[str]:

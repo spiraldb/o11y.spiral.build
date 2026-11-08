@@ -31,7 +31,8 @@ def test_empty_selector():
 
 def test_pipeline_stages():
     query = parse(
-        '{a="b"} |= "s" != "t" |~ "r+" !~ "q" | json | logfmt | k="v" | n>=5 | m!=2 | x=~"z"'
+        '{a="b"} |= "s" != "t" |~ "r+" !~ "q" | json status="status", method="method" '
+        '| k="v" | n>=5 | m!=2 | x=~"z"'
     )
     assert isinstance(query, LogQuery)
     assert query.stages == (
@@ -39,8 +40,7 @@ def test_pipeline_stages():
         LineFilter("!=", "t"),
         LineFilter("|~", "r+"),
         LineFilter("!~", "q"),
-        ParserStage("json"),
-        ParserStage("logfmt"),
+        ParserStage("json", (("status", "status"), ("method", "method"))),
         LabelFilter("k", "=", "v"),
         LabelFilter("n", ">=", 5.0),
         LabelFilter("m", "!=", 2.0),
@@ -49,9 +49,9 @@ def test_pipeline_stages():
 
 
 def test_json_followed_by_line_filter():
-    query = parse('{a="b"} | json != "x"')
+    query = parse('{a="b"} | json status="status" != "x"')
     assert isinstance(query, LogQuery)
-    assert query.stages == (ParserStage("json"), LineFilter("!=", "x"))
+    assert query.stages == (ParserStage("json", (("status", "status"),)), LineFilter("!=", "x"))
 
 
 def test_string_escapes():

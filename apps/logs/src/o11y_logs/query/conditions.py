@@ -1,242 +1,155 @@
-"""Selector matchers, label filters and line filters as row conditions.
+"""Compile the supported LogQL pipeline to exact SPQL expressions."""
 
-Each condition evaluates on a Python row and, where SPQL can express it, also gives a filter
-expression. An exact expression needs no Python check; a prefilter narrows the scan and the
-row check decides.
-"""
-
-import operator
-import re
-from collections.abc import Callable
-from dataclasses import dataclass, field
-from typing import Literal
+import math
+from dataclasses import dataclass
+from functools import cache
 
 import pyarrow as pa
 from spiral import (
+    Client,
     Expression,
+    SpiralError,
     and_,
     call,
+    case_when,
+    cast,
     column,
     eq,
-    gt,
     gte,
     is_not_null,
     is_null,
     literal,
-    lt,
     lte,
     not_,
     not_eq,
     or_,
 )
 
-from o11y_logs.logql import (
-    LabelFilter,
-    LineFilter,
-    LogQLError,
-    LogQuery,
-    Matcher,
-    required_literal,
-)
+from o11y_logs.logql import LabelFilter, LineFilter, LogQLError, LogQuery, ParserStage
 from o11y_logs.query.labels import LabelRef, resolve_label
 
-type Pushdown = Literal["exact", "prefilter", "none"]
-type Row = dict[str, object]
 
-_INT_LITERALS = {
-    (8, True): "i8",
-    (16, True): "i16",
-    (32, True): "i32",
-    (64, True): "i64",
-    (8, False): "u8",
-    (16, False): "u16",
-    (32, False): "u32",
-    (64, False): "u64",
-}
-_COMPARE = {">": gt, ">=": gte, "<": lt, "<=": lte}
-_PY_COMPARE: dict[str, Callable[[float, float], bool]] = {
-    ">": operator.gt,
-    ">=": operator.ge,
-    "<": operator.lt,
-    "<=": operator.le,
-}
+@cache
+def expression_client() -> Client:
+    """The local, credential-free SPQL binder/evaluator shared by queries and live tail."""
+    return Client._without_control_plane()
 
 
 @dataclass(frozen=True)
-class Condition:
-    """A row predicate with its optional SPQL filter and how exactly that filter applies."""
+class QueryPipeline:
+    """An exact scan filter and the labels introduced by ordered extraction stages."""
 
-    key: str
-    columns: tuple[str, ...]
-    expression: Expression | None
-    pushdown: Pushdown
-    check: Callable[[Row], bool] = field(compare=False, repr=False)
+    filter: Expression | None
+    extracted: tuple[LabelRef, ...]
 
-    def matches(self, row: Row) -> bool:
-        return self.check(row)
+    def resolve(self, label: str, schema: pa.Schema) -> LabelRef:
+        for ref in self.extracted:
+            if ref.label == label:
+                return ref
+        return resolve_label(label, schema)
 
 
-def query_conditions(query: LogQuery, schema: pa.Schema) -> list[Condition]:
-    """The conditions of ``query``'s selector, label filters and line filters."""
-    conditions = [matcher_condition(m, resolve_label(m.label, schema)) for m in query.matchers]
+def query_pipeline(query: LogQuery, schema: pa.Schema) -> QueryPipeline:
+    """Resolve each filter against the labels available at its position in the pipeline."""
+    conditions = [
+        label_condition(resolve_label(m.label, schema), m.op, m.value) for m in query.matchers
+    ]
+    extracted: dict[str, LabelRef] = {}
     for stage in query.stages:
         if isinstance(stage, LabelFilter):
-            conditions.append(label_filter_condition(stage, resolve_label(stage.label, schema)))
+            ref = extracted.get(stage.label)
+            if ref is None:
+                ref = resolve_label(stage.label, schema)
+            conditions.append(label_condition(ref, stage.op, stage.value))
         elif isinstance(stage, LineFilter):
             conditions.append(line_condition(stage))
-    return conditions
+        elif isinstance(stage, ParserStage):
+            for name, key in stage.fields:
+                while name in schema.names or name in ("level", "detected_level"):
+                    name += "_extracted"
+                if name not in extracted:
+                    source = call("spql.json.get", column("body"), literal(key), literal("coerce"))
+                    extracted[name] = LabelRef(name, name, pa.string(), source=source)
+    predicate = None
+    for condition in conditions:
+        predicate = condition if predicate is None else and_(predicate, condition)
+    pipeline = QueryPipeline(predicate, tuple(extracted.values()))
+    expressions = [predicate if predicate is not None else literal(True)]
+    expressions.extend(ref.expression() for ref in pipeline.extracted)
+    try:
+        expression_client().bind({f"expr{i}": expr for i, expr in enumerate(expressions)}, schema)
+    except SpiralError as error:
+        raise LogQLError(f"invalid query expression: {error}") from error
+    return pipeline
 
 
-def matcher_condition(matcher: Matcher, ref: LabelRef) -> Condition:
-    return _label_condition(ref, matcher.op, matcher.value)
+def string_value(value: Expression) -> Expression:
+    """Missing labels and absent bodies match as empty strings."""
+    return cast(case_when([(is_null(value), literal(""))], value), "utf8")
 
 
-def label_filter_condition(stage: LabelFilter, ref: LabelRef) -> Condition:
-    return _label_condition(ref, stage.op, stage.value)
-
-
-def _label_condition(ref: LabelRef, op: str, value: str | float) -> Condition:
-    key = f"label:{ref.label}{op}{value!r}"
-    columns = (ref.column,)
+def label_condition(ref: LabelRef, op: str, value: str | int | float) -> Expression:
     if op in ("=~", "!~"):
-        return _regex_label(ref, op, str(value), key)
-    if op in ("=", "!=", "==") and isinstance(value, str):
-        return _string_equality(ref, op, value, key)
-    number = _number(value, ref.label)
-    negate = op == "!="
-    compare = _COMPARE.get(op)
-    py_compare = _PY_COMPARE.get(op)
-
-    def check(row: Row) -> bool:
-        actual = _as_float(ref.value(row))
-        if actual is None:
-            return negate
-        if py_compare is None:
-            return (actual == number) != negate
-        return py_compare(actual, number)
-
-    target = _int_literal(ref, number)
-    if target is None:
-        return Condition(key, columns, None, "none", check)
-    if compare is not None:
-        return Condition(key, columns, compare(ref.expression(), target), "exact", check)
-    if negate:
-        expression = or_(is_null(ref.expression()), not_eq(ref.expression(), target))
-    else:
-        expression = eq(ref.expression(), target)
-    return Condition(key, columns, expression, "exact", check)
-
-
-def _string_equality(ref: LabelRef, op: str, value: str, key: str) -> Condition:
-    if ref.lowercase:
-        value = value.lower()
-    negate = op == "!="
-    if pa.types.is_integer(ref.type):
+        if not pa.types.is_string(ref.type):
+            raise LogQLError(f"regex filters require a string label; {ref.label!r} is numeric")
+        found = call("spql.str.matches", string_value(ref.expression()), literal(str(value)))
+        return not_(found) if op == "!~" else found
+    if isinstance(value, str) and pa.types.is_string(ref.type):
+        if ref.lowercase:
+            value = value.lower()
+        actual = string_value(ref.expression())
+        return not_eq(actual, literal(value)) if op == "!=" else eq(actual, literal(value))
+    if not pa.types.is_integer(ref.type):
+        raise LogQLError(f"numeric filters require an integer column; {ref.label!r} is text")
+    if isinstance(value, str):
         try:
-            return _label_condition(ref, op, float(value))
+            value = int(value)
         except ValueError:
-            raise LogQLError(f"label {ref.label!r} is numeric; got {value!r}") from None
-
-    def check(row: Row) -> bool:
-        return ((ref.value(row) or "") == value) != negate
-
-    target = literal(value)
-    if value == "":
-        empty = or_(is_null(ref.expression()), eq(ref.expression(), target))
-        nonempty = and_(is_not_null(ref.expression()), not_eq(ref.expression(), target))
-        expression = nonempty if negate else empty
-    elif negate:
-        expression = or_(is_null(ref.expression()), not_eq(ref.expression(), target))
-    else:
-        expression = eq(ref.expression(), target)
-    return Condition(key, (ref.column,), expression, "exact", check)
+            try:
+                value = float(value)
+            except ValueError:
+                raise LogQLError(f"label {ref.label!r} is numeric; got {value!r}") from None
+    if isinstance(value, float) and not math.isfinite(value):
+        raise LogQLError("numeric filter must be finite")
+    return integer_condition(ref, op, value)
 
 
-def _regex_label(ref: LabelRef, op: str, pattern: str, key: str) -> Condition:
-    compiled = _compile(pattern)
-    negate = op == "!~"
+def integer_condition(ref: LabelRef, op: str, value: int | float) -> Expression:
+    """Compare without rounding the column to float or constructing out-of-range literals."""
+    signed = pa.types.is_signed_integer(ref.type)
+    bits = ref.type.bit_width
+    minimum = -(1 << (bits - 1)) if signed else 0
+    maximum = (1 << (bits - int(signed))) - 1
+    dtype = f"{'i' if signed else 'u'}{bits}"
+    actual = ref.expression()
+    if op in ("=", "==", "!="):
+        if not minimum <= value <= maximum or value != math.floor(value):
+            return literal(op == "!=")
+        target = literal(int(value), dtype)
+        if op == "!=":
+            return or_(is_null(actual), not_eq(actual, target))
+        return eq(actual, target)
+    if op in (">", ">="):
+        lower = math.floor(value) + 1 if op == ">" else math.ceil(value)
+        if lower <= minimum:
+            return is_not_null(actual)
+        if lower > maximum:
+            return literal(False)
+        return gte(actual, literal(lower, dtype))
+    upper = math.ceil(value) - 1 if op == "<" else math.floor(value)
+    if upper >= maximum:
+        return is_not_null(actual)
+    if upper < minimum:
+        return literal(False)
+    return lte(actual, literal(upper, dtype))
 
-    def check(row: Row) -> bool:
-        value = ref.value(row)
-        return (compiled.fullmatch("" if value is None else str(value)) is not None) != negate
 
-    prefix = None if negate else required_literal(pattern)
-    if prefix is None or not pa.types.is_string(ref.type):
-        return Condition(key, (ref.column,), None, "none", check)
-    expression = call("spql.str.contains", ref.expression(), literal(prefix))
-    return Condition(key, (ref.column,), expression, "prefilter", check)
-
-
-def line_condition(stage: LineFilter) -> Condition:
-    key = f"line:{stage.op}{stage.value!r}"
-    body = column("body")
-    needle = stage.value
+def line_condition(stage: LineFilter) -> Expression:
+    body = string_value(column("body"))
     if stage.op in ("|=", "!="):
-        negate = stage.op == "!="
-
-        def contains(row: Row) -> bool:
-            return (needle in str(row.get("body") or "")) != negate
-
-        found = call("spql.str.contains", body, literal(needle))
-        expression = or_(is_null(body), not_(found)) if negate else found
-        return Condition(key, ("body",), expression, "exact", contains)
-
-    compiled = _compile(needle)
-    negate = stage.op == "!~"
-
-    def search(row: Row) -> bool:
-        return (compiled.search(str(row.get("body") or "")) is not None) != negate
-
-    prefix = None if negate else required_literal(needle)
-    if prefix is None:
-        return Condition(key, ("body",), None, "none", search)
-    expression = call("spql.str.contains", body, literal(prefix))
-    return Condition(key, ("body",), expression, "prefilter", search)
-
-
-def combined_filter(conditions: list[Condition]) -> Expression | None:
-    """The conjunction of the conditions' filter expressions."""
-    expressions = [c.expression for c in conditions if c.expression is not None]
-    if not expressions:
-        return None
-    result = expressions[0]
-    for expression in expressions[1:]:
-        result = and_(result, expression)
-    return result
-
-
-def residual(conditions: list[Condition]) -> list[Condition]:
-    """The conditions the scan filter does not decide exactly."""
-    return [c for c in conditions if c.pushdown != "exact"]
-
-
-def _compile(pattern: str) -> re.Pattern[str]:
-    try:
-        return re.compile(pattern)
-    except re.error as error:
-        raise LogQLError(f"invalid regular expression {pattern!r}: {error}") from None
-
-
-def _number(value: str | float, label: str) -> float:
-    if isinstance(value, float):
-        return value
-    raise LogQLError(f"label filter on {label!r} needs a number")
-
-
-def _as_float(value: object) -> float | None:
-    if value is None:
-        return None
-    try:
-        return float(value)  # type: ignore[arg-type]
-    except (TypeError, ValueError):
-        return None
-
-
-def _int_literal(ref: LabelRef, number: float) -> Expression | None:
-    if not pa.types.is_integer(ref.type) or not number.is_integer():
-        return None
-    name = _INT_LITERALS[(ref.type.bit_width, pa.types.is_signed_integer(ref.type))]
-    try:
-        return literal(int(number), name)
-    except ValueError:
-        return None
+        found = call("spql.str.contains", body, literal(stage.value))
+    else:
+        # LogQL line regexes search across newlines; label regexes keep their own flags.
+        pattern = f"(?s:{stage.value})"
+        found = call("spql.str.contains", body, literal(pattern), literal(True))
+    return not_(found) if stage.op in ("!=", "!~") else found

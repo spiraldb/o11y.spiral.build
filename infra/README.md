@@ -1,7 +1,9 @@
 # infra
 
 Local stack and GCP deployment for the logs app. [DESIGN.md](../DESIGN.md) describes the
-pipeline; this page says how to run it.
+pipeline; this page says how to run the current single-Project, daily-table prototype.
+The one-Table-per-sink design and Spiral-audience gateway are not implemented here yet;
+see [UPSTREAM.md](../UPSTREAM.md) for merged platform work awaiting app adoption.
 
 | path | what |
 |---|---|
@@ -19,12 +21,25 @@ Each piece below stands in for a platform feature and is deleted when that featu
 | stand-in | replaced by |
 |---|---|
 | Pub/Sub plus writer | live ingestion resource (ADR 074) |
-| day tables plus bucket lifecycle rule | partition TTL (ADR 075) |
-| query service fan-out and cache | hosted scan fleet with split-result cache (#8618) |
+| day-table expiry job | app-owned filtered row deletes on one Table per sink; physical reclamation is separately #9547 / ADR 075 |
+| query service fan-out and cache | possible shared split-result caching; no dedicated task verified (#8618 is managed storage) |
 | Grafana | Studio charts (#9231) or `@spiraldb/react` |
-| Cloud Scheduler alert evaluation (via Grafana for now) | Automations running user code |
+| Grafana alert evaluation | supported resource-owned alert capability, if defined; generic user-code Automations are not the ADR 076 path |
+
+## Local SDK source builds
+
+The app currently uses the local SDK path described in [README.md](../README.md#local-spiral-sdk).
+Run the writer/query service on the host with that environment while developing. The
+existing Docker/Cloud Build context contains only this repository and cannot follow the
+host's `.upstream/spiraldb` checkout. A container build needs its own Linux SDK artifact
+or the source/toolchain inside its build context; switching to the selected released
+SDK and regenerating the lockfile restores the registry-based build. No container image
+or deployed service is updated by changing the host environment.
 
 ## Run locally
+
+The commands below describe the registry-based container stack and require the SDK
+release migration (or an explicit Linux source/artifact build) first.
 
 Needs Docker and a Spiral Project you can write to.
 
@@ -112,9 +127,10 @@ uv run python infra/gcp/spiral-identity.py   # -> O11Y_APP_CLIENT_ID=... and O11
 An Organization holds one installation per Application: running the script again with another
 `O11Y_TARGET_PROJECT` (or a comma-separated list) requests and approves the approved projects plus
 the new ones. `O11Y_OWNER_PROJECT` (default `o11y-142819`) and `O11Y_APP_NAME` (default
-`o11y-logs`) override the owner project and the Application name. The Apps API requires at least
-one redirect URI, so the registration carries `http://localhost:8080/callback`, which nothing
-serves; the app's sign-in flow replaces it.
+`o11y-logs`) override the owner project and the Application name. The bootstrap still
+registers `http://localhost:8080/callback`, which nothing
+serves. Optional backend-only redirect URIs merged in spiraldb#9761; remove the workaround
+after verifying the deployed API. A browser sign-in flow needs a real callback.
 
 The fallback, for hosts without a GCP identity, is a stored token: leave both IDs empty and the
 deploy scripts mount `SPIRAL_TOKEN` from the `o11y-spiral-token` secret instead:
@@ -142,17 +158,14 @@ Redeploying with the installation set removes a previously mounted `SPIRAL_TOKEN
   `TAIL_SUBSCRIPTION_MODE=fixed`, `setup.sh` creates the shared `o11y-logs-tail` subscription
   instead; run one query instance then.
 - **Retention.** `gcp/retention.py` drops day tables older than `O11Y_RETENTION_DAYS` with the
-  Spiral SDK (the CLI has no table drop command). Run it by hand with `infra/gcp/retention.sh`
-  (`O11Y_RETENTION_DRY_RUN=1` lists only). Dropping a table unbinds it; files on a customer
-  bucket are removed by a lifecycle rule. Set the prefix in
-  [gcp/gcs-lifecycle.json](gcp/gcs-lifecycle.json) to the target Project's table data, keep
-  `age` at least two days past the retention, and apply it only to a prefix that holds nothing
-  but that Project's day tables:
-
-  ```bash
-  gcloud --project=spiral-o11y storage buckets update gs://spiral-o11y-telemetry \
-    --lifecycle-file=infra/gcp/gcs-lifecycle.json
-  ```
+  Spiral SDK (the CLI has no table drop command). `O11Y_RETENTION_DRY_RUN=1` lists only.
+  Dropping a Table unbinds it and does not prove its files are unreachable or reclaimed.
+  The age-only [gcp/gcs-lifecycle.json](gcp/gcs-lifecycle.json) template is an obsolete
+  prototype, not a safe retention procedure: it can delete objects still referenced by
+  retained versions. Do not apply it to managed Table storage. The target is scheduled
+  filtered row deletes for logical expiry plus the platform's separately qualified
+  reclamation (#9547 / ADR 075). No lifecycle rule or deployed retention configuration was
+  changed in the 2026-11-07 review.
 
 ## Grafana
 

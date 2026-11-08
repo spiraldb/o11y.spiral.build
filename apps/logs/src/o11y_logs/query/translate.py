@@ -1,4 +1,4 @@
-"""LogQL to Spiral scan parameters for one day table."""
+"""LogQL to exact Spiral scan filters, projections and aggregations."""
 
 import json
 from dataclasses import dataclass
@@ -20,13 +20,11 @@ from spiral import (
 )
 
 from o11y_logs.logql import LogQuery, MetricQuery
-from o11y_logs.query.conditions import Condition, combined_filter, query_conditions, residual
+from o11y_logs.query.conditions import QueryPipeline, query_pipeline
 from o11y_logs.query.labels import STREAM_COLUMNS, resolve_label
 
 MAX_GROUPS = 100_000
 LABEL_VALUES_MAX_GROUPS = 1_000
-ROW_SCAN_LIMIT = 1_000_000
-OVERFETCH = 4
 BUCKET = "__bucket"
 
 
@@ -42,40 +40,35 @@ def time_filter(start_ns: int, end_ns: int) -> Expression:
     return and_(gte(ts, timestamp_literal(start_ns)), lt(ts, timestamp_literal(end_ns)))
 
 
-def _with_time(conditions: list[Condition], start_ns: int, end_ns: int) -> Expression:
-    condition_filter = combined_filter(conditions)
+def _with_time(pipeline: QueryPipeline, start_ns: int, end_ns: int) -> Expression:
     window = time_filter(start_ns, end_ns)
-    return window if condition_filter is None else and_(window, condition_filter)
-
-
-def _encoded(expression: Expression | None) -> str | None:
-    return None if expression is None else encode_expression(expression)
+    return window if pipeline.filter is None else and_(window, pipeline.filter)
 
 
 @dataclass(frozen=True)
 class LogScanPlan:
-    """A top-k scan of log lines, then a Python check of the residual conditions."""
+    """A scan whose complete filter runs before top-k."""
 
-    columns: tuple[str, ...]
+    projection: tuple[tuple[str, Expression], ...]
     filter: Expression
     top_k: TopK
-    residual: tuple[Condition, ...]
-    limit: int
     stream_columns: tuple[str, ...]
 
     @property
     def descending(self) -> bool:
         return self.top_k.keys[0].descending
 
+    @property
+    def columns(self) -> tuple[str, ...]:
+        return tuple(name for name, _ in self.projection)
+
     def cache_key(self) -> str:
         return json.dumps(
             {
                 "kind": "log",
-                "columns": self.columns,
-                "filter": _encoded(self.filter),
+                "projection": [[name, encode_expression(e)] for name, e in self.projection],
+                "filter": encode_expression(self.filter),
                 "top_k": self.top_k._wire(),
-                "residual": [c.key for c in self.residual],
-                "limit": self.limit,
                 "stream": self.stream_columns,
             },
             sort_keys=True,
@@ -84,23 +77,16 @@ class LogScanPlan:
 
 @dataclass(frozen=True)
 class CountPlan:
-    """Counts per (time bucket, group values).
-
-    Without residual conditions the scan aggregates; otherwise it reads up to
-    ``ROW_SCAN_LIMIT`` rows and counts the ones the residual conditions keep.
-    """
+    """Exact counts per (time bucket, group values), computed inside the scan."""
 
     projection: tuple[tuple[str, Expression], ...]
-    filter: Expression | None
+    filter: Expression
     groups: tuple[tuple[str, str], ...]
     bucket_ns: int | None
-    residual: tuple[Condition, ...]
     max_groups: int
 
     @property
-    def aggregate(self) -> Aggregate | None:
-        if self.residual:
-            return None
+    def aggregate(self) -> Aggregate:
         names = ((BUCKET,) if self.bucket_ns else ()) + tuple(name for _, name in self.groups)
         return Aggregate(names, {"count": agg.count()}, max_groups=self.max_groups)
 
@@ -109,80 +95,84 @@ class CountPlan:
         return tuple(label for label, _ in self.groups)
 
     def cache_key(self) -> str:
-        aggregate = self.aggregate
         return json.dumps(
             {
                 "kind": "count",
-                "projection": [[name, _encoded(e)] for name, e in self.projection],
-                "filter": _encoded(self.filter),
-                "aggregate": None if aggregate is None else aggregate._wire(),
-                "residual": [c.key for c in self.residual],
+                "projection": [[name, encode_expression(e)] for name, e in self.projection],
+                "filter": encode_expression(self.filter),
+                "aggregate": self.aggregate._wire(),
                 "bucket_ns": self.bucket_ns,
             },
             sort_keys=True,
         )
 
 
-def stream_columns(query: LogQuery, schema: pa.Schema) -> tuple[str, ...]:
-    """Columns whose values label a stream: the selector's labels, service and severity."""
+def stream_projection(
+    query: LogQuery, schema: pa.Schema, pipeline: QueryPipeline
+) -> dict[str, Expression]:
+    """Stream columns and the named JSON fields that the pipeline introduces."""
     names = [resolve_label(m.label, schema).column for m in query.matchers]
     names += [name for name in STREAM_COLUMNS if name in schema.names]
-    return tuple(dict.fromkeys(names))
+    fields = {name: column(name) for name in names}
+    fields.update((ref.label, ref.expression()) for ref in pipeline.extracted)
+    return fields
+
+
+def log_projection(
+    query: LogQuery, schema: pa.Schema, pipeline: QueryPipeline
+) -> dict[str, Expression]:
+    return {
+        "ts": column("ts"),
+        "body": column("body"),
+        **stream_projection(query, schema, pipeline),
+    }
 
 
 def plan_log_query(
     query: LogQuery, schema: pa.Schema, start_ns: int, end_ns: int, limit: int, descending: bool
 ) -> LogScanPlan:
-    conditions = query_conditions(query, schema)
-    leftover = residual(conditions)
-    streams = stream_columns(query, schema)
-    needed = ["ts", "body", *streams, *(name for c in leftover for name in c.columns)]
-    fetch = limit * OVERFETCH if leftover else limit
+    pipeline = query_pipeline(query, schema)
     return LogScanPlan(
-        columns=tuple(dict.fromkeys(needed)),
-        filter=_with_time(conditions, start_ns, end_ns),
-        top_k=TopK(fetch, [SortKey("ts", descending)]),
-        residual=tuple(leftover),
-        limit=limit,
-        stream_columns=streams,
+        projection=tuple(log_projection(query, schema, pipeline).items()),
+        filter=_with_time(pipeline, start_ns, end_ns),
+        top_k=TopK(limit, [SortKey("ts", descending)]),
+        stream_columns=tuple(stream_projection(query, schema, pipeline)),
     )
 
 
 def plan_metric_query(
     query: MetricQuery, schema: pa.Schema, start_ns: int, end_ns: int, bucket_ns: int | None
 ) -> CountPlan:
+    pipeline = query_pipeline(query.query, schema)
     if query.grouping is None:
-        groups = [(name, column(name)) for name in stream_columns(query.query, schema)]
+        groups = list(stream_projection(query.query, schema, pipeline).items())
     else:
-        groups = [(label, resolve_label(label, schema).expression()) for label in query.grouping]
-    return _count_plan(query.query, schema, start_ns, end_ns, groups, bucket_ns, MAX_GROUPS)
+        groups = [(label, pipeline.resolve(label, schema).expression()) for label in query.grouping]
+    return _count_plan(pipeline, start_ns, end_ns, groups, bucket_ns, MAX_GROUPS)
 
 
 def plan_label_values(
     label: str, schema: pa.Schema, start_ns: int, end_ns: int, query: LogQuery | None
 ) -> CountPlan:
-    groups = [(label, resolve_label(label, schema).expression())]
-    return _count_plan(
-        query or LogQuery(()), schema, start_ns, end_ns, groups, None, LABEL_VALUES_MAX_GROUPS
-    )
+    pipeline = query_pipeline(query or LogQuery(()), schema)
+    groups = [(label, pipeline.resolve(label, schema).expression())]
+    return _count_plan(pipeline, start_ns, end_ns, groups, None, LABEL_VALUES_MAX_GROUPS)
 
 
 def plan_series(query: LogQuery, schema: pa.Schema, start_ns: int, end_ns: int) -> CountPlan:
-    groups = [(name, column(name)) for name in STREAM_COLUMNS if name in schema.names]
-    return _count_plan(query, schema, start_ns, end_ns, groups, None, LABEL_VALUES_MAX_GROUPS)
+    pipeline = query_pipeline(query, schema)
+    groups = list(stream_projection(query, schema, pipeline).items())
+    return _count_plan(pipeline, start_ns, end_ns, groups, None, LABEL_VALUES_MAX_GROUPS)
 
 
 def _count_plan(
-    query: LogQuery,
-    schema: pa.Schema,
+    pipeline: QueryPipeline,
     start_ns: int,
     end_ns: int,
     groups: list[tuple[str, Expression]],
     bucket_ns: int | None,
     max_groups: int,
 ) -> CountPlan:
-    conditions = query_conditions(query, schema)
-    leftover = residual(conditions)
     projection: dict[str, Expression] = {}
     if bucket_ns:
         projection[BUCKET] = call("spql.dt.floor", column("ts"), literal(f"{bucket_ns}ns"))
@@ -191,14 +181,10 @@ def _count_plan(
         name = f"__group{index}"
         projection[name] = expression
         named_groups.append((label, name))
-    for condition in leftover:
-        for name in condition.columns:
-            projection.setdefault(name, column(name))
     return CountPlan(
         projection=tuple(projection.items()),
-        filter=_with_time(conditions, start_ns, end_ns),
+        filter=_with_time(pipeline, start_ns, end_ns),
         groups=tuple(named_groups),
         bucket_ns=bucket_ns,
-        residual=tuple(leftover),
         max_groups=max_groups,
     )

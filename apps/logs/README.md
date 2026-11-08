@@ -115,28 +115,53 @@ and ignored.
 
 Labels are day-table columns: the resource columns, `severity_text` and the promoted `attr_*`
 columns. `detected_level` and `level` compare the lowercased `severity_text`, and every stream
-carries `detected_level` so Grafana colours lines by level. A label that is not a column is a
-400 that lists the valid labels.
+carries `detected_level` so Grafana colours lines by level. Unknown column labels return a
+400 that lists the valid labels. Named JSON stages can introduce additional query labels.
 
 LogQL subset: stream selectors with `=`, `!=`, `=~`, `!~`; line filters `|=`, `!=`, `|~`, `!~`;
-`| json` and `| logfmt` (no-ops: the columns are already labels); label filters such as
-`| attr_http_route="/users"` or `| severity_number>=17`; `count_over_time(...[5m])` and
-`rate(...[5m])`, optionally inside `sum(...)` or `sum by (labels) (...)`. Anything else is a 400
-with the position of the problem.
+string label filters and numeric comparisons on integer columns (`| severity_number>=17`);
+`count_over_time(...[5m])` and `rate(...[5m])`, optionally inside `sum(...)` or
+`sum by (labels) (...)`.
+
+Named JSON extraction reads top-level body members:
+
+```text
+{service_name="api"} | json status="status", method="method" | status="500"
+sum by (status) (count_over_time({service_name="api"} | json status="status" [5m]))
+```
+
+An extracted field becomes available to subsequent filters, returned stream labels and
+metric grouping. Keys must be top-level identifiers; nested paths, automatic bare
+`| json`, `| logfmt` and other unimplemented parser forms return 400. If an alias collides
+with a column or level alias, its extracted name has `_extracted` appended; the original
+column remains available. Repeated extractions keep the first value for an extracted name.
+
+The JSON getter returns members as text: strings are unescaped, and other non-null values
+retain their JSON text. Missing keys, JSON null, non-object documents and malformed JSON
+become absent values (`errors='coerce'`). Missing string labels compare as empty strings.
+This subset does not implement automatic JSON label discovery or Loki's `__error__`
+pipeline. Numeric coercion of text labels is unsupported and returns 400.
+
+As in [Loki's filter rules](https://grafana.com/docs/loki/latest/query/log_queries/),
+label regexes match the whole value, while line regexes search across newlines. The
+SDK's Rust regex syntax applies: inline flags are supported, and invalid patterns,
+look-around and backreferences return 400. Live tail uses the same prepared SPQL
+expressions as historical queries.
 
 How a query runs:
 
 - Only the day tables `o11y-logs-YYYY-MM-DD` that overlap `[start, end)` are opened; missing
   days are skipped. Opened tables are remembered for 10 seconds.
-- Equality, inequality, numeric comparisons on integer columns and `|=`/`!=` become an SPQL
-  filter. Regexes have no SPQL equivalent: the longest literal a regex requires becomes a
-  `spql.str.contains` prefilter, the regex runs in Python on the returned rows, and log queries
-  over-fetch four times `limit` to make up for the rows it rejects.
+- All supported predicates run inside the scan before top-k and aggregation: whole-string
+  regex uses `spql.str.matches`, line regex uses `spql.str.contains(..., regex=true)`, and
+  named JSON fields use `spql.json.get`. No Python residual filtering or over-fetch cap
+  remains.
 - Log queries run one `TopK(limit, ts)` scan per day table in a thread pool and merge them.
 - Metric queries aggregate counts per `spql.dt.floor(ts, '<bucket>ns')` bucket and grouping
   label (at most 100,000 groups), where the bucket is `gcd(step, range)`, then sum each
-  `[t - range, t)` window. `rate` divides by the range in seconds. A metric query with a regex
-  reads up to 1,000,000 matching rows instead and counts them in Python.
+  `[t - range, t)` window. `rate` divides by the range in seconds. Regex queries use the same
+  native aggregation. Exceeding an aggregation group limit returns 400 rather than partial
+  counts (100,000 metric groups; 1,000 for label values/series).
 - Per-table results are cached in an LRU keyed by the table's `version_id` and the scan plan.
   A writer commit makes a new version, so today's entries turn over on their own.
 
@@ -171,7 +196,7 @@ scripts/smoke-query.sh
 tail frames, `{"streams": [...], "dropped_entries": [...]}`. The first open tail starts one
 streaming pull per process and the last one to close stops it. Messages are acked on receipt,
 decoded by the writer's decoder (`o11y_logs.otlp_messages`), flattened with `flatten_logs`, and
-filtered in Python by the query's selector, label and line filters. Frames go out every
+filtered by the same prepared SPQL predicates and JSON projections used by table queries. Frames go out every
 `delay_for` seconds (0.5 s minimum, 5 s maximum) with at most `limit` lines. When more than
 `O11Y_TAIL_MAX_LINES_PER_SECOND` lines match in a second, a uniform sample is sent and up to 100
 of the rest are listed in `dropped_entries`.

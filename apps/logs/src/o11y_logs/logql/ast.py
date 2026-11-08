@@ -7,7 +7,7 @@ type MatchOp = Literal["=", "!=", "=~", "!~"]
 type LineOp = Literal["|=", "!=", "|~", "!~"]
 type LabelOp = Literal["=", "!=", "=~", "!~", "==", ">", ">=", "<", "<="]
 type RangeFunction = Literal["count_over_time", "rate"]
-type ParserName = Literal["json", "logfmt"]
+type ParserName = Literal["json"]
 
 
 @dataclass(frozen=True)
@@ -33,14 +33,15 @@ class LabelFilter:
 
     label: str
     op: LabelOp
-    value: str | float
+    value: str | int | float
 
 
 @dataclass(frozen=True)
 class ParserStage:
-    """``| json`` or ``| logfmt``. Columns are already labels, so these select nothing."""
+    """Named top-level JSON members, ``| json label="key", other="key"``."""
 
     name: ParserName
+    fields: tuple[tuple[str, str], ...]
 
 
 type Stage = LineFilter | LabelFilter | ParserStage

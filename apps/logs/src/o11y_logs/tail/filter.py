@@ -5,24 +5,34 @@ import time
 from collections.abc import Callable
 
 import pyarrow as pa
+from spiral import literal
 
 from o11y_logs.logql import LogQuery
-from o11y_logs.query.conditions import query_conditions
+from o11y_logs.query.conditions import expression_client, query_pipeline
 from o11y_logs.query.execute import LogEntry, log_entry
 from o11y_logs.query.rows import arrow_rows
-from o11y_logs.query.translate import stream_columns
+from o11y_logs.query.translate import log_projection, stream_projection
 
 
 class TailFilter:
     """The rows of a batch that ``query`` selects, as log entries in time order."""
 
     def __init__(self, query: LogQuery, schema: pa.Schema) -> None:
-        self._conditions = query_conditions(query, schema)
-        self._streams = stream_columns(query, schema)
+        pipeline = query_pipeline(query, schema)
+        self._projection = log_projection(query, schema, pipeline)
+        self._streams = tuple(stream_projection(query, schema, pipeline))
+        self._keep = "__o11y_keep"
+        while self._keep in self._projection:
+            self._keep += "_"
+        self._projection[self._keep] = (
+            pipeline.filter if pipeline.filter is not None else literal(True)
+        )
+        self._evaluation = expression_client().prepare_evaluation(self._projection, schema)
 
     def select(self, batch: pa.RecordBatch | pa.Table) -> list[LogEntry]:
-        rows = [r for r in arrow_rows(batch) if all(c.matches(r) for c in self._conditions)]
-        entries = [log_entry(r, self._streams) for r in rows]
+        evaluated = self._evaluation.evaluate(batch).read_all()
+        rows = arrow_rows(evaluated.filter(evaluated[self._keep]))
+        entries = [log_entry(row, self._streams) for row in rows]
         return sorted(entries, key=lambda e: e.ts_ns)
 
 

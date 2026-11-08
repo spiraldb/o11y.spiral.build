@@ -13,7 +13,6 @@ from o11y_logs.logql.ast import (
 from o11y_logs.logql.duration import parse_duration_ns
 from o11y_logs.logql.errors import LogQLError, LogQLSyntaxError
 from o11y_logs.logql.parser import parse, parse_log_query
-from o11y_logs.logql.regex import required_literal
 
 __all__ = [
     "LabelFilter",
@@ -29,5 +28,4 @@ __all__ = [
     "parse",
     "parse_duration_ns",
     "parse_log_query",
-    "required_literal",
 ]

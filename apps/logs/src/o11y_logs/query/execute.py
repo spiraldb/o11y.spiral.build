@@ -1,15 +1,12 @@
 """Run one scan plan against one day table."""
 
-import logging
-from collections import Counter
 from dataclasses import dataclass
 
+from o11y_logs.logql import LogQLError
 from o11y_logs.query.labels import DETECTED_LEVEL
 from o11y_logs.query.rows import arrow_rows
 from o11y_logs.query.source import DayTable
-from o11y_logs.query.translate import BUCKET, ROW_SCAN_LIMIT, CountPlan, LogScanPlan
-
-log = logging.getLogger(__name__)
+from o11y_logs.query.translate import BUCKET, CountPlan, LogScanPlan
 
 type CountKey = tuple[int | None, tuple[object, ...]]
 
@@ -24,10 +21,11 @@ class LogEntry:
 
 
 def execute_log_plan(table: DayTable, plan: LogScanPlan) -> list[LogEntry]:
-    result = table.scan(list(plan.columns), filter=plan.filter, top_k=plan.top_k).to_table()
-    rows = [row for row in arrow_rows(result) if all(c.matches(row) for c in plan.residual)]
-    rows.sort(key=_ts, reverse=plan.descending)
-    return [log_entry(row, plan.stream_columns) for row in rows[: plan.limit]]
+    result = table.scan(
+        projection=dict(plan.projection), filter=plan.filter, top_k=plan.top_k
+    ).to_table()
+    rows = sorted(arrow_rows(result), key=_ts, reverse=plan.descending)
+    return [log_entry(row, plan.stream_columns) for row in rows]
 
 
 def log_entry(row: dict[str, object], columns: tuple[str, ...]) -> LogEntry:
@@ -48,29 +46,18 @@ def stream_labels(row: dict[str, object], columns: tuple[str, ...]) -> tuple[tup
 
 
 def execute_count_plan(table: DayTable, plan: CountPlan) -> dict[CountKey, int]:
-    aggregate = plan.aggregate
-    projection = dict(plan.projection)
-    if aggregate is None:
-        return _count_rows(table, plan, projection)
-    result = table.scan(projection=projection, filter=plan.filter, aggregate=aggregate).to_table()
+    result = table.scan(
+        projection=dict(plan.projection), filter=plan.filter, aggregate=plan.aggregate
+    ).to_table()
     counts: dict[CountKey, int] = {}
     for row in arrow_rows(result):
         if row.get("scandal.other"):
-            log.warning("group cap %d reached; folded groups are dropped", plan.max_groups)
-            continue
+            raise LogQLError(
+                f"query exceeds the {plan.max_groups} group limit; "
+                "narrow the time range or grouping"
+            )
         counts[_count_key(row, plan)] = int(row["count"])  # type: ignore[arg-type]
     return counts
-
-
-def _count_rows(table: DayTable, plan: CountPlan, projection: dict) -> dict[CountKey, int]:
-    result = table.scan(projection=projection, filter=plan.filter, limit=ROW_SCAN_LIMIT).to_table()
-    if result.num_rows >= ROW_SCAN_LIMIT:
-        log.warning("regex metric scan reached %d rows; counts are partial", ROW_SCAN_LIMIT)
-    counts: Counter[CountKey] = Counter()
-    for row in arrow_rows(result):
-        if all(c.matches(row) for c in plan.residual):
-            counts[_count_key(row, plan)] += 1
-    return dict(counts)
 
 
 def _count_key(row: dict[str, object], plan: CountPlan) -> CountKey:

@@ -25,6 +25,31 @@ infra/                     collector config, GCP scripts, Grafana, local stack
 scripts/                   sample log generators, smoke checks
 ```
 
+## Local Spiral SDK
+
+Development temporarily uses an editable SDK from a local Spiral checkout. Point the
+ignored `.upstream/spiraldb` symlink at the checkout or worktree containing the platform
+changes you need:
+
+```bash
+mkdir -p .upstream
+ln -s /absolute/path/to/spiraldb .upstream/spiraldb
+uv sync --locked
+```
+
+The Python extension builds through Maturin, and its Cargo workspace already uses local
+paths for the Rust SDK and runtime crates. Use the source checkout's pinned Rust nightly,
+protoc 36.2, flatc 25.12.19 and FFmpeg development libraries. Set `PROTOC`/`FLATC` when the
+matching tools are outside `PATH`. Cargo uses that checkout's normal target directory.
+Python edits are editable; after changing native code, run
+`uv sync --locked --reinstall-package spiral-sdk` to rebuild the extension.
+
+This checkout path is local configuration, not a published dependency. Before release,
+remove the `spiral-sdk` override from `[tool.uv.sources]`, require the selected released
+SDK version in `apps/logs/pyproject.toml`, and regenerate `uv.lock`. Container builds also
+need a Linux SDK artifact or an in-container source build; the host symlink is not
+available in the current Docker/Cloud Build context.
+
 ## Tests
 
 ```bash
@@ -34,8 +59,10 @@ uv run ruff check .
 uv run ruff format .
 ```
 
-Unit tests run without Spiral credentials. Integration tests skip unless `SPIRAL_TOKEN`
-and `O11Y_TARGET_PROJECT` are set.
+Tests run without Spiral credentials using fakes and local native Tables. There are no
+credential-gated deployed integration tests in this checkout; the smoke scripts are
+separate manual checks. See [UPSTREAM.md](UPSTREAM.md) for platform adoption status and
+[DESIGN.md](DESIGN.md#implementation-review--2026-11-07) for current implementation limits.
 
 ## Local stack
 
