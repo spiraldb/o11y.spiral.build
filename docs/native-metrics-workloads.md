@@ -52,7 +52,7 @@ that diagnostic, but it does not prove production scan bytes, hard RSS or custom
 
 The benchmark was forward-ported onto current platform `8a35cf7` in PR #9831, preserving
 newer runner/ColdFusion/narrow-drain behavior. All 21 scale-1 answers and scoped validation
-passed on that forward port. Its current head is `4535808`; the earlier scale-10 timings are not
+passed on that forward port. That qualification head is `4535808`; the earlier scale-10 timings are not
 measurements of this newer source. Available ordinary core, website and scripts CI pass at
 that head; skipped jobs are not qualification. Future layout/encoding/statistics changes need paired
 same-host runs with explicit source/configuration/fixture identities and checked answers.

@@ -25,6 +25,11 @@ raw metric observations. The raw chart uses the public ScatterPlot; evaluated ra
 TimeSeriesView/Plot. Metrics views load only for an enabled metrics sink. App-owned requests use the generated `@o11y/api` client and the same delegated user credential.
 Interactive requests never use the broader background installation credential.
 
+Trace-ID lookup includes a [bounded waterfall](docs/trace-ui.md) alongside the stored-order
+span table, with exact timing details, retained duplicate rows and incomplete-parent states.
+The [configured Linux proof](deploy/container/configured-linux.md) separately records actual
+stock Collector publication, credential renewal and backend restart through public SDK reads.
+
 Real-service checks cover stock Collector -> authenticated intake -> Table publication ->
 independent SDK reads, plus native time/service/severity/sink and literal text filters before
 limits. A sparse record beyond 300 earlier rows is returned with a one-row limit. These checks
