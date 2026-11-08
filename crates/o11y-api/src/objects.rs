@@ -9,6 +9,84 @@ use std::error::Error as StdError;
 use std::fmt::{self, Display, Formatter};
 use uuid::Uuid;
 
+/// Create a logs sink and stable customer-owned Table in an approved Project. Reuse the addressed sink ID when retrying.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CreateSinkRequest {
+    /// Contract field allowedProducerIds.
+    #[serde(rename = "allowedProducerIds")]
+    pub allowed_producer_ids: Vec<String>,
+    /// Contract field name.
+    #[serde(rename = "name")]
+    pub name: String,
+    /// Contract field projectId.
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+}
+impl<'de> DeserializeStrict<'de> for CreateSinkRequest {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "allowedProducerIds")]
+            allowed_producer_ids: Strict<Vec<String>>,
+            #[serde(rename = "name")]
+            name: Strict<String>,
+            #[serde(rename = "projectId")]
+            project_id: Strict<String>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            allowed_producer_ids: wire.allowed_producer_ids.0,
+            name: wire.name.0,
+            project_id: wire.project_id.0,
+        })
+    }
+}
+
+/// EditableSinkLifecycle contract value.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EditableSinkLifecycle {
+    /// A known contract value.
+    Active,
+    /// A known contract value.
+    Suspended,
+    /// A value introduced by a newer server.
+    Unknown(String),
+}
+impl Serialize for EditableSinkLifecycle {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(match self {
+            Self::Active => "active",
+            Self::Suspended => "suspended",
+            Self::Unknown(value) => value,
+        })
+    }
+}
+impl<'de> Deserialize<'de> for EditableSinkLifecycle {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(match String::deserialize(deserializer)?.as_str() {
+            "active" => Self::Active,
+            "suspended" => Self::Suspended,
+            value => Self::Unknown(value.to_owned()),
+        })
+    }
+}
+impl<'de> DeserializeStrict<'de> for EditableSinkLifecycle {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        enum __Known {
+            #[serde(rename = "active")]
+            Active,
+            #[serde(rename = "suspended")]
+            Suspended,
+        }
+        Ok(match __Known::deserialize(deserializer)? {
+            __Known::Active => Self::Active,
+            __Known::Suspended => Self::Suspended,
+        })
+    }
+}
+
 /// Process liveness only. This does not attest to authentication, ingestion, or storage readiness.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HealthResponse {
@@ -74,6 +152,347 @@ impl<'de> DeserializeStrict<'de> for HealthStatus {
     }
 }
 
+/// ListSinksRequest contract value.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ListSinksRequest {
+    /// Contract field pageSize.
+    #[serde(rename = "pageSize")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page_size: Option<i32>,
+    /// Contract field pageToken.
+    #[serde(rename = "pageToken")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page_token: Option<String>,
+}
+impl<'de> DeserializeStrict<'de> for ListSinksRequest {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "pageSize")]
+            #[serde(default)]
+            page_size: Strict<Option<i32>>,
+            #[serde(rename = "pageToken")]
+            #[serde(default)]
+            page_token: Strict<Option<String>>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            page_size: wire.page_size.0,
+            page_token: wire.page_token.0,
+        })
+    }
+}
+
+/// LogOrder contract value.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LogOrder {
+    /// A known contract value.
+    Stored,
+    /// A value introduced by a newer server.
+    Unknown(String),
+}
+impl Serialize for LogOrder {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(match self {
+            Self::Stored => "stored",
+            Self::Unknown(value) => value,
+        })
+    }
+}
+impl<'de> Deserialize<'de> for LogOrder {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(match String::deserialize(deserializer)?.as_str() {
+            "stored" => Self::Stored,
+            value => Self::Unknown(value.to_owned()),
+        })
+    }
+}
+impl<'de> DeserializeStrict<'de> for LogOrder {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        enum __Known {
+            #[serde(rename = "stored")]
+            Stored,
+        }
+        Ok(match __Known::deserialize(deserializer)? {
+            __Known::Stored => Self::Stored,
+        })
+    }
+}
+
+/// LogRow contract value.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LogRow {
+    /// Contract field bodyText.
+    #[serde(rename = "bodyText")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body_text: Option<String>,
+    /// Contract field eventName.
+    #[serde(rename = "eventName")]
+    pub event_name: String,
+    /// Contract field flags.
+    #[serde(rename = "flags")]
+    pub flags: u32,
+    /// Contract field ingestedAtUnixNano.
+    #[serde(rename = "ingestedAtUnixNano")]
+    pub ingested_at_unix_nano: SafeUnsignedLong,
+    /// Contract field observedTimeUnixNano.
+    #[serde(rename = "observedTimeUnixNano")]
+    pub observed_time_unix_nano: SafeUnsignedLong,
+    /// Contract field serviceName.
+    #[serde(rename = "serviceName")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service_name: Option<String>,
+    /// Contract field severityNumber.
+    #[serde(rename = "severityNumber")]
+    pub severity_number: i32,
+    /// Contract field severityText.
+    #[serde(rename = "severityText")]
+    pub severity_text: String,
+    /// Contract field spanId.
+    #[serde(rename = "spanId")]
+    pub span_id: String,
+    /// Contract field timeUnixNano.
+    #[serde(rename = "timeUnixNano")]
+    pub time_unix_nano: SafeUnsignedLong,
+    /// Contract field traceId.
+    #[serde(rename = "traceId")]
+    pub trace_id: String,
+}
+impl<'de> DeserializeStrict<'de> for LogRow {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "bodyText")]
+            #[serde(default)]
+            body_text: Strict<Option<String>>,
+            #[serde(rename = "eventName")]
+            event_name: Strict<String>,
+            #[serde(rename = "flags")]
+            flags: Strict<u32>,
+            #[serde(rename = "ingestedAtUnixNano")]
+            ingested_at_unix_nano: Strict<SafeUnsignedLong>,
+            #[serde(rename = "observedTimeUnixNano")]
+            observed_time_unix_nano: Strict<SafeUnsignedLong>,
+            #[serde(rename = "serviceName")]
+            #[serde(default)]
+            service_name: Strict<Option<String>>,
+            #[serde(rename = "severityNumber")]
+            severity_number: Strict<i32>,
+            #[serde(rename = "severityText")]
+            severity_text: Strict<String>,
+            #[serde(rename = "spanId")]
+            span_id: Strict<String>,
+            #[serde(rename = "timeUnixNano")]
+            time_unix_nano: Strict<SafeUnsignedLong>,
+            #[serde(rename = "traceId")]
+            trace_id: Strict<String>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            body_text: wire.body_text.0,
+            event_name: wire.event_name.0,
+            flags: wire.flags.0,
+            ingested_at_unix_nano: wire.ingested_at_unix_nano.0,
+            observed_time_unix_nano: wire.observed_time_unix_nano.0,
+            service_name: wire.service_name.0,
+            severity_number: wire.severity_number.0,
+            severity_text: wire.severity_text.0,
+            span_id: wire.span_id.0,
+            time_unix_nano: wire.time_unix_nano.0,
+            trace_id: wire.trace_id.0,
+        })
+    }
+}
+
+/// LogTruncation contract value.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LogTruncation {
+    /// A known contract value.
+    Rows,
+    /// A known contract value.
+    ResponseBytes,
+    /// A value introduced by a newer server.
+    Unknown(String),
+}
+impl Serialize for LogTruncation {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(match self {
+            Self::Rows => "rows",
+            Self::ResponseBytes => "response_bytes",
+            Self::Unknown(value) => value,
+        })
+    }
+}
+impl<'de> Deserialize<'de> for LogTruncation {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(match String::deserialize(deserializer)?.as_str() {
+            "rows" => Self::Rows,
+            "response_bytes" => Self::ResponseBytes,
+            value => Self::Unknown(value.to_owned()),
+        })
+    }
+}
+impl<'de> DeserializeStrict<'de> for LogTruncation {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        enum __Known {
+            #[serde(rename = "rows")]
+            Rows,
+            #[serde(rename = "response_bytes")]
+            ResponseBytes,
+        }
+        Ok(match __Known::deserialize(deserializer)? {
+            __Known::Rows => Self::Rows,
+            __Known::ResponseBytes => Self::ResponseBytes,
+        })
+    }
+}
+
+/// A namespace binding to reopen and verify against logsTableId, not an authorization claim.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LogsBinding {
+    /// Contract field branch.
+    #[serde(rename = "branch")]
+    pub branch: String,
+    /// Contract field path.
+    #[serde(rename = "path")]
+    pub path: String,
+    /// Contract field projectId.
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+}
+impl<'de> DeserializeStrict<'de> for LogsBinding {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "branch")]
+            branch: Strict<String>,
+            #[serde(rename = "path")]
+            path: Strict<String>,
+            #[serde(rename = "projectId")]
+            project_id: Strict<String>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            branch: wire.branch.0,
+            path: wire.path.0,
+            project_id: wire.project_id.0,
+        })
+    }
+}
+
+/// Search an inclusive start and exclusive end time window. Text matching is literal and case sensitive. Rows use stored order.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SearchLogsRequest {
+    /// Contract field bodyContains.
+    #[serde(rename = "bodyContains")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body_contains: Option<String>,
+    /// Contract field endTimeUnixNano.
+    #[serde(rename = "endTimeUnixNano")]
+    pub end_time_unix_nano: SafeUnsignedLong,
+    /// Contract field limit.
+    #[serde(rename = "limit")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<i32>,
+    /// Contract field minimumSeverity.
+    #[serde(rename = "minimumSeverity")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub minimum_severity: Option<i32>,
+    /// Contract field serviceName.
+    #[serde(rename = "serviceName")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service_name: Option<String>,
+    /// Contract field startTimeUnixNano.
+    #[serde(rename = "startTimeUnixNano")]
+    pub start_time_unix_nano: SafeUnsignedLong,
+}
+impl<'de> DeserializeStrict<'de> for SearchLogsRequest {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "bodyContains")]
+            #[serde(default)]
+            body_contains: Strict<Option<String>>,
+            #[serde(rename = "endTimeUnixNano")]
+            end_time_unix_nano: Strict<SafeUnsignedLong>,
+            #[serde(rename = "limit")]
+            #[serde(default)]
+            limit: Strict<Option<i32>>,
+            #[serde(rename = "minimumSeverity")]
+            #[serde(default)]
+            minimum_severity: Strict<Option<i32>>,
+            #[serde(rename = "serviceName")]
+            #[serde(default)]
+            service_name: Strict<Option<String>>,
+            #[serde(rename = "startTimeUnixNano")]
+            start_time_unix_nano: Strict<SafeUnsignedLong>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            body_contains: wire.body_contains.0,
+            end_time_unix_nano: wire.end_time_unix_nano.0,
+            limit: wire.limit.0,
+            minimum_severity: wire.minimum_severity.0,
+            service_name: wire.service_name.0,
+            start_time_unix_nano: wire.start_time_unix_nano.0,
+        })
+    }
+}
+
+/// One exact immutable Table version. Truncation describes rows omitted by result bounds; no total count or newest-first order is implied.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SearchLogsResponse {
+    /// Contract field order.
+    #[serde(rename = "order")]
+    pub order: LogOrder,
+    /// Contract field rows.
+    #[serde(rename = "rows")]
+    pub rows: Vec<LogRow>,
+    /// Contract field tableId.
+    #[serde(rename = "tableId")]
+    pub table_id: Uuid,
+    /// Contract field truncation.
+    #[serde(rename = "truncation")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub truncation: Option<LogTruncation>,
+    /// Contract field versionId.
+    #[serde(rename = "versionId")]
+    pub version_id: Uuid,
+}
+impl<'de> DeserializeStrict<'de> for SearchLogsResponse {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "order")]
+            order: Strict<LogOrder>,
+            #[serde(rename = "rows")]
+            rows: Strict<Vec<LogRow>>,
+            #[serde(rename = "tableId")]
+            table_id: Strict<Uuid>,
+            #[serde(rename = "truncation")]
+            #[serde(default)]
+            truncation: Strict<Option<LogTruncation>>,
+            #[serde(rename = "versionId")]
+            version_id: Strict<Uuid>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            order: wire.order.0,
+            rows: wire.rows.0,
+            table_id: wire.table_id.0,
+            truncation: wire.truncation.0,
+            version_id: wire.version_id.0,
+        })
+    }
+}
+
 /// Signal contract value.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Signal {
@@ -125,6 +544,64 @@ impl<'de> DeserializeStrict<'de> for Signal {
     }
 }
 
+/// Sink contract value.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sink {
+    /// Contract field allowedProducerIds.
+    #[serde(rename = "allowedProducerIds")]
+    pub allowed_producer_ids: Vec<String>,
+    /// Contract field id.
+    #[serde(rename = "id")]
+    pub id: SinkId,
+    /// Contract field lifecycle.
+    #[serde(rename = "lifecycle")]
+    pub lifecycle: SinkLifecycle,
+    /// Contract field logsBinding.
+    #[serde(rename = "logsBinding")]
+    pub logs_binding: LogsBinding,
+    /// Contract field logsTableId.
+    #[serde(rename = "logsTableId")]
+    pub logs_table_id: Uuid,
+    /// Contract field name.
+    #[serde(rename = "name")]
+    pub name: String,
+    /// Contract field revision.
+    #[serde(rename = "revision")]
+    pub revision: SinkRevision,
+}
+impl<'de> DeserializeStrict<'de> for Sink {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "allowedProducerIds")]
+            allowed_producer_ids: Strict<Vec<String>>,
+            #[serde(rename = "id")]
+            id: Strict<SinkId>,
+            #[serde(rename = "lifecycle")]
+            lifecycle: Strict<SinkLifecycle>,
+            #[serde(rename = "logsBinding")]
+            logs_binding: Strict<LogsBinding>,
+            #[serde(rename = "logsTableId")]
+            logs_table_id: Strict<Uuid>,
+            #[serde(rename = "name")]
+            name: Strict<String>,
+            #[serde(rename = "revision")]
+            revision: Strict<SinkRevision>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            allowed_producer_ids: wire.allowed_producer_ids.0,
+            id: wire.id.0,
+            lifecycle: wire.lifecycle.0,
+            logs_binding: wire.logs_binding.0,
+            logs_table_id: wire.logs_table_id.0,
+            name: wire.name.0,
+            revision: wire.revision.0,
+        })
+    }
+}
+
 /// Globally unique sink identity; addressed requests derive its installation and destination.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -137,6 +614,94 @@ impl std::fmt::Display for SinkId {
 impl<'de> DeserializeStrict<'de> for SinkId {
     fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         Ok(Self(Strict::<Uuid>::deserialize(deserializer)?.0))
+    }
+}
+
+/// SinkLifecycle contract value.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SinkLifecycle {
+    /// A known contract value.
+    Active,
+    /// A known contract value.
+    Suspended,
+    /// A known contract value.
+    Deleted,
+    /// A known contract value.
+    Uninstalled,
+    /// A value introduced by a newer server.
+    Unknown(String),
+}
+impl Serialize for SinkLifecycle {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(match self {
+            Self::Active => "active",
+            Self::Suspended => "suspended",
+            Self::Deleted => "deleted",
+            Self::Uninstalled => "uninstalled",
+            Self::Unknown(value) => value,
+        })
+    }
+}
+impl<'de> Deserialize<'de> for SinkLifecycle {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(match String::deserialize(deserializer)?.as_str() {
+            "active" => Self::Active,
+            "suspended" => Self::Suspended,
+            "deleted" => Self::Deleted,
+            "uninstalled" => Self::Uninstalled,
+            value => Self::Unknown(value.to_owned()),
+        })
+    }
+}
+impl<'de> DeserializeStrict<'de> for SinkLifecycle {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        enum __Known {
+            #[serde(rename = "active")]
+            Active,
+            #[serde(rename = "suspended")]
+            Suspended,
+            #[serde(rename = "deleted")]
+            Deleted,
+            #[serde(rename = "uninstalled")]
+            Uninstalled,
+        }
+        Ok(match __Known::deserialize(deserializer)? {
+            __Known::Active => Self::Active,
+            __Known::Suspended => Self::Suspended,
+            __Known::Deleted => Self::Deleted,
+            __Known::Uninstalled => Self::Uninstalled,
+        })
+    }
+}
+
+/// SinkPage contract value.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SinkPage {
+    /// Contract field nextPageToken.
+    #[serde(rename = "nextPageToken")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_page_token: Option<String>,
+    /// Contract field sinks.
+    #[serde(rename = "sinks")]
+    pub sinks: Vec<Sink>,
+}
+impl<'de> DeserializeStrict<'de> for SinkPage {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "nextPageToken")]
+            #[serde(default)]
+            next_page_token: Strict<Option<String>>,
+            #[serde(rename = "sinks")]
+            sinks: Strict<Vec<Sink>>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            next_page_token: wire.next_page_token.0,
+            sinks: wire.sinks.0,
+        })
     }
 }
 
@@ -185,9 +750,59 @@ impl<'de> DeserializeStrict<'de> for SinkRevision {
     }
 }
 
+/// Atomically update a sink configuration at the expected revision. This does not move its Table or erase data.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateSinkRequest {
+    /// Contract field allowedProducerIds.
+    #[serde(rename = "allowedProducerIds")]
+    pub allowed_producer_ids: Vec<String>,
+    /// Contract field expectedRevision.
+    #[serde(rename = "expectedRevision")]
+    pub expected_revision: SinkRevision,
+    /// Contract field lifecycle.
+    #[serde(rename = "lifecycle")]
+    pub lifecycle: EditableSinkLifecycle,
+    /// Contract field name.
+    #[serde(rename = "name")]
+    pub name: String,
+}
+impl<'de> DeserializeStrict<'de> for UpdateSinkRequest {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "allowedProducerIds")]
+            allowed_producer_ids: Strict<Vec<String>>,
+            #[serde(rename = "expectedRevision")]
+            expected_revision: Strict<SinkRevision>,
+            #[serde(rename = "lifecycle")]
+            lifecycle: Strict<EditableSinkLifecycle>,
+            #[serde(rename = "name")]
+            name: Strict<String>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            allowed_producer_ids: wire.allowed_producer_ids.0,
+            expected_revision: wire.expected_revision.0,
+            lifecycle: wire.lifecycle.0,
+            name: wire.name.0,
+        })
+    }
+}
+
 /// Typed errors declared by this service contract.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum O11yError {
+    /// O11Y:Conflict.
+    Conflict {},
+    /// O11Y:DeadlineExceeded.
+    DeadlineExceeded {},
+    /// O11Y:InvalidArgument.
+    InvalidArgument {},
+    /// O11Y:NotFound.
+    NotFound {},
+    /// O11Y:Unauthenticated.
+    Unauthenticated {},
     /// O11Y:Unavailable.
     Unavailable {},
 }
@@ -195,12 +810,28 @@ impl O11yError {
     /// HTTP status for this declared error.
     pub fn status(&self) -> u16 {
         match self {
+            Self::Conflict { .. } => 409,
+            Self::DeadlineExceeded { .. } => 504,
+            Self::InvalidArgument { .. } => 400,
+            Self::NotFound { .. } => 404,
+            Self::Unauthenticated { .. } => 401,
             Self::Unavailable { .. } => 503,
         }
     }
     /// Serialize only contract-declared error parameters.
     pub fn envelope(&self, instance: String) -> ErrorEnvelope {
         match self {
+            Self::Conflict {} => ErrorEnvelope::new("CONFLICT", "O11Y:Conflict", instance),
+            Self::DeadlineExceeded {} => {
+                ErrorEnvelope::new("TIMEOUT", "O11Y:DeadlineExceeded", instance)
+            }
+            Self::InvalidArgument {} => {
+                ErrorEnvelope::new("INVALID_ARGUMENT", "O11Y:InvalidArgument", instance)
+            }
+            Self::NotFound {} => ErrorEnvelope::new("NOT_FOUND", "O11Y:NotFound", instance),
+            Self::Unauthenticated {} => {
+                ErrorEnvelope::new("UNAUTHENTICATED", "O11Y:Unauthenticated", instance)
+            }
             Self::Unavailable {} => ErrorEnvelope::new("UNAVAILABLE", "O11Y:Unavailable", instance),
         }
     }
@@ -212,6 +843,36 @@ impl O11yError {
             return None;
         }
         match envelope.error_name.as_str() {
+            "O11Y:Conflict" => {
+                if envelope.error_code != "CONFLICT" {
+                    return None;
+                }
+                Some(Self::Conflict {})
+            }
+            "O11Y:DeadlineExceeded" => {
+                if envelope.error_code != "TIMEOUT" {
+                    return None;
+                }
+                Some(Self::DeadlineExceeded {})
+            }
+            "O11Y:InvalidArgument" => {
+                if envelope.error_code != "INVALID_ARGUMENT" {
+                    return None;
+                }
+                Some(Self::InvalidArgument {})
+            }
+            "O11Y:NotFound" => {
+                if envelope.error_code != "NOT_FOUND" {
+                    return None;
+                }
+                Some(Self::NotFound {})
+            }
+            "O11Y:Unauthenticated" => {
+                if envelope.error_code != "UNAUTHENTICATED" {
+                    return None;
+                }
+                Some(Self::Unauthenticated {})
+            }
             "O11Y:Unavailable" => {
                 if envelope.error_code != "UNAVAILABLE" {
                     return None;
@@ -225,6 +886,11 @@ impl O11yError {
 impl Display for O11yError {
     fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Conflict {} => formatter.write_str("O11Y:Conflict"),
+            Self::DeadlineExceeded {} => formatter.write_str("O11Y:DeadlineExceeded"),
+            Self::InvalidArgument {} => formatter.write_str("O11Y:InvalidArgument"),
+            Self::NotFound {} => formatter.write_str("O11Y:NotFound"),
+            Self::Unauthenticated {} => formatter.write_str("O11Y:Unauthenticated"),
             Self::Unavailable {} => formatter.write_str("O11Y:Unavailable"),
         }
     }

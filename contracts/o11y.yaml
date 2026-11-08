@@ -28,9 +28,93 @@ types:
     fields:
       status: HealthStatus
       version: string
+  SinkLifecycle:
+    enum: [active, suspended, deleted, uninstalled]
+  EditableSinkLifecycle:
+    enum: [active, suspended]
+  LogsBinding:
+    docs: A namespace binding to reopen and verify against logsTableId, not an authorization claim.
+    fields:
+      projectId: string
+      branch: string
+      path: string
+  Sink:
+    fields:
+      id: SinkId
+      name: string
+      revision: SinkRevision
+      lifecycle: SinkLifecycle
+      logsTableId: uuid
+      logsBinding: LogsBinding
+      allowedProducerIds: list<string>
+  CreateSinkRequest:
+    docs: Create a logs sink and stable customer-owned Table in an approved Project. Reuse the addressed sink ID when retrying.
+    fields:
+      name: string
+      projectId: string
+      allowedProducerIds: list<string>
+  UpdateSinkRequest:
+    docs: Atomically update a sink configuration at the expected revision. This does not move its Table or erase data.
+    fields:
+      expectedRevision: SinkRevision
+      name: string
+      allowedProducerIds: list<string>
+      lifecycle: EditableSinkLifecycle
+  ListSinksRequest:
+    fields:
+      pageSize: optional<int32>
+      pageToken: optional<string>
+  SinkPage:
+    fields:
+      sinks: list<Sink>
+      nextPageToken: optional<string>
+  SearchLogsRequest:
+    docs: Search an inclusive start and exclusive end time window. Text matching is literal and case sensitive. Rows use stored order.
+    fields:
+      startTimeUnixNano: uint64
+      endTimeUnixNano: uint64
+      serviceName: optional<string>
+      minimumSeverity: optional<int32>
+      bodyContains: optional<string>
+      limit: optional<int32>
+  LogRow:
+    fields:
+      timeUnixNano: uint64
+      observedTimeUnixNano: uint64
+      ingestedAtUnixNano: uint64
+      severityNumber: int32
+      severityText: string
+      bodyText: optional<string>
+      serviceName: optional<string>
+      traceId: string
+      spanId: string
+      flags: uint32
+      eventName: string
+  LogOrder:
+    enum: [stored]
+  LogTruncation:
+    enum: [rows, response_bytes]
+  SearchLogsResponse:
+    docs: One exact immutable Table version. Truncation describes rows omitted by result bounds; no total count or newest-first order is implied.
+    fields:
+      tableId: uuid
+      versionId: uuid
+      order: LogOrder
+      rows: list<LogRow>
+      truncation: optional<LogTruncation>
 errors:
   Unavailable:
     code: UNAVAILABLE
+  Unauthenticated:
+    code: UNAUTHENTICATED
+  NotFound:
+    code: NOT_FOUND
+  InvalidArgument:
+    code: INVALID_ARGUMENT
+  Conflict:
+    code: CONFLICT
+  DeadlineExceeded:
+    code: TIMEOUT
 services:
   o11y:
     auth: bearer
@@ -42,3 +126,53 @@ services:
         auth: none
         response: HealthResponse
         errors: [Unavailable]
+      list_sinks:
+        docs: List visible sinks in the caller's current installation, filtering resource authorization before pagination.
+        method: POST
+        path: /api/sinks/list
+        request: ListSinksRequest
+        response: SinkPage
+        pagination:
+          requestToken: pageToken
+          responseToken: nextPageToken
+          items: sinks
+        errors: [Unauthenticated, NotFound, InvalidArgument, Unavailable, DeadlineExceeded]
+      create_sink:
+        docs: Create the addressed sink and a stable logs Table using the delegated user's approved Project authority. A conflicting configuration never overwrites an existing sink.
+        method: PUT
+        path: /api/sinks/{sink_id}
+        pathParameters:
+          sink_id: SinkId
+        request: CreateSinkRequest
+        response: Sink
+        paginationExemption: One sink with at most 64 configured producer identities.
+        errors: [Unauthenticated, NotFound, InvalidArgument, Conflict, Unavailable, DeadlineExceeded]
+      get_sink:
+        docs: Read a sink after checking the caller's current delegated access to its destination.
+        method: GET
+        path: /api/sinks/{sink_id}
+        pathParameters:
+          sink_id: SinkId
+        response: Sink
+        paginationExemption: One sink with at most 64 configured producer identities.
+        errors: [Unauthenticated, NotFound, Unavailable, DeadlineExceeded]
+      update_sink:
+        docs: Update name, producer allowlist and lifecycle after checking current delegated write authority to the existing destination.
+        method: PATCH
+        path: /api/sinks/{sink_id}
+        pathParameters:
+          sink_id: SinkId
+        request: UpdateSinkRequest
+        response: Sink
+        paginationExemption: One sink with at most 64 configured producer identities.
+        errors: [Unauthenticated, NotFound, InvalidArgument, Conflict, Unavailable, DeadlineExceeded]
+      search_logs:
+        docs: Read a bounded filtered window from the sink's exact committed Table version using current delegated user authority.
+        method: POST
+        path: /api/sinks/{sink_id}/logs/search
+        pathParameters:
+          sink_id: SinkId
+        request: SearchLogsRequest
+        response: SearchLogsResponse
+        paginationExemption: A bounded result window reports truncation explicitly; cursor pagination is a separate capability.
+        errors: [Unauthenticated, NotFound, InvalidArgument, Unavailable, DeadlineExceeded]

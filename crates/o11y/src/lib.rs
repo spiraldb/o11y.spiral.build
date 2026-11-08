@@ -5,14 +5,52 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use axum::Router;
 use o11y_api::O11yApi;
-use o11y_api::objects::{HealthResponse, HealthStatus, O11yError};
+use o11y_api::objects::{
+    CreateSinkRequest, HealthResponse, HealthStatus, ListSinksRequest, O11yError,
+    SearchLogsRequest, SearchLogsResponse, Sink, SinkId, SinkPage, UpdateSinkRequest,
+};
 use o11y_api::server;
+use spiral_contract::auth::AuthHeader;
 use spiral_contract::call::CallError;
 
 struct Application;
 
 #[async_trait]
 impl O11yApi for Application {
+    async fn create_sink(
+        &self,
+        _: AuthHeader,
+        _: SinkId,
+        _: CreateSinkRequest,
+    ) -> Result<Sink, CallError<O11yError>> {
+        Err(O11yError::Unavailable {}.into())
+    }
+    async fn get_sink(&self, _: AuthHeader, _: SinkId) -> Result<Sink, CallError<O11yError>> {
+        Err(O11yError::Unavailable {}.into())
+    }
+    async fn list_sinks(
+        &self,
+        _: AuthHeader,
+        _: ListSinksRequest,
+    ) -> Result<SinkPage, CallError<O11yError>> {
+        Err(O11yError::Unavailable {}.into())
+    }
+    async fn search_logs(
+        &self,
+        _: AuthHeader,
+        _: SinkId,
+        _: SearchLogsRequest,
+    ) -> Result<SearchLogsResponse, CallError<O11yError>> {
+        Err(O11yError::Unavailable {}.into())
+    }
+    async fn update_sink(
+        &self,
+        _: AuthHeader,
+        _: SinkId,
+        _: UpdateSinkRequest,
+    ) -> Result<Sink, CallError<O11yError>> {
+        Err(O11yError::Unavailable {}.into())
+    }
     async fn get_health(&self) -> Result<HealthResponse, CallError<O11yError>> {
         Ok(HealthResponse {
             status: HealthStatus::Alive,
@@ -21,7 +59,7 @@ impl O11yApi for Application {
     }
 }
 
-/// Compose generated resource routers. Authentication and data routes are deliberately absent.
+/// Compose generated resource routes. Tenant operations fail closed until runtime configuration is supplied.
 pub fn router() -> Router {
     server::router(Arc::new(Application))
 }
@@ -50,17 +88,17 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn unimplemented_tenant_routes_do_not_claim_success() {
+    async fn unconfigured_resource_routes_do_not_claim_success() {
         let response = router()
-            .oneshot(Request::get("/api/sinks").body(Body::empty()).unwrap())
+            .oneshot(
+                Request::get("/api/sinks/00000000-0000-4000-8000-000000000001")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
             .await
             .unwrap();
-        assert_eq!(response.status(), StatusCode::NOT_FOUND);
-        assert!(
-            to_bytes(response.into_body(), 1024)
-                .await
-                .unwrap()
-                .is_empty()
-        );
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        let body = to_bytes(response.into_body(), 4096).await.unwrap();
+        assert!(!body.is_empty());
     }
 }

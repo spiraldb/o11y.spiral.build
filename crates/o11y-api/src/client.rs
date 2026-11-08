@@ -9,6 +9,8 @@ use spiral_contract::error::ErrorEnvelope;
 
 use crate::service::O11yApi;
 use async_trait::async_trait;
+use futures::{Stream, TryStreamExt, stream};
+use spiral_contract::auth::AuthHeader;
 use spiral_contract::call::{CallError, ServiceFailure};
 /// HTTP client for the o11y service.
 #[derive(Clone)]
@@ -68,6 +70,38 @@ impl O11yClient {
         self.http = http.into();
         self
     }
+    /// Create the addressed sink and a stable logs Table using the delegated user's approved Project authority. A conflicting configuration never overwrites an existing sink.
+    pub async fn create_sink_http(
+        &self,
+        auth_header: AuthHeader,
+        sink_id: SinkId,
+        request: CreateSinkRequest,
+    ) -> Result<Sink, CallError<O11yError>> {
+        let mut url = self.base.clone();
+        {
+            let mut path = url.path_segments_mut().map_err(|_| {
+                CallError::<O11yError>::protocol("base URL cannot contain path segments")
+            })?;
+            path.pop_if_empty();
+            path.push("api");
+            path.push("sinks");
+            let segment = sink_id.to_string();
+            if matches!(segment.as_str(), "." | "..") {
+                return Err(CallError::<O11yError>::protocol("dot path segment"));
+            }
+            path.push(&segment);
+        }
+        let builder = self.http.put(url).header("accept", "application/json");
+        let builder = builder.header("authorization", auth_header.as_str());
+        let builder = builder
+            .header("content-type", "application/json")
+            .json(&request);
+        let response = self.send(builder, "application/json").await?;
+        let status = response.status().as_u16();
+        let bytes = bounded_body(response, 8 * 1024 * 1024).await?;
+        serde_json::from_slice(&bytes)
+            .map_err(|_| CallError::protocol_response(status, "invalid JSON response"))
+    }
     /// Report process liveness. This endpoint does not contact tenant resources.
     pub async fn get_health_http(&self) -> Result<HealthResponse, CallError<O11yError>> {
         let mut url = self.base.clone();
@@ -80,6 +114,163 @@ impl O11yClient {
             path.push("health");
         }
         let builder = self.http.get(url).header("accept", "application/json");
+        let response = self.send(builder, "application/json").await?;
+        let status = response.status().as_u16();
+        let bytes = bounded_body(response, 8 * 1024 * 1024).await?;
+        serde_json::from_slice(&bytes)
+            .map_err(|_| CallError::protocol_response(status, "invalid JSON response"))
+    }
+    /// Read a sink after checking the caller's current delegated access to its destination.
+    pub async fn get_sink_http(
+        &self,
+        auth_header: AuthHeader,
+        sink_id: SinkId,
+    ) -> Result<Sink, CallError<O11yError>> {
+        let mut url = self.base.clone();
+        {
+            let mut path = url.path_segments_mut().map_err(|_| {
+                CallError::<O11yError>::protocol("base URL cannot contain path segments")
+            })?;
+            path.pop_if_empty();
+            path.push("api");
+            path.push("sinks");
+            let segment = sink_id.to_string();
+            if matches!(segment.as_str(), "." | "..") {
+                return Err(CallError::<O11yError>::protocol("dot path segment"));
+            }
+            path.push(&segment);
+        }
+        let builder = self.http.get(url).header("accept", "application/json");
+        let builder = builder.header("authorization", auth_header.as_str());
+        let response = self.send(builder, "application/json").await?;
+        let status = response.status().as_u16();
+        let bytes = bounded_body(response, 8 * 1024 * 1024).await?;
+        serde_json::from_slice(&bytes)
+            .map_err(|_| CallError::protocol_response(status, "invalid JSON response"))
+    }
+    /// List visible sinks in the caller's current installation, filtering resource authorization before pagination.
+    pub async fn list_sinks_http(
+        &self,
+        auth_header: AuthHeader,
+        request: ListSinksRequest,
+    ) -> Result<SinkPage, CallError<O11yError>> {
+        let mut url = self.base.clone();
+        {
+            let mut path = url.path_segments_mut().map_err(|_| {
+                CallError::<O11yError>::protocol("base URL cannot contain path segments")
+            })?;
+            path.pop_if_empty();
+            path.push("api");
+            path.push("sinks");
+            path.push("list");
+        }
+        let builder = self.http.post(url).header("accept", "application/json");
+        let builder = builder.header("authorization", auth_header.as_str());
+        let builder = builder
+            .header("content-type", "application/json")
+            .json(&request);
+        let response = self.send(builder, "application/json").await?;
+        let status = response.status().as_u16();
+        let bytes = bounded_body(response, 8 * 1024 * 1024).await?;
+        serde_json::from_slice(&bytes)
+            .map_err(|_| CallError::protocol_response(status, "invalid JSON response"))
+    }
+    /// Fetch pages lazily, retaining the request filters and stopping when the token is absent.
+    /// Dropping the stream cancels an active request; no later page is prefetched.
+    pub fn list_sinks_pages<'a>(
+        &'a self,
+        auth_header: &'a AuthHeader,
+        request: ListSinksRequest,
+    ) -> impl Stream<Item = Result<SinkPage, CallError<O11yError>>> + 'a {
+        stream::try_unfold(Some(request), move |request| async move {
+            let Some(mut request) = request else {
+                return Ok(None);
+            };
+            let page = self
+                .list_sinks_http(auth_header.clone(), request.clone())
+                .await?;
+            let next = page.next_page_token.clone();
+            if next
+                .as_ref()
+                .is_some_and(|token| token.is_empty() || Some(token) == request.page_token.as_ref())
+            {
+                return Err(CallError::<O11yError>::protocol("invalid pagination token"));
+            }
+            request.page_token = next;
+            let next_request = request.page_token.is_some().then_some(request);
+            Ok(Some((page, next_request)))
+        })
+    }
+    /// Yield items lazily, continuing across empty pages that have a continuation token.
+    pub fn list_sinks_items<'a>(
+        &'a self,
+        auth_header: &'a AuthHeader,
+        request: ListSinksRequest,
+    ) -> impl Stream<Item = Result<Sink, CallError<O11yError>>> + 'a {
+        self.list_sinks_pages(auth_header, request)
+            .map_ok(|page| stream::iter(page.sinks.into_iter().map(Ok::<_, CallError<O11yError>>)))
+            .try_flatten()
+    }
+    /// Read a bounded filtered window from the sink's exact committed Table version using current delegated user authority.
+    pub async fn search_logs_http(
+        &self,
+        auth_header: AuthHeader,
+        sink_id: SinkId,
+        request: SearchLogsRequest,
+    ) -> Result<SearchLogsResponse, CallError<O11yError>> {
+        let mut url = self.base.clone();
+        {
+            let mut path = url.path_segments_mut().map_err(|_| {
+                CallError::<O11yError>::protocol("base URL cannot contain path segments")
+            })?;
+            path.pop_if_empty();
+            path.push("api");
+            path.push("sinks");
+            let segment = sink_id.to_string();
+            if matches!(segment.as_str(), "." | "..") {
+                return Err(CallError::<O11yError>::protocol("dot path segment"));
+            }
+            path.push(&segment);
+            path.push("logs");
+            path.push("search");
+        }
+        let builder = self.http.post(url).header("accept", "application/json");
+        let builder = builder.header("authorization", auth_header.as_str());
+        let builder = builder
+            .header("content-type", "application/json")
+            .json(&request);
+        let response = self.send(builder, "application/json").await?;
+        let status = response.status().as_u16();
+        let bytes = bounded_body(response, 8 * 1024 * 1024).await?;
+        serde_json::from_slice(&bytes)
+            .map_err(|_| CallError::protocol_response(status, "invalid JSON response"))
+    }
+    /// Update name, producer allowlist and lifecycle after checking current delegated write authority to the existing destination.
+    pub async fn update_sink_http(
+        &self,
+        auth_header: AuthHeader,
+        sink_id: SinkId,
+        request: UpdateSinkRequest,
+    ) -> Result<Sink, CallError<O11yError>> {
+        let mut url = self.base.clone();
+        {
+            let mut path = url.path_segments_mut().map_err(|_| {
+                CallError::<O11yError>::protocol("base URL cannot contain path segments")
+            })?;
+            path.pop_if_empty();
+            path.push("api");
+            path.push("sinks");
+            let segment = sink_id.to_string();
+            if matches!(segment.as_str(), "." | "..") {
+                return Err(CallError::<O11yError>::protocol("dot path segment"));
+            }
+            path.push(&segment);
+        }
+        let builder = self.http.patch(url).header("accept", "application/json");
+        let builder = builder.header("authorization", auth_header.as_str());
+        let builder = builder
+            .header("content-type", "application/json")
+            .json(&request);
         let response = self.send(builder, "application/json").await?;
         let status = response.status().as_u16();
         let bytes = bounded_body(response, 8 * 1024 * 1024).await?;
@@ -185,8 +376,51 @@ async fn bounded_error_body<E>(
 }
 #[async_trait]
 impl O11yApi for O11yClient {
+    async fn create_sink(
+        &self,
+        auth_header: AuthHeader,
+        sink_id: SinkId,
+        request: CreateSinkRequest,
+    ) -> Result<Sink, CallError<O11yError>> {
+        let response = Self::create_sink_http(self, auth_header, sink_id, request).await?;
+        Ok(response)
+    }
     async fn get_health(&self) -> Result<HealthResponse, CallError<O11yError>> {
         let response = Self::get_health_http(self).await?;
+        Ok(response)
+    }
+    async fn get_sink(
+        &self,
+        auth_header: AuthHeader,
+        sink_id: SinkId,
+    ) -> Result<Sink, CallError<O11yError>> {
+        let response = Self::get_sink_http(self, auth_header, sink_id).await?;
+        Ok(response)
+    }
+    async fn list_sinks(
+        &self,
+        auth_header: AuthHeader,
+        request: ListSinksRequest,
+    ) -> Result<SinkPage, CallError<O11yError>> {
+        let response = Self::list_sinks_http(self, auth_header, request).await?;
+        Ok(response)
+    }
+    async fn search_logs(
+        &self,
+        auth_header: AuthHeader,
+        sink_id: SinkId,
+        request: SearchLogsRequest,
+    ) -> Result<SearchLogsResponse, CallError<O11yError>> {
+        let response = Self::search_logs_http(self, auth_header, sink_id, request).await?;
+        Ok(response)
+    }
+    async fn update_sink(
+        &self,
+        auth_header: AuthHeader,
+        sink_id: SinkId,
+        request: UpdateSinkRequest,
+    ) -> Result<Sink, CallError<O11yError>> {
+        let response = Self::update_sink_http(self, auth_header, sink_id, request).await?;
         Ok(response)
     }
 }

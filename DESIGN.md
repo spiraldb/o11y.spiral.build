@@ -41,6 +41,15 @@ upstream capability. Secret values are references rather than exported configura
 
 ## Authority
 
+The browser uses the public TypeScript SDK BrowserAuth authorization-code + PKCE flow,
+with access tokens in memory and refresh state in session storage. The app API acts as a
+restricted delegated-platform proxy: verify the expected Application/client and current user
+through the public credential verification API, discover its real installation, and use that
+same delegated credential for platform operations. No separate BFF session/refresh store is
+needed for the initial app. App-audience identity tokens cannot be forwarded as platform
+credentials. This implementation choice preserves the original authority boundary while
+reusing the tested platform OAuth client.
+
 Interactive requests use delegated user authority intersected with the active installation.
 Collectors use short-lived exact sink-audience Workload credentials, checked against the sink's
 allowed producer identities. Background workers obtain renewable installation credentials.

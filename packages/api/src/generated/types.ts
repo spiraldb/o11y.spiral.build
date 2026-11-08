@@ -4,14 +4,40 @@ export type ErrorEnvelope = { errorCode: string; errorInstanceId: string; errorN
 
 export type O11y = null;
 
+export type O11yCreateSinkRequest = { allowedProducerIds: Array<string>; name: string; projectId: string; };
+
+export type O11yEditableSinkLifecycle = "active" | "suspended" | (string & {});
+
 export type O11yHealthResponse = { status: O11yHealthStatus; version: string; };
 
 export type O11yHealthStatus = "alive" | (string & {});
 
+export type O11yListSinksRequest = { pageSize?: (number) | (null); pageToken?: (string) | (null); };
+
+export type O11yLogOrder = "stored" | (string & {});
+
+export type O11yLogRow = { bodyText?: (string) | (null); eventName: string; flags: number; ingestedAtUnixNano: string; observedTimeUnixNano: string; serviceName?: (string) | (null); severityNumber: number; severityText: string; spanId: string; timeUnixNano: string; traceId: string; };
+
+export type O11yLogTruncation = "rows" | "response_bytes" | (string & {});
+
+export type O11yLogsBinding = { branch: string; path: string; projectId: string; };
+
+export type O11ySearchLogsRequest = { bodyContains?: (string) | (null); endTimeUnixNano: string; limit?: (number) | (null); minimumSeverity?: (number) | (null); serviceName?: (string) | (null); startTimeUnixNano: string; };
+
+export type O11ySearchLogsResponse = { order: O11yLogOrder; rows: Array<O11yLogRow>; tableId: string; truncation?: (O11yLogTruncation) | (null); versionId: string; };
+
 export type O11ySignal = "logs" | "metrics" | "traces" | (string & {});
 
+export type O11ySink = { allowedProducerIds: Array<string>; id: O11ySinkId; lifecycle: O11ySinkLifecycle; logsBinding: O11yLogsBinding; logsTableId: string; name: string; revision: O11ySinkRevision; };
+
 export type O11ySinkId = string;
+
+export type O11ySinkLifecycle = "active" | "suspended" | "deleted" | "uninstalled" | (string & {});
+
+export type O11ySinkPage = { nextPageToken?: (string) | (null); sinks: Array<O11ySink>; };
 
 export type O11ySinkReference = { id: O11ySinkId; revision: O11ySinkRevision; };
 
 export type O11ySinkRevision = string;
+
+export type O11yUpdateSinkRequest = { allowedProducerIds: Array<string>; expectedRevision: O11ySinkRevision; lifecycle: O11yEditableSinkLifecycle; name: string; };

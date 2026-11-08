@@ -3,10 +3,44 @@
 
 use crate::objects::*;
 use async_trait::async_trait;
+use spiral_contract::auth::AuthHeader;
 use spiral_contract::call::CallError;
 /// Service implementations authenticate Authorization headers and enforce resource permissions.
 #[async_trait]
 pub trait O11yApi: Send + Sync + 'static {
+    /// Create the addressed sink and a stable logs Table using the delegated user's approved Project authority. A conflicting configuration never overwrites an existing sink.
+    async fn create_sink(
+        &self,
+        auth_header: AuthHeader,
+        sink_id: SinkId,
+        request: CreateSinkRequest,
+    ) -> Result<Sink, CallError<O11yError>>;
     /// Report process liveness. This endpoint does not contact tenant resources.
     async fn get_health(&self) -> Result<HealthResponse, CallError<O11yError>>;
+    /// Read a sink after checking the caller's current delegated access to its destination.
+    async fn get_sink(
+        &self,
+        auth_header: AuthHeader,
+        sink_id: SinkId,
+    ) -> Result<Sink, CallError<O11yError>>;
+    /// List visible sinks in the caller's current installation, filtering resource authorization before pagination.
+    async fn list_sinks(
+        &self,
+        auth_header: AuthHeader,
+        request: ListSinksRequest,
+    ) -> Result<SinkPage, CallError<O11yError>>;
+    /// Read a bounded filtered window from the sink's exact committed Table version using current delegated user authority.
+    async fn search_logs(
+        &self,
+        auth_header: AuthHeader,
+        sink_id: SinkId,
+        request: SearchLogsRequest,
+    ) -> Result<SearchLogsResponse, CallError<O11yError>>;
+    /// Update name, producer allowlist and lifecycle after checking current delegated write authority to the existing destination.
+    async fn update_sink(
+        &self,
+        auth_header: AuthHeader,
+        sink_id: SinkId,
+        request: UpdateSinkRequest,
+    ) -> Result<Sink, CallError<O11yError>>;
 }

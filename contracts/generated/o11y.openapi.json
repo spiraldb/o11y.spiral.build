@@ -29,6 +29,39 @@
       "o11y.()": {
         "type": "null"
       },
+      "o11y.CreateSinkRequest": {
+        "additionalProperties": false,
+        "description": "Create a logs sink and stable customer-owned Table in an approved Project. Reuse the addressed sink ID when retrying.",
+        "properties": {
+          "allowedProducerIds": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "name": {
+            "type": "string"
+          },
+          "projectId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "allowedProducerIds",
+          "name",
+          "projectId"
+        ],
+        "type": "object",
+        "x-spiral-kind": "object"
+      },
+      "o11y.EditableSinkLifecycle": {
+        "enum": [
+          "active",
+          "suspended"
+        ],
+        "type": "string",
+        "x-spiral-kind": "enum"
+      },
       "o11y.HealthResponse": {
         "additionalProperties": false,
         "description": "Process liveness only. This does not attest to authentication, ingestion, or storage readiness.",
@@ -54,6 +87,315 @@
         "type": "string",
         "x-spiral-kind": "enum"
       },
+      "o11y.ListSinksRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "pageSize": {
+            "anyOf": [
+              {
+                "format": "int32",
+                "maximum": 2147483647,
+                "minimum": -2147483648,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pageToken": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [],
+        "type": "object",
+        "x-spiral-kind": "object"
+      },
+      "o11y.LogOrder": {
+        "enum": [
+          "stored"
+        ],
+        "type": "string",
+        "x-spiral-kind": "enum"
+      },
+      "o11y.LogRow": {
+        "additionalProperties": false,
+        "properties": {
+          "bodyText": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "eventName": {
+            "type": "string"
+          },
+          "flags": {
+            "format": "uint32",
+            "maximum": 4294967295,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "ingestedAtUnixNano": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9]+$",
+                "type": "string"
+              },
+              {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            ],
+            "x-spiral-safelong": "uint64",
+            "x-spiral-safelong-output": "string",
+            "x-spiral-wire-type": "uint64"
+          },
+          "observedTimeUnixNano": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9]+$",
+                "type": "string"
+              },
+              {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            ],
+            "x-spiral-safelong": "uint64",
+            "x-spiral-safelong-output": "string",
+            "x-spiral-wire-type": "uint64"
+          },
+          "serviceName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "severityNumber": {
+            "format": "int32",
+            "maximum": 2147483647,
+            "minimum": -2147483648,
+            "type": "integer"
+          },
+          "severityText": {
+            "type": "string"
+          },
+          "spanId": {
+            "type": "string"
+          },
+          "timeUnixNano": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9]+$",
+                "type": "string"
+              },
+              {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            ],
+            "x-spiral-safelong": "uint64",
+            "x-spiral-safelong-output": "string",
+            "x-spiral-wire-type": "uint64"
+          },
+          "traceId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "eventName",
+          "flags",
+          "ingestedAtUnixNano",
+          "observedTimeUnixNano",
+          "severityNumber",
+          "severityText",
+          "spanId",
+          "timeUnixNano",
+          "traceId"
+        ],
+        "type": "object",
+        "x-spiral-kind": "object"
+      },
+      "o11y.LogTruncation": {
+        "enum": [
+          "rows",
+          "response_bytes"
+        ],
+        "type": "string",
+        "x-spiral-kind": "enum"
+      },
+      "o11y.LogsBinding": {
+        "additionalProperties": false,
+        "description": "A namespace binding to reopen and verify against logsTableId, not an authorization claim.",
+        "properties": {
+          "branch": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "projectId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "branch",
+          "path",
+          "projectId"
+        ],
+        "type": "object",
+        "x-spiral-kind": "object"
+      },
+      "o11y.SearchLogsRequest": {
+        "additionalProperties": false,
+        "description": "Search an inclusive start and exclusive end time window. Text matching is literal and case sensitive. Rows use stored order.",
+        "properties": {
+          "bodyContains": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "endTimeUnixNano": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9]+$",
+                "type": "string"
+              },
+              {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            ],
+            "x-spiral-safelong": "uint64",
+            "x-spiral-safelong-output": "string",
+            "x-spiral-wire-type": "uint64"
+          },
+          "limit": {
+            "anyOf": [
+              {
+                "format": "int32",
+                "maximum": 2147483647,
+                "minimum": -2147483648,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "minimumSeverity": {
+            "anyOf": [
+              {
+                "format": "int32",
+                "maximum": 2147483647,
+                "minimum": -2147483648,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "serviceName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "startTimeUnixNano": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9]+$",
+                "type": "string"
+              },
+              {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            ],
+            "x-spiral-safelong": "uint64",
+            "x-spiral-safelong-output": "string",
+            "x-spiral-wire-type": "uint64"
+          }
+        },
+        "required": [
+          "endTimeUnixNano",
+          "startTimeUnixNano"
+        ],
+        "type": "object",
+        "x-spiral-kind": "object"
+      },
+      "o11y.SearchLogsResponse": {
+        "additionalProperties": false,
+        "description": "One exact immutable Table version. Truncation describes rows omitted by result bounds; no total count or newest-first order is implied.",
+        "properties": {
+          "order": {
+            "$ref": "#/components/schemas/o11y.LogOrder"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/o11y.LogRow"
+            },
+            "type": "array"
+          },
+          "tableId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "truncation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/o11y.LogTruncation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "versionId": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "order",
+          "rows",
+          "tableId",
+          "versionId"
+        ],
+        "type": "object",
+        "x-spiral-kind": "object"
+      },
       "o11y.Signal": {
         "enum": [
           "logs",
@@ -63,12 +405,89 @@
         "type": "string",
         "x-spiral-kind": "enum"
       },
+      "o11y.Sink": {
+        "additionalProperties": false,
+        "properties": {
+          "allowedProducerIds": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "id": {
+            "$ref": "#/components/schemas/o11y.SinkId"
+          },
+          "lifecycle": {
+            "$ref": "#/components/schemas/o11y.SinkLifecycle"
+          },
+          "logsBinding": {
+            "$ref": "#/components/schemas/o11y.LogsBinding"
+          },
+          "logsTableId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "revision": {
+            "$ref": "#/components/schemas/o11y.SinkRevision"
+          }
+        },
+        "required": [
+          "allowedProducerIds",
+          "id",
+          "lifecycle",
+          "logsBinding",
+          "logsTableId",
+          "name",
+          "revision"
+        ],
+        "type": "object",
+        "x-spiral-kind": "object"
+      },
       "o11y.SinkId": {
         "description": "Globally unique sink identity; addressed requests derive its installation and destination.",
         "format": "uuid",
         "type": "string",
         "x-spiral-alias": "uuid",
         "x-spiral-kind": "alias"
+      },
+      "o11y.SinkLifecycle": {
+        "enum": [
+          "active",
+          "suspended",
+          "deleted",
+          "uninstalled"
+        ],
+        "type": "string",
+        "x-spiral-kind": "enum"
+      },
+      "o11y.SinkPage": {
+        "additionalProperties": false,
+        "properties": {
+          "nextPageToken": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sinks": {
+            "items": {
+              "$ref": "#/components/schemas/o11y.Sink"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "sinks"
+        ],
+        "type": "object",
+        "x-spiral-kind": "object"
       },
       "o11y.SinkReference": {
         "additionalProperties": false,
@@ -106,6 +525,35 @@
         "x-spiral-safelong": "uint64",
         "x-spiral-safelong-output": "string",
         "x-spiral-wire-type": "uint64"
+      },
+      "o11y.UpdateSinkRequest": {
+        "additionalProperties": false,
+        "description": "Atomically update a sink configuration at the expected revision. This does not move its Table or erase data.",
+        "properties": {
+          "allowedProducerIds": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "expectedRevision": {
+            "$ref": "#/components/schemas/o11y.SinkRevision"
+          },
+          "lifecycle": {
+            "$ref": "#/components/schemas/o11y.EditableSinkLifecycle"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "allowedProducerIds",
+          "expectedRevision",
+          "lifecycle",
+          "name"
+        ],
+        "type": "object",
+        "x-spiral-kind": "object"
       }
     },
     "securitySchemes": {
@@ -154,6 +602,487 @@
         "x-spiral-request-type": null,
         "x-spiral-response-body": "json",
         "x-spiral-response-type": "HealthResponse"
+      }
+    },
+    "/api/sinks/list": {
+      "post": {
+        "description": "List visible sinks in the caller's current installation, filtering resource authorization before pagination.\n\nThis operation returns results in pages. To get the next page, send the `nextPageToken` value of the response as `pageToken` in a new request with the same parameters. When the response has no `nextPageToken`, there are no more pages. A page can have an empty `sinks` list before the last page.",
+        "operationId": "o11y.list_sinks",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/o11y.ListSinksRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/o11y.SinkPage"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:InvalidArgument"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:Unauthenticated"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:NotFound"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:Unavailable"
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:DeadlineExceeded"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-spiral-pagination": {
+          "items": "sinks",
+          "requestToken": "pageToken",
+          "responseToken": "nextPageToken"
+        },
+        "x-spiral-request-body": "json",
+        "x-spiral-request-type": "ListSinksRequest",
+        "x-spiral-response-body": "json",
+        "x-spiral-response-type": "SinkPage"
+      }
+    },
+    "/api/sinks/{sink_id}": {
+      "get": {
+        "description": "Read a sink after checking the caller's current delegated access to its destination.",
+        "operationId": "o11y.get_sink",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sink_id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/o11y.SinkId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/o11y.Sink"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:Unauthenticated"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:NotFound"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:Unavailable"
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:DeadlineExceeded"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-spiral-pagination-exemption": "One sink with at most 64 configured producer identities.",
+        "x-spiral-request-body": "json",
+        "x-spiral-request-type": null,
+        "x-spiral-response-body": "json",
+        "x-spiral-response-type": "Sink"
+      },
+      "patch": {
+        "description": "Update name, producer allowlist and lifecycle after checking current delegated write authority to the existing destination.",
+        "operationId": "o11y.update_sink",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sink_id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/o11y.SinkId"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/o11y.UpdateSinkRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/o11y.Sink"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:InvalidArgument"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:Unauthenticated"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:NotFound"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:Conflict"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:Unavailable"
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:DeadlineExceeded"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-spiral-pagination-exemption": "One sink with at most 64 configured producer identities.",
+        "x-spiral-request-body": "json",
+        "x-spiral-request-type": "UpdateSinkRequest",
+        "x-spiral-response-body": "json",
+        "x-spiral-response-type": "Sink"
+      },
+      "put": {
+        "description": "Create the addressed sink and a stable logs Table using the delegated user's approved Project authority. A conflicting configuration never overwrites an existing sink.",
+        "operationId": "o11y.create_sink",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sink_id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/o11y.SinkId"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/o11y.CreateSinkRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/o11y.Sink"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:InvalidArgument"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:Unauthenticated"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:NotFound"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:Conflict"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:Unavailable"
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:DeadlineExceeded"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-spiral-pagination-exemption": "One sink with at most 64 configured producer identities.",
+        "x-spiral-request-body": "json",
+        "x-spiral-request-type": "CreateSinkRequest",
+        "x-spiral-response-body": "json",
+        "x-spiral-response-type": "Sink"
+      }
+    },
+    "/api/sinks/{sink_id}/logs/search": {
+      "post": {
+        "description": "Read a bounded filtered window from the sink's exact committed Table version using current delegated user authority.",
+        "operationId": "o11y.search_logs",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sink_id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/o11y.SinkId"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/o11y.SearchLogsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/o11y.SearchLogsResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:InvalidArgument"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:Unauthenticated"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:NotFound"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:Unavailable"
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:DeadlineExceeded"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-spiral-pagination-exemption": "A bounded result window reports truncation explicitly; cursor pagination is a separate capability.",
+        "x-spiral-request-body": "json",
+        "x-spiral-request-type": "SearchLogsRequest",
+        "x-spiral-response-body": "json",
+        "x-spiral-response-type": "SearchLogsResponse"
       }
     }
   },
