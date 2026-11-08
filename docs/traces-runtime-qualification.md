@@ -143,3 +143,12 @@ forwarding over TLS, and this deployed short-lived credential renewal path. It
 does not qualify delegated human OAuth, GCP deployment, crash recovery, throughput,
 exactly-once delivery or uninterrupted operation through an authorization-server
 outage. Ordinary retry can duplicate spans after an ambiguous response.
+
+After both workers finished, the provisioner's ownership-checked cleanup preview
+and execution succeeded. Public generated SDK reads for the recorded Project,
+Application, installation and deactivated Workload all returned 404; the remaining
+resource manifest was empty. The exact owned Collector/proxy/network and PostgreSQL
+container were removed, server/renewal processes stopped, and only the generated
+fixture key/token/certificate directory was destroyed. Nonsensitive qualification
+and cleanup manifests were retained. This confirms logical resource cleanup, not
+physical object reclamation outside the platform's lifecycle policies.
