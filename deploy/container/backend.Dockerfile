@@ -16,11 +16,21 @@ ENV CARGO_UNSTABLE_BINDEPS=true
 RUN cargo build --locked --release -p o11y --bin o11y \
     && cargo build --locked --release -p o11y-ingest --example renew_collector_token
 
+FROM golang:1.27.3-trixie@sha256:af1bfc2614ebb1dbd31af514b78740fd678850e76498762b425ecee4c5c6ea80 AS prometheus-build
+WORKDIR /build
+ENV CGO_ENABLED=0 GOTOOLCHAIN=local
+COPY adapters/prometheus/go.mod adapters/prometheus/go.sum ./
+RUN go mod download
+COPY adapters/prometheus/*.go ./
+RUN go build -mod=readonly -trimpath -ldflags="-s -w" -o /o11y-prometheus . \
+    && go version -m /o11y-prometheus
+
 FROM debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2 AS runtime
 RUN apt-get update && apt-get install --no-install-recommends -y ca-certificates libgcc-s1 libstdc++6 \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=build /build/target/release/o11y /usr/local/bin/o11y
 COPY --from=build /build/target/release/examples/renew_collector_token /usr/local/bin/o11y-renew-collector-token
+COPY --from=prometheus-build /o11y-prometheus /usr/local/bin/o11y-prometheus
 USER 65532:65532
 ENV O11Y_BIND=0.0.0.0:8080
 EXPOSE 8080

@@ -95,6 +95,40 @@ change grants, or orchestrate the two services. The helper handles SIGTERM itsel
 [renewal semantics and stock Collector config](../../docs/collector-credentials.md), including
 half-life refresh for short tokens, bounded retry, and permanent OTLP auth failures.
 
+### Run the credentialless Prometheus worker
+
+The backend image also packages `/usr/local/bin/o11y-prometheus` from
+[the focused official evaluator adapter](../../adapters/prometheus/README.md).
+Its separate official Go 1.27.3 builder image is pinned by index digest; the module/checksums
+are locked and the Linux executable is built with `CGO_ENABLED=0`, `GOTOOLCHAIN=local`,
+`-mod=readonly` and `-trimpath`. Only adapter `.go`, `go.mod` and `go.sum` source inputs are
+admitted through `.dockerignore`; no host executable, cache or credential directory is copied.
+
+The default entrypoint remains the Rust backend, with no worker-path environment setting
+in the image. The Rust API/IPC/runtime wiring remains pending; merely packaging the utility
+does not enable an evaluation endpoint or change unconfigured health-only startup.
+Direct CLI checks can explicitly override the entrypoint with no network or credentials:
+
+```sh
+docker run --rm --network none --read-only --cap-drop ALL \
+  --security-opt no-new-privileges \
+  --entrypoint /usr/local/bin/o11y-prometheus o11y-backend:local \
+  plan --query 'rate(requests_total[5m])' --time-ms 1700000000000
+
+# Stdin is ordinary official OTLP zero-point descriptor protobuf, not credentials.
+docker run --rm -i --network none --read-only --cap-drop ALL \
+  --security-opt no-new-privileges \
+  --entrypoint /usr/local/bin/o11y-prometheus o11y-backend:local \
+  describe --raw-metric-name latency --complete-input \
+  < /PRIVATE/RUN/complete-empty-point-descriptors.pb
+```
+
+Plan and describe responses carry the worker protocol, engine and mapping version IDs.
+Description aliases come from the official translator, including sorted histogram family
+aliases. Source authorization, complete input, immutable Table provenance, process bounds and
+hard cancellation remain the future Rust execution host's responsibility. This helper does
+not open a TSDB, start a server, discover tokens or call Spiral services.
+
 Current database transport supports only loopback or a Unix socket, not remote PostgreSQL TLS.
 An external database DSN is not made functional by these images. A reviewed colocated/proxy
 connection or platform TLS support is still needed before qualifying such deployment. The
@@ -196,3 +230,31 @@ These results qualify Linux packaging and the unconfigured HTTP/static shell. Th
 exercise configured Linux PostgreSQL/Spiral access, signal publication, browser OAuth,
 public gRPC ingress, or chart canvas rendering. The separately documented live service
 qualification does not extend those claims to these Linux images.
+
+### Prometheus worker checkpoint
+
+On 2026-11-08, the locked **linux/arm64** backend build passed from app base `871cc07`
+plus describe source commit `fee9cd1d7a6406fb0dc9dd43db1e1ea63958c2cd` and the packaging
+change. All 6,085 reused archive blobs were revalidated against SDK source
+`effb33017ee6039e2b0a69528200df81ec61e19d` before building. The Rust backend and renewal
+example completed their locked release builds. The pinned official Go builder index was
+`sha256:af1bfc2614ebb1dbd31af514b78740fd678850e76498762b425ecee4c5c6ea80`;
+its build metadata confirmed Go 1.27.3, Linux/arm64 and `CGO_ENABLED=0`.
+
+The local backend image identity is
+`sha256:b7d91eae27f2b0b334b019369a497fcf062ce3d2951aa7c9a594fe06b8097c17`.
+The unchanged web image from the metrics checkpoint was reused:
+`sha256:588c06988ef9798448e1873174fc3637495ecd45cf007ee60b926730d556ff53`.
+The existing ownership-checked smoke passed backend health 200, static health 204, proxied
+API health 200, callback fallback 200, missing assets 404, non-root execution and graceful
+exit `[0, 0]`. Its owned containers and private network were removed.
+
+Separate network-disabled, read-only, capability-dropped invocations of the packaged worker
+passed plan and describe checks. A synthetic descriptor was generated with official OTLP Go
+protobuf types outside the build context. Responses verified protocol 1, engine
+`prometheus-v0.316.0`, native plan bounds and sorted cumulative-histogram aliases. Image
+configuration checks confirmed `/usr/local/bin/o11y` remained the default entrypoint at
+UID/GID 65532, with no default `O11Y_PROMETHEUS*` environment setting. No credentials, cloud
+fixture or private key directory was read; images/build cache remain local and no image was
+pushed. These results cover executable packaging and the unconfigured shell, not Rust evaluator
+wiring, configured source reads, interactive authorization or a deployment.

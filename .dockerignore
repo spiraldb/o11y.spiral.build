@@ -7,6 +7,11 @@
 !toolchains/spiral-source.json
 !crates/
 !crates/**
+!adapters/
+!adapters/prometheus/
+!adapters/prometheus/go.mod
+!adapters/prometheus/go.sum
+!adapters/prometheus/*.go
 !package.json
 !package-lock.json
 !tsconfig.json
