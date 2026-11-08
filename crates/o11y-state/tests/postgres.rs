@@ -266,9 +266,47 @@ async fn upgrades_existing_v1_database_without_losing_history() {
         )
         .await
         .unwrap();
-    let installation = scope();
+    // Seed the committed v1 schema directly with checked-in v1 persistence fixtures.
+    // No current adapter is opened until both historical revisions exist.
+    let installation = InstallationScope {
+        organization_id: OrgId::from("org_upgrade_fixture"),
+        installation_id: ClientId::from("inst_upgrade_fixture"),
+    };
+    let id = SinkId(Uuid::parse_str("01900000-0000-7000-8000-000000000001").unwrap());
+    client
+        .execute(
+            "INSERT INTO o11y_state_sinks VALUES ($1,$2,$3,2)",
+            &[
+                &id.0,
+                &installation.organization_id.as_str(),
+                &installation.installation_id.as_str(),
+            ],
+        )
+        .await
+        .unwrap();
+    let fixtures = [
+        include_str!("fixtures/sink-v1-revision-1.json"),
+        include_str!("fixtures/sink-v1-revision-2.json"),
+    ];
+    for (index, fixture) in fixtures.iter().enumerate() {
+        let revision = index as i64 + 1;
+        client
+            .execute(
+                "INSERT INTO o11y_state_sink_revisions VALUES ($1,$2,1,$3)",
+                &[&id.0, &revision, &fixture.as_bytes()],
+            )
+            .await
+            .unwrap();
+    }
+    assert_eq!(
+        client
+            .query_one("SELECT count(*) FROM o11y_state_migrations", &[])
+            .await
+            .unwrap()
+            .get::<_, i64>(0),
+        1
+    );
     let store = db.store(&installation).await;
-    store.create(sink(&installation)).await.unwrap();
     assert_eq!(
         client
             .query_one("SELECT count(*) FROM o11y_state_migrations", &[])
@@ -277,7 +315,88 @@ async fn upgrades_existing_v1_database_without_losing_history() {
             .get::<_, i64>(0),
         2
     );
-    assert_eq!(store.list().await.unwrap().len(), 1);
+    let current = store.named(id.clone()).await.unwrap();
+    assert_eq!(current.name, "after rename");
+    assert_eq!(current.sink.lifecycle, SinkLifecycle::Suspended);
+    assert_eq!(
+        current.sink.snapshot.reference.revision,
+        SinkRevision(2.into())
+    );
+    for (index, fixture) in fixtures.iter().enumerate() {
+        let reference = SinkReference {
+            id: id.clone(),
+            revision: SinkRevision((index as u64 + 1).into()),
+        };
+        let retained = store.retained(reference).await.unwrap();
+        let expected: serde_json::Value = serde_json::from_str(fixture).unwrap();
+        assert_eq!(
+            retained.destinations[0].table_id.0.to_string(),
+            expected["destinations"][0]["table"].as_str().unwrap()
+        );
+        assert_eq!(
+            retained.destinations[0].processing.schema.to_string(),
+            expected["destinations"][0]["schema"].as_str().unwrap()
+        );
+        assert_eq!(
+            retained.destinations[0].processing.processor.to_string(),
+            expected["destinations"][0]["processor"].as_str().unwrap()
+        );
+        assert_eq!(
+            retained
+                .allowed_producer_ids
+                .iter()
+                .map(WorkloadId::as_str)
+                .collect::<Vec<_>>(),
+            expected["producers"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|id| id.as_str().unwrap())
+                .collect::<Vec<_>>()
+        );
+    }
+    let exported = store.export().await.unwrap();
+    let export: serde_json::Value = serde_json::from_slice(&exported).unwrap();
+    for (index, fixture) in fixtures.iter().enumerate() {
+        let payload: Vec<u8> =
+            serde_json::from_value(export["revisions"][index]["payload"].clone()).unwrap();
+        assert_eq!(export["revisions"][index]["current"], 2);
+        // Includes the historical display name and lifecycle, not just snapshot fields.
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&payload).unwrap(),
+            serde_json::from_str::<serde_json::Value>(fixture).unwrap()
+        );
+    }
     drop(store);
-    assert_eq!(db.store(&installation).await.list().await.unwrap().len(), 1);
+    let reopened = db.store(&installation).await;
+    assert_eq!(reopened.named(id).await.unwrap(), current);
+    assert_eq!(reopened.export().await.unwrap(), exported);
+}
+
+#[tokio::test]
+async fn rejects_migration_gaps_and_unknown_future_versions() {
+    for versions in [vec![2_i32], vec![1, 2, 3]] {
+        let db = Database::start().await;
+        let client = db.client().await;
+        client.batch_execute("CREATE TABLE o11y_state_migrations (version integer PRIMARY KEY, checksum bytea NOT NULL)").await.unwrap();
+        for version in versions {
+            let checksum = match version {
+                1 => Sha256::digest(include_bytes!("../migrations/001_sinks.sql")).to_vec(),
+                2 => Sha256::digest(include_bytes!("../migrations/002_installation_lookup.sql"))
+                    .to_vec(),
+                _ => vec![0_u8; 32],
+            };
+            client
+                .execute(
+                    "INSERT INTO o11y_state_migrations VALUES ($1,$2)",
+                    &[&version, &checksum],
+                )
+                .await
+                .unwrap();
+        }
+        assert!(matches!(
+            PostgresSinkStore::open(db.client().await, scope()).await,
+            Err(DomainError::Invalid)
+        ));
+    }
 }

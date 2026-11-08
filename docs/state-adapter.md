@@ -102,8 +102,11 @@ migrate committed SQL, and remove only their own containers. They require real D
 and never silently skip or use a developer database. Tests cover two installations,
 all signal destinations, racing independent clients, rename/config revision retention,
 lifecycle, reopened stores, full export/import, duplicate/unknown import rejection,
-payload corruption, checksum corruption and an existing version 1 database upgraded
-to version 2. Reopening a client is process-state independence, not an OS-crash or
+payload corruption, checksum corruption, migration gaps/unknown future versions, and
+an existing version 1 database upgraded to version 2. The upgrade fixture starts
+with committed version 1 SQL and two checked-in historical configuration payloads
+before opening the current adapter; current and historical names, lifecycle and
+routing survive the upgrade. Reopening a client is process-state independence, not an OS-crash or
 PostgreSQL failover test. Tests use `NoTls` on ephemeral loopback ports only.
 
 Dependencies are development source-pinned to Spiral
