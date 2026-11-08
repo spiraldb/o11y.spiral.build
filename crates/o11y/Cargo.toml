@@ -39,6 +39,9 @@ url = "2"
 uuid.workspace = true
 
 [dev-dependencies]
+prost = "0.14"
+reqwest.workspace = true
+vortex-array = { git = "https://github.com/vortex-data/vortex.git", rev = "7d003295d19d3ba14cbf22e3cc556f656851c2a4" }
 serde.workspace = true
 wiremock = "0.6"
 

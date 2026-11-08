@@ -87,4 +87,43 @@ No Table is automatically created, no cloud fixture is provisioned and no teleme
 is sent by startup. Tests cover configuration absence/partial failure, local DSN
 restrictions, private key permissions, exact-revision routing, bounded Client cache
 and canonical API limits. They do not claim production TLS, durability, capacity or
-a new deployed end-to-end qualification. No GCP deployment is part of this runtime.
+production deployment qualification. No GCP deployment is part of this runtime.
+
+
+## Opt-in configured-runtime qualification
+
+With an explicitly owned fixture from `scripts/spiral_fixture.py`, an existing logs
+Table and a running configured server, run:
+
+```sh
+# O11Y_DATABASE_URL identifies the same disposable local database as the server.
+cargo run -p o11y --example qualify_configured -- \
+  /private/run/manifest.json /private/run/app-private.json \
+  /private/run/producer-private.json http://127.0.0.1:18080 \
+  EXPECTED_TABLE_UUID https://scandal.spiraldb.dev
+```
+
+This is an explicit live test, not a startup action. It checks the active exact
+installation and actual Table identity/owning Project, then creates only the
+fixture's local sink configuration using the committed PostgreSQL state adapter.
+An existing identical configuration is reused; a different one is never overwritten.
+It obtains a renewable producer credential for the canonical HTTPS sink audience,
+sends one current-time synthetic OTLP log, requires a complete official success
+response, and independently reopens the same Table using a renewable installation
+client. The native exact-marker predicate runs before the three-row limit; typed
+columns and the official stored LogRecord protobuf must match. It also requires
+401 for an invalid producer and for producer access to the generated interactive
+`getSink` API. Keys remain in their original private files and errors omit SDK
+bodies and credentials. No cloud resource is created or removed by this example.
+
+On 2026-11-07 this passed against the configured local server, actual PostgreSQL
+state and deployed Spiral services using public SDK source `effb33017e`. Table
+`a8a0c86e-ce1e-4b82-85eb-6ede47a5bd70` published version
+`01a1b962-f55c-73d4-8fc1-85c352d928c3`; one request returned OTLP 200 and the
+independent exact-marker read returned one matching native/protobuf row. Both
+negative checks returned 401. The marker was
+`o11y-configured:025df8f4b9bb49478b90db6c1f6df1b1:814679fb-3997-4538-88a2-d23c3db449b3`.
+This qualifies the PostgreSQL directory, retained-revision routing and actual
+installation-authenticated synchronous publisher composition for that controlled
+run. It does not qualify human OAuth, GCP deployment, throughput, crash recovery or
+exactly-once delivery. Retrying an ambiguous publication can still create duplicates.
