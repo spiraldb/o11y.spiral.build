@@ -1,6 +1,11 @@
-//! Immediate process-local concurrency admission. This is not authorization, a durable
+//! Immediate process-local concurrency and byte-rate admission. This is not authorization, a durable
 //! quota, billing, a distributed lease or a waiting queue. Callers supply already-checked
-//! installation/sink identities and keep the permit until all admitted work has stopped.
+//! installation/sink identities. Concurrency permits live until admitted work has stopped;
+//! byte-rate charges are spent immediately, without refunds or a retained permit.
+mod rate;
+
+pub use rate::{ByteRate, ByteRateError, ByteRateGate, ByteRateLimits};
+
 use std::{collections::HashMap, sync::Arc};
 
 use o11y_model::{ClientId, SinkId};
