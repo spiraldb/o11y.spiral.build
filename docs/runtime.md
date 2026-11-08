@@ -61,7 +61,10 @@ on every request; actual Table writes and Catalog publication enforce current
 destination grants through that installation's client.
 
 Intake loads `directory.retained_named(admitted_snapshot.reference)`, requires exact
-snapshot equality, and reads the historical signal locator from that revision.
+snapshot equality, and reads the historical signal locator from that revision. The logs
+publisher also takes resource-string definitions from that same retained record, verifies
+their content-derived processor identity and projects them against the exact opened Table
+schema. Current configuration cannot substitute for an already admitted revision's mapping.
 Missing locators and mismatched snapshots fail closed. The writer resolves the
 configured Project/branch/path and requires the expected stable Table ID before
 append, then awaits real Catalog publication. It never reloads current routing,

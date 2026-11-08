@@ -115,6 +115,10 @@ No GCP deployment is authorized before Monday, 2026-11-09, and renewed login.
   resource-scoped sink operations and user-authorized queries.
 - [Signal intake](docs/otlp-intake.md) and [Table writer/search](docs/storage-adapter.md): bounded
   synchronous HTTP/protobuf and gRPC signal publication, conventional retries and searchable native fields.
+- [Operational schema/backfill qualification](docs/schema-backfill-qualification.md): public
+  nullable schema changes, real RowID patches, retained snapshots and conflict recovery.
+  Its source-specific direct-writer proof is separate from configured promotions and physical
+  raw-file preservation.
 - [Collector credential renewal](docs/collector-credentials.md): Workload tokens and stock
   bearer-file auth, with explicit rotation and failure limits.
 - [Trace storage/search](docs/traces-storage.md): stable spans, typed protocol data and bounded

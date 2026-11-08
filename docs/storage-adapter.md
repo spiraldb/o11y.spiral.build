@@ -1,10 +1,11 @@
 # Synchronous logs storage
 
-`o11y-storage` provides the first logs-only Table writer. It uses public Spiral SDK
-`Project::branch`, `Snapshot::table`, `Table::append`, `Commit::update_table` and
-`Commit::publish`. Append prepares an immutable Table version; success is returned
-only after Catalog publication also succeeds. It does not mount HTTP routes or
-implement query, schema evolution, broker, journal, lease or replay services.
+`o11y-storage` provides public-SDK writers for logs, spans and metric points, plus bounded
+native query adapters. Writers open the checked Project branch/Table, prepare an immutable
+append version and return success only after Catalog publication succeeds. All writers
+adapt to supported nullable schema additions. Logs can project configured resource strings
+into native columns; the app control API owns schema changes and retained definitions.
+The following sections describe the logs path and shared publication boundaries.
 
 ## Authority and target resolution
 
