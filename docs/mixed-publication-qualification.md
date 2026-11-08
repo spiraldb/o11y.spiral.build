@@ -104,33 +104,61 @@ The third scenario also completed the same public-404, local-resource and secret
 
 ## Reproduction and ownership
 
-Build the qualifier in an isolated worktree containing the host seam and the pinned public
-SDK source. Do not point Cargo at a different target directory. The harness intentionally
-checks the frozen935 main/helper hashes; newer product artifacts need a separately recorded
-qualification. All modes create new fixtures and perform exact ownership-checked cleanup.
-
-This measured native runner requires the retained frozen artifacts; a clean build in a
-different checkout can have different debug-binary hashes. Accepting a freshly built fork
-requires explicit artifact provenance and separate qualification, not relabelling these
-records. Generic artifact preparation and clean-fork qualification remain part of
-[Task #22](https://github.com/spiraldb/o11y.spiral.build/issues/22).
+For a new fork/source commit, prepare native artifacts without credentials or cloud calls:
 
 ```bash
-CARGO_UNSTABLE_BINDEPS=true cargo build --locked -p o11y --example qualify_mixed_runtime
+python3 scripts/setup-spiral.py --source /path/to/clean/pinned/spiraldb
+# Commit fork changes first; both source checkouts must be clean.
+python3 scripts/prepare_mixed_artifacts.py /absolute/existing-parent/new-artifact-bundle
+python3 scripts/prepare_mixed_artifacts.py --validate /absolute/existing-parent/new-artifact-bundle
+# Opt-in live qualification; creates new owned resources, then cleans them:
 uv run scripts/qualify_mixed_runtime.py \
   --organization-id "$SPIRAL_TEST_ORG" \
-  --artifacts /private/tmp/o11y-mixed-runtime-935 \
-  --qualifier "$PWD/target/debug/examples/qualify_mixed_runtime"
-# Separate fresh fixture with the public test-host composition:
-uv run scripts/qualify_mixed_runtime.py \
+  --artifacts /absolute/existing-parent/new-artifact-bundle
+# Independent new fixtures for the other boundaries:
+# Add --publication-only or --catalog-response-loss to the preceding command.
+```
+
+The preparer runs locked native Cargo builds in the ordinary `target` directory and selects
+executables reported by those successful builds, including valid Cargo fingerprint reuse.
+Only ordinary native `target/debug` output is supported; target-directory/environment
+overrides and Cargo-configured cross-target output are rejected before provisioning.
+It freezes main, renewal helper and qualifier copies in a new directory outside both
+checkouts; the parent directory must already exist. The versioned
+manifest records actual clean app/Spiral commits, pin/lock/toolchain hashes, observed
+rustc/Cargo versions, native build platform, commands and executable sizes/SHA-256 values.
+Source is checked before/after building and copying; inode/size/mtime checks reject copying
+races. Files are published before an atomic manifest rename, so an interrupted preparation
+is not a valid bundle. Existing directories and outputs inside either source tree are refused.
+
+The runner validates schema, fixed artifact paths, ownership, file types, permissions,
+platform/toolchain, hashes and actual matching clean checkout/pin/lock state **before**
+credential discovery or provisioning. It uses the frozen qualifier too. Source unavailable,
+changed commit, missing/tampered files and malformed metadata fail closed. Keep the checkout
+at the recorded commit or prepare a new bundle. Artifact creation/validation is offline build
+mechanics, not evidence that the new source has passed a live Spiral qualification. Each new
+live run records its own bundle source for both main and the qualifier's library host.
+
+This records clean source, tools, commands and observed bytes; it is not a signed attestation,
+hermetic build, or promise of identical debug-binary hashes across machines. Cargo user
+configuration and build environment can affect output. The host/toolchain and prepared
+manifest remain trusted operator inputs. Native macOS/Linux are supported here; this does
+not build OCI artifacts or resolve the private-source/released-dependency gate in Task #22.
+
+Historical 935 records above remain unchanged. Explicit compatibility mode validates the
+original main/helper hashes and the retained exact qualifier binary from checkpoint
+`23782d820cec7a7b663823b7326be0e72a686515` (SHA-256
+`760eafa34422ed6fb89093edbc3b61b97de223a6df58b2e41cb79bdaf9127df0`). That qualifier's
+library source is `52eebfcdd98a3d56dbc75cfe00c38e98f7b76503`, distinct from the main/helper
+source `93503810616923700d3051dbfafca2a9b7df403b`. A newly compiled binary is not accepted
+under these historical identities. There is no automatic historical fallback.
+
+```bash
+uv run scripts/qualify_mixed_runtime.py --historical-935 \
   --organization-id "$SPIRAL_TEST_ORG" \
-  --artifacts /private/tmp/o11y-mixed-runtime-935 \
-  --qualifier "$PWD/target/debug/examples/qualify_mixed_runtime" --publication-only
-# Separate fresh fixture for SDK commit acknowledgment loss:
-uv run scripts/qualify_mixed_runtime.py \
-  --organization-id "$SPIRAL_TEST_ORG" \
-  --artifacts /private/tmp/o11y-mixed-runtime-935 \
-  --qualifier "$PWD/target/debug/examples/qualify_mixed_runtime" --catalog-response-loss
+  --artifacts /path/to/retained/frozen935-main-and-helper \
+  --qualifier /path/to/retained/exact-23782d8-qualifier
+# The same explicit historical flag is required with either fault mode.
 ```
 
 The existing owned-fixture provisioner creates the first Project and identity set. An exact
