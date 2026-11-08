@@ -34,6 +34,7 @@ fn request() -> SearchLogsRequest {
         service_name: Some("checkout".into()),
         trace_id: None,
         span_id: None,
+        resource_filters: vec![],
         minimum_severity: Some(9),
         body_contains: None,
         max_rows: 2,
@@ -75,7 +76,7 @@ fn batch(bodies: Vec<Option<&str>>) -> RecordBatch {
 
 #[test]
 fn actual_public_expression_kernels_enforce_time_service_and_severity_before_limit() {
-    let options = scan_options(&request(), &sink()).unwrap();
+    let options = scan_options(&request(), &sink(), &[]).unwrap();
     assert_eq!(options.limit, Some(3));
     let array = StructArray::from_fields(&[
         (
@@ -135,7 +136,10 @@ fn actual_public_expression_kernels_enforce_time_service_and_severity_before_lim
 fn body_contains_is_explicitly_literal_and_parameters_never_become_syntax() {
     let mut request = request();
     request.body_contains = Some(".*' OR true --".into());
-    let expression = scan_options(&request, &sink()).unwrap().filter.unwrap();
+    let expression = scan_options(&request, &sink(), &[])
+        .unwrap()
+        .filter
+        .unwrap();
     let proto = Expr::decode(expression.to_bytes().unwrap().as_slice()).unwrap();
     let contains = &proto.children[1];
     assert_eq!(contains.id, "spql.str.contains");
@@ -156,7 +160,8 @@ fn rows_and_byte_limits_are_honest_and_do_not_allocate_oversized_output() {
             &mut output,
             &batch(vec![Some("one"), None]),
             &request,
-            &mut bytes
+            &mut bytes,
+            &[]
         )
         .unwrap()
     );
@@ -168,7 +173,8 @@ fn rows_and_byte_limits_are_honest_and_do_not_allocate_oversized_output() {
             &mut output,
             &batch(vec![Some("extra")]),
             &request,
-            &mut bytes
+            &mut bytes,
+            &[]
         )
         .unwrap()
     );
@@ -183,7 +189,8 @@ fn rows_and_byte_limits_are_honest_and_do_not_allocate_oversized_output() {
             &mut output,
             &batch(vec![Some("\\\"\nlarge")]),
             &tight,
-            &mut bytes
+            &mut bytes,
+            &[]
         )
         .unwrap()
     );
@@ -226,7 +233,7 @@ fn null_required_fields_fail_instead_of_inventing_defaults() {
     let mut columns = original.columns().to_vec();
     columns[0] = Arc::new(UInt64Array::from(vec![None::<u64>]));
     let corrupt = RecordBatch::try_new(original.schema(), columns).unwrap();
-    let view = LogBatch::new(&corrupt).unwrap();
+    let view = LogBatch::new(&corrupt, &[]).unwrap();
     assert_eq!(view.response_bytes(0), Err(DomainError::Unavailable));
 }
 
@@ -342,7 +349,7 @@ fn correlation_batch() -> RecordBatch {
 
 // Apply the actual public expression, then its native N+1 limit. No residual Rust filter.
 fn correlated_selection(batch: &RecordBatch, request: &SearchLogsRequest) -> RecordBatch {
-    let options = scan_options(request, &sink()).unwrap();
+    let options = scan_options(request, &sink(), &[]).unwrap();
     assert_eq!(options.batch_rows, Some(128));
     let session = VortexSession::empty();
     let mut context = session.create_execution_ctx();
@@ -421,7 +428,7 @@ fn public_binary_trace_and_span_filters_precede_limit_and_keep_all_native_scopes
     assert_eq!(selected_indices(&selected), [131]); // Match beyond 130 preceding noise rows.
     let mut result = result();
     let mut bytes = RESPONSE_OVERHEAD;
-    assert!(!consume_batch(&mut result, &selected, &request, &mut bytes).unwrap());
+    assert!(!consume_batch(&mut result, &selected, &request, &mut bytes, &[]).unwrap());
     assert_eq!(result.rows.len(), 1);
     assert_eq!(result.truncation, None);
     assert_eq!(result.rows[0].service_name.as_deref(), Some("inventory"));
@@ -446,13 +453,13 @@ fn correlation_preserves_unfiltered_defaults_and_reports_row_and_byte_truncation
     assert_eq!(selected_indices(&selected), [130, 132]); // Native limit is N+1 after correlation.
     let mut rows = result();
     let mut bytes = RESPONSE_OVERHEAD;
-    assert!(consume_batch(&mut rows, &selected, &request, &mut bytes).unwrap());
+    assert!(consume_batch(&mut rows, &selected, &request, &mut bytes, &[]).unwrap());
     assert_eq!(rows.rows.len(), 1);
     assert_eq!(rows.truncation, Some(LogSearchLimit::Rows));
     let mut bounded = result();
     let mut bytes = RESPONSE_OVERHEAD;
     request.max_response_bytes = RESPONSE_OVERHEAD + 1;
-    assert!(consume_batch(&mut bounded, &selected, &request, &mut bytes).unwrap());
+    assert!(consume_batch(&mut bounded, &selected, &request, &mut bytes, &[]).unwrap());
     assert!(bounded.rows.is_empty());
     assert_eq!(bounded.truncation, Some(LogSearchLimit::ResponseBytes));
 }
@@ -487,7 +494,7 @@ fn body_and_binary_correlation_are_one_native_conjunction() {
     request.body_contains = Some("literal.*[]".into());
     request.trace_id = Some([1; 16]);
     request.span_id = Some([2; 8]);
-    let options = scan_options(&request, &sink()).unwrap();
+    let options = scan_options(&request, &sink(), &[]).unwrap();
     let proto = Expr::decode(options.filter.unwrap().to_bytes().unwrap().as_slice()).unwrap();
     fn contains<'a>(node: &'a Expr, id: &str, found: &mut Vec<&'a Expr>) {
         if node.id == id {
@@ -570,7 +577,7 @@ fn native_best_available_time_obeys_precedence_and_preserves_raw_clocks() {
     );
     let mut result = result();
     let mut bytes = RESPONSE_OVERHEAD;
-    assert!(!consume_batch(&mut result, &selected, &request, &mut bytes).unwrap());
+    assert!(!consume_batch(&mut result, &selected, &request, &mut bytes, &[]).unwrap());
     let observed = &result.rows[1];
     assert_eq!(
         (
@@ -646,7 +653,7 @@ fn native_time_fallback_precedes_sparse_trace_span_limit() {
     assert_eq!(selected_events(&selected), ["row_130", "row_131"]); // Both qualifying rows are after >128 noise.
     let mut truncated = result();
     let mut bytes = RESPONSE_OVERHEAD;
-    assert!(consume_batch(&mut truncated, &selected, &request, &mut bytes).unwrap());
+    assert!(consume_batch(&mut truncated, &selected, &request, &mut bytes, &[]).unwrap());
     assert_eq!(truncated.rows[0].event_name, "row_130");
     assert_eq!(truncated.rows[0].time_unix_nanos, 0);
     assert_eq!(truncated.truncation, Some(LogSearchLimit::Rows));
@@ -654,7 +661,7 @@ fn native_time_fallback_precedes_sparse_trace_span_limit() {
     let selected = correlated_selection(&batch, &request);
     let mut complete = result();
     let mut bytes = RESPONSE_OVERHEAD;
-    assert!(!consume_batch(&mut complete, &selected, &request, &mut bytes).unwrap());
+    assert!(!consume_batch(&mut complete, &selected, &request, &mut bytes, &[]).unwrap());
     assert_eq!(complete.rows.len(), 2);
     assert!(complete.truncation.is_none());
 }
@@ -676,9 +683,154 @@ fn stored_null_clocks_are_not_zero_sentinels_and_selected_corruption_fails_close
         selected_events(&selected),
         ["row_3", "row_4", "row_5", "row_6"]
     );
-    let view = LogBatch::new(&selected).unwrap();
+    let view = LogBatch::new(&selected, &[]).unwrap();
     for row in 0..3 {
         assert_eq!(view.response_bytes(row), Err(DomainError::Unavailable));
     }
     assert!(view.response_bytes(3).is_ok());
+}
+
+fn promotions() -> Vec<ResourceStringPromotion> {
+    vec![
+        ResourceStringPromotion {
+            column_name: "attr_customer".into(),
+            attribute_key: "customer".into(),
+        },
+        ResourceStringPromotion {
+            column_name: "attr_zone".into(),
+            attribute_key: "zone".into(),
+        },
+    ]
+}
+fn promoted_batch(values: Vec<Option<&str>>) -> RecordBatch {
+    let base = time_batch(&vec![(Some(11), Some(12), Some(13)); values.len()]);
+    let mut fields = base.schema().fields().to_vec();
+    let mut columns = base.columns().to_vec();
+    fields.extend(
+        promotions()
+            .iter()
+            .map(|v| Arc::new(Field::new(&v.column_name, DataType::Utf8, true))),
+    );
+    columns.push(Arc::new(StringArray::from(values)));
+    columns.push(Arc::new(StringArray::from(vec![
+        None::<&str>;
+        base.num_rows()
+    ])));
+    RecordBatch::try_new(Arc::new(Schema::new(fields)), columns).unwrap()
+}
+#[test]
+fn resource_filters_are_native_before_sparse_limit_and_empty_excludes_null() {
+    let mut values = vec![Some("noise"); 130];
+    values.extend([None, Some(""), Some(""), Some("other")]);
+    let source = promoted_batch(values);
+    let mut request = request();
+    request.max_rows = 1;
+    request.resource_filters = vec![ResourceStringFilter {
+        column_name: "attr_customer".into(),
+        value: "".into(),
+    }];
+    let selected = correlated_selection(&source, &request);
+    assert_eq!(selected_events(&selected), ["row_131", "row_132"]);
+    let options = scan_options(&request, &sink(), &promotions()).unwrap();
+    assert!(options.columns.unwrap().contains(&"attr_zone".into()));
+    let mut output = result();
+    let mut bytes = RESPONSE_OVERHEAD;
+    assert!(consume_batch(&mut output, &selected, &request, &mut bytes, &promotions()).unwrap());
+    assert_eq!(output.truncation, Some(LogSearchLimit::Rows));
+    assert_eq!(
+        output.rows[0].resource_values,
+        BTreeMap::from([
+            ("attr_customer".into(), Some("".into())),
+            ("attr_zone".into(), None)
+        ])
+    );
+}
+#[test]
+fn projected_resource_schema_is_required_even_for_empty_results() {
+    let definitions = promotions();
+    let empty = promoted_batch(vec![]);
+    validate_resource_schema(empty.schema().as_ref(), &definitions).unwrap();
+    assert_eq!(
+        validate_resource_schema(batch(vec![]).schema().as_ref(), &definitions),
+        Err(DomainError::Unavailable)
+    );
+    for (dtype, nullable) in [
+        (DataType::UInt64, true),
+        (DataType::Utf8, false),
+        (DataType::LargeUtf8, true),
+    ] {
+        let schema = Schema::new(vec![
+            Field::new("attr_customer", dtype, nullable),
+            Field::new("attr_zone", DataType::Utf8, true),
+        ]);
+        assert_eq!(
+            validate_resource_schema(&schema, &definitions),
+            Err(DomainError::Unavailable)
+        );
+    }
+}
+#[test]
+fn resource_request_validation_and_visible_membership_are_distinct() {
+    let mut request = request();
+    request.resource_filters = vec![ResourceStringFilter {
+        column_name: "attr_unknown".into(),
+        value: "".into(),
+    }];
+    request.validate().unwrap();
+    assert_eq!(
+        validate_filter_membership(&request.resource_filters, &promotions()),
+        Err(DomainError::Invalid)
+    );
+    request
+        .resource_filters
+        .push(request.resource_filters[0].clone());
+    assert_eq!(request.validate(), Err(DomainError::Invalid));
+    request.resource_filters.truncate(1);
+    request.resource_filters[0].value = "é".repeat(513);
+    assert_eq!(request.validate(), Err(DomainError::Invalid));
+    request.resource_filters[0].value.clear();
+    request.resource_filters[0].column_name = "body_text".into();
+    assert_eq!(request.validate(), Err(DomainError::Invalid));
+    request.resource_filters = (0..17)
+        .map(|i| ResourceStringFilter {
+            column_name: format!("attr_field_{i}"),
+            value: String::new(),
+        })
+        .collect();
+    assert_eq!(request.validate(), Err(DomainError::Invalid));
+}
+#[test]
+fn resource_names_values_and_nulls_are_budgeted_before_clone() {
+    let definitions = promotions();
+    let source = promoted_batch(vec![Some("\"\\\n")]);
+    let baseline = LogBatch::new(&source, &[])
+        .unwrap()
+        .response_bytes(0)
+        .unwrap();
+    let view = LogBatch::new(&source, &definitions).unwrap();
+    let cost = view.response_bytes(0).unwrap();
+    assert_eq!(
+        cost - baseline,
+        32 + 6 * ("attr_customer".len() + "attr_zone".len() + 3)
+    );
+    let mut request = request();
+    request.max_response_bytes = RESPONSE_OVERHEAD + cost - 1;
+    let mut output = result();
+    let mut bytes = RESPONSE_OVERHEAD;
+    assert!(consume_batch(&mut output, &source, &request, &mut bytes, &definitions).unwrap());
+    assert!(output.rows.is_empty());
+    assert_eq!(output.truncation, Some(LogSearchLimit::ResponseBytes));
+    assert_eq!(bytes, RESPONSE_OVERHEAD);
+}
+
+#[test]
+fn resource_byte_arithmetic_overflow_fails_closed() {
+    assert_eq!(
+        checked_response_bytes(16, [usize::MAX]),
+        Err(DomainError::Unavailable)
+    );
+    assert_eq!(
+        checked_response_bytes(usize::MAX, [1]),
+        Err(DomainError::Unavailable)
+    );
 }
