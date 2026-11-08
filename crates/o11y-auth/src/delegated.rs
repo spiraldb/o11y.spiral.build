@@ -189,13 +189,17 @@ impl DelegatedAuthenticator {
         &self,
         auth: &AuthHeader,
     ) -> Result<DelegatedContext, DelegatedAuthError> {
-        let token = auth
+        let (scheme, token) = auth
             .as_str()
-            .strip_prefix("Bearer ")
-            .filter(|token| {
-                !token.is_empty() && !token.chars().any(|c| c.is_whitespace() || c.is_control())
-            })
+            .split_once(' ')
             .ok_or(DelegatedAuthError::Unauthorized)?;
+        let token = token.trim_start_matches(' ');
+        if !scheme.eq_ignore_ascii_case("bearer")
+            || token.is_empty()
+            || token.chars().any(|c| c.is_whitespace() || c.is_control())
+        {
+            return Err(DelegatedAuthError::Unauthorized);
+        }
         if auth.resource().is_some_and(|resource| {
             resource.trim_end_matches('/') != self.api_url.as_str().trim_end_matches('/')
         }) {

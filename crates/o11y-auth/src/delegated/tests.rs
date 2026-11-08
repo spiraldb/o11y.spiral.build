@@ -422,3 +422,21 @@ async fn expired_context_cannot_issue_configuration_or_resource_requests() {
     );
     assert!(server.received_requests().await.unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn bearer_scheme_is_case_insensitive_and_accepts_ascii_space_separator() {
+    let server = MockServer::start().await;
+    mount_verification(&server, verification()).await;
+    mount_discovery(&server, discovery(&server)).await;
+    let verifier = authenticator(&server);
+    for scheme in ["bearer ", "BEARER  ", "Bearer   "] {
+        let ctx = verifier
+            .authenticate(&AuthHeader::new(format!("{scheme}{TOKEN}")))
+            .await
+            .unwrap();
+        assert_eq!(
+            ctx.require_installation().unwrap().installation_id,
+            ClientId::from("inst_test")
+        );
+    }
+}
