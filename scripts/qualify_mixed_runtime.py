@@ -23,6 +23,8 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import prepare_mixed_artifacts as artifacts
+
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location(
     "configured_qualification", ROOT / "deploy/container/qualify_configured.py"
@@ -45,11 +47,14 @@ def grant_matches(grant, project_ids, scopes):
     )
 
 
-SOURCE = "93503810616923700d3051dbfafca2a9b7df403b"
-BINARY_HASHES = {
+HISTORICAL_SOURCE = "93503810616923700d3051dbfafca2a9b7df403b"
+HISTORICAL_BINARY_HASHES = {
     "o11y": "807c176e545251e507f84c21761bd36d41b39fb3b59e536ac35d1d71e1670b2e",
     "renew_collector_token": "5324d760f7372527b389d589b9e97c8535862071e1e8381e36900a858ad16af7",
 }
+HISTORICAL_QUALIFIER_SHA256 = "760eafa34422ed6fb89093edbc3b61b97de223a6df58b2e41cb79bdaf9127df0"
+HISTORICAL_QUALIFIER_CHECKPOINT = "23782d820cec7a7b663823b7326be0e72a686515"
+HISTORICAL_LIBRARY_SOURCE = "52eebfcdd98a3d56dbc75cfe00c38e98f7b76503"
 
 
 def write_json(path, value):
@@ -189,12 +194,38 @@ class Processes:
             self.stop(proc)
 
 
+def select_artifacts(args):
+    if args.artifacts.is_symlink():
+        raise Failure("artifact_directory_symlink")
+    args.artifacts = args.artifacts.resolve(strict=True)
+    artifact_manifest = None
+    if args.historical_935:
+        for name, expected in HISTORICAL_BINARY_HASHES.items():
+            if artifacts.binary_digest(args.artifacts / name) != expected:
+                raise Failure("historical_frozen_binary_identity")
+        if args.qualifier is None or not args.qualifier.is_file():
+            raise Failure("historical_qualifier_required")
+        artifacts.regular(args.qualifier, artifacts.MAX_BINARY_BYTES, executable=True)
+        args.qualifier = args.qualifier.resolve(strict=True)
+        if artifacts.binary_digest(args.qualifier) != HISTORICAL_QUALIFIER_SHA256:
+            raise Failure("historical_qualifier_identity")
+        source = HISTORICAL_SOURCE
+        binary_hashes = HISTORICAL_BINARY_HASHES
+    else:
+        artifact_manifest = artifacts.validate(args.artifacts)
+        selected = args.artifacts / "qualify_mixed_runtime"
+        if args.qualifier is not None and args.qualifier.resolve() != selected.resolve():
+            raise Failure("qualifier_must_match_prepared_bundle")
+        args.qualifier = selected
+        source = artifact_manifest["source"]["app_commit"]
+        binary_hashes = {
+            name: entry["sha256"] for name, entry in artifact_manifest["artifacts"].items()
+        }
+    return artifact_manifest, source, binary_hashes
+
+
 def run(args):
-    for name, digest in BINARY_HASHES.items():
-        if hashlib.sha256((args.artifacts / name).read_bytes()).hexdigest() != digest:
-            raise Failure("frozen_binary_identity")
-    if not args.qualifier.is_file():
-        raise Failure("qualifier_unavailable")
+    artifact_manifest, source, binary_hashes = select_artifacts(args)
     token = uuid.uuid4().hex
     state = Path(tempfile.mkdtemp(prefix="o11y-mixed-"))
     state.chmod(0o700)
@@ -211,8 +242,17 @@ def run(args):
     )
     evidence = {
         "owner": token,
-        "backend_source": SOURCE,
-        "binary_hashes": BINARY_HASHES,
+        "backend_source": source,
+        "binary_hashes": binary_hashes,
+        "artifact_manifest": artifact_manifest,
+        "historical_935": args.historical_935,
+        "qualifier_sha256": HISTORICAL_QUALIFIER_SHA256
+        if args.historical_935
+        else binary_hashes["qualify_mixed_runtime"],
+        "backend_artifact_role": "o11y",
+        "qualifier_source_checkpoint": HISTORICAL_QUALIFIER_CHECKPOINT
+        if args.historical_935
+        else source,
         "human_oauth_qualified": False,
         "two_installations_qualified": False,
     }
@@ -419,7 +459,13 @@ def run(args):
             else [str(args.artifacts / "o11y")]
         )
         if args.publication_only or args.catalog_response_loss:
-            evidence["backend_source"] = "52eebfc"
+            evidence["backend_source"] = (
+                HISTORICAL_LIBRARY_SOURCE if args.historical_935 else source
+            )
+            evidence["backend_artifact_role"] = "qualify_mixed_runtime"
+            evidence["qualifier_library_source"] = (
+                HISTORICAL_LIBRARY_SOURCE if args.historical_935 else source
+            )
             evidence["backend_composition"] = (
                 "public configured_router_with_http; one SDK attempt; "
                 "trusted exact-Project publication fault"
@@ -896,7 +942,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--organization-id", required=True)
     parser.add_argument("--artifacts", type=Path, required=True)
-    parser.add_argument("--qualifier", type=Path, required=True)
+    parser.add_argument(
+        "--qualifier", type=Path, help="Historical mode only; prepared mode freezes it too"
+    )
+    parser.add_argument(
+        "--historical-935",
+        action="store_true",
+        help="Explicit original frozen935 compatibility mode; never a fallback",
+    )
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument(
         "--publication-only",
