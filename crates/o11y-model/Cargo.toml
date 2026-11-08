@@ -14,3 +14,7 @@ futures.workspace = true
 o11y-api.workspace = true
 thiserror.workspace = true
 uuid.workspace = true
+spiral-sdk = { path = "../../.upstream/spiraldb/lang/rust/spiral-sdk", default-features = false }
+
+[dev-dependencies]
+serde_json.workspace = true
