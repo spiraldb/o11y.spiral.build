@@ -30,6 +30,13 @@ Preserve these instructions in issue/PR handoffs:
   Prioritize install -> configure a sink -> send telemetry -> explore it. A separate broker,
   app publication journal, stale-writer fencing or cross-store recovery protocol is not a
   prerequisite for synchronous publish-before-ack intake. Add these only for a concrete need.
+- The user clarified on 2026-11-08: prefer Vortex-native columnar layouts, encodings,
+  compression and statistics for observability. Keep useful query/aggregation fields native
+  rather than relying only on opaque protobuf columns. Custom encoding/layout/compressor or
+  aggregate-statistic extensions are in scope when measurements justify them, with reusable
+  implementation in Spiral/Vortex and app access through public APIs. The reported 10x versus
+  Parquet is a workload hypothesis, not an established app performance claim. Follow the
+  platform benchmark procedure before making speed/cost claims; paid runners still need approval.
 - No GCP deployment before Monday, 2026-11-09, and renewed user login. Local validation and
   preparing deployment artifacts are authorized; passing a local test is not cloud qualification.
 - Orb Docker integration is authorized. Spiral Organization test Projects/installations may be

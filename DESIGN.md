@@ -100,8 +100,9 @@ Use stable logical Tables per actual ownership/schema/retention policy. Time and
 organization belongs beneath the resource model, not in daily/per-host/per-series Tables.
 
 Logs retain typed OTel fields, attributes, resource/scope identity, event/observed/ingest time,
-severity/body and trace/span correlation. Traces retain spans, events and links, with
-rebuildable selective trace-ID indexes and time/service summaries. Metrics retain canonical
+severity/body and trace/span correlation. Traces retain spans, events and links with native
+trace-ID/time/service predicates; add a rebuildable selective index or summary only when
+measured work requires it. Metrics retain canonical
 series identity, typed points and mergeable rollups with explicit temporality, resets,
 histograms, exemplars, duplicates and staleness behavior.
 
@@ -121,6 +122,35 @@ APIs or silently emulated by a generic join.
 Table maintenance belongs to Table policies. Logical expiry, buffer trimming and safe physical
 reclamation are separate. Do not add an app maintenance scheduler or delete objects behind
 Spiral. A visible query cutoff alone does not establish bounded physical storage.
+
+## Vortex physical design
+
+Favor the platform's native Vortex columnar path for observability. Canonical storage exposes
+useful identity, time, service, numeric and distribution fields as typed columns so native
+filtering, compression and statistics can work on them. Official protobuf columns preserve
+known OTLP attributes/events/links/context; they are not a substitute for the native fields
+needed by common queries. Schema evolution and cheap column appends let additional useful
+fields be promoted without rewriting raw telemetry.
+
+Physical design is workload-specific: time/service locality for logs, trace-ID and time access
+for spans, and series/time plus typed numeric/histogram arrays for metrics. Evaluate existing
+encodings, layouts, compressors and statistics before adding a separate index or datastore.
+Custom Vortex encodings/compressors, layout choices and aggregate statistics for zones,
+footers or Arbor are valid options when measurements justify them. Keep reusable extensions
+in Spiral/Vortex and expose supported controls through public platform APIs; app code must
+not edit manifests, import private engine internals or install upward service callbacks.
+
+Statistics used to skip data must be exact or conservative for their source/version and remain
+valid across append, schema/enrichment column additions and maintenance. Unknown or stale
+statistics cannot justify dropping possible matches. New aggregate states need correct merge
+semantics; histogram/quantile handling must not average percentile outputs.
+
+Compare representative native/Vortex and Parquet workloads using the platform's benchmark
+procedure, recording correctness, cold/warm behavior, bytes scanned, pruning, compression,
+write/maintenance work and latency. The reported 10x observability advantage is a hypothesis
+to test, not a product claim. Performance work and public layout controls are tracked under
+[Epic #1](https://github.com/spiraldb/o11y.spiral.build/issues/1) and the owning platform
+[layout task](https://github.com/spiraldb/spiraldb/issues/9780).
 
 ## Queries and experience
 
