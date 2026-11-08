@@ -1,0 +1,49 @@
+# Local collection qualification profile. No application durable-acceptance claim.
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+        max_recv_msg_size_mib: 1
+      http:
+        endpoint: 0.0.0.0:4318
+        max_request_body_size: 1048576
+exporters:
+  otlphttp/intake:
+    endpoint: ${env:O11Y_INTAKE_ENDPOINT}
+    compression: none
+    timeout: 2s
+    sending_queue:
+      enabled: true
+      storage: file_storage
+      sizer: bytes
+      queue_size: 8192
+      num_consumers: 1
+      block_on_overflow: false
+      wait_for_result: false
+    retry_on_failure:
+      enabled: true
+      initial_interval: 1s
+      max_interval: 2s
+      max_elapsed_time: 0s
+extensions:
+  file_storage:
+    directory: /var/lib/otelcol/queue
+    create_directory: true
+    fsync: true
+    recreate: false
+  health_check:
+    endpoint: 0.0.0.0:13133
+service:
+  extensions: [file_storage, health_check]
+  # Intentionally no batch processor or queue batching before persistence.
+  pipelines:
+    logs:
+      receivers: [otlp]
+      exporters: [otlphttp/intake]
+    metrics:
+      receivers: [otlp]
+      exporters: [otlphttp/intake]
+    traces:
+      receivers: [otlp]
+      exporters: [otlphttp/intake]
