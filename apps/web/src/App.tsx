@@ -44,7 +44,10 @@ export function App({
       <div className="application">
         <header className="masthead">
           <Brand />
-          <Status tone="idle">Setup needed</Status>
+          <div className="account-actions">
+            <DocumentationLink />
+            <Status tone="idle">Setup needed</Status>
+          </div>
         </header>
         <main className="welcome">
           <span className="eyebrow">
@@ -85,8 +88,20 @@ export function App({
   );
 }
 
+export function DocumentationLink() {
+  return (
+    <a className="documentation-link" href="/docs">
+      Documentation
+    </a>
+  );
+}
+
 function Footer() {
-  return <footer>Built on Spiral · Open source observability</footer>;
+  return (
+    <footer>
+      Built on Spiral · Open source observability · <DocumentationLink />
+    </footer>
+  );
 }
 
 function ConnectedApp({
@@ -112,6 +127,7 @@ function ConnectedApp({
       <header className="masthead">
         <Brand />
         <div className="account-actions">
+          <DocumentationLink />
           {auth.status === "signed-in" ? (
             <>
               <span className="account-name">

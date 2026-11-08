@@ -3,8 +3,9 @@ import { createRoot } from "react-dom/client";
 import { Theme } from "@spiraldb/react/theme";
 import "@spiraldb/react/styles.css";
 
-import { App, Brand } from "./App.tsx";
+import { App, Brand, DocumentationLink } from "./App.tsx";
 import { configuration, createRuntime, finishRedirect } from "./auth.ts";
+import { Documentation } from "./documentation.tsx";
 import "./styles.css";
 
 const element = document.getElementById("root");
@@ -12,6 +13,20 @@ if (!element) throw new Error("Application root is missing");
 const root = createRoot(element);
 
 async function start() {
+  // Documentation is public even when deployment settings or sign-in are unavailable.
+  if (
+    window.location.pathname === "/docs" ||
+    window.location.pathname === "/docs/"
+  ) {
+    root.render(
+      <StrictMode>
+        <Theme appearance="dark">
+          <Documentation brand={<Brand />} />
+        </Theme>
+      </StrictMode>,
+    );
+    return;
+  }
   let runtime;
   let configurationError;
   let callbackFailure;
@@ -25,6 +40,7 @@ async function start() {
             <div className="application">
               <header className="masthead">
                 <Brand />
+                <DocumentationLink />
               </header>
               <main>
                 <p role="status">Completing Spiral sign-in…</p>

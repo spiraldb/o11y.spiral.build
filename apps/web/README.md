@@ -1,5 +1,11 @@
 # Observability web client
 
+The user guide ships in the web application at `/docs` (also `/docs/`). It is public
+and opens before sign-in or deployment configuration, so setup instructions remain
+available when the application cannot connect. The docs-next Apps page is a short
+overview linking to the application. Static hosting must preserve the SPA fallback
+for `/docs`, as the included nginx configuration does.
+
 The web client signs users in with the public `@spiraldb/sdk` `BrowserAuth` authorization
 code + PKCE flow. The SDK restores and refreshes the browser session and revokes it on
 sign-out. The refresh credential uses tab-scoped session storage; access tokens stay in

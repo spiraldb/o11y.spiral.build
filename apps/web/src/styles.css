@@ -476,3 +476,76 @@ dd {
 .alert-panel .table-scroll {
   overflow-x: auto;
 }
+
+/* The public guide uses the same theme without an authenticated app provider. */
+.documentation-link,
+.documentation-page a:not(.brand) {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.documentation-link:focus-visible,
+.documentation-page a:focus-visible {
+  outline: 2px solid var(--sp-accent-ink);
+  outline-offset: 4px;
+}
+.documentation-content {
+  max-width: 1000px;
+  padding-top: 48px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+.documentation-content h1 {
+  font-size: clamp(2rem, 5vw, 3rem);
+}
+.documentation-content h2 {
+  margin-top: 2.5rem;
+}
+.documentation-content h3 {
+  margin-top: 1.75rem;
+}
+.documentation-content section {
+  scroll-margin-top: 24px;
+}
+.documentation-nav,
+.documentation-footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+}
+.documentation-nav {
+  padding: 16px 20px;
+  border: 1px solid var(--sp-line);
+  border-radius: var(--sp-radius);
+}
+.documentation-content pre {
+  max-width: 100%;
+  overflow-x: auto;
+  padding: 16px;
+  border: 1px solid var(--sp-line);
+  border-radius: var(--sp-radius);
+  line-height: 1.5;
+}
+.documentation-content code {
+  font-size: 0.9em;
+}
+.documentation-content table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  border-collapse: collapse;
+}
+.documentation-content th,
+.documentation-content td {
+  padding: 10px;
+  border: 1px solid var(--sp-line);
+  text-align: left;
+}
+@media (max-width: 600px) {
+  .documentation-header {
+    padding: 20px;
+    flex-wrap: wrap;
+  }
+  .documentation-content {
+    padding: 32px 20px 48px;
+  }
+}
