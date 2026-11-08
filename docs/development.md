@@ -71,12 +71,12 @@ and TypeScript package together. Do not edit generated files. Protocol-prescribe
 OTLP and OAuth endpoints retain their standard bindings when implemented.
 
 The shared model crate reuses generated sink identities, revisions, and signals.
-Its draft buffer/publication boundaries are internal domain interfaces, not another
-HTTP representation. Buffer read/replay/checkpoint and publication-ledger interfaces
-are not defined yet. Buffer implementations must meet their documented durability
-model; the foundation does not supply one. Ledger epochs alone do not fence a
-Spiral publication: the eventual publication adapter must enforce or reconcile stale
-workers and unknown outcomes.
+Its buffer/replay/checkpoint and publication-ledger boundaries are internal domain
+interfaces, not another HTTP representation. They are optional foundations for a future
+asynchronous mode. Start with synchronous SDK publication before acknowledgment and
+documented at-least-once retries; unknown commit responses may produce duplicates.
+A separate buffer or app recovery ledger is not required. See
+[domain contracts](domain-contracts.md) for the optional interfaces and their limits.
 
 An accepted envelope contains the admitted OTLP subset after policy processing,
 preserving the remaining types losslessly. Rejected records and pre-redaction values
@@ -96,7 +96,7 @@ sequence 2. The eventual replay/checkpoint protocol must enforce this isolation.
 python3 scripts/contracts.py --check
 uv tool run ruff@0.17.4 format --check scripts/contracts.py scripts/setup-spiral.py scripts/spiral_source.py scripts/test_spiral_source.py
 uv tool run ruff@0.17.4 check scripts/contracts.py scripts/setup-spiral.py scripts/spiral_source.py scripts/test_spiral_source.py
-python3 -m unittest discover -s scripts -p 'test_*.py'
+uv run --isolated --no-project --with opentelemetry-proto==1.38.0 python -m unittest discover -s scripts -p 'test_*.py'
 cargo fmt --check
 cargo test --locked --workspace
 cargo clippy --locked --workspace --all-targets -- -D warnings

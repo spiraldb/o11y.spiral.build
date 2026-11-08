@@ -19,9 +19,9 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - name: Check bootstrap and generator scripts
         run: |
-          uv tool run ruff@0.17.4 format --check scripts
-          uv tool run ruff@0.17.4 check scripts
-          python3 -m unittest discover -s scripts -p 'test_*.py'
+          uv tool run ruff@0.17.4 format --check scripts deploy/local/otlp-fixture-target.py
+          uv tool run ruff@0.17.4 check scripts deploy/local/otlp-fixture-target.py
+          uv run --isolated --no-project --with opentelemetry-proto==1.38.0 python -m unittest discover -s scripts -p 'test_*.py'
       - name: Check UI and generated client
         run: |
           npm ci
@@ -90,4 +90,22 @@ jobs:
             state=$(head -n 1 "$state_file")
             uv run --script scripts/integration.py cleanup "$state" --execute
             uv run --script scripts/integration.py status "$state"
+          fi
+
+  collector-queue:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Qualify stock Collector persistence and backpressure
+        run: |
+          uv run --script scripts/collector_qualification.py run > "$RUNNER_TEMP/o11y-collector-output"
+      - name: Clean up only this Collector run
+        if: always()
+        run: |
+          output="$RUNNER_TEMP/o11y-collector-output"
+          if [ -s "$output" ]; then
+            state=$(head -n 1 "$output")
+            uv run --script scripts/collector_qualification.py cleanup "$state" --execute
+            uv run --script scripts/collector_qualification.py status "$state"
           fi

@@ -1,5 +1,10 @@
 # Local dependency qualification
 
+This page describes optional backend dependency experiments. The primary telemetry collection
+path is standard OTel SDKs and the stock Collector; see the
+[broker-free persistent-queue qualification](../deploy/local/collector-qualification.md).
+The JetStream harness does not select a production broker or require broker-specific clients.
+
 This is a partial delivery of [Task #4](https://github.com/spiraldb/o11y.spiral.build/issues/4).
 It runs real PostgreSQL, NATS JetStream and an optional stock OpenTelemetry Collector on
 Orb Docker. The application currently serves process health only. This command does not

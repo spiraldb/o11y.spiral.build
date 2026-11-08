@@ -18,6 +18,12 @@ The implementation uses Rust backend roles, a TypeScript/React UI and stock Open
 Collectors. Roles can share one deployment initially and scale separately when required.
 Reuse established ecosystem components where doing so preserves protocol/query semantics.
 
+The goal is a useful production-grade application that demonstrates Spiral, with conventional
+observability delivery semantics. The user explicitly prioritized this over stronger guarantees
+than established products. Begin with the install, sink configuration, ingest and exploration
+loop. Add infrastructure and stronger guarantees only when a concrete product need justifies
+their cost; advanced buffered ingestion is not a prerequisite for that loop.
+
 ## Installation and sinks
 
 One app is installed once per customer Organization. It may configure multiple named sinks in
@@ -28,8 +34,9 @@ Sources and destinations are distinct. Customers configure telemetry behavior ra
 cloud topics, object paths or worker instances. Destination Tables remain customer-owned and
 usable by independently authorized SDK clients, other apps and forks.
 
-Configuration is revisioned and exportable. PostgreSQL is an initial replaceable configuration,
-session, lease and publication-intent store. Installation-associated platform state remains an
+Configuration is revisioned and exportable. PostgreSQL is an initial replaceable configuration
+and session store. It can hold publication state if asynchronous ingestion later needs it.
+Installation-associated platform state remains an
 upstream capability. Secret values are references rather than exported configuration fields.
 
 ## Authority
@@ -50,9 +57,11 @@ Customer Tables are not deleted merely because the app is uninstalled.
 
 ## Ingestion and publication
 
-OTLP intake validates authority, protocol and budgets, then durably appends a versioned envelope.
-The envelope freezes destination, configuration/schema/processing revision and source identity;
-it contains no reusable credentials.
+OTLP intake validates authority, protocol and budgets, then publishes through the public Spiral
+SDK before acknowledging success. Resolve one sink snapshot for the request. This initial
+synchronous path needs no separate backend buffer or app publication ledger. If asynchronous
+acceptance is added later, its durable envelope freezes destination, configuration/schema/
+processing revision and source identity and contains no reusable credentials.
 
 The standard customer path is OTel SDKs -> stock Collector -> an OTLP endpoint. Reuse the
 Collector's bounded persistent export queue and retry machinery. Its local queue is not a
@@ -66,15 +75,16 @@ protocol or a settled production dependency. Any chosen buffer must qualify file
 fsync, replication, capacity and retention. Unpublished acknowledged records must not expire
 or be evicted. No broker-specific app adapter is required merely because the harness exists.
 
-PostgreSQL stores durable publication intents and source checkpoints. Freeze recognizable
-operation/output identities before publication, persist prepared receipts and recover ambiguous
-external commit outcomes before retrying. Consumer leases alone cannot fence an old in-flight
-Spiral commit. Where public APIs cannot prove recovery/safety, gate that lane on the owning
-platform task instead of claiming success through mocks.
+Use conventional at-least-once delivery. A timeout after a successful commit can cause a retry
+and duplicate telemetry. Document signal-specific duplicate behavior; exactly-once delivery,
+app-level reconciliation of every unknown outcome and global stale-writer fencing are not
+release requirements. Do not acknowledge a failed or merely in-memory write.
 
-Prepare columnar batches concurrently; respect actual publication conflict boundaries.
-Checkpoint and trim only after recoverable publication. Producer retries and consumer replay
-are separate duplicate problems; no end-to-end exactly-once promise is implied.
+Prepare columnar batches within bounded concurrency and respect actual publication conflicts.
+Any future backend buffer checkpoints only after committed publication and documents its
+recovery limits. Consumer leases do not fence an old in-flight Spiral commit. Reuse managed
+Spiral buffering/publication capabilities as they become available rather than building a
+competing ingestion platform in the app.
 
 ## Tables, schemas and derived data
 

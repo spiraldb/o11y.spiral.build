@@ -13,6 +13,11 @@ disabled. It neither loads a query engine nor initializes a desktop disk cache.
 Source dependency use is development evidence; released dependency packaging
 remains [spiraldb#9828](https://github.com/spiraldb/spiraldb/issues/9828).
 
+The buffer, publication-ledger and checkpoint interfaces are optional foundations for a future
+asynchronous mode. The initial app uses bounded synchronous publication before acknowledgment
+and ordinary at-least-once retries; it does not need to implement those interfaces. Unknown
+commit responses may produce duplicate telemetry on retry. See [the design](../DESIGN.md).
+
 ## Installation, revisions and admission
 
 One `InstallationScope` identifies the Organization's installation of the App.

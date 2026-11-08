@@ -24,6 +24,12 @@ Preserve these instructions in issue/PR handoffs:
 - Implementation agents for this effort use Sol 6.1 at Medium reasoning or lower, as requested
   by the user on 2026-11-07. Preserve this model/effort constraint when delegating or handing off.
 
+- The user clarified on 2026-11-07: production-grade usability and showcasing Spiral take
+  priority over stronger semantics than established observability products. Use conventional
+  at-least-once delivery with documented duplicates, bounded queues, retries and failure limits.
+  Prioritize install -> configure a sink -> send telemetry -> explore it. A separate broker,
+  app publication journal, stale-writer fencing or cross-store recovery protocol is not a
+  prerequisite for synchronous publish-before-ack intake. Add these only for a concrete need.
 - No GCP deployment before Monday, 2026-11-09, and renewed user login. Local validation and
   preparing deployment artifacts are authorized; passing a local test is not cloud qualification.
 - Orb Docker integration is authorized. Spiral Organization test Projects/installations may be
@@ -76,10 +82,11 @@ For JetStream, file backing and PubAck alone do not establish crash-safe persist
 verify fsync, capacity, retention and replication behavior. Never expire/evict uncommitted
 acknowledged records to make room for new traffic.
 
-Persist recognizable publication intent/output identity before an external commit. A PostgreSQL
-lease check does not fence an in-flight Spiral commit. Recover ambiguous outcomes through proven
-public APIs before retrying or advancing checkpoints. If an API cannot support the contract,
-gate the affected lane and link its platform owner; keep independent work moving.
+Start with bounded synchronous publication and acknowledge after the public SDK confirms the
+commit. An ambiguous response may cause a Collector retry and duplicate delivery; document that
+at-least-once behavior rather than making deduplication a prerequisite. For any later asynchronous
+accepted-backlog mode, checkpoint only after committed publication and define its recovery
+limits. A PostgreSQL lease does not fence an in-flight Spiral commit; do not claim it does.
 
 Preserve current authority during replay. Suspension pauses unpublishable backlog; do not silently
 drop accepted data or bypass revoked permissions. Separate producer retries from consumer replay.
