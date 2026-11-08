@@ -95,7 +95,7 @@ The app API must not give untrusted clients direct database access. Operators wi
 SQL write privileges can corrupt state; backup/restore and access control remain
 operator responsibilities.
 
-Every revision is retained indefinitely in version 1. No GC exists. This intentionally
+Every revision is retained indefinitely. No GC exists. This intentionally
 avoids a PostgreSQL/JetStream race between snapshot lookup and durable acceptance.
 A later bounded retention policy must coordinate all backlog, acceptance, publication
 and recovery references atomically or establish an equivalent safe protocol. Never
@@ -134,7 +134,7 @@ and never silently skip or use a developer database. Tests cover two installatio
 all signal destinations, racing independent clients, rename/config revision retention,
 lifecycle, reopened stores, full export/import, duplicate/unknown import rejection,
 payload corruption, checksum corruption, migration gaps/unknown future versions, and
-an existing version 1 database upgraded to version 2. The upgrade fixture starts
+an existing version 1 database upgraded through all three committed migrations. The upgrade fixture starts
 with committed version 1 SQL and two checked-in historical configuration payloads
 before opening the current adapter; current and historical names, lifecycle and
 routing survive the upgrade. Reopening a client is process-state independence, not an OS-crash or
@@ -169,3 +169,23 @@ binding, current sink lifecycle/allowlist and active-installation admission. Rea
 installation-authenticated writes enforce current destination grants before publication. Browser handlers must never expose the global reader without current
 delegated user authority intersected with installation authority. No anonymous API,
 automatic tenant authorization or cross-installation write path is introduced.
+
+## Revision codec 2 and log resource columns
+
+New immutable revisions retain `log_resource_columns` alongside the name/bindings/snapshot.
+The owned codec writes version 2 and reads versions 1 and 2. Version 1 decodes with an empty
+promotion list; version 2 requires the explicit list. Invalid definitions and nonempty lists
+whose content-derived logs processor UUID disagrees with the snapshot fail closed. The SQL
+`codec_version` and payload discriminator must agree. Current and retained directory reads
+and installation exports apply the same checks.
+
+Forward migration `003_log_resource_columns_codec.sql` permits codec 1 and 2 rows without
+rewriting historical payloads. Exports keep their existing container format, normalizing
+revision payloads to codec 2; both historical codec 1 imports and codec 2 imports remain
+supported. Older app binaries cannot read codec 2 records or the new migration ledger: do not
+roll back to one after this upgrade. Keep a compatible binary or restore an appropriate full
+configuration backup; do not edit committed migration checksums or relabel payload versions.
+
+Real isolated PostgreSQL tests apply the committed migrations, reopen historical v1 rows,
+retain promotion revisions through restart/export/import, and reject row/payload discriminator
+corruption. This configuration persistence is not authorization or remote Table/backfill proof.

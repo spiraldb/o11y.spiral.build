@@ -9,6 +9,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+sha2 = "0.10"
 bytes.workspace = true
 futures.workspace = true
 o11y-api.workspace = true

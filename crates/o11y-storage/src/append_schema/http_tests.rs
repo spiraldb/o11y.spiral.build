@@ -3,8 +3,9 @@ use std::sync::Arc;
 
 use arrow_schema::{DataType, Field, Schema, SchemaRef};
 use o11y_model::{
-    ClientId, ContractVersion, InstallationScope, OrgId, ProcessingRevision, Signal,
-    SignalDestination, SinkId, SinkReference, SinkRevision, SinkSnapshot, TableId,
+    ClientId, ContractVersion, InstallationScope, OrgId, ProcessingRevision,
+    ResourceStringPromotion, Signal, SignalDestination, SinkId, SinkReference, SinkRevision,
+    SinkSnapshot, TableId, logs_processor_revision,
 };
 use o11y_telemetry::{Logs, Metrics, Traces};
 use spiral::api::catalog::objects::{
@@ -30,7 +31,7 @@ use wiremock::{
 
 use crate::{
     SpiralLogsWriter, SpiralMetricsWriter, SpiralTracesWriter, StorageError, logs_schema,
-    metrics_schema, traces_schema,
+    metrics_schema, resource_string_column, traces_schema,
 };
 
 const PROJECT: &str = "project_append_fixture";
@@ -431,5 +432,90 @@ async fn temporary_schema_failure_exhausts_public_sdk_retry_without_writing() {
     assert!(
         !requests.iter().any(|r| r.url.path().starts_with("/writes/")
             || r.url.path().ends_with("/operations/publish"))
+    );
+}
+
+#[tokio::test]
+async fn configured_resource_promotion_uses_exact_schema_and_processor_before_publication() {
+    let definitions = vec![ResourceStringPromotion {
+        column_name: "attr_service".into(),
+        attribute_key: "service.name".into(),
+    }];
+    let mut fields = logs_schema().fields().to_vec();
+    fields.push(Arc::new(resource_string_column(&definitions[0]).unwrap()));
+    let mut fixture = Fixture::new(Signal::Logs, Arc::new(Schema::new(fields)), 200).await;
+    fixture.snapshot.destinations[0].processing.processor =
+        logs_processor_revision(&definitions).unwrap();
+    let writer = SpiralLogsWriter::new(
+        fixture.client.project(PROJECT).unwrap(),
+        "main".into(),
+        "telemetry".into(),
+        fixture.installation.clone(),
+        fixture.snapshot.destinations[0].table_id.clone(),
+    )
+    .unwrap()
+    .with_resource_promotions(definitions.clone())
+    .unwrap();
+    let logs = Logs::decode(include_bytes!("../../../../fixtures/otel/logs.pb").to_vec()).unwrap();
+    writer.publish(&fixture.snapshot, &logs).await.unwrap();
+    let requests = fixture.server.received_requests().await.unwrap();
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|r| r.url.path() == "/scans/plan")
+            .count(),
+        1
+    );
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|r| r.url.path() == "/writes/append")
+            .count(),
+        1
+    );
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|r| r.url.path().ends_with("/operations/publish"))
+            .count(),
+        1
+    );
+
+    let mut missing = Fixture::new(Signal::Logs, logs_schema(), 200).await;
+    missing.snapshot.destinations[0].processing.processor =
+        logs_processor_revision(&definitions).unwrap();
+    let writer = SpiralLogsWriter::new(
+        missing.client.project(PROJECT).unwrap(),
+        "main".into(),
+        "telemetry".into(),
+        missing.installation.clone(),
+        missing.snapshot.destinations[0].table_id.clone(),
+    )
+    .unwrap()
+    .with_resource_promotions(definitions)
+    .unwrap();
+    assert_eq!(
+        writer.publish(&missing.snapshot, &logs).await,
+        Err(StorageError::Unavailable)
+    );
+    assert!(
+        !missing
+            .server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .any(|r| r.url.path().starts_with("/writes/")
+                || r.url.path().ends_with("/operations/publish"))
+    );
+    missing.snapshot.destinations[0].processing.processor = Uuid::new_v4();
+    let previous = missing.server.received_requests().await.unwrap().len();
+    assert_eq!(
+        writer.publish(&missing.snapshot, &logs).await,
+        Err(StorageError::Unavailable)
+    );
+    assert_eq!(
+        missing.server.received_requests().await.unwrap().len(),
+        previous
     );
 }

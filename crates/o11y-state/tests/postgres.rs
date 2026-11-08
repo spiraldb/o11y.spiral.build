@@ -104,6 +104,7 @@ fn scope() -> InstallationScope {
 }
 fn sink(scope: &InstallationScope) -> NamedSink {
     NamedSink {
+        log_resource_columns: vec![],
         traces_binding: None,
         metrics_binding: None,
         name: "production".into(),
@@ -328,7 +329,7 @@ async fn upgrades_existing_v1_database_without_losing_history() {
             .await
             .unwrap()
             .get::<_, i64>(0),
-        2
+        3
     );
     let current = store.named(id.clone()).await.unwrap();
     assert_eq!(current.name, "after rename");
@@ -378,10 +379,16 @@ async fn upgrades_existing_v1_database_without_losing_history() {
             serde_json::from_value(export["revisions"][index]["payload"].clone()).unwrap();
         assert_eq!(export["revisions"][index]["current"], 2);
         // Includes the historical display name and lifecycle, not just snapshot fields.
+        let mut upgraded: serde_json::Value = serde_json::from_str(fixture).unwrap();
+        upgraded["version"] = 2.into();
+        upgraded["log_resource_columns"] = serde_json::json!([]);
         assert_eq!(
             serde_json::from_slice::<serde_json::Value>(&payload).unwrap(),
-            serde_json::from_str::<serde_json::Value>(fixture).unwrap()
+            upgraded
         );
+        let row = client.query_one("SELECT codec_version, payload FROM o11y_state_sink_revisions WHERE sink_id=$1 AND revision=$2", &[&id.0, &(index as i64 + 1)]).await.unwrap();
+        assert_eq!(row.get::<_, i32>(0), 1);
+        assert_eq!(row.get::<_, Vec<u8>>(1), fixture.as_bytes());
     }
     drop(store);
     let reopened = db.store(&installation).await;
@@ -391,7 +398,7 @@ async fn upgrades_existing_v1_database_without_losing_history() {
 
 #[tokio::test]
 async fn rejects_migration_gaps_and_unknown_future_versions() {
-    for versions in [vec![2_i32], vec![1, 2, 3]] {
+    for versions in [vec![2_i32], vec![1, 2, 3, 4]] {
         let db = Database::start().await;
         let client = db.client().await;
         client.batch_execute("CREATE TABLE o11y_state_migrations (version integer PRIMARY KEY, checksum bytea NOT NULL)").await.unwrap();
@@ -400,6 +407,10 @@ async fn rejects_migration_gaps_and_unknown_future_versions() {
                 1 => Sha256::digest(include_bytes!("../migrations/001_sinks.sql")).to_vec(),
                 2 => Sha256::digest(include_bytes!("../migrations/002_installation_lookup.sql"))
                     .to_vec(),
+                3 => Sha256::digest(include_bytes!(
+                    "../migrations/003_log_resource_columns_codec.sql"
+                ))
+                .to_vec(),
                 _ => vec![0_u8; 32],
             };
             client
@@ -750,4 +761,69 @@ async fn signal_bindings_roundtrip_without_changing_historical_locators() {
         .destinations
         .retain(|d| d.signal != Signal::Traces);
     assert_eq!(store.replace(invalid).await, Err(DomainError::Invalid));
+}
+
+#[tokio::test]
+async fn promotion_revisions_roundtrip_restart_and_fail_closed_on_discriminator_corruption() {
+    let db = Database::start().await;
+    let scope = scope();
+    let store = PostgresSinkStore::open(db.client().await, scope.clone())
+        .await
+        .unwrap();
+    let original = sink(&scope);
+    let id = original.sink.snapshot.reference.id.clone();
+    store.create(original.clone()).await.unwrap();
+    let mut promoted = original.clone();
+    promoted.log_resource_columns = vec![ResourceStringPromotion {
+        column_name: "attr_environment".into(),
+        attribute_key: " deployment.environment ".into(),
+    }];
+    promoted
+        .sink
+        .snapshot
+        .destinations
+        .iter_mut()
+        .find(|d| d.signal == Signal::Logs)
+        .unwrap()
+        .processing
+        .processor = logs_processor_revision(&promoted.log_resource_columns).unwrap();
+    let promoted = store.replace(promoted).await.unwrap();
+    assert_eq!(promoted.sink.snapshot.reference.revision.0.0, 2);
+    let reopened = PostgresSinkStore::open(db.client().await, scope.clone())
+        .await
+        .unwrap();
+    assert_eq!(reopened.named(id.clone()).await.unwrap(), promoted);
+    let directory = PostgresSinkDirectory::open(db.client().await)
+        .await
+        .unwrap();
+    assert_eq!(
+        directory
+            .retained_named(original.sink.snapshot.reference.clone())
+            .await
+            .unwrap(),
+        original
+    );
+    assert_eq!(
+        directory
+            .retained_named(promoted.sink.snapshot.reference.clone())
+            .await
+            .unwrap(),
+        promoted
+    );
+    let exported = reopened.export().await.unwrap();
+    let imported_db = Database::start().await;
+    let imported = PostgresSinkStore::open(imported_db.client().await, scope)
+        .await
+        .unwrap();
+    imported.import(&exported).await.unwrap();
+    assert_eq!(imported.export().await.unwrap(), exported);
+    let client = db.client().await;
+    client
+        .execute(
+            "UPDATE o11y_state_sink_revisions SET codec_version=1 WHERE sink_id=$1 AND revision=2",
+            &[&id.0],
+        )
+        .await
+        .unwrap();
+    assert_eq!(reopened.named(id).await, Err(DomainError::Invalid));
 }

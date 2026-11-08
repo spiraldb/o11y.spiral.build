@@ -18,6 +18,12 @@ pub use metrics::SpiralMetricsWriter;
 pub use metrics_projection::{MetricFamily, metrics_schema, project_metrics};
 pub use metrics_query::*;
 
+mod resource_columns;
+pub use resource_columns::{
+    project_logs_for_schema, resource_string_column, validate_log_resource_columns,
+};
+use resource_columns::{project_resource_columns, validate_promotion_processor};
+
 mod projection;
 mod query;
 mod traces;
@@ -31,7 +37,10 @@ pub use traces_query::*;
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use o11y_model::{InstallationScope, Signal, SinkSnapshot, TableId};
+use o11y_model::{
+    InstallationScope, ResourceStringPromotion, Signal, SinkSnapshot, TableId,
+    validate_resource_string_promotions,
+};
 use o11y_telemetry::Logs;
 use spiral::api::scandal::objects::ScandalError;
 use spiral::{Error as SdkError, Project, PublishError};
@@ -58,6 +67,7 @@ pub enum StorageError {
 /// Configure the Project's client with remote ScanDAL and renewable installation credentials;
 /// this adapter never initializes an embedded runtime or desktop disk cache.
 pub struct SpiralLogsWriter {
+    resource_promotions: Vec<ResourceStringPromotion>,
     project: Project,
     branch: String,
     path: String,
@@ -77,12 +87,24 @@ impl SpiralLogsWriter {
             return Err(StorageError::Invalid);
         }
         Ok(Self {
+            resource_promotions: vec![],
             project,
             branch,
             path,
             installation,
             table_id,
         })
+    }
+
+    /// Configure definitions from the same retained immutable sink revision as the snapshot.
+    /// This is processing configuration, not authorization or an asynchronous replay guarantee.
+    pub fn with_resource_promotions(
+        mut self,
+        values: Vec<ResourceStringPromotion>,
+    ) -> Result<Self, StorageError> {
+        validate_resource_string_promotions(&values).map_err(|_| StorageError::Invalid)?;
+        self.resource_promotions = values;
+        Ok(self)
     }
 
     /// Validate the authenticated snapshot against the host-resolved target before any I/O.
@@ -97,6 +119,7 @@ impl SpiralLogsWriter {
         if snapshot.installation != self.installation || destination.table_id != self.table_id {
             return Err(StorageError::NotFound);
         }
+        validate_promotion_processor(snapshot, &self.resource_promotions)?;
         Ok(())
     }
 
@@ -124,7 +147,9 @@ impl SpiralLogsWriter {
         if table.identity().resource_id != self.table_id.0 {
             return Err(StorageError::NotFound);
         }
-        let batch = align_append(&table, batch).await?;
+        let target_schema = table.schema().await.map_err(storage_error)?;
+        let batch =
+            project_resource_columns(logs, batch, &target_schema, &self.resource_promotions)?;
         let next = table.append(batch).await.map_err(storage_error)?;
         let mut commit = head.commit();
         commit

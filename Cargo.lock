@@ -1788,6 +1788,7 @@ dependencies = [
  "futures",
  "o11y-api",
  "serde_json",
+ "sha2 0.10.9",
  "spiral-sdk",
  "thiserror",
  "uuid",

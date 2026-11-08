@@ -334,5 +334,40 @@ validate the current destination schema. Nonempty exports fetch and validate it 
 append. Native Arrow tests and generated public-service HTTP fixtures cover all three writers,
 exact-version schema lookup, ordering, null filling, failure/denial handling and write counts.
 This is local schema-aware append qualification, not remote schema-evolution qualification.
-Promotion configuration/backfills, additional-Table aligned enrichment and Table-policy
+Historical promotion backfills, additional-Table aligned enrichment and Table-policy
 integration remain separate work; this adapter neither alters schemas nor rewrites raw files.
+
+## Configured resource-string log columns
+
+`ResourceStringPromotion` definitions belong to the retained immutable `NamedSink` revision.
+The host must pass `log_resource_columns` from the same retained revision as the checked
+snapshot into `SpiralLogsWriter::with_resource_promotions`. The writer verifies its
+content-stable processor UUID and requires each configured destination field to exist as
+nullable Utf8 on the exact opened Table version. It does not create fields or consult field
+metadata. Arbitrary Arrow metadata is not retained by the pinned Table storage schema.
+
+At most 16 definitions map unique exact resource attribute keys to unique names matching
+`attr_[a-z][a-z0-9_]*` (at most 64 UTF-8 bytes). Keys are nonempty, at most 1024 UTF-8 bytes,
+and never trimmed or case-folded. Missing resources/keys, absent values and non-string values
+produce null; present empty strings stay empty. Dictionary-indexed keys/values are not
+resolved by this projection. Duplicate occurrences of a selected textual key reject the
+batch rather than selecting the first or last value. This follows the OTLP requirement for
+unique exported attribute keys; the SDK SetAttribute overwrite recommendation does not
+specify a receiver-side duplicate policy. See the
+[OTel attribute collection contract](https://opentelemetry.io/docs/specs/otel/common/#attribute-collections).
+Unconfigured additive fields remain null and original known protobufs/canonical arrays
+remain intact.
+
+Extraction borrows each Resource's selected strings once, then fills native Arrow buffers in
+resource/scope/record order. Checked sizing limits promoted value/offset/validity buffers to
+16 MiB before allocation; the existing record, context and target-schema bounds still apply.
+There is no coercion or bulk protobuf decode/row-object path. Promotion definitions are hashed
+in sorted order with domain-separated, length-prefixed SHA-256 into RFC UUIDv8 processor IDs;
+the empty set retains the initial logs processor UUID. This qualifies synchronous processing
+under a checked revision, not frozen asynchronous routing or a configuration backfill.
+
+`resource_string_column`, `validate_log_resource_columns` and `project_logs_for_schema` expose
+field construction, bounded target validation and standalone projection for authorized hosts.
+They confer no grants. Native Arrow and generated public SDK fixtures qualify this local
+projection/writer behavior; remote schema changes, historical backfill, aligned additional-Table
+enrichment and Table-policy integration remain separately gated.

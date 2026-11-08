@@ -13,8 +13,8 @@ use std::sync::Arc;
 
 use futures::future::BoxFuture;
 use o11y_model::{
-    CurrentSink, DomainError, InstallationScope, Signal, SinkId, SinkLifecycle, SinkReference,
-    SinkRepository, SinkRevision, SinkSnapshot,
+    CurrentSink, DomainError, InstallationScope, ResourceStringPromotion, Signal, SinkId,
+    SinkLifecycle, SinkReference, SinkRepository, SinkRevision, SinkSnapshot,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -30,6 +30,7 @@ pub struct NamedSink {
     pub logs_binding: Option<TableBinding>,
     pub traces_binding: Option<TableBinding>,
     pub metrics_binding: Option<TableBinding>,
+    pub log_resource_columns: Vec<ResourceStringPromotion>,
     pub sink: CurrentSink,
 }
 
@@ -104,8 +105,13 @@ pub struct PostgresSinkStore {
 }
 
 const MIGRATIONS: &[(i32, &str)] = &[
+    // Forward compatibility of the revision discriminator; historical rows are unchanged.
     (1, include_str!("../migrations/001_sinks.sql")),
     (2, include_str!("../migrations/002_installation_lookup.sql")),
+    (
+        3,
+        include_str!("../migrations/003_log_resource_columns_codec.sql"),
+    ),
 ];
 
 fn database_error(error: tokio_postgres::Error) -> DomainError {
@@ -424,10 +430,9 @@ impl PostgresSinkStore {
         let mut revisions = Vec::new();
         for row in rows {
             let id = SinkId(row.get(0));
-            let revision_row = codec::decode(&row.get::<_, Vec<u8>>(4))?;
+            let revision_row = codec::decode_versioned(&row.get::<_, Vec<u8>>(4), row.get(3))?;
             self.require_scope(&revision_row)?;
-            if row.get::<_, i32>(3) != 1
-                || revision_row.sink.snapshot.reference.id != id
+            if revision_row.sink.snapshot.reference.id != id
                 || revision_row.sink.snapshot.reference.revision.0.0 != row.get::<_, i64>(2) as u64
             {
                 return Err(DomainError::Invalid);
@@ -512,7 +517,7 @@ async fn append(tx: &Transaction<'_>, value: &NamedSink) -> Result<(), DomainErr
     let revision = reference.revision.0.0 as i64;
     tx.execute(
         "INSERT INTO o11y_state_sink_revisions (sink_id, revision, codec_version, payload)
-         VALUES ($1, $2, 1, $3)",
+         VALUES ($1, $2, 2, $3)",
         &[&reference.id.0, &revision, &payload],
     )
     .await
@@ -521,9 +526,8 @@ async fn append(tx: &Transaction<'_>, value: &NamedSink) -> Result<(), DomainErr
 }
 fn decode_list_row(row: &Row, scope: &InstallationScope) -> Result<NamedSink, DomainError> {
     let id = SinkId(row.get(0));
-    let value = codec::decode(&row.get::<_, Vec<u8>>(3))?;
-    if row.get::<_, i32>(2) != 1
-        || value.sink.snapshot.reference.id != id
+    let value = codec::decode_versioned(&row.get::<_, Vec<u8>>(3), row.get(2))?;
+    if value.sink.snapshot.reference.id != id
         || value.sink.snapshot.installation != *scope
         || value.sink.snapshot.reference.revision.0.0 != row.get::<_, i64>(1) as u64
     {
@@ -532,10 +536,7 @@ fn decode_list_row(row: &Row, scope: &InstallationScope) -> Result<NamedSink, Do
     Ok(value)
 }
 fn decode_row(row: &Row, id: &SinkId, scope: &InstallationScope) -> Result<NamedSink, DomainError> {
-    if row.get::<_, i32>(1) != 1 {
-        return Err(DomainError::Invalid);
-    }
-    let value = codec::decode(&row.get::<_, Vec<u8>>(2))?;
+    let value = codec::decode_versioned(&row.get::<_, Vec<u8>>(2), row.get(1))?;
     if value.sink.snapshot.reference.id != *id
         || value.sink.snapshot.installation != *scope
         || value.sink.snapshot.reference.revision.0.0 != row.get::<_, i64>(0) as u64

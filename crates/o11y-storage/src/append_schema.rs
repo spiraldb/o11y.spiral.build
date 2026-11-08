@@ -23,7 +23,10 @@ pub(crate) async fn align_append(
     align_batch(batch, target)
 }
 
-fn align_batch(batch: RecordBatch, target: SchemaRef) -> Result<RecordBatch, StorageError> {
+pub(crate) fn align_batch(
+    batch: RecordBatch,
+    target: SchemaRef,
+) -> Result<RecordBatch, StorageError> {
     let canonical = batch.schema();
     let mut budget = SchemaBudget::default();
     budget.metadata(target.metadata())?;
