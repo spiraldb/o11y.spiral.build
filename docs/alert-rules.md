@@ -95,6 +95,20 @@ be evicted. Too many active label sets or excessive state produces a failed eval
 a truncated successful result. Sample values remain official decimal strings, including `-0`,
 `NaN`, `+Inf` and `-Inf`. They have Prometheus binary64 precision, not raw OTLP int64 precision.
 
+## Alertmanager protocol preparation
+
+A pure protocol component prepares Alertmanager v2 alerts from validated evaluation state.
+It uses firing time as `startsAt`, stable identities for each rule revision/episode, exact
+sample strings and reversible renaming when original labels collide with app identity labels.
+Preparation retains the complete eligible set; the encoder enforces one MiB/1000-alert HTTP
+batch limits without dropping alerts that need additional batches.
+
+Firing payloads have a three-minute horizon, and resolved payloads remain eligible for resend
+for five minutes. A future sender must refresh independently of evaluation intervals, which
+can be longer than that horizon. This component supplies payloads; durable intent, destination
+authorization, scheduling, retries and delivery remain separate work. The UI continues to show
+notification delivery as unavailable.
+
 ## Qualification boundary
 
 This slice supplies alert definitions, previews, evaluation and visible state. Notification
@@ -103,3 +117,9 @@ qualification remain separate work in [Task #15](https://github.com/spiraldb/o11
 A firing condition does not imply anyone was notified. Tests must use local capture destinations
 before any explicitly authorized external notification integration. No GCP deployment is
 qualified by local PostgreSQL or evaluator tests.
+
+The [real worker proof](rules-runtime-qualification.md) at frozen source `cc9f30e` verifies
+stock Collector gauge publication, exact source/labels, pending state across graceful restart,
+firing, actual grant denial/recovery, resolution from a second zero-valued point and disabled
+state. It uses seeded local configuration and installation reads; delegated-human APIs,
+expiry renewal, uninstall during execution and capacity are separate qualification.

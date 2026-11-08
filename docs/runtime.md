@@ -84,7 +84,12 @@ or colocated/proxy deployment limitation, not production PostgreSQL TLS support.
 The host owns the connected driver's lifecycle and the runtime initializes committed
 state migrations once. Request-scoped installation handles reuse that connection.
 PostgreSQL disconnects surface as opaque request failures; no DSN or SDK response
-body is logged. Connection setup and complete runtime initialization have bounds.
+body is logged. Connection setup and complete runtime initialization have bounds. Server-side
+statement/lock limits are 20s/5s during migration and 1500ms/500ms for ordinary database and
+standalone directory operations. They allow queued work to recover when a caller drops a
+blocked query future; a queued rollback alone cannot cancel that SQL. Host request/job deadlines
+remain in effect, and a timed-out mutation can still have an uncertain result requiring its
+ordinary revision-safe retry.
 
 The operator app's renewable SDK credential source exchanges into installation
 clients with the SDK's public trusted-issuer flow. The runtime shares a redirect-

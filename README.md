@@ -92,6 +92,10 @@ the epic's tasks. No capacity or production availability claim is made.
 durable pending/firing/resolved state and a separate bounded installation-authorized worker.
 Errors preserve last-success state; edits deliberately reset it. Notification delivery, silences
 and recording writes remain open work. A firing condition does not imply a notification.
+The [real worker proof](docs/rules-runtime-qualification.md) separately verifies pending across
+restart, firing, grant denial/recovery, resolution and disable behavior from two stock-Collector
+gauge exports. It uses seeded configuration and installation authority; human API/browser and
+capacity qualification remain separate.
 
 The existing `apps/logs/`, `packages/otel_schema/` and `infra/` directories contain the historical
 Python/GCP prototype. Its scripts are not the new app's startup or deployment procedure.
