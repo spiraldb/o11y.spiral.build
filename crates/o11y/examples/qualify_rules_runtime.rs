@@ -549,16 +549,15 @@ async fn observe(f: &Fixture, run: &Path) -> Result<()> {
     {
         return Err("official complete label map mismatch");
     }
-    if let Some(source) = &status.evaluation.source {
-        if source.table_id != p.table_id
+    if let Some(source) = &status.evaluation.source
+        && (source.table_id != p.table_id
             || source.sink_revision != 1
             || !p.versions.contains(&source.version_id)
             || Some(source.protocol_version) != p.protocol
             || Some(source.engine.as_str()) != p.engine.as_deref()
-            || Some(source.mapping.as_str()) != p.mapping.as_deref()
-        {
-            return Err("evaluation source mismatch");
-        }
+            || Some(source.mapping.as_str()) != p.mapping.as_deref())
+    {
+        return Err("evaluation source mismatch");
     }
     println!(
         "{}",
