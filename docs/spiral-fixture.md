@@ -83,15 +83,20 @@ created one bounded unique fixture through deployed Project/Apps/Workload APIs.
 Public Rust SDK Application discovery/authentication and a renewable
 `Client::builder().trusted_issuer(installation_id, app_source)` then obtained live
 active installation metadata using that fixture's ephemeral key. No user credential
-was copied. The shared storage worker subsequently created one stable logs Table, appended
-and published two batches, and independently read it using this installation.
-However, the live admission check exposed a deployed compatibility boundary:
+was copied. The simplified `SpiralInstallationAdmission` also passed against the
+real active installation. The shared storage worker subsequently created one
+stable logs Table, appended and published two batches, and independently read it
+using this installation.
+A diagnostic preflight found a distinct API namespace boundary:
 `table:write` against that Table's UUID returned `allowed: false`, while the same
 permission against its owning Project ID returned `allowed: true` with the
-expected installation caller. `SpiralInstallationAdmission` therefore correctly
-returned NotFound under its direct registered-Table check. No fallback or broader
-grant was added. The platform/API compatibility decision and integrated intake
-qualification remain separate from successful fixture provisioning. SDK source is pinned to `effb33017ee6039e2b0a69528200df81ec61e19d`.
+expected installation caller. The generic Authz API accepts registered resource
+IDs; a native Table UUID need not be one. Synchronous intake consequently checks live installation admission,
+then relies on the actual installation-authenticated Table write and Catalog
+publication for destination authorization before mutation and acknowledgement.
+The redundant generic preflight was removed without a Project-ID fallback or
+broader grant. Integrated Collector intake qualification remains a separate check.
+SDK source is pinned to `effb33017ee6039e2b0a69528200df81ec61e19d`.
 No GCP deployment or external notification was performed.
 
 Guard tests are local and do not substitute for the installed-service run:

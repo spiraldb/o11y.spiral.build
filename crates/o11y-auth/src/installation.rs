@@ -3,7 +3,6 @@
 use futures::future::BoxFuture;
 use o11y_model::{ClientId, SinkSnapshot};
 use spiral::api::apps::objects::InstallationStatus;
-use spiral::api::authorization::objects::{PermissionBatchRequest, VerifiedCaller};
 use spiral::{CallError, Client, Error};
 
 use crate::{AdmissionError, InstallationAdmission, InstallationPermit, now};
@@ -13,7 +12,9 @@ use crate::{AdmissionError, InstallationAdmission, InstallationPermit, now};
 /// The host supplies a Client with renewable installation credentials and configured
 /// platform endpoints. This provider never discovers credentials, impersonates the
 /// producer, or substitutes app/user authority. Every call checks live installation
-/// metadata and `table:write` on every configured destination, without a local cache.
+/// metadata without a local cache. This is admission for synchronous intake, not
+/// destination authorization: the installation-authenticated SDK write must enforce
+/// current Table/Project grants before mutation, and intake acknowledges after publish.
 /// Construct one provider per installation; multiple sinks share that installation.
 pub struct SpiralInstallationAdmission {
     client: Client,
@@ -44,33 +45,8 @@ impl SpiralInstallationAdmission {
         {
             return Err(AdmissionError::NotFound);
         }
-        let resource_ids = snapshot
-            .destinations
-            .iter()
-            .map(|destination| destination.table_id.to_string())
-            .collect::<Vec<_>>();
-        let count = resource_ids.len();
-        let batch = self
-            .client
-            .authorization()
-            .check_permissions(PermissionBatchRequest {
-                permission: "table:write".into(),
-                resource_ids,
-            })
-            .await
-            .map_err(call_error)?;
-        if !matches!(batch.caller, VerifiedCaller::Installation(caller) if caller.installation_id == installation.id)
-        {
-            return Err(AdmissionError::NotFound);
-        }
-        if batch.decisions.len() != count {
-            return Err(AdmissionError::Unavailable);
-        }
-        if batch.decisions.iter().any(|decision| !decision.allowed) {
-            return Err(AdmissionError::NotFound);
-        }
         // This five-second receipt bounds immediate intake use. It records when live
-        // checks succeeded; it does not promise grants remain unchanged until expiry.
+        // installation admission succeeded; it does not establish destination grants.
         // Publication independently enforces current platform authorization.
         let expires_at_unix_nanos = now()?
             .checked_add(5_000_000_000)

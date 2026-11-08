@@ -17,12 +17,12 @@ client ID must be the same nonempty `work_` identity. Installation, Organization
 and producer allowlist must match the current active sink snapshot.
 
 `InstallationAdmission` is a mandatory async boundary, called on every request.
-Its implementation must check current active installation and destination
-Project/Table grants using authorized public platform APIs, then return the
+Its implementation must check current active installation binding using
+authorized public platform APIs, then return the
 exact installation scope and a bounded expiry. Denial uses opaque NotFound;
 transport or unavailable authorization dependencies use Unavailable. There is
 no allow-all implementation, historical-token fallback or admission cache.
-Offline JWT verification alone cannot detect uninstall or grant revocation.
+Offline JWT verification alone cannot detect uninstall or suspension.
 `SpiralInstallationAdmission` supplies the live implementation through the public
 SDK. Construct it with an explicitly configured SDK `Client` holding renewable
 installation credentials and the expected Application client ID. The host owns
@@ -30,23 +30,29 @@ credential provisioning and renewal; the provider never searches the environment
 or substitutes app, user or producer authority. Use one provider per installation,
 shared by its sinks.
 
-Every request performs two live generated-client operations: credential-derived
+Every request performs one live generated-client operation:
 `installations().current().get()` must return the exact active installation,
-Organization and Application; `authorization().check_permissions()` must return
-that same installation caller and allow `table:write` for every configured Table.
-Authz resolves each registered Table's owning Project and current grants/lifecycle;
-the app does not duplicate Project IDs or infer permission from discovery lists.
-A missing/denied/inactive resource is opaque NotFound. HTTP 401/403/404 from either
-check also maps to NotFound; transport/protocol failures, throttling and server
-errors map to Unavailable without upstream diagnostic text.
+Organization and Application. This endpoint requires installation authority.
+A missing/denied/inactive installation is opaque NotFound. HTTP 401/403/404 also
+maps to NotFound; transport/protocol failures, throttling and server errors map to
+Unavailable without upstream diagnostic text.
+
+This check admits the producer to synchronous intake; it does not authorize
+resource writes or asynchronous durable acceptance. The writer uses renewable
+installation authority, and actual Table append/version registration and Catalog
+publication enforce current destination permissions before their effects. Intake
+acknowledges only after publication succeeds. There is no Project-ID fallback or
+broader identity. A generic Authz permission batch is unnecessary here: its
+registered-resource ID namespace is not assumed to contain every native Table UUID.
 
 The permit has a five-second immediate-use freshness window from completion of
-those checks. It records recent admission, not a promise that credentials or
-grants stay valid until that deadline. It is not cached. Intake uses it immediately;
-actual Spiral publication independently enforces current platform authority.
-This follows ordinary platform revocation semantics, with no distributed fence.
-Generated-client HTTP fixtures qualify local adapter behavior; a real installation
-and deployed Apps/Authz service integration still needs qualification.
+the installation check. It records recent admission, not a promise that credentials
+or grants stay valid until that deadline. It is not cached. Actual publication
+independently enforces current platform authority. This follows ordinary platform
+revocation semantics, with no distributed fence. A real owned fixture has qualified
+active installation discovery; unit HTTP fixtures cover inactive/mismatched and
+error responses. Storage writes and publication are independently qualified by the
+shared synchronous logs run.
 The returned producer identity expires at the earlier token/permit deadline.
 Callers must not treat it as a reusable session or query authority.
 
@@ -72,7 +78,7 @@ HTTP adapters must read bearer values only from Authorization, never query
 parameters, and must not log raw headers, JWTs, claims or SDK error messages.
 `AdmissionError` drops all upstream error details. Invalid credentials map to
 401, resource denial/missing/inactive state to the same 404, and unavailable
-keys or current-authority dependencies to 503. This crate mounts no route and
+keys or installation-admission dependencies to 503. This crate mounts no route and
 adds no duplicate app-owned HTTP wire types.
 
 Tests sign real RS256 and ES256 JWTs with aws-lc-rs and serve local OIDC/JWKS

@@ -14,10 +14,6 @@ use spiral::api::apps::objects::{
     Installation as PlatformInstallation, InstallationDetails, InstallationGrant,
     InstallationProjects, InstallationStatus,
 };
-use spiral::api::authorization::objects::{
-    CallerInstallationIdentity, PermissionBatch, PermissionBatchRequest, PermissionDecision,
-    VerifiedCaller,
-};
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicUsize, Ordering},
@@ -25,7 +21,7 @@ use std::sync::{
 use uuid::Uuid;
 use wiremock::{
     Mock, MockServer, ResponseTemplate,
-    matchers::{body_json, header, method, path},
+    matchers::{header, method, path},
 };
 
 #[derive(Clone)]
@@ -409,50 +405,11 @@ async fn mount_installation(server: &MockServer, details: InstallationDetails) {
         .mount(server)
         .await;
 }
-async fn mount_permissions(
-    server: &MockServer,
-    snapshot: &SinkSnapshot,
-    allowed: bool,
-    wrong_caller: bool,
-) {
-    let caller = VerifiedCaller::Installation(CallerInstallationIdentity {
-        installation_id: if wrong_caller {
-            "inst_other".into()
-        } else {
-            snapshot.installation.installation_id.to_string()
-        },
-    });
-    let request = PermissionBatchRequest {
-        permission: "table:write".into(),
-        resource_ids: snapshot
-            .destinations
-            .iter()
-            .map(|destination| destination.table_id.to_string())
-            .collect(),
-    };
-    Mock::given(method("PUT"))
-        .and(path("/api/authorization/permissions/check"))
-        .and(header("authorization", "Bearer local-installation-fixture"))
-        .and(body_json(request))
-        .respond_with(
-            ResponseTemplate::new(200).set_body_json(PermissionBatch {
-                caller: caller.clone(),
-                decisions: snapshot
-                    .destinations
-                    .iter()
-                    .map(|_| PermissionDecision { allowed })
-                    .collect(),
-            }),
-        )
-        .mount(server)
-        .await;
-}
-
 #[tokio::test]
 async fn live_provider_uses_generated_clients_and_rechecks_revocation() {
     let f = Fixture::new().await;
     let mut snapshot = f.repo.0.lock().unwrap().snapshot.clone();
-    // All configured destinations participate in the same live permission batch.
+    // Admission does not preflight resource grants; the synchronous writer does that.
     let mut metrics = snapshot.destinations[0].clone();
     metrics.signal = Signal::Metrics;
     metrics.table_id = TableId(Uuid::new_v4());
@@ -460,15 +417,16 @@ async fn live_provider_uses_generated_clients_and_rechecks_revocation() {
     let server = MockServer::start().await;
     let provider = live_provider(&server);
     mount_installation(&server, installation_details(&snapshot)).await;
-    mount_permissions(&server, &snapshot, true, false).await;
     let before = now().unwrap();
     let permit = provider.current(&snapshot).await.unwrap();
     assert_eq!(permit.scope, snapshot.installation);
     assert!(permit.expires_at_unix_nanos >= before + 5_000_000_000);
     assert!(permit.expires_at_unix_nanos <= now().unwrap() + 5_000_000_000);
+    assert_eq!(server.received_requests().await.unwrap().len(), 1);
     server.reset().await;
-    mount_installation(&server, installation_details(&snapshot)).await;
-    mount_permissions(&server, &snapshot, false, false).await;
+    let mut inactive = installation_details(&snapshot);
+    inactive.installation.status = InstallationStatus::Suspended;
+    mount_installation(&server, inactive).await;
     assert_eq!(
         provider.current(&snapshot).await,
         Err(AdmissionError::NotFound)
@@ -499,13 +457,6 @@ async fn live_provider_conceals_inactive_or_mismatched_installations() {
         );
         assert_eq!(server.received_requests().await.unwrap().len(), 1);
     }
-    server.reset().await;
-    mount_installation(&server, installation_details(&snapshot)).await;
-    mount_permissions(&server, &snapshot, true, true).await;
-    assert_eq!(
-        provider.current(&snapshot).await,
-        Err(AdmissionError::NotFound)
-    );
 }
 
 #[tokio::test]
@@ -515,28 +466,19 @@ async fn live_provider_maps_missing_denied_and_dependency_failures_without_detai
     let server = MockServer::start().await;
     let provider = live_provider(&server);
     for status in [401, 403, 404, 429, 500, 503] {
-        for permission_failure in [false, true] {
-            server.reset().await;
-            if permission_failure {
-                mount_installation(&server, installation_details(&snapshot)).await;
-            }
-            Mock::given(method(if permission_failure { "PUT" } else { "GET" }))
-                .and(path(if permission_failure {
-                    "/api/authorization/permissions/check"
-                } else {
-                    "/api/apps/installation"
-                }))
-                .respond_with(
-                    ResponseTemplate::new(status).set_body_string("sensitive upstream diagnostic"),
-                )
-                .mount(&server)
-                .await;
-            let expected = if status < 429 {
-                AdmissionError::NotFound
-            } else {
-                AdmissionError::Unavailable
-            };
-            assert_eq!(provider.current(&snapshot).await, Err(expected));
-        }
+        server.reset().await;
+        Mock::given(method("GET"))
+            .and(path("/api/apps/installation"))
+            .respond_with(
+                ResponseTemplate::new(status).set_body_string("sensitive upstream diagnostic"),
+            )
+            .mount(&server)
+            .await;
+        let expected = if status < 429 {
+            AdmissionError::NotFound
+        } else {
+            AdmissionError::Unavailable
+        };
+        assert_eq!(provider.current(&snapshot).await, Err(expected));
     }
 }

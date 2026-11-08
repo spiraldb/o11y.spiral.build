@@ -1,7 +1,7 @@
 //! Exact-sink producer authentication through the public Spiral SDK.
 //!
 //! No credentials are retained, logged, or converted to query authority. Offline JWT
-//! verification is followed by a mandatory current installation/grant check.
+//! verification is followed by a mandatory current installation admission check.
 
 mod installation;
 
@@ -39,16 +39,18 @@ impl AdmissionError {
     }
 }
 
-/// Current platform admission for this exact installation and all configured destinations.
-/// Providers must check active installation state and current Project/Table grants through
-/// authorized public APIs. An offline JWT, cached historical grant, or absent provider does
-/// not satisfy this boundary. The adapter calls it on every request without a local cache.
+/// A recent active-installation check, valid for immediate synchronous intake use.
+/// This is not destination authorization or asynchronous durable-acceptance authority.
+/// Installation-authenticated writes enforce current resource grants before mutation;
+/// intake must acknowledge only after the required publication completes.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct InstallationPermit {
     pub scope: InstallationScope,
     pub expires_at_unix_nanos: u64,
 }
 
+/// Check current active installation binding on every request. This does not replace
+/// current Table/Project authorization in the real installation-authenticated write.
 pub trait InstallationAdmission: Send + Sync {
     fn current<'a>(
         &'a self,
