@@ -11,6 +11,7 @@ import type { BrowserRuntime } from "./auth.ts";
 import { errorMessage } from "./errors.ts";
 import { timestamp } from "./logs.tsx";
 import { useScopedQuery } from "./queries.ts";
+import { TraceWaterfall } from "./trace-waterfall.tsx";
 
 type Request =
   | { mode: "id"; request: Objects.O11yLookupTraceRequest }
@@ -214,6 +215,14 @@ export function TracesExplorer({
             Late spans may arrive after this snapshot. Sampling and missing
             parents can leave gaps. Duplicate spans are retained.
           </p>
+          {request.mode === "id" && data.spans.length ? (
+            <TraceWaterfall
+              key={`${data.tableId}:${data.versionId}:${request.request.traceId}:${request.request.limit}:${results.dataUpdatedAt}`}
+              spans={data.spans}
+              traceId={request.request.traceId}
+              truncation={data.truncation}
+            />
+          ) : null}
           {data.spans.length ? (
             <SpanTable
               spans={data.spans}
@@ -301,6 +310,10 @@ function SpanTable({
                     <dd>{span.kind}</dd>
                     <dt>Flags</dt>
                     <dd>{span.flags}</dd>
+                    <dt>Start Unix nanoseconds</dt>
+                    <dd>{span.startTimeUnixNano}</dd>
+                    <dt>End Unix nanoseconds</dt>
+                    <dd>{span.endTimeUnixNano}</dd>
                     <dt>Ingested</dt>
                     <dd>{timestamp(span.ingestedAtUnixNano)}</dd>
                   </dl>

@@ -1,5 +1,11 @@
 // @vitest-environment jsdom
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import type { Objects } from "@o11y/api";
 import { duration, traceId } from "./traces.tsx";
@@ -67,7 +73,12 @@ it("opens a correlated trace through the generated delegated API and displays mi
   fireEvent.click(screen.getByText("Record details"));
   fireEvent.click(screen.getByRole("button", { name: `Open trace ${id}` }));
   await screen.findByText("POST /pay");
-  expect(screen.getByText("1.234567 ms")).toBeTruthy();
+  const storedSpans = screen.getByRole("table", {
+    name: /Spans for the selected trace/,
+  });
+  expect(within(storedSpans).getByText("1.234567 ms")).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Trace waterfall" })).toBeTruthy();
+  expect(within(storedSpans).getByText(span.startTimeUnixNano)).toBeTruthy();
   expect(screen.getByText("Parent outside these results")).toBeTruthy();
   expect(screen.getByText(/The span limit was reached/)).toBeTruthy();
   expect(screen.getByText(/Late spans may arrive/)).toBeTruthy();
@@ -201,4 +212,48 @@ it("shows unknown protocol status codes without labelling them unset", async () 
   await screen.findByRole("button", { name: "Search spans" });
   fireEvent.click(screen.getByRole("button", { name: "Search spans" }));
   await screen.findByText("Unknown (99)");
+});
+
+it("keeps window results table-only and waterfall paging does not request more data", async () => {
+  const spans = Array.from({ length: 101 }, (_, index) => ({
+    ...span,
+    spanId: (index + 1).toString(16).padStart(16, "0"),
+    parentSpanId: "",
+    name: `page span ${index + 1}`,
+  }));
+  const f = fixture(signedIn, async (input) =>
+    String(input).endsWith("/traces/lookup") ||
+    String(input).endsWith("/traces/search")
+      ? Response.json({ ...response, spans, truncation: undefined })
+      : withSink(input),
+  );
+  show(f.runtime);
+  await screen.findByLabelText("Trace search");
+  fireEvent.change(screen.getByLabelText("Trace search"), {
+    target: { value: "id" },
+  });
+  fireEvent.change(screen.getByLabelText("Trace ID"), {
+    target: { value: id },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Find trace" }));
+  await screen.findByRole("heading", { name: "Trace waterfall" });
+  fireEvent.click(screen.getByRole("button", { name: "Next waterfall page" }));
+  expect(screen.getByText(/Waterfall rows 101–101 of 101/)).toBeTruthy();
+  expect(
+    f.request.mock.calls.filter(([input]) =>
+      String(input).endsWith("/traces/lookup"),
+    ),
+  ).toHaveLength(1);
+  fireEvent.change(screen.getByLabelText("Trace search"), {
+    target: { value: "window" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Search spans" }));
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("heading", { name: "Trace waterfall" }),
+    ).toBeNull(),
+  );
+  expect(
+    await screen.findByRole("table", { name: /Matching spans/ }),
+  ).toBeTruthy();
 });
