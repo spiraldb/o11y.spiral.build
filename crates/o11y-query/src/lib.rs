@@ -1,0 +1,490 @@
+//! Trusted, credentialless Prometheus CLI execution over one complete pinned SDK source.
+//! The caller supplies an already-authorized delegated Project; no credential discovery occurs.
+
+mod process;
+mod protocol;
+
+use std::{
+    path::PathBuf,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+use o11y_model::{SinkSnapshot, TableId, VersionId};
+use o11y_storage::{
+    MetricsInputBinding, MetricsInputError, MetricsInputLimits, MetricsInputRequest,
+    PinnedMetricsSource,
+};
+use prost::Message;
+use spiral::Project;
+use tokio::sync::Semaphore;
+
+pub use protocol::{MatrixSeries, MatrixValue, MetricDescriptor, MetricFamily};
+
+pub const PROTOCOL_VERSION: u32 = 1;
+pub const ENGINE: &str = "prometheus-v0.316.0";
+pub const MAPPING: &str = "otlp-underscore-suffix-v1";
+const MAX_INPUT: usize = 8 * 1024 * 1024;
+const MAX_POINTS: usize = 20_000;
+const MAX_OUTPUT: usize = 4 * 1024 * 1024;
+
+/// Static errors never retain a query, child output, SDK error, executable path or credential.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum QueryError {
+    #[error("invalid query request")]
+    Invalid,
+    #[error("query or metric is unsupported")]
+    Unsupported,
+    #[error("resource not found or not authorized")]
+    NotFound,
+    #[error("query exceeds execution budget")]
+    BudgetExceeded,
+    #[error("query execution unavailable")]
+    Unavailable,
+    #[error("query deadline exceeded")]
+    DeadlineExceeded,
+    #[error("inconsistent query input or worker protocol")]
+    Corrupt,
+}
+type Result<T> = std::result::Result<T, QueryError>;
+
+/// Host-resolved locator and immutable configuration, not an authorization grant.
+pub struct QuerySource {
+    pub branch: String,
+    pub path: String,
+    pub binding: MetricsInputBinding,
+    pub snapshot: SinkSnapshot,
+}
+
+/// Evaluation timestamps are signed Unix milliseconds, distinct from raw OTLP nanoseconds.
+pub struct RangeQuery {
+    pub raw_metric_name: String,
+    pub query: String,
+    pub start_ms: i64,
+    pub end_ms: i64,
+    pub step_ms: i64,
+    pub deadline: Instant,
+}
+impl RangeQuery {
+    fn validate(&self) -> Result<()> {
+        if self.query.is_empty()
+            || self.query.len() > 16 * 1024
+            || self.raw_metric_name.is_empty()
+            || self.raw_metric_name.len() > 1024
+            || self.start_ms < 0
+            || self.start_ms > self.end_ms
+            || self.step_ms <= 0
+            || i128::from(self.end_ms) - i128::from(self.start_ms) > 7 * 24 * 3600 * 1000
+            || (i128::from(self.end_ms) - i128::from(self.start_ms)) / i128::from(self.step_ms)
+                >= 10_000
+        {
+            return Err(QueryError::Invalid);
+        }
+        if self.deadline <= Instant::now() {
+            return Err(QueryError::DeadlineExceeded);
+        }
+        Ok(())
+    }
+    fn args(&self, mode: &str) -> Vec<String> {
+        vec![
+            mode.into(),
+            "--query".into(),
+            self.query.clone(),
+            "--start-ms".into(),
+            self.start_ms.to_string(),
+            "--end-ms".into(),
+            self.end_ms.to_string(),
+            "--step-ms".into(),
+            self.step_ms.to_string(),
+        ]
+    }
+}
+
+/// Typed standard Prometheus matrix, annotated with exact immutable source provenance.
+pub struct RangeResult {
+    pub table_id: TableId,
+    pub version_id: VersionId,
+    pub protocol_version: u32,
+    pub engine: &'static str,
+    pub mapping: &'static str,
+    pub matrix: Vec<MatrixSeries>,
+    pub warnings: Vec<String>,
+    pub infos: Vec<String>,
+}
+
+/// Official descriptor aliases and exact immutable source provenance.
+pub struct MetricDefinition {
+    pub table_id: TableId,
+    pub version_id: VersionId,
+    pub protocol_version: u32,
+    pub engine: &'static str,
+    pub mapping: &'static str,
+    pub descriptor: MetricDescriptor,
+}
+
+/// Long-lived shared host; clones share the two-request bound through completion/reaping.
+/// `env_clear` prevents ambient credential forwarding; the trusted executable is not OS-sandboxed.
+#[derive(Clone)]
+pub struct QueryHost {
+    executable: Arc<PathBuf>,
+    permits: Arc<Semaphore>,
+}
+impl QueryHost {
+    pub fn new(executable: PathBuf) -> Result<Self> {
+        if !executable.is_absolute() {
+            return Err(QueryError::Invalid);
+        }
+        Ok(Self {
+            executable: Arc::new(executable),
+            permits: Arc::new(Semaphore::new(2)),
+        })
+    }
+
+    /// Read complete bounded metadata from one pinned source; invoke official name translation.
+    pub async fn describe(
+        &self,
+        project: Project,
+        source: QuerySource,
+        raw_metric_name: String,
+        deadline: Instant,
+    ) -> Result<MetricDefinition> {
+        if raw_metric_name.is_empty() || raw_metric_name.len() > 1024 {
+            return Err(QueryError::Invalid);
+        }
+        let deadline = deadline.min(Instant::now() + Duration::from_secs(20));
+        let permit = self.acquire(deadline).await?;
+        let pinned = PinnedMetricsSource::open(
+            project,
+            &source.branch,
+            &source.path,
+            source.binding,
+            &source.snapshot,
+            deadline,
+        )
+        .await
+        .map_err(input_error)?;
+        let input = pinned
+            .read(
+                MetricsInputRequest {
+                    metric_name: raw_metric_name.clone(),
+                    start_time_unix_nanos: 0,
+                    end_time_unix_nanos: 0,
+                    deadline,
+                },
+                input_limits(),
+            )
+            .await
+            .map_err(input_error)?;
+        let descriptor = self
+            .describe_input(
+                &raw_metric_name,
+                input.request.encode_to_vec(),
+                deadline,
+                permit,
+            )
+            .await?;
+        Ok(MetricDefinition {
+            table_id: input.table_id,
+            version_id: input.version_id,
+            protocol_version: PROTOCOL_VERSION,
+            engine: ENGINE,
+            mapping: MAPPING,
+            descriptor,
+        })
+    }
+
+    async fn describe_input(
+        &self,
+        raw_metric_name: &str,
+        input: Vec<u8>,
+        deadline: Instant,
+        permit: Arc<tokio::sync::OwnedSemaphorePermit>,
+    ) -> Result<MetricDescriptor> {
+        if input.len() > MAX_INPUT {
+            return Err(QueryError::BudgetExceeded);
+        }
+        let output = process::run(
+            self.executable.clone(),
+            vec![
+                "describe".into(),
+                "--raw-metric-name".into(),
+                raw_metric_name.into(),
+                "--complete-input".into(),
+            ],
+            input,
+            deadline,
+            MAX_OUTPUT,
+            permit,
+        )
+        .await?;
+        let descriptor = protocol::descriptor(&output, raw_metric_name)?;
+        if Instant::now() >= deadline {
+            return Err(QueryError::DeadlineExceeded);
+        }
+        Ok(descriptor)
+    }
+
+    async fn acquire(&self, deadline: Instant) -> Result<Arc<tokio::sync::OwnedSemaphorePermit>> {
+        if deadline <= Instant::now() {
+            return Err(QueryError::DeadlineExceeded);
+        }
+        Ok(Arc::new(
+            tokio::time::timeout_at(deadline.into(), self.permits.clone().acquire_owned())
+                .await
+                .map_err(|_| QueryError::DeadlineExceeded)?
+                .map_err(|_| QueryError::Unavailable)?,
+        ))
+    }
+
+    pub async fn execute_range(
+        &self,
+        project: Project,
+        source: QuerySource,
+        mut request: RangeQuery,
+    ) -> Result<RangeResult> {
+        request.validate()?;
+        request.deadline = request
+            .deadline
+            .min(Instant::now() + Duration::from_secs(20));
+        let permit = self.acquire(request.deadline).await?;
+        let plan_bytes = process::run(
+            self.executable.clone(),
+            request.args("plan"),
+            Vec::new(),
+            request.deadline,
+            MAX_OUTPUT,
+            permit.clone(),
+        )
+        .await?;
+        let plan = protocol::check_plan(&plan_bytes, &request)?;
+        let pinned = PinnedMetricsSource::open(
+            project,
+            &source.branch,
+            &source.path,
+            source.binding,
+            &source.snapshot,
+            request.deadline,
+        )
+        .await
+        .map_err(input_error)?;
+        let input = pinned
+            .read(
+                MetricsInputRequest::from_milliseconds(
+                    request.raw_metric_name.clone(),
+                    plan.source_min_ms,
+                    plan.source_max_ms,
+                    request.deadline,
+                )
+                .map_err(input_error)?,
+                input_limits(),
+            )
+            .await
+            .map_err(input_error)?;
+        let matrix = self
+            .evaluate(&request, input.request.encode_to_vec(), permit.clone())
+            .await?;
+        drop(permit);
+        Ok(RangeResult {
+            table_id: input.table_id,
+            version_id: input.version_id,
+            protocol_version: PROTOCOL_VERSION,
+            engine: ENGINE,
+            mapping: MAPPING,
+            matrix: matrix.matrix,
+            warnings: matrix.warnings,
+            infos: matrix.infos,
+        })
+    }
+
+    async fn evaluate(
+        &self,
+        request: &RangeQuery,
+        input: Vec<u8>,
+        permit: Arc<tokio::sync::OwnedSemaphorePermit>,
+    ) -> Result<protocol::ParsedMatrix> {
+        if input.len() > MAX_INPUT {
+            return Err(QueryError::BudgetExceeded);
+        }
+        let mut args = request.args("eval");
+        args.extend([
+            "--raw-metric-name".into(),
+            request.raw_metric_name.clone(),
+            "--complete-input".into(),
+        ]);
+        let output = process::run(
+            self.executable.clone(),
+            args,
+            input,
+            request.deadline,
+            MAX_OUTPUT,
+            permit.clone(),
+        )
+        .await?;
+        let matrix = protocol::matrix(&output, request)?;
+        if Instant::now() >= request.deadline {
+            return Err(QueryError::DeadlineExceeded);
+        }
+        Ok(matrix)
+    }
+}
+fn input_limits() -> MetricsInputLimits {
+    MetricsInputLimits {
+        max_points: MAX_POINTS,
+        max_metadata_rows: MAX_POINTS,
+        max_input_bytes: MAX_INPUT,
+        max_context_bytes: MAX_INPUT,
+        max_metadata_bytes: MAX_INPUT,
+        ..MetricsInputLimits::default()
+    }
+}
+
+fn input_error(error: MetricsInputError) -> QueryError {
+    match error {
+        MetricsInputError::Invalid => QueryError::Invalid,
+        MetricsInputError::NotFound => QueryError::NotFound,
+        MetricsInputError::Unavailable => QueryError::Unavailable,
+        MetricsInputError::Corrupt => QueryError::Corrupt,
+        MetricsInputError::BudgetExceeded => QueryError::BudgetExceeded,
+        MetricsInputError::DeadlineExceeded => QueryError::DeadlineExceeded,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use o11y_telemetry::otlp::{
+        collector::metrics::v1::ExportMetricsServiceRequest,
+        metrics::v1::{
+            Gauge, Metric, NumberDataPoint, ResourceMetrics, ScopeMetrics, metric::Data,
+            number_data_point::Value,
+        },
+    };
+    fn request() -> RangeQuery {
+        RangeQuery {
+            raw_metric_name: "temperature".into(),
+            query: "temperature".into(),
+            start_ms: 1700000000001,
+            end_ms: 1700000001001,
+            step_ms: 1000,
+            deadline: Instant::now() + Duration::from_secs(10),
+        }
+    }
+    #[tokio::test]
+    #[ignore = "requires O11Y_TEST_PROMETHEUS_WORKER built from the pinned Go module"]
+    async fn real_worker_plan_and_complete_input_range() {
+        let host = QueryHost::new(PathBuf::from(
+            std::env::var("O11Y_TEST_PROMETHEUS_WORKER").expect("explicit worker path"),
+        ))
+        .unwrap();
+        let req = request();
+        let permit = Arc::new(host.permits.clone().acquire_owned().await.unwrap());
+        let bytes = process::run(
+            host.executable.clone(),
+            req.args("plan"),
+            vec![],
+            req.deadline,
+            MAX_OUTPUT,
+            permit.clone(),
+        )
+        .await
+        .unwrap();
+        let plan = protocol::check_plan(&bytes, &req).unwrap();
+        assert_eq!(plan.source_max_ms, req.end_ms);
+        assert_eq!(plan.source_min_ms, req.start_ms - 300000 + 1);
+        let mut tampered: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        for (key, value) in [
+            ("engine", serde_json::json!("other")),
+            ("query_sha256", serde_json::json!("wrong")),
+            ("step_ms", serde_json::json!(2)),
+            ("version", serde_json::json!(2)),
+        ] {
+            let old = tampered[key].clone();
+            tampered[key] = value;
+            assert!(protocol::check_plan(&serde_json::to_vec(&tampered).unwrap(), &req).is_err());
+            tampered[key] = old;
+        }
+        let input = ExportMetricsServiceRequest {
+            resource_metrics: vec![ResourceMetrics {
+                scope_metrics: vec![ScopeMetrics {
+                    metrics: vec![Metric {
+                        name: "temperature".into(),
+                        data: Some(Data::Gauge(Gauge {
+                            data_points: vec![NumberDataPoint {
+                                time_unix_nano: 1700000000001000000,
+                                value: Some(Value::AsDouble(-0.0)),
+                                ..Default::default()
+                            }],
+                        })),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+        };
+        let result = host
+            .evaluate(&req, input.encode_to_vec(), permit.clone())
+            .await
+            .unwrap();
+        assert_eq!(result.matrix.len(), 1);
+        assert_eq!(result.matrix[0].values[0].timestamp_ms, req.start_ms);
+        assert_eq!(result.matrix[0].values[0].value, "-0");
+        let mut metadata = input.clone();
+        if let Some(Data::Gauge(gauge)) = metadata.resource_metrics[0].scope_metrics[0].metrics[0]
+            .data
+            .as_mut()
+        {
+            gauge.data_points.clear();
+        }
+        let descriptor = host
+            .describe_input(
+                "temperature",
+                metadata.encode_to_vec(),
+                req.deadline,
+                permit.clone(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(descriptor.family, MetricFamily::Gauge);
+        assert_eq!(descriptor.aliases, vec!["temperature"]);
+        assert_eq!(
+            host.describe_input(
+                "temperature",
+                input.encode_to_vec(),
+                req.deadline,
+                permit.clone()
+            )
+            .await
+            .unwrap_err(),
+            QueryError::Corrupt
+        );
+        let mut bad = request();
+        bad.query = "unrelated".into();
+        assert_eq!(
+            host.evaluate(&bad, input.encode_to_vec(), permit)
+                .await
+                .unwrap_err(),
+            QueryError::Unsupported
+        );
+    }
+    #[test]
+    fn matrix_validation_and_request_bounds() {
+        let req = request();
+        let bytes=br#"{"status":"success","data":{"resultType":"matrix","result":[{"metric":{"__name__":"x"},"values":[[1700000000.001,"NaN"],[1700000001.001,"+Inf"]]}]}}"#;
+        let result = protocol::matrix(bytes, &req).unwrap();
+        assert_eq!(result.matrix[0].values[0].timestamp_ms, req.start_ms);
+        assert!(
+            protocol::matrix(
+                br#"{"status":"success","data":{"resultType":"vector","result":[]}}"#,
+                &req
+            )
+            .is_err()
+        );
+        let annotated=protocol::matrix(br#"{"status":"success","data":{"resultType":"matrix","result":[]},"warnings":["annotation"],"infos":["detail"]}"#, &req).unwrap();
+        assert_eq!(annotated.warnings, vec!["annotation"]);
+        assert_eq!(annotated.infos, vec!["detail"]);
+        let mut bad = request();
+        bad.step_ms = 0;
+        assert_eq!(bad.validate(), Err(QueryError::Invalid));
+    }
+}
