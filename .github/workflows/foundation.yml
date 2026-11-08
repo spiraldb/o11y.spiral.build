@@ -117,3 +117,23 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - name: Qualify live stock Collector token-file rotation
         run: uv run --script scripts/collector_credential_qualification.py
+
+  prometheus-worker:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: adapters/prometheus
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.27.3'
+          cache-dependency-path: adapters/prometheus/go.sum
+      - name: Check pinned reference evaluator
+        run: |
+          test -z "$(gofmt -l *.go)"
+          go mod verify
+          go test -race ./...
+          go vet ./...
+      - name: Check reachable Go vulnerabilities
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...

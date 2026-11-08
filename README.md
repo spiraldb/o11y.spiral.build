@@ -50,7 +50,11 @@ series without rates, accumulation or percentile computation. A separate live
 through real services. These installation-fixture reads do not replace delegated-user queries.
 
 PromQL/evaluated ranges, rollups, tail/pagination, production deployment and wider operational
-capabilities remain under the epic's tasks. No capacity or production availability claim is made.
+capabilities remain under the epic's tasks. A pinned official
+[Prometheus evaluator worker](adapters/prometheus/README.md) and
+[complete immutable input reader](docs/metrics-input.md) provide the next query foundations;
+they are not yet wired into the running app's query API. No capacity or production
+availability claim is made.
 
 The existing `apps/logs/`, `packages/otel_schema/` and `infra/` directories contain the historical
 Python/GCP prototype. Its scripts are not the new app's startup or deployment procedure.

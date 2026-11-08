@@ -272,8 +272,11 @@ complete-stream, hard scan-byte, global-cardinality, or speed claim.
 These APIs store and select **raw points**, not evaluated metrics. Before any future delta,
 histogram or summary accumulation, query semantics must resolve duplicate and conflicting
 points, temporality, resets, stale/no-recorded values and source intervals. Blindly adding
-retried deltas/counts or averaging percentiles is incorrect. No PromQL evaluator, rollup,
-series catalog/index, derived sketch, journal or exactly-once guarantee is implemented.
+retried deltas/counts or averaging percentiles is incorrect. This raw-point adapter does not evaluate PromQL, maintain rollups, build a series catalog/index,
+write derived sketches or keep a publication journal. It makes no exactly-once guarantee.
+The separate [complete-input reader](metrics-input.md) and
+[reference evaluator worker](../adapters/prometheus/README.md) are query foundations,
+not a running evaluated-range API.
 Metric-native bucket/exemplar/summary evaluation, rollups and measured global cardinality/layout
 optimizations are later work. Official-fixture/Arrow/public-expression tests are complemented
 by the [real SDK storage proof](metrics-storage-qualification.md) and
