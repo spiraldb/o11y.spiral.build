@@ -35,6 +35,7 @@ use spiral::api::scandal::objects::ScandalError;
 use spiral::{Error as SdkError, PublishError, ScanOptions, Table};
 use spiral_contract::auth::AuthHeader;
 use spiral_contract::call::CallError;
+use tokio::time::timeout_at;
 use uuid::Uuid;
 
 type ApiResult<T> = Result<T, CallError<O11yError>>;
@@ -636,82 +637,85 @@ impl ControlPlane {
         sink_id: SinkId,
         request: SearchLogsRequest,
     ) -> ControlResult<SearchLogsResponse> {
-        let mut context = self.context(&auth_header).await?;
-        let (named, _) = self.load(&context, sink_id).await?;
-        context.admit_sink(&named.sink.snapshot.reference.id)?;
-        let (binding, destination) = configuration(&named, Signal::Logs)?;
-        let project = context
-            .client()
-            .map_err(auth_error)?
-            .project(&binding.project_id)
-            .map_err(|_| unavailable())?;
-        let searcher = SpiralLogsSearcher::new(
-            project,
-            binding.branch.clone(),
-            binding.path.clone(),
-            context.require_installation().map_err(auth_error)?.clone(),
-            destination.table_id.clone(),
-        )
-        .map_err(domain_error)?;
-        let max_rows = usize::try_from(request.limit.unwrap_or(200)).map_err(|_| invalid())?;
-        let request = DomainSearchRequest {
-            start_time_unix_nanos: request.start_time_unix_nano.0,
-            end_time_unix_nanos: request.end_time_unix_nano.0,
-            service_name: request.service_name,
-            minimum_severity: request.minimum_severity,
-            body_contains: request.body_contains,
-            max_rows,
-            max_response_bytes: MAX_SEARCH_BYTES,
-            deadline: Instant::now() + Duration::from_secs(20),
-        };
-        let result = searcher
-            .search(&named.sink.snapshot, request)
+        let request = log_request(request)?;
+        self.search_logs_with_deadline(auth_header, sink_id, request)
             .await
+    }
+    async fn search_logs_with_deadline(
+        &self,
+        auth_header: AuthHeader,
+        sink_id: SinkId,
+        request: DomainSearchRequest,
+    ) -> ControlResult<SearchLogsResponse> {
+        timeout_at(request.deadline.into(), async {
+            let mut context = self.context(&auth_header).await?;
+            let (named, _) = self.load(&context, sink_id).await?;
+            context.admit_sink(&named.sink.snapshot.reference.id)?;
+            let (binding, destination) = configuration(&named, Signal::Logs)?;
+            let project = context
+                .client()
+                .map_err(auth_error)?
+                .project(&binding.project_id)
+                .map_err(|_| unavailable())?;
+            let searcher = SpiralLogsSearcher::new(
+                project,
+                binding.branch.clone(),
+                binding.path.clone(),
+                context.require_installation().map_err(auth_error)?.clone(),
+                destination.table_id.clone(),
+            )
             .map_err(domain_error)?;
-        let mut response = SearchLogsResponse {
-            table_id: result.table_id.0,
-            version_id: result.version_id.0,
-            order: LogOrder::Stored,
-            rows: Vec::new(),
-            truncation: result.truncation.map(|value| match value {
-                LogSearchLimit::Rows => LogTruncation::Rows,
-                LogSearchLimit::ResponseBytes => LogTruncation::ResponseBytes,
-            }),
-        };
-        let mut bytes = serde_json::to_vec(&response)
-            .map_err(|_| unavailable())?
-            .len();
-        for row in result.rows {
-            let row = LogRow {
-                time_unix_nano: row.time_unix_nanos.into(),
-                observed_time_unix_nano: row.observed_time_unix_nanos.into(),
-                ingested_at_unix_nano: row.ingested_at_unix_nanos.into(),
-                severity_number: row.severity_number,
-                severity_text: row.severity_text,
-                body_text: row.body_text,
-                service_name: row.service_name,
-                trace_id: hex_id(&row.trace_id),
-                span_id: hex_id(&row.span_id),
-                flags: row.flags,
-                event_name: row.event_name,
+            let result = searcher
+                .search(&named.sink.snapshot, request)
+                .await
+                .map_err(domain_error)?;
+            let mut response = SearchLogsResponse {
+                table_id: result.table_id.0,
+                version_id: result.version_id.0,
+                order: LogOrder::Stored,
+                rows: Vec::new(),
+                truncation: result.truncation.map(|value| match value {
+                    LogSearchLimit::Rows => LogTruncation::Rows,
+                    LogSearchLimit::ResponseBytes => LogTruncation::ResponseBytes,
+                }),
             };
-            let cost = serde_json::to_vec(&row).map_err(|_| unavailable())?.len()
-                + usize::from(!response.rows.is_empty());
-            if bytes + cost > MAX_SEARCH_BYTES - 256 {
-                response.truncation = Some(LogTruncation::ResponseBytes);
-                break;
+            let mut bytes = serde_json::to_vec(&response)
+                .map_err(|_| unavailable())?
+                .len();
+            for row in result.rows {
+                let row = LogRow {
+                    time_unix_nano: row.time_unix_nanos.into(),
+                    observed_time_unix_nano: row.observed_time_unix_nanos.into(),
+                    ingested_at_unix_nano: row.ingested_at_unix_nanos.into(),
+                    severity_number: row.severity_number,
+                    severity_text: row.severity_text,
+                    body_text: row.body_text,
+                    service_name: row.service_name,
+                    trace_id: hex_id(&row.trace_id),
+                    span_id: hex_id(&row.span_id),
+                    flags: row.flags,
+                    event_name: row.event_name,
+                };
+                let cost = serde_json::to_vec(&row).map_err(|_| unavailable())?.len()
+                    + usize::from(!response.rows.is_empty());
+                if bytes + cost > MAX_SEARCH_BYTES - 256 {
+                    response.truncation = Some(LogTruncation::ResponseBytes);
+                    break;
+                }
+                bytes += cost;
+                response.rows.push(row);
             }
-            bytes += cost;
-            response.rows.push(row);
-        }
-        if serde_json::to_vec(&response)
-            .map_err(|_| unavailable())?
-            .len()
-            > MAX_SEARCH_BYTES
-        {
-            return Err(unavailable());
-        }
-        Ok(response)
+            if serde_json::to_vec(&response)
+                .map_err(|_| unavailable())?
+                .len()
+                > MAX_SEARCH_BYTES
+            {
+                return Err(unavailable());
+            }
+            Ok(response)
+        })
+        .await
+        .map_err(|_| domain_error(DomainError::DeadlineExceeded))?
     }
 }
 
@@ -997,15 +1001,44 @@ fn metric_response(result: SearchMetricsResult) -> ControlResult<SearchMetricPoi
     }
     Ok(response)
 }
+fn log_request(request: SearchLogsRequest) -> ControlResult<DomainSearchRequest> {
+    let trace_id = request
+        .trace_id
+        .as_deref()
+        .map(parse_trace_id)
+        .transpose()?;
+    let span_id = request
+        .span_id
+        .as_deref()
+        .map(parse_hex_id::<8>)
+        .transpose()?;
+    let request = DomainSearchRequest {
+        start_time_unix_nanos: request.start_time_unix_nano.0,
+        end_time_unix_nanos: request.end_time_unix_nano.0,
+        service_name: request.service_name,
+        minimum_severity: request.minimum_severity,
+        body_contains: request.body_contains,
+        trace_id,
+        span_id,
+        max_rows: usize::try_from(request.limit.unwrap_or(200)).map_err(|_| invalid())?,
+        max_response_bytes: MAX_SEARCH_BYTES,
+        deadline: Instant::now() + Duration::from_secs(20),
+    };
+    request.validate().map_err(domain_error)?;
+    Ok(request)
+}
 fn parse_trace_id(value: &str) -> ControlResult<[u8; 16]> {
-    if value.len() != 32 || !value.bytes().all(|b| b.is_ascii_hexdigit()) {
+    parse_hex_id(value)
+}
+fn parse_hex_id<const N: usize>(value: &str) -> ControlResult<[u8; N]> {
+    if value.len() != N * 2 || !value.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(invalid());
     }
-    let mut id = [0; 16];
+    let mut id = [0; N];
     for (index, byte) in id.iter_mut().enumerate() {
         *byte = u8::from_str_radix(&value[index * 2..index * 2 + 2], 16).map_err(|_| invalid())?;
     }
-    if id == [0; 16] {
+    if id == [0; N] {
         return Err(invalid());
     }
     Ok(id)

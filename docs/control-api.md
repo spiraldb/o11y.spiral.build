@@ -22,6 +22,21 @@ bounds still protect authentication and body handling; a busy authentication dep
 consume that global capacity. They are not distributed quotas, usage meters, cardinality
 policies or a guarantee of fair scheduling between installations.
 
+## Exact log correlation
+
+`searchLogs` accepts optional nonzero hexadecimal `traceId` (32 characters) and `spanId`
+(16 characters), with either hex case accepted. A span ID requires its trace ID. They
+become exact native binary predicates alongside the time, sink and other filters before
+row limits. No residual scan or query-language parser is involved. Malformed IDs fail as
+400 before platform work; valid IDs do not change delegated authorization or concealed 404s.
+
+`serviceName` is an exact optional constraint: omission searches all services, an explicit
+empty string matches the present empty service name, and whitespace is preserved. An absent
+resource service does not match an empty-name filter. Body text still uses nonempty literal
+matching. The time interval remains inclusive-start/exclusive-end uint64 nanoseconds. A log operation's
+20-second deadline covers delegated authentication, visibility, scan and response construction
+inside the outer 30-second HTTP request bound.
+
 ## Authority and visibility
 
 Every tenant operation authenticates the incoming delegated platform credential

@@ -436,16 +436,46 @@ fn publish_error(error: StorageError) -> PublishError {
 /// Return None only when no configured-runtime settings are present. Partial/invalid config
 /// or failed startup returns an opaque error; callers must not fall back to the health shell.
 pub async fn configured_router() -> Result<Option<Router>, RuntimeError> {
+    configured_router_with_transport(None).await
+}
+
+/// Compose the configured router with trusted host-supplied HTTP middleware for Application
+/// startup, producer verification and background installation SDK clients. Canonical API,
+/// authorization and ScanDAL origins still come from the ordinary runtime configuration;
+/// the transport must preserve their authority and credential boundaries. Interactive user
+/// clients keep their delegated authenticator's own transport and incoming credentials.
+/// No default-client fallback occurs when the supplied transport fails.
+pub async fn configured_router_with_http(
+    http: ClientWithMiddleware,
+) -> Result<Option<Router>, RuntimeError> {
+    configured_router_with_transport(Some(http)).await
+}
+
+async fn configured_router_with_transport(
+    http: Option<ClientWithMiddleware>,
+) -> Result<Option<Router>, RuntimeError> {
     let Some(config) = RuntimeConfig::read(|name| env::var_os(name))? else {
         return Ok(None);
     };
-    timeout(DEADLINE, build(config))
+    let startup = async {
+        match http {
+            Some(http) => build_with_http(config, http).await,
+            None => build(config).await,
+        }
+    };
+    timeout(DEADLINE, startup)
         .await
         .map_err(|_| RuntimeError::Deadline)?
         .map(Some)
 }
 async fn build(config: RuntimeConfig) -> Result<Router, RuntimeError> {
     let http = default_http_client().map_err(|_| RuntimeError::Platform)?;
+    build_with_http(config, http).await
+}
+async fn build_with_http(
+    config: RuntimeConfig,
+    http: ClientWithMiddleware,
+) -> Result<Router, RuntimeError> {
     let credentials = PrivateKeyCredentials::from_jwk(
         config.application_id.to_string(),
         &private_key(&config.key_file)?,
