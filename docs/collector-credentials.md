@@ -39,10 +39,13 @@ sink audience URLs. Keep one helper per output directory. It publishes `access.t
 already exist with private permissions (0700); a symlink directory or JWK file is rejected.
 The process emits static lifecycle messages and never prints the token, key, or SDK error body.
 
-The helper refreshes at least 90 seconds before expiry, at most every five minutes. It rejects
-new tokens with less than 120 seconds remaining. Each exchange has a ten-second deadline;
-five attempts use bounded exponential delays (1, 2, 4, 8 seconds), then the process exits with
-an error. SIGINT/SIGTERM cancels exchange/backoff/sleep promptly. Supervise it and monitor
+The authorization server chooses the token lifetime. The helper refreshes halfway through
+the reported remaining lifetime, capped at five minutes; a token with 59 seconds remaining is
+refreshed after about 29.5 seconds. It rejects newly received tokens with less than ten seconds
+remaining, avoiding unusable credentials and busy polling. Each exchange has a ten-second
+deadline; five attempts use bounded exponential delays (1, 2, 4, 8 seconds), then the process
+exits with an error. An outage can outlast a short token's remaining lifetime during these
+retries; there is no guarantee of uninterrupted authorization. SIGINT/SIGTERM cancels exchange/backoff/sleep promptly. Supervise it and monitor
 failure. The last complete token remains on disk after failure or shutdown and eventually
 expires; the helper does not delete a credential while the Collector is using it.
 

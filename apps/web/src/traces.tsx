@@ -314,7 +314,9 @@ function SpanTable({
                     ? "Error"
                     : span.statusCode === 1
                       ? "OK"
-                      : "Unset"}
+                      : span.statusCode === 0 || span.statusCode === undefined
+                        ? "Unset"
+                        : `Unknown (${span.statusCode})`}
                   {span.statusMessage ? `: ${span.statusMessage}` : ""}
                 </div>
                 <span className="hint">

@@ -187,3 +187,18 @@ it("preserves nanosecond duration arithmetic and normalizes only valid nonzero I
   for (const value of ["0".repeat(32), "f".repeat(31), "g".repeat(32)])
     expect(() => traceId(value)).toThrow();
 });
+
+it("shows unknown protocol status codes without labelling them unset", async () => {
+  const f = fixture(signedIn, async (input) =>
+    String(input).endsWith("/traces/search")
+      ? Response.json({
+          ...response,
+          spans: [{ ...span, statusCode: 99, statusMessage: "" }],
+        })
+      : withSink(input),
+  );
+  show(f.runtime);
+  await screen.findByRole("button", { name: "Search spans" });
+  fireEvent.click(screen.getByRole("button", { name: "Search spans" }));
+  await screen.findByText("Unknown (99)");
+});

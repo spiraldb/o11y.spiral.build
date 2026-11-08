@@ -50,11 +50,12 @@ fn replace_token(directory: &Path, token: &str) -> Result<(), &'static str> {
 }
 
 fn refresh_delay(lifetime: Duration) -> Result<Duration, &'static str> {
-    if lifetime < Duration::from_secs(120) {
-        return Err("SDK returned a token with less than 120 seconds remaining");
+    if lifetime < Duration::from_secs(10) {
+        return Err("SDK returned a token with less than 10 seconds remaining");
     }
-    // Refresh with at least 90 seconds left; cap polling so revoked credentials are noticed.
-    Ok((lifetime - Duration::from_secs(90)).min(Duration::from_secs(300)))
+    // The authorization server chooses the lifetime (including short-lived producer tokens).
+    // Refresh halfway through the remaining lifetime, with a five-minute maximum interval.
+    Ok((lifetime / 2).min(Duration::from_secs(300)))
 }
 
 async fn renew(provider: PrivateKeyJwtProvider, directory: &Path) -> Result<(), &'static str> {
@@ -189,11 +190,19 @@ mod tests {
     }
 
     #[test]
-    fn refresh_leaves_time_for_bounded_retry() {
-        assert!(refresh_delay(Duration::from_secs(119)).is_err());
+    fn refresh_adapts_to_short_producer_tokens_without_busy_polling() {
+        assert!(refresh_delay(Duration::from_secs(9)).is_err());
+        assert_eq!(
+            refresh_delay(Duration::from_secs(10)).unwrap(),
+            Duration::from_secs(5)
+        );
+        assert_eq!(
+            refresh_delay(Duration::from_secs(59)).unwrap(),
+            Duration::from_millis(29_500)
+        );
         assert_eq!(
             refresh_delay(Duration::from_secs(150)).unwrap(),
-            Duration::from_secs(60)
+            Duration::from_secs(75)
         );
         assert_eq!(
             refresh_delay(Duration::from_secs(3600)).unwrap(),
