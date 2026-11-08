@@ -11,18 +11,19 @@ The accepted architecture is in [DESIGN.md](DESIGN.md); reusable platform owners
 
 ## Current implementation
 
-This branch is the implementation foundation, not a completed observability service.
-It establishes Rust/TypeScript tooling, generated API bindings and a real health endpoint.
-It also provides lossless typed OTLP decoding and fixtures, shared authority/replay/publication
-contracts, a PostgreSQL sink repository, SDK-backed producer verification, and real stock
-Collector persistent-queue qualification. It now includes bounded OTLP HTTP logs intake and a
-synchronous public SDK Table writer as composable libraries. Intake checks the live installation;
-the real write/publish operations enforce destination permissions. The default binary still exposes health only; runtime wiring, browser login and
-end-to-end application publication qualification remain in progress.
-The browser shell uses the public `@spiraldb/react` theme and controls, with the generated
-`@o11y/api` client for application-owned endpoints.
-Installation, sink management, ingestion and signal queries are delivered by the epic's tasks;
-their acceptance must be verified against real services before they are advertised as working.
+The foundation includes generated Rust/TypeScript APIs, public `@spiraldb/react` controls,
+PostgreSQL sink state, SDK producer verification and bounded synchronous OTLP HTTP logs intake.
+The public SDK writer appends and publishes to stable customer-owned Tables. Intake checks the
+live installation; write/publication operations enforce destination permissions.
+
+The opt-in real-service example passes stock Collector -> authenticated intake -> Table
+publication -> independent SDK read. Protocol fixtures and separate Collector persistent-queue
+checks cover additional local behavior. These are scoped development results, not production
+capacity or availability claims.
+
+The default binary exposes health and the browser setup shell. Runtime configuration, browser
+login, sink management and query UI remain in progress under the epic's tasks. App-owned browser
+requests use the generated `@o11y/api` client.
 
 The existing `apps/logs/`, `packages/otel_schema/` and `infra/` directories contain the historical
 Python/GCP prototype. Its scripts are not the new app's startup or deployment procedure.
@@ -63,6 +64,3 @@ No GCP deployment is authorized before Monday, 2026-11-09, and renewed login.
 - [Optional backend experiments](docs/local-integration.md): isolated PostgreSQL/JetStream,
   real restart/capacity checks and ownership-checked cleanup.
 
-These libraries and dependency checks do not yet form a configured running observability app;
-the writer has passed real installation-authenticated writes and independent SDK reads.
-Full Collector intake and an operational query UI still need integration.

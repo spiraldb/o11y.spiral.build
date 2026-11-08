@@ -1705,6 +1705,7 @@ dependencies = [
 name = "o11y-ingest"
 version = "0.1.0-dev"
 dependencies = [
+ "arrow-array",
  "aws-lc-rs",
  "axum",
  "base64 0.22.1",
@@ -1712,11 +1713,14 @@ dependencies = [
  "http-body-util",
  "o11y-auth",
  "o11y-model",
+ "o11y-storage",
  "o11y-telemetry",
  "parking_lot",
  "prost",
  "reqwest",
+ "serde",
  "serde_json",
+ "sha2 0.10.9",
  "spiral-sdk",
  "thiserror",
  "tokio",
