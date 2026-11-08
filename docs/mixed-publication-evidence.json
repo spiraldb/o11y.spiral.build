@@ -513,5 +513,22 @@
   "post_live_source_sha256": {
     "scripts/qualify_mixed_runtime.py": "2a8f478c533fbe3fded7c27df9dda65849b6d288ec141a5b1a3d6a326bd390cd",
     "crates/o11y/examples/support/runtime_host.rs": "59850d5eb3c10307e37f85da173177c63c2ebcb972c38db425a90aa608606938"
+  },
+  "oracle_scope": {
+    "native_assertions": [
+      "sink/service identity",
+      "timestamp",
+      "configuration revision",
+      "signal name",
+      "nullable int64 and float64 bits",
+      "valid metrics family range"
+    ],
+    "native_not_independently_asserted": [
+      "expected metrics family equality",
+      "schema UUID",
+      "processor UUID",
+      "every remaining native column"
+    ],
+    "known_protobuf_and_resource_scope_context": "exact equality; does not imply omitted native assertions"
   }
 }
