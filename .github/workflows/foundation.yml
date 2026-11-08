@@ -19,8 +19,8 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - name: Check bootstrap and generator scripts
         run: |
-          uv tool run ruff@0.17.4 format --check scripts deploy/local/otlp-fixture-target.py
-          uv tool run ruff@0.17.4 check scripts deploy/local/otlp-fixture-target.py
+          uv tool run ruff@0.17.4 format --check scripts deploy/local/otlp-fixture-target.py deploy/local/otlp-auth-fixture-target.py
+          uv tool run ruff@0.17.4 check scripts deploy/local/otlp-fixture-target.py deploy/local/otlp-auth-fixture-target.py
           uv run --isolated --no-project --with opentelemetry-proto==1.38.0 python -m unittest discover -s scripts -p 'test_*.py'
       - name: Check UI and generated client
         run: |
@@ -63,7 +63,7 @@ jobs:
       - name: Check Rust
         run: |
           cargo fmt --check
-          cargo test --locked --workspace
+          cargo test --locked --workspace --all-targets
           cargo clippy --locked --workspace --all-targets -- -D warnings
 
   local-dependencies:
@@ -109,3 +109,11 @@ jobs:
             uv run --script scripts/collector_qualification.py cleanup "$state" --execute
             uv run --script scripts/collector_qualification.py status "$state"
           fi
+
+  collector-credentials:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Qualify live stock Collector token-file rotation
+        run: uv run --script scripts/collector_credential_qualification.py

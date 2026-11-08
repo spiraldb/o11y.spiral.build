@@ -208,7 +208,7 @@ impl ControlPlane {
             return Err(not_found());
         }
         let (named, table) = self.visible(context, named).await?;
-        self.authorize_write(&context, &named, &table).await?;
+        self.authorize_write(context, &named, &table).await?;
         let (binding, _) = configuration(&named, Signal::Logs)?;
         let mut old = named
             .sink
