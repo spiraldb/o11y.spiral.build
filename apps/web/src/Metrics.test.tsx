@@ -2,6 +2,21 @@
 import { expect, it } from "vitest";
 import { doubleFromBits, doubleText, plotValue } from "./metrics.tsx";
 
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, vi } from "vitest";
+import type { Objects } from "@o11y/api";
+import { metricRequest, preparePlot } from "./metrics.tsx";
+import {
+  deferred,
+  fixture,
+  logResponse,
+  platformResponse,
+  resetRuntimeFixtures,
+  show,
+  signedIn,
+  sink,
+} from "./test-support.tsx";
+
 it("preserves binary64 exceptional values and signed zero without a JSON number conversion", () => {
   expect(Object.is(doubleFromBits("9223372036854775808"), -0)).toBe(true);
   expect(doubleText("9223372036854775808")).toBe("-0");
@@ -22,21 +37,6 @@ it("omits unsafe integers and nonfinite/out-of-range floats from chart coordinat
   expect(Object.is(plotValue(null, "9223372036854775808"), -0)).toBe(true);
   expect(plotValue(null, "4609434218613702656")).toBe(1.5);
 });
-
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, vi } from "vitest";
-import type { Objects } from "@o11y/api";
-import { metricRequest, preparePlot } from "./metrics.tsx";
-import {
-  deferred,
-  fixture,
-  logResponse,
-  platformResponse,
-  resetRuntimeFixtures,
-  show,
-  signedIn,
-  sink,
-} from "./test-support.tsx";
 
 // Explicit DOM-only fixture: JSDOM has zero layout, so the real public chart mounts
 // its accessible surface without initializing ECharts/canvas. Pixel QA is separate.

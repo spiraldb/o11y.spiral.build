@@ -315,7 +315,7 @@
     },
     "o11y.LogsBinding": {
       "additionalProperties": false,
-      "description": "A namespace binding to reopen and verify against logsTableId, not an authorization claim.",
+      "description": "An operational namespace binding to reopen and verify against the expected stable signal Table ID, not an authorization claim. The historical type name is retained for compatibility.",
       "properties": {
         "branch": {
           "type": "string"

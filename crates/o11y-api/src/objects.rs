@@ -412,7 +412,7 @@ impl<'de> DeserializeStrict<'de> for LogTruncation {
     }
 }
 
-/// A namespace binding to reopen and verify against logsTableId, not an authorization claim.
+/// An operational namespace binding to reopen and verify against the expected stable signal Table ID, not an authorization claim. The historical type name is retained for compatibility.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LogsBinding {
     /// Contract field branch.

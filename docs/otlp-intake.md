@@ -1,39 +1,49 @@
-# OTLP HTTP logs intake
+# OTLP protobuf intake
 
-`o11y-ingest` supplies `POST /sinks/{sink_id}/v1/logs` as a standard OTLP protocol
-handler. This slice supports uncompressed `application/x-protobuf` logs only.
+`o11y-ingest::all_signals_router` supplies uncompressed OTLP HTTP/protobuf at
+`POST /sinks/{sink_id}/v1/logs`, `POST /sinks/{sink_id}/v1/traces` and
+`POST /sinks/{sink_id}/v1/metrics`, plus the standard
+fixed gRPC LogsService, TraceService and MetricsService Export methods. The
+configured runtime mounts all three; each signal must be enabled in the checked sink.
+The compatibility `router` remains HTTP logs-only and `signals_router` serves
+HTTP/gRPC logs and traces. See the [crate protocol reference](../crates/o11y-ingest/README.md)
+for the complete transport/status matrix and stock Collector settings.
+
 Media-type parameters such as `charset` are rejected; the media type and Bearer
-scheme are compared case-insensitively. JSON, gzip, other compression, metrics,
-traces and gRPC are unsupported. It is not a
-claim of complete OTLP transport conformance. Set the stock Collector's OTLP HTTP
-base endpoint to `https://<app-origin>/sinks/<sink-id>` and `compression: none`.
-Use Authorization bearer credentials for exactly that sink audience, not browser
-sessions, query credentials or query-string tokens.
+scheme are compared case-insensitively. JSON, gzip and other compression are not
+implemented. Set the stock Collector's HTTP base endpoint to
+`https://<app-origin>/sinks/<sink-id>` and `compression: none`. gRPC uses the
+public host with TLS/HTTP2/ALPN and fixed standard method paths, deriving the sink
+only from the verified exact audience. No custom sink-routing metadata is needed.
+Use Authorization bearer credentials for exactly that sink audience, never browser
+sessions, query credentials or query-string tokens. This is not a claim of complete
+OTLP transport/encoding conformance.
 
-The host composes the router with the real `ProducerAuthenticator` and an explicit
-`LogsPublisher`. There is no default publisher or unauthenticated route. The
-existing verifier checks issuer/signature/lifetime and exact producer audience;
+The host composes the router with the real `ProducerAuthenticator` and explicit
+`LogsPublisher`, `TracesPublisher` and `MetricsPublisher` implementations. There is
+no default publisher or unauthenticated route. The existing verifier checks issuer/signature/lifetime and exact producer audience;
 its mandatory current installation gate checks fresh active installation metadata
 and the app/Organization binding. The authenticator checks active sink state and its
 producer allowlist. The real installation-authenticated SDK write enforces current
 destination grants before effects; OTLP success still waits for Catalog publication.
 Header credentials are never written to logs or returned in errors.
 Missing, denied, inactive and mismatched resources share an opaque 404 response.
-Invalid producer credentials return 401. The checked snapshot must include a logs
-destination.
+Invalid producer credentials return 401. The checked snapshot must include the requested
+signal destination; requesting a disabled signal cannot publish.
 
-The handler reads a bounded body and decodes the official OTLP logs message, then
-calls `authenticate_sink` immediately before publication. The authenticator
+HTTP reads a bounded body and decodes the official signal message, then calls
+`authenticate_sink` immediately before publication. Official tonic services use the
+same admission core with `authenticate_audience` after standard decoding. The authenticator
 resolves one immutable sink revision. That same `AuthenticatedSink` and the
-`o11y_telemetry::Logs` wrapper go to the publisher; intake never reloads routing.
-The wrapper retains original request bytes, while the writer's supported stored
-representation is defined by the storage adapter. No claim of preserving unknown
-future protobuf fields in Tables follows from this handler.
+signal-specific `o11y_telemetry` wrapper go to the publisher; intake never reloads routing.
+HTTP wrappers retain original request bytes; standard tonic decoding normalizes gRPC to
+known fields. The storage adapter defines the writer's supported stored representation.
+No claim of preserving unknown future protobuf fields in Tables follows from intake.
 
-`LogsPublisher::publish` must return success only after publishing the full
-request. Empty exports can complete as an authenticated no-op with nothing to publish.
-An adapter can call `SpiralLogsWriter::publish` with the checked snapshot
-and decoded logs. This crate does not start background tasks, append to an
+Each publisher must return success only after publishing the full request. Empty exports
+can complete as an authenticated no-op with nothing to publish.
+The configured runtime uses the corresponding public SDK logs, traces or metrics writer
+with that exact snapshot. This crate does not start background tasks, append to an
 in-memory queue, or acknowledge a handoff. Partial publication cannot return
 success. The host must supply current renewable installation credentials and
 resolve the actual destination through public SDK APIs; a checked producer token
@@ -49,8 +59,8 @@ all permits are in use. These are process-local bounds, not measured capacity or
 per-tenant budgets. The host must also bound connections and headers, configure
 TLS, and apply admission budgets appropriate to its deployment.
 
-Success is HTTP 200 with the official `ExportLogsServiceResponse` and no
-`partial_success`. Errors use the generated `google.rpc.Status` protobuf type
+Success is HTTP 200 with the corresponding official Export response and no
+`partial_success`. gRPC returns the corresponding official unary response. Errors use the generated `google.rpc.Status` protobuf type
 from `tonic-types`, with bounded static messages and no platform error details.
 The narrow protocol behavior follows the [OTLP specification](https://opentelemetry.io/docs/specs/otlp/).
 

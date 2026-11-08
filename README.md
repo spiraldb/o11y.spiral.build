@@ -11,16 +11,17 @@ The accepted architecture is in [DESIGN.md](DESIGN.md); reusable platform owners
 
 ## Current implementation
 
-The configured Rust service exposes delegated sink create/read/update/list and bounded log
-and trace search, plus exact-sink-authenticated OTLP HTTP/protobuf and standard gRPC
-logs/traces intake. It uses PostgreSQL
+The configured Rust service exposes delegated sink create/read/update/list, opt-in signal
+configuration, bounded log/trace search and raw metric-point selection. Exact-sink-authenticated
+OTLP HTTP/protobuf and standard gRPC intake accept logs, traces and metrics. It uses PostgreSQL
 configuration and renewable installation credentials to publish to stable customer-owned
 Tables through the public SDK. Without runtime configuration, only liveness is usable and
 tenant operations fail closed. The separate web app needs a registered Application to sign in.
 
 The browser uses released public `@spiraldb/sdk` BrowserAuth and `@spiraldb/react` components
-for sign-in, installation setup, Project selection, sink management, log exploration and trace lookup.
-App-owned requests use the generated `@o11y/api` client and the same delegated user credential.
+for sign-in, installation setup, Project selection, sink management, log/trace exploration and
+raw metric observations. The metrics chart uses the public ScatterPlot and loads only for an
+enabled metrics sink. App-owned requests use the generated `@o11y/api` client and the same delegated user credential.
 Interactive requests never use the broader background installation credential.
 
 Real-service checks cover stock Collector -> authenticated intake -> Table publication ->
@@ -39,7 +40,16 @@ feeds the stock Collector's bearer-file extension. Both the synthetic file-rotat
 The latter keeps a stock Collector running beyond the original credential's expiry and verifies
 new non-empty exports through independent SDK reads.
 
-Metrics intake/query/UI, tail/pagination, production deployment and wider operational
+Enabling metrics adds one stable points Table for all names, series and five OTLP point
+families. Native fields include exact numeric types, timestamps, identity and typed histogram
+arrays beside known OTLP protobuf data. Generated raw-point APIs preserve int64 strings and
+binary64 bit patterns; missing-value markers are gaps, never zero. The UI plots one selected
+series without rates, accumulation or percentile computation. A separate live
+[metrics storage proof](docs/metrics-storage-qualification.md) and
+[Collector/runtime proof](docs/metrics-runtime-qualification.md) verify exact values and arrays
+through real services. These installation-fixture reads do not replace delegated-user queries.
+
+PromQL/evaluated ranges, rollups, tail/pagination, production deployment and wider operational
 capabilities remain under the epic's tasks. No capacity or production availability claim is made.
 
 The existing `apps/logs/`, `packages/otel_schema/` and `infra/` directories contain the historical
@@ -81,6 +91,9 @@ No GCP deployment is authorized before Monday, 2026-11-09, and renewed login.
   bearer-file auth, with explicit rotation and failure limits.
 - [Trace storage/search](docs/traces-storage.md): stable spans, typed protocol data and bounded
   native trace-ID or service/time predicates.
+- [Metrics storage](docs/storage-adapter.md#raw-metrics-points) and
+  [runtime qualification](docs/metrics-runtime-qualification.md): canonical points, native
+  distribution arrays, exact numeric wire types and bounded raw observation selection.
 - [Sink state](docs/state-adapter.md) and [producer authentication](docs/auth-adapter.md):
   immutable PostgreSQL revisions and public SDK credential verification with a mandatory
   current installation check and platform-enforced write authorization.
