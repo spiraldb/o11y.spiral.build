@@ -435,3 +435,44 @@ dd {
     padding: 18px;
   }
 }
+
+.alert-workspace,
+.alert-editor,
+.alert-preview,
+.alert-evaluation {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+.alert-workspace {
+  margin-top: 20px;
+}
+.alert-editor {
+  border-top: 1px solid var(--sp-control-border);
+  padding-top: 20px;
+}
+.alert-rule-list button {
+  width: 100%;
+  justify-content: space-between;
+  gap: 16px;
+}
+.alert-labels,
+.alert-provenance dl,
+.alert-times {
+  overflow-wrap: anywhere;
+}
+.alert-labels div {
+  display: grid;
+  gap: 4px;
+  margin-block: 8px;
+}
+.alert-labels code {
+  white-space: pre-wrap;
+}
+.alert-evaluation dd,
+.alert-provenance dd {
+  margin: 0 0 8px;
+}
+.alert-panel .table-scroll {
+  overflow-x: auto;
+}

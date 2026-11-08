@@ -24,6 +24,7 @@ import { errorMessage } from "./errors.ts";
 import { useScopedQuery } from "./queries.ts";
 import { TracesExplorer } from "./traces.tsx";
 import { LogsExplorer } from "./logs.tsx";
+import { AlertsExplorer } from "./alerts.tsx";
 import { LogResourceColumns } from "./log-resource-columns.tsx";
 import type { LogCorrelationSelection } from "./log-correlation.ts";
 
@@ -235,6 +236,11 @@ export function SinkWorkspace({ runtime }: { runtime: BrowserRuntime }) {
                   />
                 </Suspense>
               ) : null}
+              <AlertsExplorer
+                key={`alerts:${selected.data.id}`}
+                sink={selected.data}
+                runtime={runtime}
+              />
               <LogsExplorer
                 key={`logs:${selected.data.id}:${selectedLogs?.sinkId === selected.data.id ? selectedLogs.invocation : ""}`}
                 initialCorrelation={
