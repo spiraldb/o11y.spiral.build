@@ -13,8 +13,11 @@ sessions, query credentials or query-string tokens.
 The host composes the router with the real `ProducerAuthenticator` and an explicit
 `LogsPublisher`. There is no default publisher or unauthenticated route. The
 existing verifier checks issuer/signature/lifetime and exact producer audience;
-its mandatory current installation gate checks current grants and active sink
-state. Header credentials are never written to logs or returned in errors.
+its mandatory current installation gate checks fresh active installation metadata
+and the app/Organization binding. The authenticator checks active sink state and its
+producer allowlist. The real installation-authenticated SDK write enforces current
+destination grants before effects; OTLP success still waits for Catalog publication.
+Header credentials are never written to logs or returned in errors.
 Missing, denied, inactive and mismatched resources share an opaque 404 response.
 Invalid producer credentials return 401. The checked snapshot must include a logs
 destination.
@@ -144,10 +147,26 @@ shared fixture owner's cleanup. Never prune Docker or delete unrelated resources
 A passing run establishes only the recorded source/service/Collector combination,
 not released-package, multi-zone, cloud-deployment or production-load qualification.
 
-The composed live qualification is currently gated: the owned fixture's installation
-can append and independently read the native Table, but the current admission
-adapter's direct `table:write` check against that native Table UUID returns denied.
-The same permission check against the owning Project succeeds. The example checks
-the live admission provider before starting Collector and stops on denial; it does
-not substitute a Project check, weaken grants or use a test publisher. This is a
-source/service authorization-boundary mismatch, not a successful end-to-end result.
+The real composed path passed on the owned fixture with stock Collector 0.139.0,
+Docker 29.8.2 arm64, and public Spiral SDK source
+`effb33017ee6039e2b0a69528200df81ec61e19d`. The source example was `95e1def` with
+the admission change from `9b81199`: fresh active installation/app/Organization
+metadata is checked, and the actual installation-authenticated write enforces
+current destination permissions. Generic authorization permission checks are not
+used as a substitute for native Table service authorization.
+
+The recorded command was the example invocation above, with the owned fixture's
+existing Table UUID and real `https://scandal.spiraldb.dev` endpoint. Two distinctive
+logs passed Collector Bearer export, exact-sink producer verification, live
+installation admission, Table append and Catalog publication. An independent SDK
+connection found both in the same stable Table and checked native body/service
+fields plus exact typed log-record protobuf, including integer `9007199254740993`.
+No test publisher, allow-all admission provider, Project permission fallback or
+expanded grant was used. The owned Collector container/network were removed through
+the ownership helpers; final status was empty and its private credential config
+was removed. The shared Spiral fixture followed its owner's separate cleanup.
+
+This establishes the narrow deployed API/ScanDAL combination exercised by the run;
+the deployed services did not report immutable build revisions. It does not qualify
+human OAuth queries, PostgreSQL sink-directory composition, restart durability,
+production load, standalone released SDK packages or a cloud deployment.
