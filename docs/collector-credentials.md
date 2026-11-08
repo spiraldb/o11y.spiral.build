@@ -95,7 +95,16 @@ This passed locally on Docker 29.8.2 arm64, with Collector image digest
 HTTP export recovery, not real Spiral authentication, JWT expiry handling, gRPC, publication,
 or platform permission enforcement. Tokens and the backend in this test are synthetic. The
 Rust tests separately cover atomic/private replacement, rejected malformed tokens, insecure
-directory rejection, and renewal margins. The helper calls the real public Workload provider;
-a new live Spiral renewal qualification needs an explicitly owned Workload/key fixture.
+directory rejection, and lifetime-relative renewal scheduling.
+
+The separate [configured traces runtime proof](traces-runtime-qualification.md) also passed
+against actual Spiral Workload tokens with approximately 60-second lifetimes. The unchanged
+Collector remained running past the original token's expiry while this helper performed
+three atomic replacements over 66 seconds. New non-empty HTTP and gRPC exports then published
+four spans, independently verified through native trace-ID predicates and official protobuf
+roundtrips. That probe could neither mint credentials nor replace the token file. The real
+proof uses the corrected half-life policy in `ddb2457`; it does not qualify an authorization
+service outage or guarantee uninterrupted renewal.
+
 No cloud deployment is implied. The public SDK source remains pinned at
 `effb33017ee6039e2b0a69528200df81ec61e19d`; this source example is not a standalone release.

@@ -19,8 +19,8 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - name: Check bootstrap and generator scripts
         run: |
-          uv tool run ruff@0.17.4 format --check scripts deploy/local/otlp-fixture-target.py deploy/local/otlp-auth-fixture-target.py
-          uv tool run ruff@0.17.4 check scripts deploy/local/otlp-fixture-target.py deploy/local/otlp-auth-fixture-target.py
+          uv tool run ruff@0.17.4 format --check scripts deploy/local/otlp-fixture-target.py deploy/local/otlp-auth-fixture-target.py deploy/container/*.py
+          uv tool run ruff@0.17.4 check scripts deploy/local/otlp-fixture-target.py deploy/local/otlp-auth-fixture-target.py deploy/container/*.py
           uv run --isolated --no-project --with opentelemetry-proto==1.38.0 python -m unittest discover -s scripts -p 'test_*.py'
       - name: Check UI and generated client
         run: |

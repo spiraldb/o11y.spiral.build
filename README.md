@@ -34,8 +34,10 @@ Each sink starts with logs; enabling traces provisions a stable spans Table in t
 Project. Trace-ID and service/time searches return bounded committed spans, including explicit
 limits and missing-parent relationships. Native predicates precede result limits; no indexed
 lookup latency or physical scan-cost guarantee is claimed. A public SDK Workload-token helper
-feeds the stock Collector's bearer-file extension. Running-Collector file rotation is qualified
-against a synthetic auth target; live credential/publication checks are recorded separately.
+feeds the stock Collector's bearer-file extension. Both the synthetic file-rotation test and
+[a live short-token renewal/trace publication test](docs/traces-runtime-qualification.md) pass.
+The latter keeps a stock Collector running beyond the original credential's expiry and verifies
+new non-empty exports through independent SDK reads.
 
 Metrics intake/query/UI, tail/pagination, production deployment and wider operational
 capabilities remain under the epic's tasks. No capacity or production availability claim is made.
@@ -53,7 +55,8 @@ commands are in [the development reference](docs/development.md). Configure the 
 
 Development may use a pinned local Spiral checkout through `.upstream/spiraldb`.
 This is an explicit source dependency, not a released SDK. Container builds need a matching
-Linux source build or released artifact.
+Linux source build or released artifact. Portable source-build Dockerfiles and owned
+health/static smoke commands are in [the container guide](deploy/container/README.md).
 
 Orb Docker is available for integration testing. The platform's temporary local stack is
 started from the selected Spiral source checkout with `./spiraldb/local_up.sh --local`.
