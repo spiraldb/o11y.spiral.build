@@ -1257,8 +1257,6 @@ fn publication_error(error: PublishError) -> O11yError {
 }
 
 #[cfg(test)]
-mod database;
-#[cfg(test)]
 mod tests;
 
 mod metric_evaluation;

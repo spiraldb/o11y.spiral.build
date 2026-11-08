@@ -148,6 +148,9 @@ impl ScopedFixture {
             .unwrap()
             .with_scope_limits(2, Some(1))
             .unwrap();
+        Self::with_limits(limits).await
+    }
+    async fn with_limits(limits: IntakeLimits) -> Self {
         let issuer = Fixture::with_traces(Publisher::default(), limits, true).await;
         let mut snapshots = Vec::new();
         for index in 0..4 {
@@ -563,4 +566,207 @@ async fn tonic_client_cancellation_stops_publication_before_releasing_scope() {
         ))
         .await
         .unwrap();
+}
+
+fn byte_rate_limits(installation_bursts: u64) -> IntakeLimits {
+    let bytes = ExportLogsServiceRequest::decode(payload())
+        .unwrap()
+        .encode_to_vec()
+        .len();
+    let burst = u64::try_from(bytes + 5).unwrap();
+    IntakeLimits::new(bytes, 4, Duration::from_secs(5))
+        .unwrap()
+        .with_byte_rate_limits(ByteRateLimits {
+            global: ByteRate {
+                bytes_per_second: 1,
+                burst_bytes: 4 * burst,
+            },
+            per_installation: ByteRate {
+                bytes_per_second: 1,
+                burst_bytes: installation_bursts * burst,
+            },
+            per_sink: Some(ByteRate {
+                bytes_per_second: 1,
+                burst_bytes: burst,
+            }),
+            max_installations: 4,
+            max_sinks: 8,
+        })
+        .unwrap()
+}
+
+#[test]
+fn byte_bursts_fit_complete_frames_and_operator_policies_are_validated() {
+    let defaults = IntakeLimits::default();
+    assert_eq!(
+        defaults.byte_rate_limits.global.bytes_per_second,
+        32 * 1024 * 1024
+    );
+    assert_eq!(
+        defaults.byte_rate_limits.per_installation.bytes_per_second,
+        8 * 1024 * 1024
+    );
+    assert_eq!(
+        defaults.byte_rate_limits.per_sink.unwrap().bytes_per_second,
+        4 * 1024 * 1024
+    );
+    assert!(IntakeLimits::new(usize::MAX, 1, Duration::from_secs(1)).is_err());
+    let limits = IntakeLimits::new(128, 2, Duration::from_secs(1)).unwrap();
+    let mut rate = limits.byte_rate_limits;
+    rate.per_sink.as_mut().unwrap().burst_bytes = 132;
+    assert!(limits.with_byte_rate_limits(rate).is_err());
+    rate.per_sink.as_mut().unwrap().burst_bytes = 133;
+    assert!(limits.with_byte_rate_limits(rate).is_ok());
+}
+
+#[tokio::test]
+async fn wire_byte_rates_share_transports_signals_and_scopes_after_authorization() {
+    let f = ScopedFixture::with_limits(byte_rate_limits(2)).await;
+    let message = ExportLogsServiceRequest::decode(payload()).unwrap();
+    let raw = message.encode_to_vec();
+    let (_server, channel) = serve(f.router.clone()).await;
+    // This exact framed request spends one complete sink burst, including its five-byte prefix.
+    LogsServiceClient::new(channel.clone())
+        .export(authorized(message.clone(), &f.tokens[0]))
+        .await
+        .unwrap();
+    status(
+        f.send(f.request(0, Signal::Logs, vec![0xff; raw.len()]))
+            .await,
+        StatusCode::SERVICE_UNAVAILABLE,
+    )
+    .await;
+    for route in [
+        "/opentelemetry.proto.collector.trace.v1.TraceService/Export",
+        "/opentelemetry.proto.collector.metrics.v1.MetricsService/Export",
+    ] {
+        let mut frame = vec![0];
+        frame.extend_from_slice(&u32::try_from(raw.len()).unwrap().to_be_bytes());
+        frame.extend(vec![0xff; raw.len()]);
+        let response = f
+            .send(
+                HttpRequest::post(route)
+                    .header(header::CONTENT_TYPE, "application/grpc")
+                    .header(header::AUTHORIZATION, format!("Bearer {}", f.tokens[0]))
+                    .body(Body::from(frame))
+                    .unwrap(),
+            )
+            .await;
+        assert_eq!(
+            tonic::Status::from_header_map(response.headers())
+                .unwrap()
+                .code(),
+            Code::Unavailable
+        );
+    }
+    assert_eq!(
+        f.publisher.captured.lock().len(),
+        1,
+        "rate refusal precedes decoding/publication"
+    );
+    // Another sink may spend the remaining installation burst; a third cannot bypass it.
+    assert_eq!(
+        f.send(f.request(1, Signal::Logs, raw.clone()))
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    let error = LogsServiceClient::new(channel)
+        .export(authorized(message, &f.tokens[2]))
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), Code::Unavailable);
+    assert_eq!(
+        f.send(f.request(3, Signal::Logs, raw)).await.status(),
+        StatusCode::OK
+    );
+    assert_eq!(f.publisher.captured.lock().len(), 3);
+    let (body, polls) = poison();
+    let mut denied = f.request(0, Signal::Logs, body);
+    denied
+        .headers_mut()
+        .insert(header::AUTHORIZATION, "Bearer invalid".parse().unwrap());
+    status(f.send(denied).await, StatusCode::UNAUTHORIZED).await;
+    assert_eq!(polls.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn failed_and_oversized_reads_do_not_spend_byte_credit() {
+    let f = ScopedFixture::with_limits(byte_rate_limits(1)).await;
+    let (body, polls) = poison();
+    status(
+        f.send(f.request(0, Signal::Logs, body)).await,
+        StatusCode::SERVICE_UNAVAILABLE,
+    )
+    .await;
+    assert_eq!(polls.load(Ordering::SeqCst), 1);
+    let message = ExportLogsServiceRequest::decode(payload()).unwrap();
+    let bytes = message.encode_to_vec().len();
+    status(
+        f.send(f.request(0, Signal::Logs, vec![0xff; bytes + 1]))
+            .await,
+        StatusCode::PAYLOAD_TOO_LARGE,
+    )
+    .await;
+    let (_server, channel) = serve(f.router.clone()).await;
+    LogsServiceClient::new(channel)
+        .export(authorized(message, &f.tokens[0]))
+        .await
+        .unwrap();
+    assert_eq!(f.publisher.captured.lock().len(), 1);
+}
+
+#[tokio::test]
+async fn buffered_malformed_failed_and_canceled_attempts_do_not_refund_byte_credit() {
+    for outcome in ["malformed", "publication_failed", "canceled"] {
+        let f = ScopedFixture::with_limits(byte_rate_limits(1)).await;
+        let message = ExportLogsServiceRequest::decode(payload()).unwrap();
+        let raw = message.encode_to_vec();
+        let expected_publications = match outcome {
+            "malformed" => {
+                status(
+                    f.send(f.request(0, Signal::Logs, vec![0xff; raw.len()]))
+                        .await,
+                    StatusCode::BAD_REQUEST,
+                )
+                .await;
+                0
+            }
+            "publication_failed" => {
+                f.publisher
+                    .errors
+                    .lock()
+                    .insert(f.snapshots[0].reference.id.0, PublishError::Unavailable);
+                status(
+                    f.send(f.request(0, Signal::Logs, raw)).await,
+                    StatusCode::SERVICE_UNAVAILABLE,
+                )
+                .await;
+                1
+            }
+            "canceled" => {
+                let hold = f.publisher.hold(f.snapshots[0].reference.id.clone());
+                let request = f.request(0, Signal::Logs, raw);
+                let router = f.router.clone();
+                let task = tokio::spawn(async move { router.oneshot(request).await.unwrap() });
+                entered(&hold).await;
+                task.abort();
+                assert!(task.await.unwrap_err().is_cancelled());
+                assert_eq!(hold.active.load(Ordering::SeqCst), 0);
+                1
+            }
+            _ => unreachable!(),
+        };
+        let (_server, channel) = serve(f.router.clone()).await;
+        let error = LogsServiceClient::new(channel)
+            .export(authorized(message, &f.tokens[0]))
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error.code(),
+            Code::Unavailable,
+            "spent credit survives {outcome}"
+        );
+        assert_eq!(f.publisher.captured.lock().len(), expected_publications);
+    }
 }

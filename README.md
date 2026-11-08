@@ -18,6 +18,8 @@ OTLP HTTP/protobuf and standard gRPC intake accept logs, traces and metrics. It 
 configuration and renewable installation credentials to publish to stable customer-owned
 Tables through the public SDK. Without runtime configuration, only liveness is usable and
 tenant operations fail closed. The separate web app needs a registered Application to sign in.
+Authenticated intake also shares configurable process-local input byte-rate budgets across
+signals/transports; attempted bytes and retryable pressure are separate from billable usage.
 
 The browser uses released public `@spiraldb/sdk` BrowserAuth and `@spiraldb/react` components
 for sign-in, installation setup, Project selection, sink management, log/trace exploration and

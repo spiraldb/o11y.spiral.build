@@ -67,6 +67,25 @@ A second, shared post-auth gate bounds body decoding/normalization and awaited p
 post-auth capacity. `with_scope_limits(per_installation, per_sink)` accepts positive caps
 ordered sink <= installation <= global; `None` disables only the sink dimension.
 
+A shared token-bucket gate also bounds fully buffered input attempts: 32 MiB/s globally,
+8 MiB/s per installation and 4 MiB/s per sink, with matching one-second bursts by default.
+It charges after current authority and body reception, before protobuf decoding/publication.
+HTTP counts actual protobuf body bytes; gRPC counts the complete body including its five-byte
+frame prefix. A malformed fully buffered message, failed publication, timeout or cancellation
+keeps its charge. Failed/oversized body reads are uncharged here and remain subject to the
+existing body/concurrency/deadline bounds. Zero-byte HTTP requests cost no byte credit;
+this is not a request-rate limiter.
+
+`with_byte_rate_limits` configures positive ordered rates/bursts and bounded key registries.
+Every active burst must fit a maximum legal message plus gRPC framing; `new` grows default
+bursts if a larger custom message limit needs it. Default registries retain at most 1,024
+installations and 4,096 sinks. Atomic rejection spends no partial scope credit. Only fully
+replenished idle keys can be removed under registry pressure; an exhausted registry rejects
+new keys rather than forgetting debt. There is no waiting or refund. Separate routers,
+processes and restarts have independent full bursts. These attempted input bytes are not
+published rows, authoritative usage, a bill or a cluster-wide quota. See the operator
+[rate setting](runtime.md#input-byte-rate-policy).
+
 Pressure is rejected immediately with static messages; no waiting queue or scope counts
 are exposed. New scope pressure returns HTTP 503 with `Retry-After: 1`, or gRPC
 `Unavailable`. Existing front-door pressure retains HTTP 429 / gRPC `Unavailable`.

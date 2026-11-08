@@ -39,8 +39,41 @@ proxy; the configured origin, not an untrusted Host header, defines sink audienc
 Optional `O11Y_PROMETHEUS_WORKER` enables bounded reference metric evaluation with an
 absolute executable path; it has no default. See [evaluation configuration and semantics](metrics-evaluation.md).
 
-Changing any runtime setting requires restart. Merely setting an optional endpoint
-without the required configuration fails closed.
+Changing any runtime setting requires restart. Merely setting an optional endpoint or
+input-rate policy without the required configuration fails closed.
+
+## Input byte-rate policy
+
+Intake defaults to 32 MiB/s globally, 8 MiB/s per verified installation and 4 MiB/s per
+verified sink, each with a one-second burst. HTTP and gRPC share the same buckets across
+signals. The optional `O11Y_INTAKE_BYTE_RATE_LIMITS` environment variable sets strict JSON
+for the process's input-attempt policy. For example, to use the defaults explicitly:
+
+```json
+{"global":{"bytesPerSecond":33554432,"burstBytes":33554432},"perInstallation":{"bytesPerSecond":8388608,"burstBytes":8388608},"perSink":{"bytesPerSecond":4194304,"burstBytes":4194304}}
+```
+
+All three fields are required; use `"perSink": null` to disable only the sink dimension.
+Rates/bursts are positive unsigned integers, ordered sink <= installation <= global.
+Every active burst must fit the 1 MiB message bound plus the five-byte gRPC prefix.
+Unknown/duplicate fields, omitted policies, wrong types, oversized/non-UTF8 settings and
+invalid bounds fail startup with the ordinary opaque configuration error. The setting is
+limited to 8 KiB. Registries are capped at 1,024 installations and 4,096 sinks; only fully
+replenished idle entries can be forgotten. Registry pressure also rejects immediately.
+
+The gate charges fully buffered bytes after current authorization and before decoding or
+publication. HTTP counts its body; gRPC includes framing. Malformed messages, retries,
+failed publication and canceled work retain their charges. Failed or oversized body reads
+are not charged by this gate. Empty HTTP messages cost no byte credit. There is no waiting,
+refund, byte-rate retry deadline or hard memory guarantee. Pressure returns retryable
+503/Unavailable; current body/concurrency/deadline controls still apply.
+
+These are attempted wire bytes, not successful publication, a usage estimate or a bill.
+The policy is process-local: replicas and restarts have independent full bursts. Choosing a
+rate does not establish sustainable capacity. Customer cardinality, cluster-wide fairness
+and authoritative Spiral metering remain separate work.
+
+## Database and runtime boundaries
 
 This implementation supports plaintext PostgreSQL only on literal loopback,
 localhost or an absolute Unix socket path. All supplied hosts/hostaddrs must satisfy

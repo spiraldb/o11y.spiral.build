@@ -122,6 +122,7 @@ impl Bucket {
     }
 }
 impl ByteRateGate {
+    /// Validate the operator policy and initialize shared buckets with full bursts.
     pub fn new(limits: ByteRateLimits) -> Result<Self, ByteRateError> {
         limits.validate()?;
         Ok(Self {

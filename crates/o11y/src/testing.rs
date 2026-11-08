@@ -1,14 +1,15 @@
+//! Containerized PostgreSQL for app tests; PostgresSinkDatabase applies committed migrations.
 use std::process::Command;
 use std::time::Duration;
 use tokio_postgres::{Client, NoTls};
 use uuid::Uuid;
 
-pub(super) struct Database {
+pub(crate) struct Database {
     container_id: String,
     port: String,
 }
 impl Database {
-    pub(super) async fn start() -> Self {
+    pub(crate) async fn start() -> Self {
         let name = format!("o11y-control-test-{}", Uuid::new_v4());
         let output = Command::new("docker")
             .args([
@@ -69,7 +70,7 @@ impl Database {
             self.port
         )
     }
-    pub(super) async fn client(&self) -> Client {
+    pub(crate) async fn client(&self) -> Client {
         let (client, connection) = tokio_postgres::connect(&self.dsn(), NoTls).await.unwrap();
         tokio::spawn(async move {
             let _ = connection.await;

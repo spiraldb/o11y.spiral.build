@@ -25,8 +25,8 @@ use wiremock::{
     matchers::{body_json, header, method, path},
 };
 
-use super::database::Database;
 use super::*;
+use crate::testing::Database;
 
 const PROJECT: &str = "project_control";
 fn scope() -> InstallationScope {

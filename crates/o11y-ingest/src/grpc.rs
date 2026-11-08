@@ -112,7 +112,7 @@ where
         .map_err(|_| Status::unavailable("intake temporarily overloaded"))?;
         let _scope_permit = state
             .admission
-            .try_acquire(key)
+            .try_acquire(key.clone())
             .map_err(|_| Status::unavailable("intake temporarily overloaded"))?;
         // Only this authenticated middleware supplies the checked immutable revision.
         // Keep the scope permit in this future through tonic decoding and awaited publication.
@@ -131,6 +131,12 @@ where
                     Status::unavailable("request body could not be received")
                 }
             })?;
+        let bytes = u64::try_from(body.len())
+            .map_err(|_| Status::unavailable("intake temporarily overloaded"))?;
+        state
+            .byte_rate
+            .try_charge(&key, bytes)
+            .map_err(|_| Status::unavailable("intake temporarily overloaded"))?;
         Ok::<_, Status>(next.run(Request::from_parts(parts, Body::from(body))).await)
     })
     .await;

@@ -1,4 +1,5 @@
 //! Explicit configured composition. No personal credentials or placeholder ingestion success.
+mod byte_rates;
 
 use std::collections::HashMap;
 use std::env;
@@ -54,7 +55,7 @@ use crate::control::ControlPlane;
 const DEADLINE: Duration = Duration::from_secs(30);
 const CACHE_CAPACITY: usize = 128;
 const API_BODY_LIMIT: usize = 1024 * 1024;
-const RUNTIME_KEYS: [&str; 8] = [
+const RUNTIME_KEYS: [&str; 9] = [
     "O11Y_APP_CLIENT_ID",
     "O11Y_PUBLIC_ORIGIN",
     "O11Y_APP_JWK_FILE",
@@ -63,6 +64,7 @@ const RUNTIME_KEYS: [&str; 8] = [
     "O11Y_PLATFORM_AUTH_URL",
     "O11Y_SCANDAL_URL",
     "O11Y_PROMETHEUS_WORKER",
+    "O11Y_INTAKE_BYTE_RATE_LIMITS",
 ];
 
 /// Startup failures deliberately contain no DSN, private key or upstream response body.
@@ -89,6 +91,7 @@ struct RuntimeConfig {
     auth: Url,
     scandal: Url,
     prometheus_worker: Option<PathBuf>,
+    intake_limits: IntakeLimits,
 }
 impl RuntimeConfig {
     fn read(
@@ -164,6 +167,7 @@ impl RuntimeConfig {
         Ok(Some(Self {
             application_id: ClientId::from(application_id),
             prometheus_worker,
+            intake_limits: byte_rates::intake_limits(values.get("O11Y_INTAKE_BYTE_RATE_LIMITS"))?,
             origin,
             key_file: PathBuf::from(required("O11Y_APP_JWK_FILE")?),
             database,
@@ -561,7 +565,7 @@ async fn build_with_http(
         publisher.clone(),
         publisher.clone(),
         publisher,
-        IntakeLimits::default(),
+        config.intake_limits,
     );
     // Generated API routes have no custom fallback; the intake owns the only fallback.
     Ok(api.merge(intake))

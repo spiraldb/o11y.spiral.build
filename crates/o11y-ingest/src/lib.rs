@@ -13,7 +13,9 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use futures::future::BoxFuture;
 use http_body_util::LengthLimitError;
-use o11y_admission::{AdmissionGate, AdmissionKey, AdmissionLimits};
+use o11y_admission::{
+    AdmissionGate, AdmissionKey, AdmissionLimits, ByteRate, ByteRateGate, ByteRateLimits,
+};
 use o11y_auth::{AdmissionError, AuthenticatedSink, InstallationAdmission, ProducerAuthenticator};
 use o11y_model::{Signal, SinkId, SinkRepository};
 use o11y_telemetry::otlp::collector::logs::v1::ExportLogsServiceResponse;
@@ -97,13 +99,16 @@ pub struct IntakeLimits {
     max_concurrent_requests: usize,
     request_timeout: Duration,
     scope_limits: AdmissionLimits,
+    byte_rate_limits: ByteRateLimits,
 }
 
 #[derive(Clone, Copy, Debug, thiserror::Error)]
-#[error("intake limits must be positive, scope caps ordered and concurrency fit a semaphore")]
+#[error("invalid intake concurrency, body, deadline or byte-rate policy")]
 pub struct InvalidLimits;
 
 impl IntakeLimits {
+    /// Set request bounds with default post-auth scope and byte-rate policies. Bursts grow
+    /// when needed to accommodate the chosen maximum message plus gRPC framing.
     pub fn new(
         max_body_bytes: usize,
         max_concurrent_requests: usize,
@@ -116,6 +121,12 @@ impl IntakeLimits {
         {
             return Err(InvalidLimits);
         }
+        let minimum_burst = u64::try_from(max_body_bytes.checked_add(5).ok_or(InvalidLimits)?)
+            .map_err(|_| InvalidLimits)?;
+        let rate = |bytes: u64| ByteRate {
+            bytes_per_second: bytes,
+            burst_bytes: bytes.max(minimum_burst),
+        };
         Ok(Self {
             max_body_bytes,
             max_concurrent_requests,
@@ -124,6 +135,13 @@ impl IntakeLimits {
                 global: max_concurrent_requests,
                 per_installation: max_concurrent_requests.div_ceil(2),
                 per_sink: Some(max_concurrent_requests.div_ceil(2).div_ceil(2)),
+            },
+            byte_rate_limits: ByteRateLimits {
+                global: rate(32 * 1024 * 1024),
+                per_installation: rate(8 * 1024 * 1024),
+                per_sink: Some(rate(4 * 1024 * 1024)),
+                max_installations: 1024,
+                max_sinks: 4096,
             },
         })
     }
@@ -144,6 +162,25 @@ impl IntakeLimits {
         self.scope_limits = limits;
         Ok(self)
     }
+
+    /// Override shared post-auth input byte rates. Each burst must accommodate one maximum
+    /// uncompressed message plus the five-byte gRPC frame. Fully buffered attempts consume
+    /// capacity even if decoding, publication or the request subsequently fails or is canceled.
+    pub fn with_byte_rate_limits(mut self, limits: ByteRateLimits) -> Result<Self, InvalidLimits> {
+        let minimum_burst = u64::try_from(self.max_body_bytes.checked_add(5).ok_or(InvalidLimits)?)
+            .map_err(|_| InvalidLimits)?;
+        if limits.global.burst_bytes < minimum_burst
+            || limits.per_installation.burst_bytes < minimum_burst
+            || limits
+                .per_sink
+                .is_some_and(|rate| rate.burst_bytes < minimum_burst)
+        {
+            return Err(InvalidLimits);
+        }
+        ByteRateGate::new(limits).map_err(|_| InvalidLimits)?;
+        self.byte_rate_limits = limits;
+        Ok(self)
+    }
 }
 impl Default for IntakeLimits {
     fn default() -> Self {
@@ -159,6 +196,7 @@ struct Intake<R, I, P, T, M> {
     limits: IntakeLimits,
     permits: Semaphore,
     admission: AdmissionGate,
+    byte_rate: ByteRateGate,
 }
 
 type IntakeState<R, I, P, T, M> = State<Arc<Intake<R, I, P, T, M>>>;
@@ -184,6 +222,8 @@ where
             limits,
             permits: Semaphore::new(limits.max_concurrent_requests),
             admission: AdmissionGate::new(limits.scope_limits).expect("validated intake limits"),
+            byte_rate: ByteRateGate::new(limits.byte_rate_limits)
+                .expect("validated input byte rates"),
         }),
         Signals::Logs,
     )
@@ -213,6 +253,7 @@ where
         limits,
         permits: Semaphore::new(limits.max_concurrent_requests),
         admission: AdmissionGate::new(limits.scope_limits).expect("validated intake limits"),
+        byte_rate: ByteRateGate::new(limits.byte_rate_limits).expect("validated input byte rates"),
     });
     http_router(state.clone(), Signals::LogsTraces).merge(grpc::router(state, false))
 }
@@ -243,6 +284,7 @@ where
         limits,
         permits: Semaphore::new(limits.max_concurrent_requests),
         admission: AdmissionGate::new(limits.scope_limits).expect("validated intake limits"),
+        byte_rate: ByteRateGate::new(limits.byte_rate_limits).expect("validated input byte rates"),
     });
     http_router(state.clone(), Signals::All).merge(grpc::router(state, true))
 }
@@ -430,7 +472,7 @@ where
             "intake temporarily overloaded",
         );
     };
-    let Ok(_scope_permit) = state.admission.try_acquire(key) else {
+    let Ok(_scope_permit) = state.admission.try_acquire(key.clone()) else {
         return failure(
             StatusCode::SERVICE_UNAVAILABLE,
             "intake temporarily overloaded",
@@ -455,6 +497,18 @@ where
             );
         }
     };
+    let Ok(bytes) = u64::try_from(body.len()) else {
+        return failure(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "intake temporarily overloaded",
+        );
+    };
+    if state.byte_rate.try_charge(&key, bytes).is_err() {
+        return failure(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "intake temporarily overloaded",
+        );
+    }
     // Keep the decoded official message and its original HTTP bytes together.
     enum Telemetry {
         Logs(Logs),

@@ -59,6 +59,16 @@ body buffering or decoding. Custom concurrency bounds derive scope caps by succe
 ceiling-halves; `IntakeLimits::with_scope_limits` validates explicit positive ordered caps.
 Permits cover synchronous publication. Overflow is rejected immediately without a queue.
 These are process-local concurrency bounds, not distributed quotas or fairness guarantees.
+Fully buffered attempts also share input byte-rate buckets: 32 MiB/s global, 8 MiB/s per
+installation and 4 MiB/s per sink, with matching bursts by default. Charging follows
+current authority/body reception and precedes decode/publication. HTTP counts raw body
+bytes; gRPC includes its five-byte frame. Malformed or retried input, failed publication
+and cancellation keep the charge; failed/oversized reads are uncharged by this gate.
+`IntakeLimits::with_byte_rate_limits` validates positive ordered policies and bursts large
+enough for the framed message bound. Bounded registries never evict debt to reset quotas.
+Pressure is retryable with no waiting; zero-byte HTTP requests cost no byte credit.
+These are process-local input-attempt controls, not delivered bytes or billable usage.
+See [operator configuration](../../docs/runtime.md#input-byte-rate-policy).
 The gRPC middleware bounds the
 complete unary body to the message limit plus its five framing bytes before tonic
 decodes it. No gRPC request or response compression is enabled; HTTP accepts only

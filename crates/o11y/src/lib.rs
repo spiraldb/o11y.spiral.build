@@ -190,3 +190,6 @@ mod tests {
         assert!(!body.is_empty());
     }
 }
+
+#[cfg(test)]
+mod testing;
