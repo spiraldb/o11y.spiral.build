@@ -1,0 +1,123 @@
+{
+  "contractVersion": 1,
+  "description": "The installed Spiral observability application's resource APIs.",
+  "errors": {
+    "o11y": [
+      {
+        "code": "UNAVAILABLE",
+        "name": "O11Y:Unavailable",
+        "parameters": [],
+        "retryable": false,
+        "status": 503
+      }
+    ]
+  },
+  "name": "o11y",
+  "schemas": {
+    "o11y.()": {
+      "type": "null"
+    },
+    "o11y.HealthResponse": {
+      "additionalProperties": false,
+      "description": "Process liveness only. This does not attest to authentication, ingestion, or storage readiness.",
+      "properties": {
+        "status": {
+          "$ref": "#/components/schemas/o11y.HealthStatus"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "status",
+        "version"
+      ],
+      "type": "object",
+      "x-spiral-kind": "object"
+    },
+    "o11y.HealthStatus": {
+      "enum": [
+        "alive"
+      ],
+      "type": "string",
+      "x-spiral-kind": "enum"
+    },
+    "o11y.Signal": {
+      "enum": [
+        "logs",
+        "metrics",
+        "traces"
+      ],
+      "type": "string",
+      "x-spiral-kind": "enum"
+    },
+    "o11y.SinkId": {
+      "description": "Globally unique sink identity; addressed requests derive its installation and destination.",
+      "format": "uuid",
+      "type": "string",
+      "x-spiral-alias": "uuid",
+      "x-spiral-kind": "alias"
+    },
+    "o11y.SinkReference": {
+      "additionalProperties": false,
+      "description": "One immutable configuration revision, including processor version, signal schema contract, and destination bindings. Implementations must retain this snapshot while accepted backlog or publication recovery references it, including after sink deletion. A retained configuration does not extend current installation or producer authority.",
+      "properties": {
+        "id": {
+          "$ref": "#/components/schemas/o11y.SinkId"
+        },
+        "revision": {
+          "$ref": "#/components/schemas/o11y.SinkRevision"
+        }
+      },
+      "required": [
+        "id",
+        "revision"
+      ],
+      "type": "object",
+      "x-spiral-kind": "object"
+    },
+    "o11y.SinkRevision": {
+      "anyOf": [
+        {
+          "pattern": "^[0-9]+$",
+          "type": "string"
+        },
+        {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        }
+      ],
+      "description": "Monotonically increasing sink configuration revision, encoded as a decimal string.",
+      "x-spiral-alias": "uint64",
+      "x-spiral-kind": "alias",
+      "x-spiral-safelong": "uint64",
+      "x-spiral-safelong-output": "string",
+      "x-spiral-wire-type": "uint64"
+    }
+  },
+  "server": "https://o11y.spiral.build",
+  "services": [
+    {
+      "endpoints": [
+        {
+          "auth": "none",
+          "description": "Report process liveness. This endpoint does not contact tenant resources.",
+          "error": "O11YError",
+          "errors": [
+            "O11Y:Unavailable"
+          ],
+          "method": "GET",
+          "name": "get_health",
+          "path": "/api/health",
+          "pathParameters": [],
+          "request": null,
+          "requestBody": "json",
+          "response": "HealthResponse",
+          "responseBody": "json"
+        }
+      ],
+      "service": "o11y"
+    }
+  ]
+}

@@ -1,0 +1,67 @@
+name: Application foundation
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  web-and-scripts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - uses: astral-sh/setup-uv@v6
+      - name: Check bootstrap and generator scripts
+        run: |
+          uv tool run ruff@0.17.4 format --check scripts/contracts.py scripts/setup-spiral.py scripts/spiral_source.py scripts/test_spiral_source.py
+          uv tool run ruff@0.17.4 check scripts/contracts.py scripts/setup-spiral.py scripts/spiral_source.py scripts/test_spiral_source.py
+          python3 -m unittest discover -s scripts -p 'test_*.py'
+      - name: Check UI and generated client
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+          npm run build
+  rust-and-contracts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read pinned Spiral revision
+        id: source
+        run: python3 -c 'import json, os; print("revision=" + json.load(open("toolchains/spiral-source.json"))["revision"], file=open(os.environ["GITHUB_OUTPUT"], "a"))'
+      - name: Require access to the private development source
+        env:
+          SPIRAL_SOURCE_READ_TOKEN: ${{ secrets.SPIRAL_SOURCE_READ_TOKEN }}
+        run: |
+          if [ -z "$SPIRAL_SOURCE_READ_TOKEN" ]; then
+            echo "::error::Rust and contract checks require a read-only SPIRAL_SOURCE_READ_TOKEN for spiraldb/spiraldb until released contract packages replace private development source. Fork pull requests do not receive this secret."
+            exit 1
+          fi
+      - name: Check out private development source
+        uses: actions/checkout@v4
+        with:
+          repository: spiraldb/spiraldb
+          ref: ${{ steps.source.outputs.revision }}
+          path: .upstream/spiraldb
+          token: ${{ secrets.SPIRAL_SOURCE_READ_TOKEN }}
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: nightly-2026-10-23
+          components: rustfmt, clippy
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+      - uses: astral-sh/setup-uv@v6
+      - name: Check contract bindings
+        run: python3 scripts/contracts.py --check
+      - name: Check Rust
+        run: |
+          cargo fmt --check
+          cargo test --locked --workspace
+          cargo clippy --locked --workspace --all-targets -- -D warnings

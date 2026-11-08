@@ -1,0 +1,44 @@
+# Authored application API contract. Generated bindings are committed and checked.
+version: 1
+name: o11y
+server: https://o11y.spiral.build
+docs: The installed Spiral observability application's resource APIs.
+types:
+  SinkId:
+    docs: Globally unique sink identity; addressed requests derive its installation and destination.
+    alias: uuid
+  SinkRevision:
+    docs: Monotonically increasing sink configuration revision, encoded as a decimal string.
+    alias: uint64
+  Signal:
+    enum: [logs, metrics, traces]
+  SinkReference:
+    docs: >-
+      One immutable configuration revision, including processor version, signal schema
+      contract, and destination bindings. Implementations must retain this snapshot while
+      accepted backlog or publication recovery references it, including after sink deletion.
+      A retained configuration does not extend current installation or producer authority.
+    fields:
+      id: SinkId
+      revision: SinkRevision
+  HealthStatus:
+    enum: [alive]
+  HealthResponse:
+    docs: Process liveness only. This does not attest to authentication, ingestion, or storage readiness.
+    fields:
+      status: HealthStatus
+      version: string
+errors:
+  Unavailable:
+    code: UNAVAILABLE
+services:
+  o11y:
+    auth: bearer
+    endpoints:
+      get_health:
+        docs: Report process liveness. This endpoint does not contact tenant resources.
+        method: GET
+        path: /api/health
+        auth: none
+        response: HealthResponse
+        errors: [Unavailable]

@@ -1,0 +1,165 @@
+{
+  "components": {
+    "schemas": {
+      "ErrorEnvelope": {
+        "properties": {
+          "errorCode": {
+            "type": "string"
+          },
+          "errorInstanceId": {
+            "type": "string"
+          },
+          "errorName": {
+            "type": "string"
+          },
+          "parameters": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "errorCode",
+          "errorName",
+          "errorInstanceId"
+        ],
+        "type": "object"
+      },
+      "o11y.()": {
+        "type": "null"
+      },
+      "o11y.HealthResponse": {
+        "additionalProperties": false,
+        "description": "Process liveness only. This does not attest to authentication, ingestion, or storage readiness.",
+        "properties": {
+          "status": {
+            "$ref": "#/components/schemas/o11y.HealthStatus"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "version"
+        ],
+        "type": "object",
+        "x-spiral-kind": "object"
+      },
+      "o11y.HealthStatus": {
+        "enum": [
+          "alive"
+        ],
+        "type": "string",
+        "x-spiral-kind": "enum"
+      },
+      "o11y.Signal": {
+        "enum": [
+          "logs",
+          "metrics",
+          "traces"
+        ],
+        "type": "string",
+        "x-spiral-kind": "enum"
+      },
+      "o11y.SinkId": {
+        "description": "Globally unique sink identity; addressed requests derive its installation and destination.",
+        "format": "uuid",
+        "type": "string",
+        "x-spiral-alias": "uuid",
+        "x-spiral-kind": "alias"
+      },
+      "o11y.SinkReference": {
+        "additionalProperties": false,
+        "description": "One immutable configuration revision, including processor version, signal schema contract, and destination bindings. Implementations must retain this snapshot while accepted backlog or publication recovery references it, including after sink deletion. A retained configuration does not extend current installation or producer authority.",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/o11y.SinkId"
+          },
+          "revision": {
+            "$ref": "#/components/schemas/o11y.SinkRevision"
+          }
+        },
+        "required": [
+          "id",
+          "revision"
+        ],
+        "type": "object",
+        "x-spiral-kind": "object"
+      },
+      "o11y.SinkRevision": {
+        "anyOf": [
+          {
+            "pattern": "^[0-9]+$",
+            "type": "string"
+          },
+          {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        ],
+        "description": "Monotonically increasing sink configuration revision, encoded as a decimal string.",
+        "x-spiral-alias": "uint64",
+        "x-spiral-kind": "alias",
+        "x-spiral-safelong": "uint64",
+        "x-spiral-safelong-output": "string",
+        "x-spiral-wire-type": "uint64"
+      }
+    },
+    "securitySchemes": {
+      "bearerAuth": {
+        "scheme": "bearer",
+        "type": "http"
+      }
+    }
+  },
+  "info": {
+    "description": "The installed Spiral observability application's resource APIs.",
+    "title": "o11y service contract",
+    "version": "1"
+  },
+  "openapi": "3.1.1",
+  "paths": {
+    "/api/health": {
+      "get": {
+        "description": "Report process liveness. This endpoint does not contact tenant resources.",
+        "operationId": "o11y.get_health",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/o11y.HealthResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:Unavailable"
+          }
+        },
+        "security": [],
+        "x-spiral-request-body": "json",
+        "x-spiral-request-type": null,
+        "x-spiral-response-body": "json",
+        "x-spiral-response-type": "HealthResponse"
+      }
+    }
+  },
+  "servers": [
+    {
+      "url": "https://o11y.spiral.build"
+    }
+  ]
+}

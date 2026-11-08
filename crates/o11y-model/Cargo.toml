@@ -1,0 +1,16 @@
+[package]
+name = "o11y-model"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+bytes.workspace = true
+futures.workspace = true
+o11y-api.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
