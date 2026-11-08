@@ -120,3 +120,9 @@ Seven policy tests passed, including partial container/volume creation, ownershi
 redaction and private files. The official stale fixture oracle regression and scoped Rust
 clippy/build passed. Python formatting/lint passed. Broader Rust/UI suites were not repeated
 for this fixture harness.
+
+The exact live-tested harness/helper are retained in commit
+`f7849f258f7f77bed3c9293b55540b28098c904a`; the evidence hashes refer to that version.
+A subsequent preflight-only follow-up checks that the dynamic module loader and recorded
+fixture path are present. Those guards do not change the qualified successful path; scoped
+policy tests and Python type checking validate the follow-up without another cloud run.

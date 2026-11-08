@@ -145,8 +145,11 @@ def fixture_module():
     spec = importlib.util.spec_from_file_location(
         "o11y_fixture", ROOT / "scripts/spiral_fixture.py"
     )
+    if spec is None or spec.loader is None:
+        raise QualificationFailure("fixture_loader_unavailable")
+    loader = spec.loader
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    loader.exec_module(module)
     return module
 
 
@@ -351,6 +354,8 @@ def run(args) -> None:
             cloud.create(create, client, cloud.sdk())
         finally:
             cloud.save = original_save
+        if fixture is None:
+            raise QualificationFailure("fixture_manifest_not_recorded")
         manifest = cloud.load(fixture)
         evidence["fixture_manifest"] = str(fixture / "manifest.json")
         evidence["owned_cloud_ids"] = dict(manifest["resources"])

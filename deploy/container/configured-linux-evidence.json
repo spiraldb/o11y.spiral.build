@@ -98,5 +98,6 @@
       "local_cleanup_complete": true,
       "generated_private_material_destroyed": true
     }
-  ]
+  ],
+  "qualified_harness_commit": "f7849f258f7f77bed3c9293b55540b28098c904a"
 }
