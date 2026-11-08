@@ -21,6 +21,9 @@ Source files own current crate/API inventories.
 
 Preserve these instructions in issue/PR handoffs:
 
+- Implementation agents for this effort use Sol 6.1 at Medium reasoning or lower, as requested
+  by the user on 2026-11-07. Preserve this model/effort constraint when delegating or handing off.
+
 - No GCP deployment before Monday, 2026-11-09, and renewed user login. Local validation and
   preparing deployment artifacts are authorized; passing a local test is not cloud qualification.
 - Orb Docker integration is authorized. Spiral Organization test Projects/installations may be
