@@ -5,8 +5,10 @@
 //! All immutable revisions are retained indefinitely; lifecycle changes never delete Tables.
 mod codec;
 mod directory;
+mod rules;
 
 pub use directory::PostgresSinkDirectory;
+pub use rules::{PostgresRuleDirectory, PostgresRuleStore, RuleClaim, RuleStatus};
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -112,6 +114,7 @@ const MIGRATIONS: &[(i32, &str)] = &[
         3,
         include_str!("../migrations/003_log_resource_columns_codec.sql"),
     ),
+    (4, include_str!("../migrations/004_alert_rules.sql")),
 ];
 
 fn database_error(error: tokio_postgres::Error) -> DomainError {
@@ -186,6 +189,11 @@ impl PostgresSinkDatabase {
         }
     }
 
+    /// Trusted global scheduler directory. This handle is not user authorization.
+    pub fn rule_directory(&self) -> PostgresRuleDirectory {
+        PostgresRuleDirectory::from_shared(Arc::clone(&self.client))
+    }
+
     /// Trusted global ingress lookup on the same migrated connection, not tenant authority.
     pub fn directory(&self) -> PostgresSinkDirectory {
         PostgresSinkDirectory::from_shared(Arc::clone(&self.client))
@@ -193,6 +201,12 @@ impl PostgresSinkDatabase {
 }
 
 impl PostgresSinkStore {
+    /// Cheap rule store sharing this connection and actual-parent installation scope.
+    /// Persistence never substitutes for current delegated authorization at the host.
+    pub fn rules(&self) -> PostgresRuleStore {
+        PostgresRuleStore::from_shared(Arc::clone(&self.client), self.scope.clone())
+    }
+
     /// Compatibility wrapper for a host that owns one connection for this scope.
     pub async fn open(client: Client, scope: InstallationScope) -> Result<Self, DomainError> {
         Ok(PostgresSinkDatabase::open(client)
