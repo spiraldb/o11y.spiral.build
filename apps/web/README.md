@@ -17,7 +17,8 @@ Configure public build-time settings before running Vite or building the static 
 
 Endpoints use HTTPS, or HTTP on loopback for local development. The Application must
 register the UI's exact `/oauth/callback` redirect URL and exact browser CORS origin.
-Its approved scopes must cover `openid profile email projects:read catalog:read
+Use the same Application ID for `VITE_SPIRAL_CLIENT_ID` and the backend
+`O11Y_APP_CLIENT_ID`. Its approved scopes must cover `openid profile email projects:read catalog:read
 catalog:write tables:read tables:write`. The stack must allow browser API access for
 that registered origin. Serve the static application's callback path through its SPA
 fallback. The OAuth resource is the actual stack audience, not an invented app proxy.

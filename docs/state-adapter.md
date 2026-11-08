@@ -147,8 +147,9 @@ A single app ingress authenticates producers from multiple customer installation
 `PostgresSinkDirectory` implements read-only `SinkRepository` resolution by globally
 unique Sink ID so the authenticator can resolve the signed request's destination
 without creating one authentication service per Organization or verifying JWTs twice.
-Use a separate connected PostgreSQL client, preferably with SELECT-only privileges;
-reads can pipeline concurrently. This directory exposes no writes, exports or listing.
+The startup database can share its serialized connection with the directory. For isolation,
+open a separate client with SELECT-only privileges; each handle serializes its own calls.
+This directory exposes no writes, exports or listing.
 All writes and browser-facing configuration reads remain on the installation-scoped
 `PostgresSinkStore` facade.
 
@@ -161,7 +162,7 @@ fails closed on mismatches. A missing ID/revision returns `NotFound`.
 
 Directory lookup is routing, never authorization. The producer authenticator still
 verifies the exact signed audience, Workload identity, Organization/installation
-binding, current sink lifecycle/allowlist and mandatory current installation/grants
-permit. Browser handlers must never expose the global reader without current
+binding, current sink lifecycle/allowlist and active-installation admission. Real
+installation-authenticated writes enforce current destination grants before publication. Browser handlers must never expose the global reader without current
 delegated user authority intersected with installation authority. No anonymous API,
 automatic tenant authorization or cross-installation write path is introduced.

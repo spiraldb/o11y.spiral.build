@@ -1660,12 +1660,34 @@ dependencies = [
 name = "o11y"
 version = "0.1.0-dev"
 dependencies = [
+ "arrow-array",
  "async-trait",
  "axum",
+ "futures",
  "o11y-api",
+ "o11y-auth",
+ "o11y-ingest",
+ "o11y-model",
+ "o11y-state",
+ "o11y-storage",
+ "o11y-telemetry",
+ "parking_lot",
+ "prost",
+ "reqwest",
+ "reqwest-middleware",
+ "serde",
+ "serde_json",
  "spiral-contract",
+ "spiral-contract-axum",
+ "spiral-sdk",
+ "thiserror",
  "tokio",
+ "tokio-postgres",
  "tower",
+ "url",
+ "uuid",
+ "vortex-array",
+ "wiremock",
 ]
 
 [[package]]
@@ -1754,6 +1776,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "spiral-sdk",
  "tokio",
  "tokio-postgres",
  "uuid",
@@ -1776,6 +1799,8 @@ dependencies = [
  "thiserror",
  "tokio",
  "uuid",
+ "vortex-array",
+ "vortex-session",
 ]
 
 [[package]]

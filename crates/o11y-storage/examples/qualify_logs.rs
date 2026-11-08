@@ -2,14 +2,16 @@
 //! Uses a registered app JWK and renewable installation tokens, never ambient/user tokens.
 use std::env;
 use std::fs;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use arrow_array::{Array, BinaryArray, Int32Array, RecordBatch, StringArray, UInt64Array};
 use o11y_model::{
     ClientId, ContractVersion, InstallationScope, OrgId, ProcessingRevision, Signal,
     SignalDestination, SinkId, SinkReference, SinkRevision, SinkSnapshot, TableId,
 };
-use o11y_storage::{SpiralLogsWriter, logs_schema};
+use o11y_storage::{
+    LogSearchLimit, SearchLogsRequest, SpiralLogsSearcher, SpiralLogsWriter, logs_schema,
+};
 use o11y_telemetry::{
     Logs,
     otlp::{
@@ -24,8 +26,9 @@ use reqwest::Url;
 use serde::Deserialize;
 use spiral::auth::{CredentialChain, PrivateKeyCredentials, PrivateKeyJwtProvider, TokenSource};
 use spiral::http::default_http_client;
-use spiral::{Client, Error as SdkError, ScanOptions};
+use spiral::{Client, Error as SdkError, Expression, ScanOptions};
 use uuid::Uuid;
+use vortex_array::expr::{col, eq, lit, or};
 
 const TABLE_PATH: &str = "logs_qualification";
 #[derive(Deserialize)]
@@ -222,9 +225,17 @@ async fn qualify() -> Result<(), &'static str> {
     if reopened.identity().resource_id != table_id.0 {
         return Err("stable Table ID changed");
     }
-    // Fixture-only bounded scan; do not use this whole-table pattern for production search.
+    // Independent reader selects this run's exact markers before its bound, so reruns
+    // remain valid after earlier sparse fixtures have accumulated.
     let mut stream = reopened
         .scan(ScanOptions {
+            filter: Some(
+                Expression::new(or(
+                    eq(col("body_text"), lit(expected[0].0.clone())),
+                    eq(col("body_text"), lit(expected[1].0.clone())),
+                ))
+                .map_err(|_| "independent reader predicate invalid")?,
+            ),
             limit: Some(100),
             batch_rows: Some(32),
             ..Default::default()
@@ -301,8 +312,81 @@ async fn qualify() -> Result<(), &'static str> {
     if found != [true, true] {
         return Err("independent reader did not find both published batches");
     }
+    // Qualify real remote predicate execution separately from delegated-user authentication.
+    // This explicitly uses the installation fixture, not a production interactive credential.
+    let sparse_marker = format!("{}:{attempt}:sparse", fixture.run_id);
+    let (sample, record) = logs("qualification noise");
+    let mut export = ExportLogsServiceRequest::decode(sample.raw())
+        .map_err(|_| "qualification export decode failed")?;
+    export.resource_logs[0].scope_logs[0].log_records = (0..300)
+        .map(|index| {
+            let mut row = record.clone();
+            row.body = Some(AnyValue {
+                value: Some(Value::StringValue(if index == 299 {
+                    sparse_marker.clone()
+                } else {
+                    format!("noise-{index}")
+                })),
+            });
+            row
+        })
+        .collect();
+    writer
+        .publish(
+            &snapshot,
+            &Logs::decode(export.encode_to_vec()).map_err(|_| "qualification export invalid")?,
+        )
+        .await
+        .map_err(|_| "sparse fixture publication failed")?;
+    let searcher = SpiralLogsSearcher::new(
+        reader_client
+            .project(&fixture.resources.project_id)
+            .map_err(|_| "search Project invalid")?,
+        "main".into(),
+        TABLE_PATH.into(),
+        snapshot.installation.clone(),
+        table_id.clone(),
+    )
+    .map_err(|_| "search target invalid")?;
+    let request = |body_contains| SearchLogsRequest {
+        start_time_unix_nanos: 1_700_000_000_000_000_000,
+        end_time_unix_nanos: 1_700_000_000_000_000_010,
+        service_name: Some("o11y-qualification".into()),
+        minimum_severity: Some(9),
+        body_contains,
+        max_rows: 1,
+        max_response_bytes: 128 * 1024,
+        deadline: Instant::now() + Duration::from_secs(20),
+    };
+    let sparse = searcher
+        .search(&snapshot, request(Some(sparse_marker.clone())))
+        .await
+        .map_err(|_| "remote sparse filtered search failed")?;
+    if sparse.rows.len() != 1
+        || sparse.rows[0].body_text.as_deref() != Some(sparse_marker.as_str())
+        || sparse.truncation.is_some()
+    {
+        return Err("filter-before-limit search omitted the sparse match");
+    }
+    let literal = searcher
+        .search(&snapshot, request(Some(".*".into())))
+        .await
+        .map_err(|_| "remote literal body search failed")?;
+    if !literal.rows.is_empty() || literal.truncation.is_some() {
+        return Err("literal contains was evaluated as regex");
+    }
+    let limited = searcher
+        .search(&snapshot, request(None))
+        .await
+        .map_err(|_| "remote limited search failed")?;
+    if limited.rows.len() != 1 || limited.truncation != Some(LogSearchLimit::Rows) {
+        return Err("matching extra rows did not report truncation");
+    }
     println!(
         "qualified two batches and independent native/protobuf reads at stable Table {table_id}"
+    );
+    println!(
+        "qualified remote time/service/severity/sink and literal body predicates before a one-row limit, including a sparse match beyond 300 earlier rows; installation execution fixture only"
     );
     Ok(())
 }

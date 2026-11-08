@@ -62,7 +62,7 @@ export function App({
             <h2>Connect your Organization</h2>
             <p>
               {configurationError ??
-                "Sign-in is not configured for this deployment. Set VITE_SPIRAL_CLIENT_ID to connect a registered Spiral Application."}
+                "Sign-in is not configured for this deployment."}
             </p>
             <Button variant="primary" disabled>
               Sign in with Spiral

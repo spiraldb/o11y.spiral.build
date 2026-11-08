@@ -1,14 +1,18 @@
 # Application foundation
 
-The Rust application currently serves only `GET /api/health`, a process-liveness
-endpoint. Its router and Rust/TypeScript clients are generated from
-`contracts/o11y.yaml`. The UI checks this endpoint; sign-in is unavailable until
-the authentication integration is implemented. No telemetry or sink route returns
-invented successful results.
+The Rust binary has a configured mode for delegated sink resource APIs, bounded log search
+and synchronous OTLP HTTP/protobuf logs publication. See [runtime configuration](runtime.md).
+Without those settings, liveness remains available and tenant operations fail closed.
 
-Only this API process is executable. Ingestion, publication, query, and rules roles
-are not implemented or accepted as command-line modes. Running this foundation
-does not require GCP credentials, and its setup and checks perform no GCP deployment.
+App resource routes and Rust/TypeScript clients are generated from `contracts/o11y.yaml`.
+OTLP retains its specified protocol types. The public SDK owns browser OAuth, while the
+server verifies and forwards the original delegated user credential. Background ingestion
+uses a separate renewable installation identity.
+
+The current runtime combines these roles in one process; it does not accept separate
+publisher/query/rules command-line modes. Local setup needs no GCP credentials and performs
+no GCP deployment. Browser sign-in/rendering and deployed production behavior require their
+own qualification.
 
 ## Prepare dependencies
 
@@ -48,15 +52,14 @@ terminal runs the browser UI:
 npm run dev
 ```
 
-Vite serves the UI on `127.0.0.1:5173` and proxies `/api` to
+Vite serves the UI on `127.0.0.1:5183` and proxies `/api` and `/sinks` to
 `http://127.0.0.1:8080`. `O11Y_API_ORIGIN` changes this development proxy target.
 Production web serving is not configured by the Vite development proxy.
 
-The shell uses the released `@spiraldb/react` package: `Theme`, shared `Button` and
-`Status` controls, and `styles.css`. Layout styles use its `--sp-*` theme tokens.
-It does not depend on Studio's private UI or visualization packages. The Spiral
-TypeScript SDK's authentication/data APIs are not used by the health-only shell;
-the application session integration remains separate work.
+The web app uses released `@spiraldb/sdk` BrowserAuth/Client and `@spiraldb/react`
+themes, controls, auth hooks and Project selection. It uses no private Studio packages.
+Configure a registered Application using [the web guide](../apps/web/README.md); its client ID
+must match the backend, and its exact callback/CORS origin must match the running UI.
 
 ## Change the API
 

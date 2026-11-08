@@ -1,4 +1,7 @@
-//! Application service composition. Only process liveness is implemented at this stage.
+//! Application service composition with explicit configured and unconfigured modes.
+
+pub mod control;
+pub mod runtime;
 
 use std::sync::Arc;
 

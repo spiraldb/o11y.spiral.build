@@ -196,3 +196,20 @@ byte-budget truncation and nullable string bodies using real Arrow batches. They
 not substitute a fake engine or establish live delegated-user/grant qualification.
 That remains the next opt-in integration step; no cursor, tail, SQL surface or HTTP
 endpoint is implemented by this library.
+
+
+## Real filtered-search qualification
+
+The opt-in `qualify_logs` example also publishes 300 bounded noise/sparse records and
+queries the stable Table through the public SDK. A match after more than 300 earlier
+rows is returned with a one-row limit; service, severity, exact time and sink predicates
+remain in the native scan. A `.*` body search returns no rows, proving literal matching,
+and a broader one-row search reports row truncation. Independent reads select each run's
+unique markers before their bound, so retained earlier test rows do not break reruns.
+
+This passed against the development service using renewable installation credentials.
+It qualifies remote predicate execution, not human delegated-user authority. The deployed
+host accepted the documented two-argument literal substring overload; the optional third
+argument available in the pinned source was rejected by that deployed host. No client-side
+residual scan or regex substitution was introduced. The temporary Project/identities were
+removed and generated private keys destroyed after testing; this is not a physical-GC claim.

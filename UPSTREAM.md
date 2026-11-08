@@ -44,7 +44,7 @@ coverage, row identity, old snapshots and maintenance without rewriting raw tele
 
 ## Temporary adapters and release boundary
 
-PostgreSQL is the initial app configuration/session store. Publication-state machinery is optional
+PostgreSQL is the initial app configuration store; browser sessions use the public SDK. Publication-state machinery is optional
 for later asynchronous ingestion, not a prerequisite for synchronous publish-before-ack. The standard
 collection path remains OTel SDKs and the stock Collector, including its persistent export queue.
 The NATS JetStream harness qualifies an optional backend-buffer candidate; no broker-specific

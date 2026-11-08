@@ -34,8 +34,7 @@ Sources and destinations are distinct. Customers configure telemetry behavior ra
 cloud topics, object paths or worker instances. Destination Tables remain customer-owned and
 usable by independently authorized SDK clients, other apps and forks.
 
-Configuration is revisioned and exportable. PostgreSQL is an initial replaceable configuration
-and session store. It can hold publication state if asynchronous ingestion later needs it.
+Configuration is revisioned and exportable. PostgreSQL is an initial replaceable configuration store. It can hold publication state if asynchronous ingestion later needs it.
 Installation-associated platform state remains an
 upstream capability. Secret values are references rather than exported configuration fields.
 
