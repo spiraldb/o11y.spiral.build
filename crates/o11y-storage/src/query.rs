@@ -10,7 +10,7 @@ use o11y_model::{
 };
 use spiral::{Error as SdkError, Expression, Project, ScanOptions};
 use tokio::time::timeout_at;
-use vortex_array::expr::{and, col, eq, gt_eq, lit, lt};
+use vortex_array::expr::{and, col, eq, gt, gt_eq, lit, lt, or};
 
 use crate::{StorageError, storage_error};
 
@@ -33,6 +33,12 @@ const COLUMNS: [&str; 12] = [
 ];
 
 /// Domain request, not an HTTP DTO. The time interval is [start,end), in exact u64 nanos.
+/// Search uses nonzero event time, otherwise nonzero observed time (the OTel timestamp
+/// fallback). As an app search policy, when both are zero it uses nonzero ingestion time.
+/// All-zero clocks remain unknown and are excluded. Raw clocks and retained protobufs
+/// are never rewritten or replaced. Stored nulls are not zero/missing sentinels: a null
+/// needed to choose priority causes a native nonmatch, and any selected row with a null
+/// required clock fails decoding.
 #[derive(Clone, Debug)]
 pub struct SearchLogsRequest {
     pub start_time_unix_nanos: u64,
@@ -243,11 +249,31 @@ fn query_error(error: SdkError) -> DomainError {
 }
 
 fn scan_options(request: &SearchLogsRequest, sink: &SinkId) -> Result<ScanOptions, DomainError> {
-    let mut filter = Expression::new(and(
-        gt_eq(col("time_unix_nano"), lit(request.start_time_unix_nanos)),
-        lt(col("time_unix_nano"), lit(request.end_time_unix_nanos)),
-    ))
-    .map_err(|_| DomainError::Invalid)?;
+    let known_time_in_window = |field: &str| {
+        and(
+            gt(col(field), lit(0_u64)),
+            and(
+                gt_eq(col(field), lit(request.start_time_unix_nanos)),
+                lt(col(field), lit(request.end_time_unix_nanos)),
+            ),
+        )
+    };
+    // A later clock can qualify only when every higher-priority raw clock is zero.
+    // Keep all branches native and ahead of the N+1 bound; no residual time filtering.
+    let best_available_time = or(
+        known_time_in_window("time_unix_nano"),
+        and(
+            eq(col("time_unix_nano"), lit(0_u64)),
+            or(
+                known_time_in_window("observed_time_unix_nano"),
+                and(
+                    eq(col("observed_time_unix_nano"), lit(0_u64)),
+                    known_time_in_window("ingested_at_unix_nano"),
+                ),
+            ),
+        ),
+    );
+    let mut filter = Expression::new(best_available_time).map_err(|_| DomainError::Invalid)?;
     filter = filter
         .and(
             &Expression::new(eq(col("sink_id"), lit(sink.to_string())))

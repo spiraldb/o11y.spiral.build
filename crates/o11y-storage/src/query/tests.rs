@@ -83,6 +83,14 @@ fn actual_public_expression_kernels_enforce_time_service_and_severity_before_lim
             PrimitiveArray::from_iter([9_u64, 10, 19, 20, 11, 11, 11]).into_array(),
         ),
         (
+            "observed_time_unix_nano",
+            PrimitiveArray::from_iter([0_u64; 7]).into_array(),
+        ),
+        (
+            "ingested_at_unix_nano",
+            PrimitiveArray::from_iter([0_u64; 7]).into_array(),
+        ),
+        (
             "severity_number",
             PrimitiveArray::from_iter([9_i32, 9, 10, 10, 8, 9, 9]).into_array(),
         ),
@@ -505,4 +513,172 @@ fn body_and_binary_correlation_are_one_native_conjunction() {
     assert!(literals.contains(&&trace_literal));
     assert!(literals.contains(&&span_literal));
     assert_eq!(options.limit, Some(3));
+}
+
+// Clock triples are a test fixture only; production evaluates typed columns in one native
+// expression. Null is deliberate stored corruption, distinct from OTLP's zero sentinel.
+fn time_batch(clocks: &[(Option<u64>, Option<u64>, Option<u64>)]) -> RecordBatch {
+    let base = batch(vec![Some("body"); clocks.len()]);
+    let mut columns = base.columns().to_vec();
+    columns[0] = Arc::new(UInt64Array::from_iter(clocks.iter().map(|row| row.0)));
+    columns[1] = Arc::new(UInt64Array::from_iter(clocks.iter().map(|row| row.1)));
+    columns[2] = Arc::new(UInt64Array::from_iter(clocks.iter().map(|row| row.2)));
+    columns[10] = Arc::new(StringArray::from_iter_values(
+        (0..clocks.len()).map(|row| format!("row_{row}")),
+    ));
+    columns.push(Arc::new(StringArray::from(vec![
+        sink().to_string();
+        clocks.len()
+    ])));
+    let mut fields = base.schema().fields().to_vec();
+    fields.push(Arc::new(Field::new("sink_id", DataType::Utf8, true)));
+    RecordBatch::try_new(Arc::new(Schema::new(fields)), columns).unwrap()
+}
+fn selected_events(batch: &RecordBatch) -> Vec<&str> {
+    batch
+        .column_by_name("event_name")
+        .unwrap()
+        .as_any()
+        .downcast_ref::<StringArray>()
+        .unwrap()
+        .iter()
+        .map(Option::unwrap)
+        .collect()
+}
+#[test]
+fn native_best_available_time_obeys_precedence_and_preserves_raw_clocks() {
+    let clocks = [
+        (Some(15), Some(99), Some(100)),
+        (Some(9), Some(15), Some(16)),
+        (Some(20), Some(15), Some(16)),
+        (Some(0), Some(10), Some(99)),
+        (Some(0), Some(19), Some(99)),
+        (Some(0), Some(20), Some(15)),
+        (Some(0), Some(9), Some(15)),
+        (Some(0), Some(0), Some(10)),
+        (Some(0), Some(0), Some(19)),
+        (Some(0), Some(0), Some(20)),
+        (Some(0), Some(0), Some(9)),
+        (Some(0), Some(0), Some(0)),
+    ];
+    let mut request = request();
+    request.max_rows = 100;
+    let selected = correlated_selection(&time_batch(&clocks), &request);
+    assert_eq!(
+        selected_events(&selected),
+        ["row_0", "row_3", "row_4", "row_7", "row_8"]
+    );
+    let mut result = result();
+    let mut bytes = RESPONSE_OVERHEAD;
+    assert!(!consume_batch(&mut result, &selected, &request, &mut bytes).unwrap());
+    let observed = &result.rows[1];
+    assert_eq!(
+        (
+            observed.time_unix_nanos,
+            observed.observed_time_unix_nanos,
+            observed.ingested_at_unix_nanos
+        ),
+        (0, 10, 99)
+    );
+    let ingested = &result.rows[3];
+    assert_eq!(
+        (
+            ingested.time_unix_nanos,
+            ingested.observed_time_unix_nanos,
+            ingested.ingested_at_unix_nanos
+        ),
+        (0, 0, 10)
+    );
+    assert!(result.truncation.is_none());
+}
+#[test]
+fn unknown_clocks_and_uint64_upper_bound_do_not_become_false_matches() {
+    let mut request = request();
+    request.max_rows = 100;
+    request.start_time_unix_nanos = 0;
+    request.end_time_unix_nanos = 1;
+    let epoch = time_batch(&[
+        (Some(0), Some(0), Some(0)),
+        (Some(0), Some(0), Some(1)),
+        (Some(0), Some(1), Some(0)),
+        (Some(1), Some(0), Some(0)),
+    ]);
+    assert!(selected_events(&correlated_selection(&epoch, &request)).is_empty());
+    request.end_time_unix_nanos = 2;
+    assert_eq!(
+        selected_events(&correlated_selection(&epoch, &request)),
+        ["row_1", "row_2", "row_3"]
+    );
+    let upper = time_batch(&[
+        (Some(u64::MAX - 1), Some(1), Some(1)),
+        (Some(u64::MAX), Some(u64::MAX - 1), Some(u64::MAX - 1)),
+        (Some(0), Some(u64::MAX - 1), Some(0)),
+        (Some(0), Some(u64::MAX), Some(u64::MAX - 1)),
+        (Some(0), Some(0), Some(u64::MAX - 1)),
+        (Some(0), Some(0), Some(u64::MAX)),
+    ]);
+    request.start_time_unix_nanos = u64::MAX - 1;
+    request.end_time_unix_nanos = u64::MAX;
+    assert_eq!(
+        selected_events(&correlated_selection(&upper, &request)),
+        ["row_0", "row_2", "row_4"]
+    );
+}
+#[test]
+fn native_time_fallback_precedes_sparse_trace_span_limit() {
+    let mut clocks = vec![(Some(1), Some(15), Some(16)); 130]; // Known event time defeats lower-priority clocks.
+    clocks.extend([
+        (Some(0), Some(15), Some(500)),
+        (Some(0), Some(0), Some(16)),
+        (Some(0), Some(0), Some(17)),
+    ]);
+    let base = time_batch(&clocks);
+    let mut columns = base.columns().to_vec();
+    let mut traces = vec![vec![1_u8; 16]; clocks.len()];
+    traces[132] = vec![2; 16];
+    columns[7] = Arc::new(BinaryArray::from_iter_values(traces));
+    let batch = RecordBatch::try_new(base.schema(), columns).unwrap();
+    let mut request = request();
+    request.trace_id = Some([1; 16]);
+    request.span_id = Some([2; 8]);
+    request.max_rows = 1;
+    let selected = correlated_selection(&batch, &request);
+    assert_eq!(selected_events(&selected), ["row_130", "row_131"]); // Both qualifying rows are after >128 noise.
+    let mut truncated = result();
+    let mut bytes = RESPONSE_OVERHEAD;
+    assert!(consume_batch(&mut truncated, &selected, &request, &mut bytes).unwrap());
+    assert_eq!(truncated.rows[0].event_name, "row_130");
+    assert_eq!(truncated.rows[0].time_unix_nanos, 0);
+    assert_eq!(truncated.truncation, Some(LogSearchLimit::Rows));
+    request.max_rows = 2;
+    let selected = correlated_selection(&batch, &request);
+    let mut complete = result();
+    let mut bytes = RESPONSE_OVERHEAD;
+    assert!(!consume_batch(&mut complete, &selected, &request, &mut bytes).unwrap());
+    assert_eq!(complete.rows.len(), 2);
+    assert!(complete.truncation.is_none());
+}
+#[test]
+fn stored_null_clocks_are_not_zero_sentinels_and_selected_corruption_fails_closed() {
+    let batch = time_batch(&[
+        (None, Some(15), Some(16)),
+        (Some(0), None, Some(15)),
+        (Some(0), Some(0), None),
+        (Some(15), None, Some(16)),
+        (Some(0), Some(15), None),
+        (Some(15), Some(16), None),
+        (Some(15), Some(16), Some(17)),
+    ]);
+    let mut request = request();
+    request.max_rows = 100;
+    let selected = correlated_selection(&batch, &request);
+    assert_eq!(
+        selected_events(&selected),
+        ["row_3", "row_4", "row_5", "row_6"]
+    );
+    let view = LogBatch::new(&selected).unwrap();
+    for row in 0..3 {
+        assert_eq!(view.response_bytes(row), Err(DomainError::Unavailable));
+    }
+    assert!(view.response_bytes(3).is_ok());
 }
