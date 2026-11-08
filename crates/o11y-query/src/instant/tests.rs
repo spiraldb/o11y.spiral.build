@@ -354,14 +354,30 @@ async fn real_worker_instant_vector_plan_values_and_filtered_empty_results() {
         .await
         .unwrap();
     assert_eq!(filtered.vector.len(), 2);
-    assert_eq!(
-        filtered
-            .vector
-            .iter()
-            .map(|s| s.value.as_str())
-            .collect::<Vec<_>>(),
-        ["0", "-0"]
-    );
+    // Official instant vectors do not promise order. Compare complete series identities
+    // and samples, preserving the association between instance, zero sign and timestamp.
+    let expected: BTreeMap<_, _> = result
+        .vector
+        .iter()
+        .filter(|sample| matches!(sample.metric["instance"].as_str(), "0" | "1"))
+        .map(|sample| {
+            (
+                sample.metric.clone(),
+                (sample.timestamp_ms, sample.value.clone()),
+            )
+        })
+        .collect();
+    let actual: BTreeMap<_, _> = filtered
+        .vector
+        .iter()
+        .map(|sample| {
+            (
+                sample.metric.clone(),
+                (sample.timestamp_ms, sample.value.clone()),
+            )
+        })
+        .collect();
+    assert_eq!(actual, expected);
     req.query = "temperature < -1".into();
     let narrowed = host
         .evaluate_instant(&req, input, permit.clone())
