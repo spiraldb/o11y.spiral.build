@@ -36,7 +36,8 @@ JWKs. The Spiral context is named explicitly and materialized from Git, not foll
 host symlink. Neither Dockerfile accepts credentials or copies a native SDK archive.
 
 The backend build installs the exact channel/components in `rust-toolchain.toml` and uses
-`cargo build --locked --release -p o11y --bin o11y`. The SDK has default features disabled;
+`cargo build --locked --release -p o11y --bin o11y` plus the locked release
+`o11y-ingest` renewal example. The SDK has default features disabled;
 `tables`, `ring`, `private-key-auth` and `app-token-verifier` use its remote public transports.
 The `embedded` feature is absent, so no `libspiral` or local query engine is linked. The Linux
 builder has a C/C++ toolchain, CMake and pkg-config for dependencies such as AWS-LC selected by
@@ -65,6 +66,34 @@ process. SIGTERM and SIGINT enter Axum graceful shutdown. Configure it with the 
 [the runtime reference](../../docs/runtime.md), delivered by the operator at runtime. Mount
 only the required Application JWK read-only with matching UID/private permissions. There are
 no default runtime credentials, personal login discovery, or build-time secret files.
+
+### Run the producer renewal executable
+
+The backend image also contains `/usr/local/bin/o11y-renew-collector-token`, built from the
+public SDK Workload renewal example with locked dependencies. The default entrypoint remains
+the backend. To run the helper as a separate process/container, explicitly override it:
+
+```sh
+# The host paths already exist: private token directory 0700 and producer JWK 0600.
+# Use the non-root operator UID owning those files; Collector must be able to read its token.
+docker run --rm --user "$(id -u):$(id -g)" \
+  --entrypoint /usr/local/bin/o11y-renew-collector-token \
+  --mount type=bind,src=/PRIVATE/PATH/workload-private.jwk.json,dst=/run/workload-private.jwk.json,readonly \
+  --mount type=bind,src=/PRIVATE/PATH/o11y-token,dst=/var/run/o11y-token \
+  o11y-backend:local \
+  https://auth.spiraldb.com work_YOUR_PRODUCER_WORKLOAD_ID \
+  /run/workload-private.jwk.json \
+  https://YOUR_APP_ORIGIN/sinks/SINK_UUID /var/run/o11y-token
+```
+
+Use only that producer Workload's private key, never an Application/installation or user
+credential. The helper's token directory mount is writable for atomic replacement. Mount
+that **whole directory** read-only into the stock Collector, and start the Collector only after
+the helper publishes `access.token`. Do not mount the JWK into the Collector. Helper and
+Collector permissions must allow reading the 0600 file; the commands do not create identities,
+change grants, or orchestrate the two services. The helper handles SIGTERM itself. See
+[renewal semantics and stock Collector config](../../docs/collector-credentials.md), including
+half-life refresh for short tokens, bounded retry, and permanent OTLP auth failures.
 
 Current database transport supports only loopback or a Unix socket, not remote PostgreSQL TLS.
 An external database DSN is not made functional by these images. A reviewed colocated/proxy
@@ -123,3 +152,17 @@ PostgreSQL connection, ingestion, query, OAuth journey, or gRPC ingress was exer
 The UI build retains Vite's upstream `use client`/large-chunk warnings. BuildKit also flags
 `VITE_SPIRAL_AUTH_URL` by name as potentially sensitive: it is an explicitly public OAuth
 server URL, not a credential. No private values were supplied as build arguments.
+
+The follow-up build from integrated app checkpoint `efe1eda` includes the renewal executable
+and the short-token half-life policy from `ddb2457`. Both locked Linux arm64 builds passed
+again, and the same credential-free health/static/shutdown smoke passed. Local image identities:
+
+- Backend: `sha256:6fe010be2f4096a89089b22771a1e8c65091986ebfd1945baed40be154d7df63`.
+- Web: `sha256:5d71744f580c3c4f33024c575dd549f54a4f46fcbfe07ff35cb04a59fd9b99bf`.
+
+The backend default entrypoint remained `/usr/local/bin/o11y` at UID/GID 65532. Separate
+network-disabled, read-only-container helper invocations produced the expected usage error
+and rejected an Application ID before file access. No credentials or mounts were supplied;
+those invocations prove executable packaging/CLI behavior, not real token exchange or renewal.
+Live Spiral/Collector credential qualification is separate from these OCI smoke results.
+All smoke containers and the private network were removed; local images/build cache remain.
