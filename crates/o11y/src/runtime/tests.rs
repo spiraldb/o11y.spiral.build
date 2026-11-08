@@ -1,11 +1,21 @@
 use super::*;
+use crate::testing::Database;
+use arrow_array::{Array, BinaryArray, StringArray, UInt64Array};
 use async_trait::async_trait;
 use axum::http::{Extensions, Request as HttpRequest, StatusCode};
 use axum::routing::post;
 use o11y_model::{
     ContractVersion, CurrentSink, InstallationScope, OrgId, ProcessingRevision, SignalDestination,
-    SinkId, SinkLifecycle, SinkReference, SinkRevision, WorkloadId,
+    SinkId, SinkLifecycle, SinkReference, SinkRevision, WorkloadId, logs_processor_revision,
 };
+use o11y_storage::{logs_schema, project_logs_for_schema, resource_string_column};
+use o11y_telemetry::otlp::{
+    collector::logs::v1::ExportLogsServiceRequest,
+    common::v1::{AnyValue, InstrumentationScope, KeyValue, any_value::Value},
+    logs::v1::{LogRecord, ResourceLogs, ScopeLogs},
+    resource::v1::Resource,
+};
+use prost::Message;
 use reqwest::{Request as OutboundRequest, Response as OutboundResponse};
 use reqwest_middleware::{
     ClientBuilder as HttpClientBuilder, Middleware, Next as HttpNext, Result as HttpResult,
@@ -18,12 +28,14 @@ use std::fs::OpenOptions;
 use std::io::Write as _;
 #[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt as _;
+use std::slice::from_ref;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tower::ServiceExt as _;
 use uuid::Uuid;
+use wiremock::MockServer;
 #[cfg(unix)]
 use wiremock::{
-    Mock, MockServer, ResponseTemplate,
+    Mock, ResponseTemplate,
     matchers::{method, path},
 };
 
@@ -176,6 +188,218 @@ fn routing_requires_exact_admitted_revision_and_retained_locator() {
         checked_target(&snapshot, missing, Signal::Logs),
         Err(PublishError::NotFound)
     ));
+}
+
+/// Actual retained PostgreSQL lookup plus real projection coverage. No outbound platform
+/// write or held authenticated in-flight request is exercised by this test.
+#[tokio::test]
+async fn retained_resource_mapping_projects_old_snapshot_against_new_additive_schema() {
+    let a = ResourceStringPromotion {
+        column_name: "attr_a".into(),
+        attribute_key: "retained.a".into(),
+    };
+    let b = ResourceStringPromotion {
+        column_name: "attr_b".into(),
+        attribute_key: "current.b".into(),
+    };
+    let mut admitted = snapshot();
+    admitted.destinations[0].processing.processor = logs_processor_revision(from_ref(&a)).unwrap();
+    let original_snapshot = admitted.clone();
+    let retained = NamedSink {
+        log_resource_columns: vec![a.clone()],
+        traces_binding: None,
+        metrics_binding: None,
+        name: "retained resource mapping".into(),
+        sink: CurrentSink {
+            snapshot: admitted.clone(),
+            lifecycle: SinkLifecycle::Active,
+        },
+        logs_binding: Some(LogsBinding::new("project", "main", "logs/stable").unwrap()),
+    };
+    let pg = Database::start().await;
+    let database = PostgresSinkDatabase::open(pg.client().await).await.unwrap();
+    let store = database.installation(admitted.installation.clone());
+    store.create(retained.clone()).await.unwrap();
+    let mut proposed = retained;
+    proposed.log_resource_columns.push(b.clone());
+    proposed.sink.snapshot.destinations[0].processing.processor =
+        logs_processor_revision(&proposed.log_resource_columns).unwrap();
+    let current = store.replace(proposed).await.unwrap();
+    assert_eq!(
+        current.sink.snapshot.reference.revision,
+        SinkRevision(2_u64.into())
+    );
+    assert_eq!(
+        store.named(admitted.reference.id.clone()).await.unwrap(),
+        current
+    );
+    let platform = MockServer::start().await;
+    let observed = Arc::new(AtomicUsize::new(0));
+    let publisher = DynamicPublisher {
+        directory: database.directory(),
+        clients: Arc::new(InstallationClients {
+            application_id: ClientId::from("client_runtime"),
+            api: platform.uri().parse().unwrap(),
+            auth: platform.uri().parse().unwrap(),
+            scandal: platform.uri().parse().unwrap(),
+            http: HttpClientBuilder::from_client(default_http_client().unwrap())
+                .with(CountOutboundRequests(Arc::clone(&observed)))
+                .build(),
+            // This test constructs Project handles only; no credential discovery/exchange.
+            app_source: CredentialChain::new(vec![]).into(),
+            clients: Mutex::new(HashMap::new()),
+        }),
+    };
+    assert_ne!(
+        admitted.destinations[0].processing.processor,
+        current.sink.snapshot.destinations[0].processing.processor
+    );
+    assert!(matches!(
+        checked_target(&admitted, current.clone(), Signal::Logs),
+        Err(PublishError::NotFound)
+    ));
+    let (project, target) = publisher.target(&admitted, Signal::Logs).await.unwrap();
+    assert_eq!(project.id().as_str(), "project");
+    assert_eq!(target.log_resource_columns, vec![a.clone()]);
+    assert_eq!(
+        target.table_id,
+        current.sink.snapshot.destinations[0].table_id
+    );
+    assert_eq!(target.binding.path, "logs/stable");
+
+    let resource = Resource {
+        attributes: vec![
+            KeyValue {
+                key: a.attribute_key.clone(),
+                value: Some(AnyValue {
+                    value: Some(Value::StringValue(" retained value ".into())),
+                }),
+                ..Default::default()
+            },
+            KeyValue {
+                key: b.attribute_key.clone(),
+                value: Some(AnyValue {
+                    value: Some(Value::StringValue("current value".into())),
+                }),
+                ..Default::default()
+            },
+        ],
+        ..Default::default()
+    };
+    let scope = InstrumentationScope {
+        name: "retained-mapping-regression".into(),
+        ..Default::default()
+    };
+    let record = LogRecord {
+        time_unix_nano: 17,
+        observed_time_unix_nano: 18,
+        body: Some(AnyValue {
+            value: Some(Value::IntValue(i64::MAX)),
+        }),
+        ..Default::default()
+    };
+    let logs = Logs::decode(
+        ExportLogsServiceRequest {
+            resource_logs: vec![ResourceLogs {
+                resource: Some(resource.clone()),
+                scope_logs: vec![ScopeLogs {
+                    scope: Some(scope.clone()),
+                    log_records: vec![record.clone()],
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+        }
+        .encode_to_vec(),
+    )
+    .unwrap();
+    let mut schema = logs_schema().as_ref().clone();
+    let mut fields = schema.fields().to_vec();
+    for definition in &current.log_resource_columns {
+        fields.push(Arc::new(resource_string_column(definition).unwrap()));
+    }
+    schema.fields = fields.into();
+    let schema = Arc::new(schema);
+    let projected =
+        project_logs_for_schema(&logs, &admitted, 19, &schema, &target.log_resource_columns)
+            .unwrap();
+    assert_eq!(projected.num_rows(), 1);
+    let strings = |name| {
+        projected
+            .column_by_name(name)
+            .unwrap()
+            .as_any()
+            .downcast_ref::<StringArray>()
+            .unwrap()
+    };
+    assert_eq!(strings("attr_a").value(0), " retained value ");
+    assert_eq!(strings("attr_b").len(), 1);
+    assert_eq!(strings("attr_b").null_count(), 1);
+    assert_eq!(
+        strings("attr_b").data_type(),
+        resource_string_column(&b).unwrap().data_type()
+    );
+    assert!(
+        projected
+            .schema()
+            .field_with_name("attr_b")
+            .unwrap()
+            .is_nullable()
+    );
+    let revisions = projected
+        .column_by_name("sink_revision")
+        .unwrap()
+        .as_any()
+        .downcast_ref::<UInt64Array>()
+        .unwrap();
+    assert_eq!(revisions.value(0), 1);
+    assert_eq!(
+        strings("processor_revision").value(0),
+        admitted.destinations[0].processing.processor.to_string()
+    );
+    assert_eq!(
+        strings("schema_revision").value(0),
+        admitted.destinations[0].processing.schema.to_string()
+    );
+    for (name, expected) in [
+        ("log_record_proto", record.encode_to_vec()),
+        ("resource_proto", resource.encode_to_vec()),
+        ("scope_proto", scope.encode_to_vec()),
+    ] {
+        let values = projected
+            .column_by_name(name)
+            .unwrap()
+            .as_any()
+            .downcast_ref::<BinaryArray>()
+            .unwrap();
+        assert_eq!(values.value(0), expected);
+    }
+    assert_eq!(admitted, original_snapshot);
+
+    // The same source value is available under the newer definition; null above is not
+    // an accidentally missing source attribute or an unsupported projection.
+    let (_, current_target) = publisher
+        .target(&current.sink.snapshot, Signal::Logs)
+        .await
+        .unwrap();
+    let new_rows = project_logs_for_schema(
+        &logs,
+        &current.sink.snapshot,
+        19,
+        &schema,
+        &current_target.log_resource_columns,
+    )
+    .unwrap();
+    let current_b = new_rows
+        .column_by_name("attr_b")
+        .unwrap()
+        .as_any()
+        .downcast_ref::<StringArray>()
+        .unwrap();
+    assert!(!current_b.is_null(0));
+    assert_eq!(current_b.value(0), "current value");
+    assert_eq!(observed.load(Ordering::SeqCst), 0);
+    assert!(platform.received_requests().await.unwrap().is_empty());
 }
 
 #[test]
