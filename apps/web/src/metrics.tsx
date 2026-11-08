@@ -110,6 +110,12 @@ export function preparePlot(points: readonly Point[], key: string) {
   };
 }
 
+const SERIES_KEY_PREFIX = Array.from(
+  new TextEncoder().encode("o11y/otel-series/v1\0"),
+  (byte) => byte.toString(16).padStart(2, "0"),
+).join("");
+const MAX_SERIES_KEY_HEX = 64 * 1024 * 2;
+
 export function metricRequest(
   name: string,
   minutes: string,
@@ -124,9 +130,17 @@ export function metricRequest(
         ? "Enter an exact metric name."
         : "Enter an exact series key.",
     );
-  const seriesKey = mode === "series" ? name.trim().toLowerCase() : undefined;
-  if (seriesKey && !/^[0-9a-f]{64}$/.test(seriesKey))
-    throw new Error("Enter a series key with 64 hexadecimal characters.");
+  const seriesKey = mode === "series" ? name.trim() : undefined;
+  if (
+    seriesKey &&
+    (seriesKey.length > MAX_SERIES_KEY_HEX ||
+      seriesKey.length % 2 !== 0 ||
+      !/^[0-9a-f]+$/.test(seriesKey) ||
+      !seriesKey.startsWith(SERIES_KEY_PREFIX))
+  )
+    throw new Error(
+      "Use the versioned canonical series key in lowercase, even-length hex (at most 64 KiB decoded). Copy it from point details.",
+    );
   const rows = Number(limit),
     window = Number(minutes);
   if (!Number.isInteger(rows) || rows < 1 || rows > 1000)
@@ -186,9 +200,14 @@ export function MetricsExplorer({
     }
   };
   const data = results.data;
-  const seriesKeys = [
-    ...new Set(data?.points.map((point) => point.seriesKey) ?? []),
-  ];
+  const seriesByKey = useMemo(
+    () =>
+      new Map(
+        data?.points.map((point) => [point.seriesKey, point] as const) ?? [],
+      ),
+    [data],
+  );
+  const seriesKeys = [...seriesByKey.keys()];
   const key = seriesKeys.includes(selection)
     ? selection
     : (seriesKeys[0] ?? "");
@@ -216,6 +235,11 @@ export function MetricsExplorer({
           label={
             selectorMode === "name" ? "Exact metric name" : "Exact series key"
           }
+          hint={
+            selectorMode === "series"
+              ? "Versioned canonical bytes in lowercase hex, up to 64 KiB decoded. Copy the full key from point details."
+              : undefined
+          }
         >
           <TextField
             value={name}
@@ -223,7 +247,7 @@ export function MetricsExplorer({
             placeholder={
               selectorMode === "name"
                 ? "http.server.request.duration"
-                : "64 hexadecimal characters"
+                : "Canonical lowercase hex key"
             }
             required
           />
@@ -320,13 +344,22 @@ export function MetricsExplorer({
                   value={key}
                   onChange={(event) => setSelection(event.target.value)}
                 >
-                  {seriesKeys.map((seriesKey) => (
-                    <option key={seriesKey} value={seriesKey}>
-                      {seriesKey}
-                    </option>
-                  ))}
+                  {seriesKeys.map((seriesKey, index) => {
+                    const point = seriesByKey.get(seriesKey)!;
+                    return (
+                      <option key={seriesKey} value={seriesKey}>
+                        Series {index + 1} ·{" "}
+                        {point.serviceName ?? "Unknown service"} /{" "}
+                        {point.metricName}
+                      </option>
+                    );
+                  })}
                 </NativeSelect>
               </Field>
+              <details>
+                <summary>Selected series key</summary>
+                <code style={{ overflowWrap: "anywhere" }}>{key}</code>
+              </details>
               <p className="hint">
                 Single-series scatter plot: {plot.plotted} plotted,{" "}
                 {plot.omitted} omitted. Missing/stale observations, non-finite
@@ -340,10 +373,7 @@ export function MetricsExplorer({
                     series={plot.series}
                     label="Raw metric observations for selected series"
                     xLabel={`Seconds since ${timestamp(plot.origin)}`}
-                    yLabel={
-                      data.points.find((point) => point.seriesKey === key)
-                        ?.unit || "Recorded value"
-                    }
+                    yLabel={seriesByKey.get(key)?.unit || "Recorded value"}
                     legend={false}
                   />
                 </div>

@@ -83,7 +83,10 @@ are retained. No complete-trace or indexed lookup performance claim is made.
 Enable metrics to provision one stable raw-points Table in the sink's Project. Search an exact
 metric name or canonical series key, a point observation/end-time window, and an optional exact
 service name. Results show the committed version, stored order and point/response-size limits.
-Duplicate observations remain present. Integer values remain exact decimal strings; floating
+Series keys are variable-length canonical bytes beginning `o11y/otel-series/v1\0`, displayed
+as lowercase, even-length hexadecimal, with at most 64 KiB of decoded bytes. They are not hashes.
+Copy a full key from point details; the plot selector uses short numbered service/name labels
+with the selected full key in advanced details. Duplicate observations remain present. Integer values remain exact decimal strings; floating
 values show decoded binary64 values and their original unsigned bit patterns, including NaN,
 infinities and negative zero. Each point shows family, temporality, monotonicity and flags.
 `NO_RECORDED_VALUE` markers appear explicitly as missing/stale observations and are never plotted.
