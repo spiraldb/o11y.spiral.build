@@ -9,7 +9,7 @@ ownership boundary. An identical series key in different sinks is not shared aut
 ## Protocol source and losslessness
 
 The crate pins the official `opentelemetry-proto` 0.32.0 generated messages with
-`gen-tonic-messages`, `logs`, `metrics` and `trace`; `prost` 0.14 supplies protobuf
+`gen-tonic`, `logs`, `metrics` and `trace`; `prost` 0.14 supplies protobuf
 decoding. No app-owned OTLP wire structs or JSON string substitutions are involved.
 The generated oneofs are the typed signal schemas. Logs and spans have borrowed
 record iterators; metrics retain the separate Gauge, Sum, Histogram,
@@ -82,8 +82,10 @@ participate in canonical identity; qualification must precede enabling new seman
 The generated signal families are the source schema, not a frozen public Table schema.
 A writer should batch columnar projections of the distinct metric families, with source
 row identity and the envelope's immutable sink/config/processing versions. Typed
-attributes and original admitted payload remain available; promoted attribute columns
-are additional nullable columns. A missing promotion is null, never an invented zero
+attributes and supported known per-record/context protobuf values remain available in the
+current storage projection; it is not an archive of the original request wire bytes.
+HTTP request wrappers retain their original bytes, while tonic gRPC normalizes messages and
+discards unknown fields. Promoted attribute columns are additional nullable columns. A missing promotion is null, never an invented zero
 or empty string. Promotion/backfill must not replace raw fields or change cardinality.
 
 Use stable customer-owned Tables governed by ownership, schema and retention policy;

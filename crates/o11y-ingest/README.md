@@ -53,7 +53,13 @@ use HTTP/2 on loopback. The library does not implement TLS or provision identiti
 
 All composed protocols share the configured concurrent-request bound (default 16),
 message byte bound (default 1 MiB) and full request deadline (default 30 seconds).
-Overflow is rejected immediately without a queue. The gRPC middleware bounds the
+After exact producer, current installation and enabled-signal checks, another shared gate
+admits at most 16 normalized requests, 8 per installation and 4 per sink by default, before
+body buffering or decoding. Custom concurrency bounds derive scope caps by successive
+ceiling-halves; `IntakeLimits::with_scope_limits` validates explicit positive ordered caps.
+Permits cover synchronous publication. Overflow is rejected immediately without a queue.
+These are process-local concurrency bounds, not distributed quotas or fairness guarantees.
+The gRPC middleware bounds the
 complete unary body to the message limit plus its five framing bytes before tonic
 decodes it. No gRPC request or response compression is enabled; HTTP accepts only
 uncompressed protobuf. OTLP JSON is not implemented. Metrics routes require
@@ -71,8 +77,8 @@ bytes are the normalized message, not the original wire payload. Canonical store
 rows retain the supported typed OTLP values, not arbitrary unknown wire fields.
 
 Permanent malformed/oversized requests, credential/resource denials and unsupported
-compression are non-retryable. HTTP overload/publication-unavailable/deadline errors
-are 429/503/504 with Retry-After. gRPC overload/publication-unavailable returns
+compression are non-retryable. HTTP global overload returns 429; scoped pressure and
+publication-unavailable return 503; deadlines return 504, all with Retry-After. gRPC overload/publication-unavailable returns
 Unavailable; deadlines return DeadlineExceeded. Oversized bodies return
 ResourceExhausted without RetryInfo, a permanent size failure. Resource denials use
 opaque NotFound; invalid credentials use Unauthenticated. SDK error bodies and

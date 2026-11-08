@@ -114,7 +114,8 @@ signed-token/JWKS fixture. Repository, current installation and publisher adapte
 in these tests are explicit test doubles. Tests establish exact-sink denial,
 current-gate denial, malformed/oversized bodies, unsupported encodings, bounded
 concurrency, deadlines, error mapping and waiting for publication. They also check
-that the publisher receives the one checked snapshot and original request bytes.
+that the publisher receives the one checked snapshot. HTTP wrappers retain the original
+request bytes; tonic gRPC wrappers contain the normalized known-field message.
 They do not establish actual Spiral publication, storage permissions, end-to-end
 Collector behavior, cloud deployment or production durability.
 
