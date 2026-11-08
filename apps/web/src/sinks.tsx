@@ -82,9 +82,11 @@ export function SinkWorkspace({ runtime }: { runtime: BrowserRuntime }) {
   const cache = useQueryClient();
   const [selectedId, setSelectedId] = useState<string>();
   const [creating, setCreating] = useState(false);
+  // Retiring context keeps the invocation key so draft edits do not remount/fetch.
   const [selectedLogs, setSelectedLogs] = useState<{
     sinkId: string;
-    selection: LogCorrelationSelection;
+    invocation: string;
+    context?: Omit<LogCorrelationSelection, "invocation">;
   }>();
   const [selectedTrace, setSelectedTrace] = useState<{
     sinkId: string;
@@ -128,7 +130,13 @@ export function SinkWorkspace({ runtime }: { runtime: BrowserRuntime }) {
       <aside className="panel sink-sidebar" aria-label="Sinks">
         <div className="section-heading">
           <h2>Telemetry sinks</h2>
-          <Button size="sm" onClick={() => setCreating(true)}>
+          <Button
+            size="sm"
+            onClick={() => {
+              setSelectedLogs(undefined);
+              setCreating(true);
+            }}
+          >
             New sink
           </Button>
         </div>
@@ -156,6 +164,7 @@ export function SinkWorkspace({ runtime }: { runtime: BrowserRuntime }) {
                       }
                       aria-pressed={activeId === sink.id && !showCreate}
                       onClick={() => {
+                        setSelectedLogs(undefined);
                         setSelectedId(sink.id);
                         setCreating(false);
                       }}
@@ -220,11 +229,25 @@ export function SinkWorkspace({ runtime }: { runtime: BrowserRuntime }) {
                 </Suspense>
               ) : null}
               <LogsExplorer
-                key={`logs:${selected.data.id}:${selectedLogs?.sinkId === selected.data.id ? selectedLogs.selection.invocation : ""}`}
+                key={`logs:${selected.data.id}:${selectedLogs?.sinkId === selected.data.id ? selectedLogs.invocation : ""}`}
                 initialCorrelation={
-                  selectedLogs?.sinkId === selected.data.id
-                    ? selectedLogs.selection
+                  selectedLogs?.sinkId === selected.data.id &&
+                  selectedLogs.context
+                    ? {
+                        ...selectedLogs.context,
+                        invocation: selectedLogs.invocation,
+                      }
                     : undefined
+                }
+                onCorrelationRetired={() =>
+                  setSelectedLogs((previous) =>
+                    previous?.context
+                      ? {
+                          sinkId: previous.sinkId,
+                          invocation: previous.invocation,
+                        }
+                      : previous,
+                  )
                 }
                 sink={selected.data}
                 runtime={runtime}
@@ -240,8 +263,12 @@ export function SinkWorkspace({ runtime }: { runtime: BrowserRuntime }) {
                 }
               />
               <TracesExplorer
-                onLogsSelected={(selection) =>
-                  setSelectedLogs({ sinkId: selected.data!.id, selection })
+                onLogsSelected={({ invocation, ...context }) =>
+                  setSelectedLogs({
+                    sinkId: selected.data!.id,
+                    invocation,
+                    context,
+                  })
                 }
                 key={`${selected.data.id}:${selectedTrace?.sinkId === selected.data.id ? selectedTrace.selection : ""}`}
                 sink={selected.data}

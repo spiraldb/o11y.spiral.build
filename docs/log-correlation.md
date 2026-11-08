@@ -6,6 +6,8 @@ The fixed window is based on returned spans, not an established complete trace. 
 
 Log trace and span filters are editable. They accept nonzero hexadecimal IDs of 32 and 16 characters respectively, normalize hexadecimal case, and require a trace ID when a span ID is supplied. Service filters preserve exact whitespace. A present empty span service remains an exact empty-string filter, visibly labelled; **Use all services** removes that constraint. An empty manually edited service field means all services. **Clear correlation and use presets** resets filters and returns to relative windows; press **Search logs** to fetch them.
 
+Clearing or editing correlation retires its retained parent navigation payload without remounting or silently fetching preset logs. Leaving for another sink or sink creation also retires that payload, so returning cannot restore an old trace/span window.
+
 Each navigation and explicit search uses a fresh invocation. Editing log filters cancels and retires the previous result; stale responses cannot populate the edited view. Trace/log exploration does not retry or refetch on focus or reconnection. Queries remain scoped to the original delegated session and selected sink, use the generated application client, and discard retired cache entries. Existing log-to-trace links and the exact span/log tables remain available.
 
 Validation uses pure boundary tests and DOM tests with generated-client transport fixtures, including precision, incomplete lookups, repeated navigation, empty/whitespace services, cancellation and session changes. These tests do not qualify a live platform query or browser pixels.

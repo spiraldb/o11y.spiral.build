@@ -102,9 +102,11 @@ export function LogsExplorer({
   runtime,
   onTraceSelected,
   initialCorrelation,
+  onCorrelationRetired,
 }: {
   onTraceSelected?: (id: string) => void;
   initialCorrelation?: LogCorrelationSelection;
+  onCorrelationRetired?: () => void;
   sink: Objects.O11ySink;
   runtime: BrowserRuntime;
 }) {
@@ -132,6 +134,7 @@ export function LogsExplorer({
     request: searchRequest(filters, Date.now(), timeWindow),
     invocation: initialCorrelation?.invocation ?? crypto.randomUUID(),
   }));
+  const [correlationNotes] = useState(initialCorrelation?.notes ?? []);
   const [validation, setValidation] = useState<string>();
   const results = useScopedQuery(
     ["logs", sink.id, selection],
@@ -140,6 +143,7 @@ export function LogsExplorer({
     explicitQueryPolicy,
   );
   const change = (field: keyof LogFilters, value: string) => {
+    onCorrelationRetired?.();
     setSelection(undefined);
     setValidation(undefined);
     if (field === "minutes") setTimeWindow(undefined);
@@ -149,6 +153,7 @@ export function LogsExplorer({
     }));
   };
   const clearCorrelation = () => {
+    onCorrelationRetired?.();
     setSelection(undefined);
     setValidation(undefined);
     setTimeWindow(undefined);
@@ -174,7 +179,7 @@ export function LogsExplorer({
       heading.current?.focus();
       heading.current?.scrollIntoView({ block: "start" });
     }
-  }, [initialCorrelation]);
+  }, [initialCorrelation?.invocation]);
   const data = results.data;
   return (
     <section className="panel log-explorer" aria-labelledby="logs-heading">
@@ -298,7 +303,7 @@ export function LogsExplorer({
             : timestamp(timeWindow.startTimeUnixNano)}{" "}
           to {timestamp(timeWindow.endTimeUnixNano)} (exclusive), with one
           minute of padding where supported.
-          {initialCorrelation?.notes.map((note, index) => (
+          {correlationNotes.map((note, index) => (
             <p key={index}>{note}</p>
           ))}
           <details>

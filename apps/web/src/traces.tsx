@@ -104,7 +104,7 @@ export function TracesExplorer({
                   BigInt(window * 60) * 1_000_000_000n
                 ).toString(),
                 endTimeUnixNano: now.toString(),
-                serviceName: service.trim() || undefined,
+                serviceName: service || undefined,
                 limit: rows,
               },
             };

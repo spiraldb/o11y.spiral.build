@@ -353,3 +353,115 @@ it("cancels pending correlated logs and removes correlation context on delegated
   expect(screen.queryByText("retired delegated logs")).toBeNull();
   expect(screen.queryByRole("heading", { name: "Explore logs" })).toBeNull();
 });
+
+it.each([
+  ["clear", "switch sinks"],
+  ["clear", "cancel creation"],
+  ["edit", "switch sinks"],
+  ["edit", "cancel creation"],
+  ["leave", "switch sinks"],
+  ["leave", "cancel creation"],
+] as const)(
+  "does not resurrect correlation after %s and %s",
+  async (retire, remount) => {
+    const other = {
+      ...tracedSink,
+      id: "00000000-0000-4000-8000-000000000099",
+      name: "Other sink",
+    };
+    const f = fixture(signedIn, async (input) => {
+      const path = new URL(String(input)).pathname;
+      if (path === "/api/sinks/list")
+        return Response.json({ sinks: [tracedSink, other] });
+      if (path === `/api/sinks/${other.id}`) return Response.json(other);
+      if (path.endsWith("/traces/lookup"))
+        return Response.json(traceResponse());
+      if (path.endsWith("/logs/search")) return Response.json(logResponse());
+      return base(input);
+    });
+    show(f.runtime);
+    await lookup();
+    fireEvent.click(screen.getByRole("button", { name: "Logs for trace" }));
+    await waitFor(() =>
+      expect(body(logCalls(f).at(-1)!)).toHaveProperty("traceId", trace),
+    );
+    const correlatedCount = logCalls(f).length;
+    if (retire === "clear") {
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: "Clear correlation and use presets",
+        }),
+      );
+      expect(screen.queryByText("Correlation time window")).toBeNull();
+    } else if (retire === "edit") {
+      fireEvent.change(screen.getByLabelText("Body contains"), {
+        target: { value: "edited draft" },
+      });
+      expect(screen.getByText("Correlation time window")).toBeTruthy();
+    }
+    await act(async () => {
+      await Promise.resolve();
+    });
+    // Retiring a navigation event must not remount or silently fetch preset logs.
+    expect(logCalls(f)).toHaveLength(correlatedCount);
+    if (remount === "switch sinks") {
+      fireEvent.click(
+        screen.getByRole("button", { name: /Other sink.*active/ }),
+      );
+      await screen.findByRole("heading", { name: "Other sink" });
+      fireEvent.click(
+        screen.getByRole("button", { name: /Production.*active/ }),
+      );
+    } else {
+      fireEvent.click(screen.getByRole("button", { name: "New sink" }));
+      await screen.findByRole("button", { name: "Create sink" });
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    }
+    await screen.findByRole("heading", { name: "Explore logs" });
+    await waitFor(() =>
+      expect(logCalls(f).length).toBe(
+        correlatedCount + (remount === "switch sinks" ? 2 : 1),
+      ),
+    );
+    const request = body(logCalls(f).at(-1)!);
+    expect(request).not.toHaveProperty("traceId");
+    expect(request).not.toHaveProperty("spanId");
+    expect(request).not.toHaveProperty("bodyContains");
+    expect(request.startTimeUnixNano).not.toBe("1699999940000000001");
+    expect(screen.queryByText("Correlation time window")).toBeNull();
+    expect(
+      (screen.getByLabelText("Log trace ID") as HTMLInputElement).value,
+    ).toBe("");
+    expect(
+      (screen.getByLabelText("Time window") as HTMLSelectElement).value,
+    ).toBe("60");
+    expect(logCalls(f).filter((call) => body(call).traceId)).toHaveLength(1);
+  },
+);
+
+it("preserves exact whitespace in trace window service requests", async () => {
+  const f = fixture(signedIn, async (input) =>
+    String(input).endsWith("/traces/search")
+      ? Response.json(traceResponse([]))
+      : String(input).endsWith("/logs/search")
+        ? Response.json(logResponse())
+        : base(input),
+  );
+  show(f.runtime);
+  await screen.findByLabelText("Trace service name");
+  fireEvent.change(screen.getByLabelText("Trace service name"), {
+    target: { value: "   " },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Search spans" }));
+  await waitFor(() =>
+    expect(
+      f.request.mock.calls.filter(([input]) =>
+        String(input).endsWith("/traces/search"),
+      ),
+    ).toHaveLength(1),
+  );
+  const request = f.request.mock.calls.find(([input]) =>
+    String(input).endsWith("/traces/search"),
+  )!;
+  expect(body(request)).toHaveProperty("serviceName", "   ");
+});
