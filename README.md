@@ -44,8 +44,9 @@ new non-empty exports through independent SDK reads.
 Enabling metrics adds one stable points Table for all names, series and five OTLP point
 families. Native fields include exact numeric types, timestamps, identity and typed histogram
 arrays beside known OTLP protobuf data. Generated raw-point APIs preserve int64 strings and
-binary64 bit patterns; missing-value markers are gaps, never zero. The UI plots one selected
-series without rates, accumulation or percentile computation. A separate live
+binary64 bit patterns; missing-value markers are gaps, never zero. The raw UI plots one selected
+series without rates, accumulation or percentile computation. [Native metric discovery](docs/metrics-discovery.md)
+finds observed definitions and preserves resource/time context into raw or evaluated exploration. A separate live
 [metrics storage proof](docs/metrics-storage-qualification.md) and
 [Collector/runtime proof](docs/metrics-runtime-qualification.md) verify exact values and arrays
 through real services. These installation-fixture reads do not replace delegated-user queries.

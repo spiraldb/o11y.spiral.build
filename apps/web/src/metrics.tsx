@@ -11,10 +11,14 @@ import { ScatterPlot, type PlotSeries } from "@spiraldb/react/charts";
 import type { BrowserRuntime } from "./auth.ts";
 import { errorMessage } from "./errors.ts";
 import { timestamp } from "./logs.tsx";
-import { useScopedQuery } from "./queries.ts";
+import { explicitQueryPolicy, useScopedQuery } from "./queries.ts";
 
 import { doubleText, plotValue } from "./metric-values.ts";
 import { MetricRangeExplorer } from "./metrics-range.tsx";
+import {
+  MetricDiscovery,
+  type DiscoveredMetricSelection,
+} from "./metrics-discovery.tsx";
 
 export { doubleFromBits, doubleText, plotValue } from "./metric-values.ts";
 
@@ -76,7 +80,7 @@ export function metricRequest(
   now = Date.now(),
   mode: "name" | "series" = "name",
 ): Objects.O11ySearchMetricPointsRequest {
-  if (!name.trim())
+  if (!(mode === "series" ? name.trim() : name))
     throw new Error(
       mode === "name"
         ? "Enter an exact metric name."
@@ -93,16 +97,23 @@ export function metricRequest(
     throw new Error(
       "Use the versioned canonical series key in lowercase, even-length hex (at most 64 KiB decoded). Copy it from point details.",
     );
+  if (
+    (mode === "name" && new TextEncoder().encode(name).length > 1024) ||
+    new TextEncoder().encode(service).length > 1024
+  )
+    throw new Error(
+      "Metric and resource service names must fit 1,024 UTF-8 bytes.",
+    );
   const rows = Number(limit),
     window = Number(minutes);
   if (!Number.isInteger(rows) || rows < 1 || rows > 1000)
     throw new Error("Choose a point limit from 1 to 1,000.");
-  if (![15, 60, 360, 1440].includes(window))
+  if (![15, 60, 360, 1440, 10080].includes(window))
     throw new Error("Choose a supported time window.");
   return {
-    metricName: mode === "name" ? name.trim() : undefined,
+    metricName: mode === "name" ? name : undefined,
     seriesKey,
-    serviceName: service.trim() || undefined,
+    serviceName: service || undefined,
     startTimeUnixNano: (BigInt(now - window * 60_000) * 1_000_000n).toString(),
     endTimeUnixNano: (BigInt(now) * 1_000_000n).toString(),
     limit: rows,
@@ -112,23 +123,37 @@ export function metricRequest(
 function RawMetricsExplorer({
   sink,
   runtime,
+  initialName = "",
+  initialService = "",
+  initialMinutes = "60",
 }: {
   sink: Objects.O11ySink;
   runtime: BrowserRuntime;
+  initialName?: string;
+  initialService?: string;
+  initialMinutes?: string;
 }) {
-  const [name, setName] = useState("");
+  const [name, setName] = useState(initialName);
   const [selectorMode, setSelectorMode] = useState<"name" | "series">("name");
-  const [minutes, setMinutes] = useState("60");
-  const [service, setService] = useState("");
+  const [minutes, setMinutes] = useState(initialMinutes);
+  const [service, setService] = useState(initialService);
   const [limit, setLimit] = useState("200");
   const [validation, setValidation] = useState<string>();
   const [request, setRequest] =
     useState<Objects.O11ySearchMetricPointsRequest>();
   const [selection, setSelection] = useState("");
+  const [invocation, setInvocation] = useState("");
+  const edit = (change: () => void) => {
+    setRequest(undefined);
+    setSelection("");
+    setValidation(undefined);
+    change();
+  };
   const results = useScopedQuery(
-    ["metric-points", sink.id, request],
+    ["metric-points", sink.id, request, invocation],
     (signal) => runtime.api.searchMetricPoints(sink.id, request!, { signal }),
     request !== undefined && !!sink.metrics,
+    explicitQueryPolicy,
   );
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -142,9 +167,8 @@ function RawMetricsExplorer({
         Date.now(),
         selectorMode,
       );
+      setInvocation(crypto.randomUUID());
       setRequest(next);
-      if (JSON.stringify(next) === JSON.stringify(request))
-        void results.refetch();
     } catch (error) {
       setValidation(
         error instanceof Error ? error.message : "Check the metric filters.",
@@ -176,7 +200,9 @@ function RawMetricsExplorer({
           <NativeSelect
             value={selectorMode}
             onChange={(event) =>
-              setSelectorMode(event.target.value as "name" | "series")
+              edit(() =>
+                setSelectorMode(event.target.value as "name" | "series"),
+              )
             }
           >
             <option value="name">Exact metric name</option>
@@ -195,7 +221,7 @@ function RawMetricsExplorer({
         >
           <TextField
             value={name}
-            onChange={(event) => setName(event.target.value)}
+            onChange={(event) => edit(() => setName(event.target.value))}
             placeholder={
               selectorMode === "name"
                 ? "http.server.request.duration"
@@ -207,18 +233,19 @@ function RawMetricsExplorer({
         <Field label="Metric time window">
           <NativeSelect
             value={minutes}
-            onChange={(event) => setMinutes(event.target.value)}
+            onChange={(event) => edit(() => setMinutes(event.target.value))}
           >
             <option value="15">Last 15 minutes</option>
             <option value="60">Last hour</option>
             <option value="360">Last 6 hours</option>
             <option value="1440">Last 24 hours</option>
+            <option value="10080">Last 7 days</option>
           </NativeSelect>
         </Field>
         <Field label="Metric service name">
           <TextField
             value={service}
-            onChange={(event) => setService(event.target.value)}
+            onChange={(event) => edit(() => setService(event.target.value))}
             placeholder="All services"
           />
         </Field>
@@ -229,7 +256,7 @@ function RawMetricsExplorer({
             max={1000}
             step={1}
             value={limit}
-            onChange={(event) => setLimit(event.target.value)}
+            onChange={(event) => edit(() => setLimit(event.target.value))}
             required
           />
         </Field>
@@ -485,6 +512,8 @@ export function MetricsExplorer({
   runtime: BrowserRuntime;
 }) {
   const [mode, setMode] = useState<"raw" | "range">("raw");
+  const [selectedMetric, setSelectedMetric] =
+    useState<DiscoveredMetricSelection>();
   if (!sink.metrics) return null;
   return (
     <>
@@ -499,10 +528,31 @@ export function MetricsExplorer({
           </NativeSelect>
         </Field>
       </div>
+      <MetricDiscovery
+        key={sink.id}
+        sink={sink}
+        runtime={runtime}
+        onSelect={setSelectedMetric}
+      />
       {mode === "raw" ? (
-        <RawMetricsExplorer key={sink.id} sink={sink} runtime={runtime} />
+        <RawMetricsExplorer
+          key={`${sink.id}:${selectedMetric?.invocation ?? ""}`}
+          sink={sink}
+          runtime={runtime}
+          initialName={selectedMetric?.metricName}
+          initialService={selectedMetric?.serviceName}
+          initialMinutes={selectedMetric?.minutes}
+        />
       ) : (
-        <MetricRangeExplorer key={sink.id} sink={sink} runtime={runtime} />
+        <MetricRangeExplorer
+          key={`${sink.id}:${selectedMetric?.invocation ?? ""}`}
+          sink={sink}
+          runtime={runtime}
+          initialName={selectedMetric?.metricName}
+          initialService={selectedMetric?.serviceName}
+          initialStart={selectedMetric?.startTimeUnixMillis}
+          initialEnd={selectedMetric?.endTimeUnixMillis}
+        />
       )}
     </>
   );

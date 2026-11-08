@@ -18,15 +18,8 @@ import { TimeSeriesView, type TimeSeries } from "@spiraldb/react/charts";
 import type { BrowserRuntime } from "./auth.ts";
 import { errorMessage } from "./errors.ts";
 import { doubleText, plotValue } from "./metric-values.ts";
-import { useScopedQuery } from "./queries.ts";
+import { explicitQueryPolicy, useScopedQuery } from "./queries.ts";
 
-const EXPLICIT = {
-  refetchOnWindowFocus: false,
-  refetchOnReconnect: false,
-  refetchOnMount: false,
-  retry: false,
-  gcTime: 0,
-} as const;
 const MAX_I64 = 9223372036854775807n;
 const MAX_RANGE = 7n * 24n * 60n * 60n * 1000n;
 
@@ -59,11 +52,12 @@ export function rangeRequest(
   start: string,
   end: string,
   step: string,
+  serviceName?: string,
 ): Objects.O11yQueryMetricRangeRequest {
   const first = milliseconds(start),
     last = milliseconds(end),
     interval = milliseconds(step);
-  if (!metricName.trim() || !query.trim())
+  if (!metricName || !query.trim())
     throw new Error("Choose a metric and enter a PromQL query.");
   if (interval === 0n || first > last)
     throw new Error("Step must be positive and start must not follow end.");
@@ -79,6 +73,7 @@ export function rangeRequest(
     startTimeUnixMillis: first.toString(),
     endTimeUnixMillis: last.toString(),
     stepMillis: interval.toString(),
+    ...(serviceName ? { serviceName } : {}),
   };
 }
 export function aliasQuery(alias: string): string {
@@ -156,36 +151,63 @@ function supported(definition: Objects.O11yMetricDefinitionResponse) {
 export function MetricRangeExplorer({
   sink,
   runtime,
+  initialName = "",
+  initialService = "",
+  initialStart,
+  initialEnd,
 }: {
   sink: Objects.O11ySink;
   runtime: BrowserRuntime;
+  initialName?: string;
+  initialService?: string;
+  initialStart?: string;
+  initialEnd?: string;
 }) {
-  const [name, setName] = useState("");
+  const [name, setName] = useState(initialName);
+  const [service, setService] = useState(initialService);
+  const [requestedService, setRequestedService] = useState<string>();
   const [requestedName, setRequestedName] = useState<string>();
   const [definitionInvocation, setDefinitionInvocation] = useState("");
   const [validation, setValidation] = useState<string>();
   const definition = useScopedQuery(
-    ["metric-definition", sink.id, requestedName, definitionInvocation],
+    [
+      "metric-definition",
+      sink.id,
+      requestedName,
+      requestedService,
+      definitionInvocation,
+    ],
     (signal) =>
       runtime.api.describeMetric(
         sink.id,
-        { metricName: requestedName! },
+        {
+          metricName: requestedName!,
+          ...(requestedService ? { serviceName: requestedService } : {}),
+        },
         { signal },
       ),
     requestedName !== undefined,
-    EXPLICIT,
+    explicitQueryPolicy,
   );
   const load = (event: FormEvent) => {
     event.preventDefault();
     setValidation(undefined);
-    const next = name.trim();
+    const next = name;
     if (!next || new TextEncoder().encode(next).length > 1024) {
       setValidation(
         "Enter an exact raw metric name of at most 1,024 UTF-8 bytes.",
       );
       return;
     }
+    const nextService = service;
+    if (nextService && new TextEncoder().encode(nextService).length > 1024) {
+      setValidation(
+        "Use a resource service name of at most 1,024 UTF-8 bytes.",
+      );
+      return;
+    }
     setDefinitionInvocation(crypto.randomUUID());
+    setRequestedService(nextService || undefined);
     setRequestedName(next);
   };
   return (
@@ -205,6 +227,21 @@ export function MetricRangeExplorer({
             }}
             placeholder="Exact OTLP metric name"
             required
+          />
+        </Field>
+        <Field
+          label="Evaluation resource service"
+          hint="Exact resource service.name before input limits; separate from PromQL label matching."
+        >
+          <TextField
+            value={service}
+            placeholder="All resource services"
+            onChange={(event) => {
+              setService(event.target.value);
+              setRequestedName(undefined);
+              setRequestedService(undefined);
+              setValidation(undefined);
+            }}
           />
         </Field>
         <Button type="submit">Load metric definition</Button>
@@ -240,10 +277,13 @@ export function MetricRangeExplorer({
         </Callout>
       ) : (
         <RangeQuery
-          key={`${sink.id}:${requestedName}:${definition.data.versionId}`}
+          key={`${sink.id}:${requestedName}:${requestedService ?? ""}:${definition.data.versionId}`}
           sink={sink}
           runtime={runtime}
           definition={definition.data}
+          serviceName={requestedService}
+          initialStart={initialStart}
+          initialEnd={initialEnd}
         />
       )}
     </section>
@@ -253,18 +293,31 @@ function RangeQuery({
   sink,
   runtime,
   definition,
+  serviceName,
+  initialStart,
+  initialEnd,
 }: {
   sink: Objects.O11ySink;
   runtime: BrowserRuntime;
   definition: Objects.O11yMetricDefinitionResponse;
+  serviceName?: string;
+  initialStart?: string;
+  initialEnd?: string;
 }) {
   const [alias, setAlias] = useState(definition.aliases[0]);
   const [query, setQuery] = useState(() => aliasQuery(definition.aliases[0]));
-  const [end, setEnd] = useState(() => String(Date.now()));
-  const [start, setStart] = useState(() =>
-    String(Number(end) - 60 * 60 * 1000),
+  const [end, setEnd] = useState(() => initialEnd ?? String(Date.now()));
+  const [start, setStart] = useState(
+    () => initialStart ?? String(Number(end) - 60 * 60 * 1000),
   );
-  const [step, setStep] = useState("30000");
+  const [step, setStep] = useState(() => {
+    const span = BigInt(end) - BigInt(start);
+    return (
+      [30000n, 60000n, 300000n, 900000n, 3600000n].find(
+        (value) => span / value < 10000n,
+      ) ?? 3600000n
+    ).toString();
+  });
   const [validation, setValidation] = useState<string>();
   const [request, setRequest] = useState<Objects.O11yQueryMetricRangeRequest>();
   const [rangeInvocation, setRangeInvocation] = useState("");
@@ -272,13 +325,20 @@ function RangeQuery({
     ["metric-range", sink.id, definition.metricName, request, rangeInvocation],
     (signal) => runtime.api.queryMetricRange(sink.id, request!, { signal }),
     request !== undefined,
-    EXPLICIT,
+    explicitQueryPolicy,
   );
   const submit = (event: FormEvent) => {
     event.preventDefault();
     setValidation(undefined);
     try {
-      const next = rangeRequest(definition.metricName, query, start, end, step);
+      const next = rangeRequest(
+        definition.metricName,
+        query,
+        start,
+        end,
+        step,
+        serviceName,
+      );
       setRangeInvocation(crypto.randomUUID());
       setRequest(next);
     } catch (error) {
@@ -306,6 +366,13 @@ function RangeQuery({
             ? " · monotonic"
             : " · non-monotonic"
           : ""}
+      </p>
+      <p className="hint">
+        Source resource service:{" "}
+        {serviceName === undefined
+          ? "All resource services"
+          : JSON.stringify(serviceName)}
+        . This selection applies before PromQL evaluation.
       </p>
       <details>
         <summary>Definition snapshot and mapping</summary>

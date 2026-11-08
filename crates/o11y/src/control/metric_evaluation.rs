@@ -1,7 +1,8 @@
 //! Interactive evaluation retains the same delegated client through the pinned source read.
 use o11y_api::objects::{MetricLabel, MetricRangeSample, MetricRangeSeries};
 use o11y_query::{
-    MetricFamily as QueryMetricFamily, QueryError, QuerySource, RangeQuery, RangeResult,
+    MetricFamily as QueryMetricFamily, MetricQuerySelection, QueryError, QuerySource, RangeQuery,
+    RangeResult,
 };
 use o11y_storage::MetricsInputBinding;
 use spiral::Project;
@@ -9,7 +10,7 @@ use spiral::Project;
 use super::*;
 
 impl ControlPlane {
-    async fn metric_source(
+    pub(super) async fn metric_source(
         &self,
         auth: &AuthHeader,
         id: SinkId,
@@ -42,15 +43,15 @@ impl ControlPlane {
     ) -> ControlResult<MetricDefinitionResponse> {
         // Resolve authority before exposing operator feature configuration or metric metadata.
         let (project, source) = self.metric_source(&auth, id).await?;
-        if request.service_name.is_some() {
-            return Err(unavailable());
-        }
         let host = self.query_host.as_ref().ok_or_else(unavailable)?;
         let result = host
-            .describe(
+            .describe_selection(
                 project,
                 source,
-                request.metric_name,
+                MetricQuerySelection {
+                    raw_metric_name: request.metric_name,
+                    service_name: request.service_name,
+                },
                 Instant::now() + Duration::from_secs(20),
             )
             .await
@@ -83,9 +84,6 @@ impl ControlPlane {
         request: QueryMetricRangeRequest,
     ) -> ControlResult<QueryMetricRangeResponse> {
         let (project, source) = self.metric_source(&auth, id).await?;
-        if request.service_name.is_some() {
-            return Err(unavailable());
-        }
         let host = self.query_host.as_ref().ok_or_else(unavailable)?;
         let result = host
             .execute_range(
@@ -93,6 +91,7 @@ impl ControlPlane {
                 source,
                 RangeQuery {
                     raw_metric_name: request.metric_name,
+                    service_name: request.service_name,
                     query: request.query,
                     start_ms: request.start_time_unix_millis.0,
                     end_ms: request.end_time_unix_millis.0,

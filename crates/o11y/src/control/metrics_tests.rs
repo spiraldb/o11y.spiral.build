@@ -548,3 +548,61 @@ async fn evaluated_routes_conceal_resources_before_exposing_missing_worker_confi
         404
     );
 }
+
+#[tokio::test]
+async fn discovery_routes_recheck_delegated_visibility_before_reading_native_columns() {
+    let fixture = Fixture::new().await;
+    let named = completed_metrics(&fixture).await;
+    let id = named.sink.snapshot.reference.id;
+    let request = || DiscoverMetricNamesRequest {
+        start_time_unix_nano: 1_u64.into(),
+        end_time_unix_nano: 100_u64.into(),
+        name_prefix: Some("cpu".into()),
+        service_name: Some(" checkout ".into()),
+        limit: Some(100),
+    };
+    for hidden in [id.clone(), SinkId(Uuid::new_v4())] {
+        assert_eq!(
+            error_status(
+                fixture
+                    .client
+                    .discover_metric_names(auth("delegate-b"), hidden, request())
+                    .await
+            ),
+            404
+        );
+    }
+    assert_eq!(
+        error_status(
+            fixture
+                .client
+                .discover_metric_names(
+                    auth("delegate-a"),
+                    fixture.named[2].sink.snapshot.reference.id.clone(),
+                    request()
+                )
+                .await
+        ),
+        404
+    );
+    let metric_table = &fixture.named[2].sink.snapshot.destinations[0].table_id;
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "/api/tables/{metric_table}/versions/{}",
+            fixture.versions[2]
+        )))
+        .and(header("authorization", "Bearer delegate-a"))
+        .respond_with(ResponseTemplate::new(404))
+        .with_priority(1)
+        .mount(&fixture.platform)
+        .await;
+    assert_eq!(
+        error_status(
+            fixture
+                .client
+                .discover_metric_names(auth("delegate-a"), id, request())
+                .await
+        ),
+        404
+    );
+}

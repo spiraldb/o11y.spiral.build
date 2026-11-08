@@ -680,11 +680,13 @@ impl ControlPlane {
 impl O11yApi for ControlPlane {
     async fn discover_metric_names(
         &self,
-        _: AuthHeader,
-        _: SinkId,
-        _: DiscoverMetricNamesRequest,
-    ) -> Result<DiscoverMetricNamesResponse, CallError<O11yError>> {
-        Err(O11yError::Unavailable {}.into())
+        auth: AuthHeader,
+        id: SinkId,
+        request: DiscoverMetricNamesRequest,
+    ) -> ApiResult<DiscoverMetricNamesResponse> {
+        self.discover_metric_names_inner(auth, id, request)
+            .await
+            .map_err(Into::into)
     }
     async fn describe_metric(
         &self,
@@ -1131,3 +1133,5 @@ mod database;
 mod tests;
 
 mod metric_evaluation;
+
+mod metric_discovery;

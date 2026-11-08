@@ -207,9 +207,7 @@ it("never plots NO_RECORDED_VALUE even when its ignored numeric payload is prese
 });
 
 it("rejects missing metric selectors and invalid point limits before calling an API", () => {
-  expect(() => metricRequest(" ", "60", "", "100")).toThrow(
-    "exact metric name",
-  );
+  expect(() => metricRequest("", "60", "", "100")).toThrow("exact metric name");
   expect(() => metricRequest("requests", "60", "", "1001")).toThrow(
     "point limit",
   );
@@ -220,7 +218,7 @@ it("rejects missing metric selectors and invalid point limits before calling an 
     "5",
     1700000000000,
   );
-  expect(request.serviceName).toBe("checkout");
+  expect(request.serviceName).toBe(" checkout ");
   expect(request.seriesKey).toBeUndefined();
   expect(
     BigInt(request.endTimeUnixNano) - BigInt(request.startTimeUnixNano),

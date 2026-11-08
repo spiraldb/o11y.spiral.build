@@ -31,6 +31,10 @@ and exact int64/double distinctions. Evaluation uses Prometheus binary64/ms sema
 integers beyond binary64 precision can round. Result samples encode binary64 as decimal-string
 IEEE bits, including nonfinite values and negative zero. No raw-precision claim is implied.
 
+Optional `serviceName` on definition/range requests selects the exact native resource
+`service.name` universe before input limits and in empty-window metadata. This is separate
+from PromQL label matching; see [native discovery and selection](metrics-discovery.md).
+
 The definition endpoint uses the official translator's aliases; clients do not guess unit or
 `_total`/histogram suffixes. A definition and a later query can observe different immutable
 versions; each response names its own exact source. Definition lookup exhausts a separately

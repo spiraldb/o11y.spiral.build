@@ -69,3 +69,12 @@ shims allow its actual accessible component to mount without rendering canvas pi
 and pixel review are unavailable and remain unqualified; no alternate browser CLI or fixture
 access was used for this UI change. These UI tests do not qualify live Prometheus execution or a
 human OAuth journey; those have their own service/integration evidence.
+
+
+The **Find metrics** panel discovers native identifying definitions in a bounded time/prefix/
+resource-service selection, shows incomplete discovery and source provenance, and prepares both
+explorers with that context without executing them. Literal filters retain wildcard characters
+and exact whitespace. Evaluation passes native service selection separately from PromQL labels.
+Raw point searches now follow the same explicit invocation/retirement policy as evaluation;
+edits clear old results, and focus/reconnect cannot refetch the previous selection. See
+[native discovery semantics](metrics-discovery.md).
