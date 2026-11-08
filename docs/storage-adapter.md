@@ -249,8 +249,9 @@ layout and future reusable Vortex encodings/statistics remain platform concerns.
 Projection accepts at most 10,000 points, 16 MiB received protobuf and 16 MiB accounted
 projection payload, including repeated descriptors, contexts, identity bytes and native
 list children. Accounting happens before Arrow/protobuf output allocation. Invalid/missing
-families, unspecified/unknown temporality, missing numeric/exemplar values, missing observation
-times, reversed intervals, ambiguous attribute identities, inconsistent histogram shapes/counts,
+families, unspecified/unknown temporality, missing numeric/exemplar values in recorded points,
+missing observation times, reversed non-gauge intervals, ambiguous attribute identities, inconsistent
+recorded histogram shapes/counts,
 overflowing counts and invalid summary quantiles fail closed with an opaque error. Nonfinite
 numeric payloads, exact float bits, unknown/reserved point flag bits, negative exponential
 scales, and out-of-order or duplicate deliveries remain preserved. Hosts must represent
@@ -276,3 +277,11 @@ series catalog/index, derived sketch, journal or exactly-once guarantee is imple
 Metric-native bucket/exemplar/summary evaluation, rollups and measured global cardinality/layout
 optimizations are later work. This slice has official-fixture/Arrow/public-expression tests;
 it is not yet a live service qualification of metrics writes or evaluation.
+
+The official [no-recorded-value rule](https://opentelemetry.io/docs/specs/otel/metrics/data-model/#no-recorded-value)
+marks a valid stale/missing point: its payload is retained but not validated as a recorded
+measurement. Both native numeric values may therefore be null. Attributes, observation time,
+non-gauge windows, descriptor validity and budgets are still checked. The pinned Gauge proto
+explicitly ignores start time, so a gauge start later than its observation is preserved rather
+than rejected. Raw search exposes flags and never turns a stale marker into a zero or performs
+series evaluation; chart/evaluator hosts must treat it as missing data and apply staleness semantics.

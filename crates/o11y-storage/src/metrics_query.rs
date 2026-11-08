@@ -7,6 +7,7 @@ use arrow_array::{
 use o11y_model::{
     DomainError, InstallationScope, Signal, SinkId, SinkSnapshot, TableId, VersionId,
 };
+use o11y_telemetry::otlp::metrics::v1::DataPointFlags;
 use spiral::{Error as SdkError, Expression, Project, ScanOptions};
 use std::time::Instant;
 use tokio::time::timeout_at;
@@ -369,11 +370,15 @@ impl<'a> MetricBatch<'a> {
         }
         let family = self.family.value(index);
         let numeric = family == 0 || family == 1;
+        let stale = self.flags.value(index) & DataPointFlags::NoRecordedValueMask as u32 != 0;
         let has_temporality = (1..=3).contains(&family);
         if !(0..=4).contains(&family)
             || self.time_unix_nano.value(index) == 0
-            || self.start_time_unix_nano.value(index) > self.time_unix_nano.value(index)
-            || (numeric && self.value_int.is_null(index) == self.value_double.is_null(index))
+            || (family != 0
+                && self.start_time_unix_nano.value(index) > self.time_unix_nano.value(index))
+            || (numeric
+                && !stale
+                && self.value_int.is_null(index) == self.value_double.is_null(index))
             || (!numeric && (!self.value_int.is_null(index) || !self.value_double.is_null(index)))
             || self.count.is_null(index) != numeric
             || (has_temporality

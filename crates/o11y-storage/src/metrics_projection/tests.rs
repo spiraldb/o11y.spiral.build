@@ -248,10 +248,6 @@ fn invalid_protocol_values_and_unknown_temporality_fail_closed() {
             ..valid.clone()
         },
         NumberDataPoint {
-            start_time_unix_nano: 3,
-            ..valid.clone()
-        },
-        NumberDataPoint {
             exemplars: vec![Exemplar {
                 time_unix_nano: 1,
                 ..Default::default()
@@ -316,7 +312,11 @@ fn invalid_protocol_values_and_unknown_temporality_fail_closed() {
             ..Default::default()
         },
     ] {
-        assert!(Point::Histogram(&point).validate().is_err());
+        assert!(
+            Point::Histogram(&point)
+                .validate(MetricFamily::Histogram)
+                .is_err()
+        );
     }
     // Ordered infinite bounds are representable; NaN is not an ordered boundary.
     assert!(
@@ -327,7 +327,7 @@ fn invalid_protocol_values_and_unknown_temporality_fail_closed() {
             explicit_bounds: vec![f64::NEG_INFINITY, f64::INFINITY],
             ..Default::default()
         })
-        .validate()
+        .validate(MetricFamily::Histogram)
         .is_ok()
     );
     assert!(
@@ -337,7 +337,7 @@ fn invalid_protocol_values_and_unknown_temporality_fail_closed() {
             zero_count: 1,
             ..Default::default()
         })
-        .validate()
+        .validate(MetricFamily::ExponentialHistogram)
         .is_err()
     );
     assert!(
@@ -351,7 +351,7 @@ fn invalid_protocol_values_and_unknown_temporality_fail_closed() {
             ],
             ..Default::default()
         })
-        .validate()
+        .validate(MetricFamily::Summary)
         .is_err()
     );
 }
@@ -518,4 +518,85 @@ fn vortex_roundtrip(batch: &RecordBatch) -> RecordBatch {
         .unwrap();
     let array = arrow.as_any().downcast_ref::<StructArray>().unwrap();
     RecordBatch::try_new(schema, array.columns().to_vec()).unwrap()
+}
+
+#[test]
+fn staleness_is_valid_without_a_payload_and_gauge_start_is_ignored() {
+    let stale = NumberDataPoint {
+        time_unix_nano: 2,
+        flags: DataPointFlags::NoRecordedValueMask as u32,
+        ..Default::default()
+    };
+    assert!(Point::Number(&stale).validate(MetricFamily::Sum).is_ok());
+    let gauge = NumberDataPoint {
+        start_time_unix_nano: 99,
+        time_unix_nano: 2,
+        value: Some(Value::AsInt(1)),
+        ..Default::default()
+    };
+    assert!(Point::Number(&gauge).validate(MetricFamily::Gauge).is_ok());
+    assert!(Point::Number(&gauge).validate(MetricFamily::Sum).is_err());
+    // Ignored stale distributions/exemplars may be absent or inconsistent; retain bytes.
+    let hist = HistogramDataPoint {
+        time_unix_nano: 2,
+        flags: 1,
+        count: 99,
+        bucket_counts: vec![1, 2],
+        exemplars: vec![Exemplar::default()],
+        ..Default::default()
+    };
+    assert!(
+        Point::Histogram(&hist)
+            .validate(MetricFamily::Histogram)
+            .is_ok()
+    );
+    assert!(
+        Point::Exponential(&ExponentialHistogramDataPoint {
+            time_unix_nano: 2,
+            flags: 1,
+            count: 99,
+            ..Default::default()
+        })
+        .validate(MetricFamily::ExponentialHistogram)
+        .is_ok()
+    );
+    assert!(
+        Point::Summary(&SummaryDataPoint {
+            time_unix_nano: 2,
+            flags: 1,
+            count: 0,
+            sum: 99.0,
+            ..Default::default()
+        })
+        .validate(MetricFamily::Summary)
+        .is_ok()
+    );
+    let metrics = export(vec![
+        Metric {
+            name: "stale".into(),
+            data: Some(Data::Gauge(Gauge {
+                data_points: vec![stale.clone(), gauge],
+            })),
+            ..Default::default()
+        },
+        Metric {
+            name: "stale-hist".into(),
+            data: Some(Data::Histogram(Histogram {
+                aggregation_temporality: 1,
+                data_points: vec![hist.clone()],
+            })),
+            ..Default::default()
+        },
+    ]);
+    let batch = project_metrics(&metrics, &snapshot(), 0).unwrap();
+    assert!(array::<Int64Array>(&batch, "value_int").is_null(0));
+    assert!(array::<Float64Array>(&batch, "value_double").is_null(0));
+    assert_eq!(
+        array::<BinaryArray>(&batch, "point_proto").value(0),
+        stale.encode_to_vec()
+    );
+    assert_eq!(
+        array::<BinaryArray>(&batch, "point_proto").value(2),
+        hist.encode_to_vec()
+    );
 }

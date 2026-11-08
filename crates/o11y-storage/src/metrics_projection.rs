@@ -13,8 +13,8 @@ use o11y_telemetry::{
     otlp::{
         common::v1::{KeyValue, any_value::Value as AttributeValue},
         metrics::v1::{
-            Exemplar, ExponentialHistogram, ExponentialHistogramDataPoint, Gauge, Histogram,
-            HistogramDataPoint, Metric, NumberDataPoint, Sum, Summary, SummaryDataPoint,
+            DataPointFlags, Exemplar, ExponentialHistogram, ExponentialHistogramDataPoint, Gauge,
+            Histogram, HistogramDataPoint, Metric, NumberDataPoint, Sum, Summary, SummaryDataPoint,
             metric::Data, number_data_point::Value,
         },
     },
@@ -227,9 +227,14 @@ impl<'a> Point<'a> {
             None
         }
     }
-    fn validate(self) -> Result<(), StorageError> {
-        if self.time() == 0 || self.start() > self.time() {
+    fn validate(self, family: MetricFamily) -> Result<(), StorageError> {
+        if self.time() == 0 || (family != MetricFamily::Gauge && self.start() > self.time()) {
             return Err(StorageError::Invalid);
+        }
+        // Staleness is a valid point, even with absent/ignored value and distribution fields.
+        // Attributes/timestamps still pass identity/admission checks; never interpret its payload.
+        if self.flags() & DataPointFlags::NoRecordedValueMask as u32 != 0 {
+            return Ok(());
         }
         let exemplars = match self {
             Self::Number(p) => {
@@ -435,7 +440,7 @@ pub fn project_metrics(
         );
         let descriptor_key = descriptor_identity(metric).map_err(|_| StorageError::Invalid)?;
         for point in points {
-            point.validate()?;
+            point.validate(family)?;
             let series = series_identity(context, metric, point.attributes())
                 .map_err(|_| StorageError::Invalid)?;
             let native_bytes = point

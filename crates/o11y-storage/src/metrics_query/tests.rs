@@ -1,8 +1,10 @@
 use super::*;
+use crate::metrics_projection::tests::export;
 use crate::{
     metrics_projection::tests::{fixture, snapshot},
     project_metrics,
 };
+use o11y_telemetry::otlp::metrics::v1::{Gauge, Metric, NumberDataPoint, metric::Data};
 use std::time::Duration;
 use uuid::Uuid;
 use vortex_array::{
@@ -163,4 +165,36 @@ fn request_bounds_deadline_and_corrupt_required_cells_fail_closed() {
         consume_batch(&mut result(), &batch, &r, &mut bytes),
         Err(DomainError::DeadlineExceeded)
     );
+}
+
+#[test]
+fn raw_search_preserves_stale_missing_values_and_ignored_gauge_start() {
+    let metric = Metric {
+        name: "stale".into(),
+        data: Some(Data::Gauge(Gauge {
+            data_points: vec![NumberDataPoint {
+                start_time_unix_nano: 99,
+                time_unix_nano: 2,
+                flags: 1,
+                ..Default::default()
+            }],
+        })),
+        ..Default::default()
+    };
+    let batch = project_metrics(&export(vec![metric]), &snapshot(), 0).unwrap();
+    let mut output = result();
+    let mut bytes = OVERHEAD;
+    assert!(
+        !consume_batch(
+            &mut output,
+            &batch,
+            &request(MetricSelection::Name("stale".into())),
+            &mut bytes
+        )
+        .unwrap()
+    );
+    assert_eq!(output.points[0].value_int, None);
+    assert_eq!(output.points[0].value_double, None);
+    assert_eq!(output.points[0].flags, 1);
+    assert_eq!(output.points[0].start_time_unix_nano, 99);
 }
