@@ -12,7 +12,8 @@ The accepted architecture is in [DESIGN.md](DESIGN.md); reusable platform owners
 ## Current implementation
 
 The configured Rust service exposes delegated sink create/read/update/list, opt-in signal
-configuration, bounded log/trace search and raw metric-point selection. Exact-sink-authenticated
+configuration, bounded log/trace search, raw metric-point selection and optional reference
+Prometheus metric evaluation. Exact-sink-authenticated
 OTLP HTTP/protobuf and standard gRPC intake accept logs, traces and metrics. It uses PostgreSQL
 configuration and renewable installation credentials to publish to stable customer-owned
 Tables through the public SDK. Without runtime configuration, only liveness is usable and
@@ -105,3 +106,6 @@ No GCP deployment is authorized before Monday, 2026-11-09, and renewed login.
   checks and cleanup limited to the run.
 - [Optional backend experiments](docs/local-integration.md): isolated PostgreSQL/JetStream,
   real restart/capacity checks and ownership-checked cleanup.
+
+[Bounded reference metric evaluation](docs/metrics-evaluation.md) uses complete native reads
+from one immutable version and an explicitly configured credentialless official evaluator.

@@ -29,6 +29,7 @@ use o11y_ingest::{
     all_signals_router as intake_router,
 };
 use o11y_model::{ClientId, DomainError, Signal, SinkSnapshot, TableId};
+use o11y_query::QueryHost;
 use o11y_state::{LogsBinding, NamedSink, PostgresSinkDatabase, PostgresSinkDirectory};
 use o11y_storage::{SpiralLogsWriter, SpiralMetricsWriter, SpiralTracesWriter, StorageError};
 use o11y_telemetry::{Logs, Metrics, Traces};
@@ -53,7 +54,7 @@ use crate::control::ControlPlane;
 const DEADLINE: Duration = Duration::from_secs(30);
 const CACHE_CAPACITY: usize = 128;
 const API_BODY_LIMIT: usize = 1024 * 1024;
-const RUNTIME_KEYS: [&str; 7] = [
+const RUNTIME_KEYS: [&str; 8] = [
     "O11Y_APP_CLIENT_ID",
     "O11Y_PUBLIC_ORIGIN",
     "O11Y_APP_JWK_FILE",
@@ -61,6 +62,7 @@ const RUNTIME_KEYS: [&str; 7] = [
     "O11Y_PLATFORM_API_URL",
     "O11Y_PLATFORM_AUTH_URL",
     "O11Y_SCANDAL_URL",
+    "O11Y_PROMETHEUS_WORKER",
 ];
 
 /// Startup failures deliberately contain no DSN, private key or upstream response body.
@@ -86,6 +88,7 @@ struct RuntimeConfig {
     api: Url,
     auth: Url,
     scandal: Url,
+    prometheus_worker: Option<PathBuf>,
 }
 impl RuntimeConfig {
     fn read(
@@ -137,8 +140,30 @@ impl RuntimeConfig {
             Some(value) => service_url(value.to_str().ok_or(RuntimeError::Configuration)?),
             None => service_url(default),
         };
+        let prometheus_worker = values
+            .get("O11Y_PROMETHEUS_WORKER")
+            .map(|value| {
+                let path = PathBuf::from(value);
+                if !path.is_absolute() || !path.is_file() {
+                    return Err(RuntimeError::Configuration);
+                }
+                #[cfg(unix)]
+                if path
+                    .metadata()
+                    .map_err(|_| RuntimeError::Configuration)?
+                    .permissions()
+                    .mode()
+                    & 0o111
+                    == 0
+                {
+                    return Err(RuntimeError::Configuration);
+                }
+                Ok(path)
+            })
+            .transpose()?;
         Ok(Some(Self {
             application_id: ClientId::from(application_id),
+            prometheus_worker,
             origin,
             key_file: PathBuf::from(required("O11Y_APP_JWK_FILE")?),
             database,
@@ -484,7 +509,12 @@ async fn build(config: RuntimeConfig) -> Result<Router, RuntimeError> {
         DynamicInstallationAdmission(Arc::clone(&clients)),
     )
     .map_err(|_| RuntimeError::Configuration)?;
-    let api = bounded_api(api_router(Arc::new(ControlPlane::new(delegated, database))));
+    let mut control = ControlPlane::new(delegated, database);
+    if let Some(path) = config.prometheus_worker {
+        control =
+            control.with_query_host(QueryHost::new(path).map_err(|_| RuntimeError::Configuration)?);
+    }
+    let api = bounded_api(api_router(Arc::new(control)));
     let publisher = DynamicPublisher { directory, clients };
     let intake = intake_router(
         producer,

@@ -9,10 +9,10 @@ use async_trait::async_trait;
 use axum::Router;
 use o11y_api::O11yApi;
 use o11y_api::objects::{
-    DescribeMetricRequest, MetricDefinitionResponse, QueryMetricRangeRequest, QueryMetricRangeResponse,
-    CreateSinkRequest, EnableMetricsRequest, EnableTracesRequest, HealthResponse, HealthStatus,
-    ListSinksRequest, LookupTraceRequest, O11yError, SearchLogsRequest, SearchLogsResponse,
-    SearchMetricPointsRequest, SearchMetricPointsResponse, SearchTracesRequest,
+    CreateSinkRequest, DescribeMetricRequest, EnableMetricsRequest, EnableTracesRequest,
+    HealthResponse, HealthStatus, ListSinksRequest, LookupTraceRequest, MetricDefinitionResponse,
+    O11yError, QueryMetricRangeRequest, QueryMetricRangeResponse, SearchLogsRequest,
+    SearchLogsResponse, SearchMetricPointsRequest, SearchMetricPointsResponse, SearchTracesRequest,
     SearchTracesResponse, Sink, SinkId, SinkPage, UpdateSinkRequest,
 };
 use o11y_api::server;

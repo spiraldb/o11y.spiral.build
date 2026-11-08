@@ -5,20 +5,21 @@ use arrow_array::RecordBatch;
 use async_trait::async_trait;
 use o11y_api::O11yApi;
 use o11y_api::objects::{
-    DescribeMetricRequest, MetricDefinitionResponse, QueryMetricRangeRequest, QueryMetricRangeResponse,
-    CreateSinkRequest, EditableSinkLifecycle, EnableMetricsRequest, EnableTracesRequest,
-    Float64Bits, HealthResponse, HealthStatus, ListSinksRequest, LogOrder, LogRow, LogTruncation,
-    LogsBinding as WireLogsBinding, LookupTraceRequest, MetricFamily, MetricOrder, MetricPoint,
-    MetricTruncation, MetricsDestination, O11yError, SearchLogsRequest, SearchLogsResponse,
-    SearchMetricPointsRequest, SearchMetricPointsResponse, SearchTracesRequest,
-    SearchTracesResponse, Sink, SinkId, SinkLifecycle as WireLifecycle, SinkPage, SpanRow,
-    TraceDestination, TraceOrder, TraceTruncation, UpdateSinkRequest,
+    CreateSinkRequest, DescribeMetricRequest, EditableSinkLifecycle, EnableMetricsRequest,
+    EnableTracesRequest, Float64Bits, HealthResponse, HealthStatus, ListSinksRequest, LogOrder,
+    LogRow, LogTruncation, LogsBinding as WireLogsBinding, LookupTraceRequest,
+    MetricDefinitionResponse, MetricFamily, MetricOrder, MetricPoint, MetricTruncation,
+    MetricsDestination, O11yError, QueryMetricRangeRequest, QueryMetricRangeResponse,
+    SearchLogsRequest, SearchLogsResponse, SearchMetricPointsRequest, SearchMetricPointsResponse,
+    SearchTracesRequest, SearchTracesResponse, Sink, SinkId, SinkLifecycle as WireLifecycle,
+    SinkPage, SpanRow, TraceDestination, TraceOrder, TraceTruncation, UpdateSinkRequest,
 };
 use o11y_auth::{DelegatedAuthError, DelegatedAuthenticator, DelegatedContext};
 use o11y_model::{
     ContractVersion, CurrentSink, DomainError, ProcessingRevision, Signal, SignalDestination,
     SinkLifecycle, SinkReference, SinkRevision, SinkSnapshot, TableId, VersionId, WorkloadId,
 };
+use o11y_query::QueryHost;
 use o11y_state::{LogsBinding, NamedSink, PostgresSinkDatabase};
 use o11y_storage::{
     LogSearchLimit, MetricPointRow, MetricSearchLimit, MetricSelection,
@@ -50,13 +51,20 @@ const LOGS_PROCESSOR_V1: Uuid = Uuid::from_u128(0xb9e49b41_3579_4f4c_a272_d580a9
 pub struct ControlPlane {
     authenticator: DelegatedAuthenticator,
     database: PostgresSinkDatabase,
+    query_host: Option<QueryHost>,
 }
 impl ControlPlane {
     pub fn new(authenticator: DelegatedAuthenticator, database: PostgresSinkDatabase) -> Self {
         Self {
             authenticator,
             database,
+            query_host: None,
         }
+    }
+    /// Use one shared bounded host for all interactive metric requests.
+    pub fn with_query_host(mut self, host: QueryHost) -> Self {
+        self.query_host = Some(host);
+        self
     }
     async fn context(&self, auth: &AuthHeader) -> ControlResult<DelegatedContext> {
         let context = self
@@ -671,19 +679,23 @@ impl ControlPlane {
 impl O11yApi for ControlPlane {
     async fn describe_metric(
         &self,
-        _: AuthHeader,
-        _: SinkId,
-        _: DescribeMetricRequest,
-    ) -> Result<MetricDefinitionResponse, CallError<O11yError>> {
-        Err(O11yError::Unavailable {}.into())
+        auth: AuthHeader,
+        id: SinkId,
+        request: DescribeMetricRequest,
+    ) -> ApiResult<MetricDefinitionResponse> {
+        self.describe_metric_inner(auth, id, request)
+            .await
+            .map_err(Into::into)
     }
     async fn query_metric_range(
         &self,
-        _: AuthHeader,
-        _: SinkId,
-        _: QueryMetricRangeRequest,
-    ) -> Result<QueryMetricRangeResponse, CallError<O11yError>> {
-        Err(O11yError::Unavailable {}.into())
+        auth: AuthHeader,
+        id: SinkId,
+        request: QueryMetricRangeRequest,
+    ) -> ApiResult<QueryMetricRangeResponse> {
+        self.query_metric_range_inner(auth, id, request)
+            .await
+            .map_err(Into::into)
     }
     async fn enable_metrics(
         &self,
@@ -1108,3 +1120,5 @@ fn publication_error(error: PublishError) -> O11yError {
 mod database;
 #[cfg(test)]
 mod tests;
+
+mod metric_evaluation;

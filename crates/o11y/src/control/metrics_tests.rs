@@ -467,3 +467,82 @@ fn final_metric_json_budget_accounts_for_escaping_and_generated_metadata() {
     assert_eq!(response.truncation, Some(MetricTruncation::ResponseBytes));
     assert!(serde_json::to_vec(&response).unwrap().len() <= MAX_SEARCH_BYTES);
 }
+
+#[tokio::test]
+async fn evaluated_routes_conceal_resources_before_exposing_missing_worker_configuration() {
+    let fixture = Fixture::new().await;
+    let before = fixture.named[1].sink.snapshot.reference.id.clone();
+    let definition = || DescribeMetricRequest {
+        metric_name: "requests".into(),
+    };
+    assert_eq!(
+        error_status(
+            fixture
+                .client
+                .describe_metric(auth("delegate-a"), before.clone(), definition())
+                .await
+        ),
+        404
+    );
+    let named = completed_metrics(&fixture).await;
+    let id = named.sink.snapshot.reference.id;
+    assert_eq!(
+        error_status(
+            fixture
+                .client
+                .describe_metric(auth("delegate-a"), id.clone(), definition())
+                .await
+        ),
+        503
+    );
+    for hidden in [id.clone(), SinkId(Uuid::new_v4())] {
+        assert_eq!(
+            error_status(
+                fixture
+                    .client
+                    .describe_metric(auth("delegate-b"), hidden.clone(), definition())
+                    .await
+            ),
+            404
+        );
+        assert_eq!(
+            error_status(
+                fixture
+                    .client
+                    .query_metric_range(
+                        auth("delegate-b"),
+                        hidden,
+                        QueryMetricRangeRequest {
+                            metric_name: "requests".into(),
+                            query: "rate(requests_total[5m])".into(),
+                            start_time_unix_millis: 1_i64.into(),
+                            end_time_unix_millis: 100_i64.into(),
+                            step_millis: 1_i64.into(),
+                        }
+                    )
+                    .await
+            ),
+            404
+        );
+    }
+    let metric_table = &fixture.named[2].sink.snapshot.destinations[0].table_id;
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "/api/tables/{metric_table}/versions/{}",
+            fixture.versions[2]
+        )))
+        .and(header("authorization", "Bearer delegate-a"))
+        .respond_with(ResponseTemplate::new(404))
+        .with_priority(1)
+        .mount(&fixture.platform)
+        .await;
+    assert_eq!(
+        error_status(
+            fixture
+                .client
+                .describe_metric(auth("delegate-a"), id, definition())
+                .await
+        ),
+        404
+    );
+}

@@ -4,6 +4,7 @@ members = [
   "crates/o11y-auth",
   "crates/o11y-ingest",
   "crates/o11y-model",
+  "crates/o11y-query",
   "crates/o11y-state",
   "crates/o11y-storage",
   "crates/o11y-telemetry",

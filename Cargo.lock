@@ -1681,6 +1681,7 @@ dependencies = [
  "o11y-auth",
  "o11y-ingest",
  "o11y-model",
+ "o11y-query",
  "o11y-state",
  "o11y-storage",
  "o11y-telemetry",
@@ -1778,6 +1779,22 @@ dependencies = [
  "spiral-sdk",
  "thiserror",
  "uuid",
+]
+
+[[package]]
+name = "o11y-query"
+version = "0.1.0-dev"
+dependencies = [
+ "o11y-model",
+ "o11y-storage",
+ "o11y-telemetry",
+ "prost",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "spiral-sdk",
+ "thiserror",
+ "tokio",
 ]
 
 [[package]]

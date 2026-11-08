@@ -350,3 +350,30 @@ fn metrics_routing_requires_exact_retained_revision_and_does_not_reload_current_
         Err(PublishError::NotFound)
     ));
 }
+
+#[test]
+fn prometheus_worker_is_an_explicit_optional_executable_path() {
+    assert!(
+        config(&configured())
+            .unwrap()
+            .unwrap()
+            .prometheus_worker
+            .is_none()
+    );
+    for value in ["", "relative/worker", "/definitely/missing/o11y-prometheus"] {
+        let mut values = configured();
+        values.insert("O11Y_PROMETHEUS_WORKER", value.into());
+        assert!(matches!(config(&values), Err(RuntimeError::Configuration)));
+    }
+    let values = HashMap::from([("O11Y_PROMETHEUS_WORKER", OsString::from("/bin/echo"))]);
+    assert!(matches!(config(&values), Err(RuntimeError::Configuration)));
+    #[cfg(unix)]
+    {
+        let mut values = configured();
+        values.insert("O11Y_PROMETHEUS_WORKER", "/bin/echo".into());
+        assert_eq!(
+            config(&values).unwrap().unwrap().prometheus_worker,
+            Some(PathBuf::from("/bin/echo"))
+        );
+    }
+}

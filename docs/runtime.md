@@ -36,6 +36,9 @@ Endpoint URLs must use HTTPS, or HTTP on loopback for explicit local service tes
 The public audience is always a canonical HTTPS origin with no path, credentials,
 query, fragment or trailing slash. An HTTP server may sit behind its TLS reverse
 proxy; the configured origin, not an untrusted Host header, defines sink audiences.
+Optional `O11Y_PROMETHEUS_WORKER` enables bounded reference metric evaluation with an
+absolute executable path; it has no default. See [evaluation configuration and semantics](metrics-evaluation.md).
+
 Changing any runtime setting requires restart. Merely setting an optional endpoint
 without the required configuration fails closed.
 

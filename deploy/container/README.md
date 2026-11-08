@@ -105,8 +105,9 @@ are locked and the Linux executable is built with `CGO_ENABLED=0`, `GOTOOLCHAIN=
 admitted through `.dockerignore`; no host executable, cache or credential directory is copied.
 
 The default entrypoint remains the Rust backend, with no worker-path environment setting
-in the image. The Rust API/IPC/runtime wiring remains pending; merely packaging the utility
-does not enable an evaluation endpoint or change unconfigured health-only startup.
+in the image. Set `O11Y_PROMETHEUS_WORKER=/usr/local/bin/o11y-prometheus` alongside the
+ordinary runtime settings to enable the [bounded generated evaluation APIs](../../docs/metrics-evaluation.md).
+Merely packaging the utility does not enable evaluation or change unconfigured health-only startup.
 Direct CLI checks can explicitly override the entrypoint with no network or credentials:
 
 ```sh
