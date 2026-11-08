@@ -57,3 +57,26 @@ measurements of this newer source. Available ordinary core, website and scripts 
 that head; skipped jobs are not qualification. Future layout/encoding/statistics changes need paired
 same-host runs with explicit source/configuration/fixture identities and checked answers.
 No paid runner, benchmark label, cloud deployment or automatic publication was used.
+
+
+## Answer-checked SDK diagnostics
+
+Follow-up platform source `808032f` adds opt-in untimed operator diagnostics to the same
+standard runner. It enables the SDK-aware planner's public `EXPLAIN ANALYZE` path, executes
+its normal-result input once, and verifies those same rows before recording metrics. Records
+identify `public_sdk_embedded`, query/statement and phase; timings stay null. SDK operator
+counters remain separate from direct-Arbor object-store counters, which are unavailable for
+the SDK adapter. Missing or complex numeric metrics are absent/null, not invented zeros.
+Operator elapsed times are not CPU or end-to-end latency measurements.
+
+Sequential scale-1 SDK/direct-Arbor diagnostics passed all 14 answers. The SDK grouped query
+reported 90,000 native output rows in 11 batches and 464 result groups; the selected histogram
+projection reported 22 rows in two batches. The empty-window case reported zero native output
+and one fragment/three files pruned. These qualify actual counter collection from checked
+execution, not new scale-10 timings, physical storage costs or hosted-app performance.
+
+Earlier whole-process Samply captures at `4535808` also passed all 14 SDK/direct-Arbor answers
+with matching fixture payloads. Sparse query samples, preparation/reference phases and merged
+idle weights prevent attributing the array/grouping gap to a particular boundary. Arrow
+conversion and aggregation paths appeared in stacks; their presence does not establish a
+cause or justify a custom encoding. Per-query diagnostics provide a more focused next test.
