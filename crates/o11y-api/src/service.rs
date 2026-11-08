@@ -15,6 +15,13 @@ pub trait O11yApi: Send + Sync + 'static {
         sink_id: SinkId,
         request: CreateSinkRequest,
     ) -> Result<Sink, CallError<O11yError>>;
+    /// Resolve one metric definition with the current delegated user and complete bounded metadata from a single immutable Table version.
+    async fn describe_metric(
+        &self,
+        auth_header: AuthHeader,
+        sink_id: SinkId,
+        request: DescribeMetricRequest,
+    ) -> Result<MetricDefinitionResponse, CallError<O11yError>>;
     /// Enable a stable raw-points Table after checking current delegated write authority to all configured destinations and the newly provisioned Table.
     async fn enable_metrics(
         &self,
@@ -50,6 +57,13 @@ pub trait O11yApi: Send + Sync + 'static {
         sink_id: SinkId,
         request: LookupTraceRequest,
     ) -> Result<SearchTracesResponse, CallError<O11yError>>;
+    /// Execute the pinned reference Prometheus evaluator against complete bounded data read with the same delegated user credential. Worker processes receive protobuf data and no credentials.
+    async fn query_metric_range(
+        &self,
+        auth_header: AuthHeader,
+        sink_id: SinkId,
+        request: QueryMetricRangeRequest,
+    ) -> Result<QueryMetricRangeResponse, CallError<O11yError>>;
     /// Read a bounded filtered window from the sink's exact committed Table version using current delegated user authority.
     async fn search_logs(
         &self,

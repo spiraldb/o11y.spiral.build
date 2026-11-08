@@ -54,6 +54,20 @@
         "type": "object",
         "x-spiral-kind": "object"
       },
+      "o11y.DescribeMetricRequest": {
+        "additionalProperties": false,
+        "description": "Resolve one exact raw OTLP metric name to the pinned official Prometheus aliases from complete bounded metadata. No independent name translation or unbounded catalog enumeration is implied.",
+        "properties": {
+          "metricName": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "metricName"
+        ],
+        "type": "object",
+        "x-spiral-kind": "object"
+      },
       "o11y.EditableSinkLifecycle": {
         "enum": [
           "active",
@@ -339,6 +353,80 @@
         "type": "object",
         "x-spiral-kind": "object"
       },
+      "o11y.MetricDefinitionResponse": {
+        "additionalProperties": false,
+        "description": "Descriptor metadata and official aliases from one immutable Table version. Unsupported or ambiguous definitions fail explicitly.",
+        "properties": {
+          "aggregationTemporality": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "aliases": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "engine": {
+            "type": "string"
+          },
+          "family": {
+            "$ref": "#/components/schemas/o11y.MetricFamily"
+          },
+          "isMonotonic": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mapping": {
+            "type": "string"
+          },
+          "metricName": {
+            "type": "string"
+          },
+          "protocolVersion": {
+            "format": "uint32",
+            "maximum": 4294967295,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "tableId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "unit": {
+            "type": "string"
+          },
+          "versionId": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "aliases",
+          "engine",
+          "family",
+          "mapping",
+          "metricName",
+          "protocolVersion",
+          "tableId",
+          "unit",
+          "versionId"
+        ],
+        "type": "object",
+        "x-spiral-kind": "object"
+      },
       "o11y.MetricFamily": {
         "enum": [
           "gauge",
@@ -349,6 +437,23 @@
         ],
         "type": "string",
         "x-spiral-kind": "enum"
+      },
+      "o11y.MetricLabel": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "value"
+        ],
+        "type": "object",
+        "x-spiral-kind": "object"
       },
       "o11y.MetricOrder": {
         "enum": [
@@ -564,6 +669,60 @@
         "type": "object",
         "x-spiral-kind": "object"
       },
+      "o11y.MetricRangeSample": {
+        "additionalProperties": false,
+        "description": "One evaluated Prometheus binary64 result. IEEE bits preserve nonfinite values and negative zero in JSON; precision is that of the evaluator, not the raw OTLP observation.",
+        "properties": {
+          "timeUnixMillis": {
+            "anyOf": [
+              {
+                "pattern": "^-?[0-9]+$",
+                "type": "string"
+              },
+              {
+                "maximum": 9007199254740991,
+                "minimum": -9007199254740991,
+                "type": "integer"
+              }
+            ],
+            "x-spiral-safelong": "int64",
+            "x-spiral-safelong-output": "string",
+            "x-spiral-wire-type": "int64"
+          },
+          "valueBits": {
+            "$ref": "#/components/schemas/o11y.Float64Bits"
+          }
+        },
+        "required": [
+          "timeUnixMillis",
+          "valueBits"
+        ],
+        "type": "object",
+        "x-spiral-kind": "object"
+      },
+      "o11y.MetricRangeSeries": {
+        "additionalProperties": false,
+        "properties": {
+          "labels": {
+            "items": {
+              "$ref": "#/components/schemas/o11y.MetricLabel"
+            },
+            "type": "array"
+          },
+          "samples": {
+            "items": {
+              "$ref": "#/components/schemas/o11y.MetricRangeSample"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "labels",
+          "samples"
+        ],
+        "type": "object",
+        "x-spiral-kind": "object"
+      },
       "o11y.MetricTruncation": {
         "enum": [
           "points",
@@ -587,6 +746,131 @@
         "required": [
           "binding",
           "tableId"
+        ],
+        "type": "object",
+        "x-spiral-kind": "object"
+      },
+      "o11y.QueryMetricRangeRequest": {
+        "additionalProperties": false,
+        "description": "Evaluate PromQL over exactly one explicit raw OTLP metric name. Every selector must select an official alias of that metric. Evaluation uses Prometheus binary64 values and millisecond timestamps; it does not preserve raw int64 precision. Start and end are inclusive, currently nonnegative, step must be positive. Range/lookback/source and result budgets fail the request rather than returning truncated successful math.",
+        "properties": {
+          "endTimeUnixMillis": {
+            "anyOf": [
+              {
+                "pattern": "^-?[0-9]+$",
+                "type": "string"
+              },
+              {
+                "maximum": 9007199254740991,
+                "minimum": -9007199254740991,
+                "type": "integer"
+              }
+            ],
+            "x-spiral-safelong": "int64",
+            "x-spiral-safelong-output": "string",
+            "x-spiral-wire-type": "int64"
+          },
+          "metricName": {
+            "type": "string"
+          },
+          "query": {
+            "type": "string"
+          },
+          "startTimeUnixMillis": {
+            "anyOf": [
+              {
+                "pattern": "^-?[0-9]+$",
+                "type": "string"
+              },
+              {
+                "maximum": 9007199254740991,
+                "minimum": -9007199254740991,
+                "type": "integer"
+              }
+            ],
+            "x-spiral-safelong": "int64",
+            "x-spiral-safelong-output": "string",
+            "x-spiral-wire-type": "int64"
+          },
+          "stepMillis": {
+            "anyOf": [
+              {
+                "pattern": "^-?[0-9]+$",
+                "type": "string"
+              },
+              {
+                "maximum": 9007199254740991,
+                "minimum": -9007199254740991,
+                "type": "integer"
+              }
+            ],
+            "x-spiral-safelong": "int64",
+            "x-spiral-safelong-output": "string",
+            "x-spiral-wire-type": "int64"
+          }
+        },
+        "required": [
+          "endTimeUnixMillis",
+          "metricName",
+          "query",
+          "startTimeUnixMillis",
+          "stepMillis"
+        ],
+        "type": "object",
+        "x-spiral-kind": "object"
+      },
+      "o11y.QueryMetricRangeResponse": {
+        "additionalProperties": false,
+        "description": "Complete bounded evaluation of one exact immutable source version. Empty series is a successful empty result, distinct from unsupported input, exceeded budgets, failures and warnings.",
+        "properties": {
+          "engine": {
+            "type": "string"
+          },
+          "infos": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "mapping": {
+            "type": "string"
+          },
+          "protocolVersion": {
+            "format": "uint32",
+            "maximum": 4294967295,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "series": {
+            "items": {
+              "$ref": "#/components/schemas/o11y.MetricRangeSeries"
+            },
+            "type": "array"
+          },
+          "tableId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "versionId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "engine",
+          "infos",
+          "mapping",
+          "protocolVersion",
+          "series",
+          "tableId",
+          "versionId",
+          "warnings"
         ],
         "type": "object",
         "x-spiral-kind": "object"
@@ -1932,6 +2216,114 @@
         "x-spiral-response-type": "Sink"
       }
     },
+    "/api/sinks/{sink_id}/metrics/definition": {
+      "post": {
+        "description": "Resolve one metric definition with the current delegated user and complete bounded metadata from a single immutable Table version.",
+        "operationId": "o11y.describe_metric",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sink_id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/o11y.SinkId"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/o11y.DescribeMetricRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/o11y.MetricDefinitionResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:InvalidArgument"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:Unauthenticated"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:NotFound"
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:QueryBudgetExceeded, O11Y:UnsupportedQuery"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:Unavailable"
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:DeadlineExceeded"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-spiral-pagination-exemption": "One exact metric name with bounded aliases; metadata must be complete or the request fails.",
+        "x-spiral-request-body": "json",
+        "x-spiral-request-type": "DescribeMetricRequest",
+        "x-spiral-response-body": "json",
+        "x-spiral-response-type": "MetricDefinitionResponse"
+      }
+    },
     "/api/sinks/{sink_id}/metrics/points/search": {
       "post": {
         "description": "Select raw metric observations using native sink/name-or-series/time predicates before result limits, with the current delegated user credential.",
@@ -2028,6 +2420,114 @@
         "x-spiral-request-type": "SearchMetricPointsRequest",
         "x-spiral-response-body": "json",
         "x-spiral-response-type": "SearchMetricPointsResponse"
+      }
+    },
+    "/api/sinks/{sink_id}/metrics/query/range": {
+      "post": {
+        "description": "Execute the pinned reference Prometheus evaluator against complete bounded data read with the same delegated user credential. Worker processes receive protobuf data and no credentials.",
+        "operationId": "o11y.query_metric_range",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sink_id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/o11y.SinkId"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/o11y.QueryMetricRangeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/o11y.QueryMetricRangeResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:InvalidArgument"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:Unauthenticated"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:NotFound"
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:QueryBudgetExceeded, O11Y:UnsupportedQuery"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:Unavailable"
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:DeadlineExceeded"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-spiral-pagination-exemption": "Evaluation is bounded and complete or fails; mathematical results cannot be paginated or truncated silently.",
+        "x-spiral-request-body": "json",
+        "x-spiral-request-type": "QueryMetricRangeRequest",
+        "x-spiral-response-body": "json",
+        "x-spiral-response-type": "QueryMetricRangeResponse"
       }
     },
     "/api/sinks/{sink_id}/traces": {

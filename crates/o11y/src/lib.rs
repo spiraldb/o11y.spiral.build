@@ -9,6 +9,7 @@ use async_trait::async_trait;
 use axum::Router;
 use o11y_api::O11yApi;
 use o11y_api::objects::{
+    DescribeMetricRequest, MetricDefinitionResponse, QueryMetricRangeRequest, QueryMetricRangeResponse,
     CreateSinkRequest, EnableMetricsRequest, EnableTracesRequest, HealthResponse, HealthStatus,
     ListSinksRequest, LookupTraceRequest, O11yError, SearchLogsRequest, SearchLogsResponse,
     SearchMetricPointsRequest, SearchMetricPointsResponse, SearchTracesRequest,
@@ -22,6 +23,22 @@ struct Application;
 
 #[async_trait]
 impl O11yApi for Application {
+    async fn describe_metric(
+        &self,
+        _: AuthHeader,
+        _: SinkId,
+        _: DescribeMetricRequest,
+    ) -> Result<MetricDefinitionResponse, CallError<O11yError>> {
+        Err(O11yError::Unavailable {}.into())
+    }
+    async fn query_metric_range(
+        &self,
+        _: AuthHeader,
+        _: SinkId,
+        _: QueryMetricRangeRequest,
+    ) -> Result<QueryMetricRangeResponse, CallError<O11yError>> {
+        Err(O11yError::Unavailable {}.into())
+    }
     async fn enable_metrics(
         &self,
         _: AuthHeader,

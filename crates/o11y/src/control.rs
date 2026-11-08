@@ -5,6 +5,7 @@ use arrow_array::RecordBatch;
 use async_trait::async_trait;
 use o11y_api::O11yApi;
 use o11y_api::objects::{
+    DescribeMetricRequest, MetricDefinitionResponse, QueryMetricRangeRequest, QueryMetricRangeResponse,
     CreateSinkRequest, EditableSinkLifecycle, EnableMetricsRequest, EnableTracesRequest,
     Float64Bits, HealthResponse, HealthStatus, ListSinksRequest, LogOrder, LogRow, LogTruncation,
     LogsBinding as WireLogsBinding, LookupTraceRequest, MetricFamily, MetricOrder, MetricPoint,
@@ -668,6 +669,22 @@ impl ControlPlane {
 
 #[async_trait]
 impl O11yApi for ControlPlane {
+    async fn describe_metric(
+        &self,
+        _: AuthHeader,
+        _: SinkId,
+        _: DescribeMetricRequest,
+    ) -> Result<MetricDefinitionResponse, CallError<O11yError>> {
+        Err(O11yError::Unavailable {}.into())
+    }
+    async fn query_metric_range(
+        &self,
+        _: AuthHeader,
+        _: SinkId,
+        _: QueryMetricRangeRequest,
+    ) -> Result<QueryMetricRangeResponse, CallError<O11yError>> {
+        Err(O11yError::Unavailable {}.into())
+    }
     async fn enable_metrics(
         &self,
         auth: AuthHeader,

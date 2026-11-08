@@ -102,6 +102,40 @@ impl O11yClient {
         serde_json::from_slice(&bytes)
             .map_err(|_| CallError::protocol_response(status, "invalid JSON response"))
     }
+    /// Resolve one metric definition with the current delegated user and complete bounded metadata from a single immutable Table version.
+    pub async fn describe_metric_http(
+        &self,
+        auth_header: AuthHeader,
+        sink_id: SinkId,
+        request: DescribeMetricRequest,
+    ) -> Result<MetricDefinitionResponse, CallError<O11yError>> {
+        let mut url = self.base.clone();
+        {
+            let mut path = url.path_segments_mut().map_err(|_| {
+                CallError::<O11yError>::protocol("base URL cannot contain path segments")
+            })?;
+            path.pop_if_empty();
+            path.push("api");
+            path.push("sinks");
+            let segment = sink_id.to_string();
+            if matches!(segment.as_str(), "." | "..") {
+                return Err(CallError::<O11yError>::protocol("dot path segment"));
+            }
+            path.push(&segment);
+            path.push("metrics");
+            path.push("definition");
+        }
+        let builder = self.http.post(url).header("accept", "application/json");
+        let builder = builder.header("authorization", auth_header.as_str());
+        let builder = builder
+            .header("content-type", "application/json")
+            .json(&request);
+        let response = self.send(builder, "application/json").await?;
+        let status = response.status().as_u16();
+        let bytes = bounded_body(response, 8 * 1024 * 1024).await?;
+        serde_json::from_slice(&bytes)
+            .map_err(|_| CallError::protocol_response(status, "invalid JSON response"))
+    }
     /// Enable a stable raw-points Table after checking current delegated write authority to all configured destinations and the newly provisioned Table.
     pub async fn enable_metrics_http(
         &self,
@@ -299,6 +333,41 @@ impl O11yClient {
             path.push(&segment);
             path.push("traces");
             path.push("lookup");
+        }
+        let builder = self.http.post(url).header("accept", "application/json");
+        let builder = builder.header("authorization", auth_header.as_str());
+        let builder = builder
+            .header("content-type", "application/json")
+            .json(&request);
+        let response = self.send(builder, "application/json").await?;
+        let status = response.status().as_u16();
+        let bytes = bounded_body(response, 8 * 1024 * 1024).await?;
+        serde_json::from_slice(&bytes)
+            .map_err(|_| CallError::protocol_response(status, "invalid JSON response"))
+    }
+    /// Execute the pinned reference Prometheus evaluator against complete bounded data read with the same delegated user credential. Worker processes receive protobuf data and no credentials.
+    pub async fn query_metric_range_http(
+        &self,
+        auth_header: AuthHeader,
+        sink_id: SinkId,
+        request: QueryMetricRangeRequest,
+    ) -> Result<QueryMetricRangeResponse, CallError<O11yError>> {
+        let mut url = self.base.clone();
+        {
+            let mut path = url.path_segments_mut().map_err(|_| {
+                CallError::<O11yError>::protocol("base URL cannot contain path segments")
+            })?;
+            path.pop_if_empty();
+            path.push("api");
+            path.push("sinks");
+            let segment = sink_id.to_string();
+            if matches!(segment.as_str(), "." | "..") {
+                return Err(CallError::<O11yError>::protocol("dot path segment"));
+            }
+            path.push(&segment);
+            path.push("metrics");
+            path.push("query");
+            path.push("range");
         }
         let builder = self.http.post(url).header("accept", "application/json");
         let builder = builder.header("authorization", auth_header.as_str());
@@ -554,6 +623,15 @@ impl O11yApi for O11yClient {
         let response = Self::create_sink_http(self, auth_header, sink_id, request).await?;
         Ok(response)
     }
+    async fn describe_metric(
+        &self,
+        auth_header: AuthHeader,
+        sink_id: SinkId,
+        request: DescribeMetricRequest,
+    ) -> Result<MetricDefinitionResponse, CallError<O11yError>> {
+        let response = Self::describe_metric_http(self, auth_header, sink_id, request).await?;
+        Ok(response)
+    }
     async fn enable_metrics(
         &self,
         auth_header: AuthHeader,
@@ -599,6 +677,15 @@ impl O11yApi for O11yClient {
         request: LookupTraceRequest,
     ) -> Result<SearchTracesResponse, CallError<O11yError>> {
         let response = Self::lookup_trace_http(self, auth_header, sink_id, request).await?;
+        Ok(response)
+    }
+    async fn query_metric_range(
+        &self,
+        auth_header: AuthHeader,
+        sink_id: SinkId,
+        request: QueryMetricRangeRequest,
+    ) -> Result<QueryMetricRangeResponse, CallError<O11yError>> {
+        let response = Self::query_metric_range_http(self, auth_header, sink_id, request).await?;
         Ok(response)
     }
     async fn search_logs(

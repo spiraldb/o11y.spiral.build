@@ -61,6 +61,20 @@ export class O11yNotFoundError extends O11yServiceError {
   }
 }
 
+export class O11yQueryBudgetExceededError extends O11yServiceError {
+  readonly kind = "known" as const;
+  readonly errorName = "O11Y:QueryBudgetExceeded" as const;
+  readonly errorCode = "FAILED_PRECONDITION" as const;
+  readonly retryable = false as const;
+  declare readonly status: 412;
+  readonly parameters: Record<string, never>;
+  constructor(envelope: ErrorEnvelope, parameters: Record<string, never>) {
+    super(412, envelope);
+    this.parameters = parameters;
+    this.name = "O11yQueryBudgetExceededError";
+  }
+}
+
 export class O11yUnauthenticatedError extends O11yServiceError {
   readonly kind = "known" as const;
   readonly errorName = "O11Y:Unauthenticated" as const;
@@ -89,6 +103,20 @@ export class O11yUnavailableError extends O11yServiceError {
   }
 }
 
+export class O11yUnsupportedQueryError extends O11yServiceError {
+  readonly kind = "known" as const;
+  readonly errorName = "O11Y:UnsupportedQuery" as const;
+  readonly errorCode = "FAILED_PRECONDITION" as const;
+  readonly retryable = false as const;
+  declare readonly status: 412;
+  readonly parameters: Record<string, never>;
+  constructor(envelope: ErrorEnvelope, parameters: Record<string, never>) {
+    super(412, envelope);
+    this.parameters = parameters;
+    this.name = "O11yUnsupportedQueryError";
+  }
+}
+
 export class O11yUnknownError extends O11yServiceError {
   readonly kind = "unknown" as const;
   readonly retryable = false as const;
@@ -101,7 +129,7 @@ export class O11yUnknownError extends O11yServiceError {
   }
 }
 
-export type O11yKnownError = O11yConflictError | O11yDeadlineExceededError | O11yInvalidArgumentError | O11yNotFoundError | O11yUnauthenticatedError | O11yUnavailableError;
+export type O11yKnownError = O11yConflictError | O11yDeadlineExceededError | O11yInvalidArgumentError | O11yNotFoundError | O11yQueryBudgetExceededError | O11yUnauthenticatedError | O11yUnavailableError | O11yUnsupportedQueryError;
 export type O11yError = O11yKnownError | O11yUnknownError;
 
 /** Decode a O11y error, retaining the original envelope on unknown variants. */
@@ -132,6 +160,12 @@ export function decodeO11yError(status: number, envelope: ErrorEnvelope): O11yEr
         if (decoded !== undefined) return new O11yNotFoundError(envelope, decoded as Record<string, never>);
       }
       break;
+    case "O11Y:QueryBudgetExceeded":
+      if (status === 412 && envelope.errorCode === "FAILED_PRECONDITION" && decodeErrorInstanceId(envelope.errorInstanceId) !== undefined) {
+        const decoded = decodeErrorParameters(parameters, {  });
+        if (decoded !== undefined) return new O11yQueryBudgetExceededError(envelope, decoded as Record<string, never>);
+      }
+      break;
     case "O11Y:Unauthenticated":
       if (status === 401 && envelope.errorCode === "UNAUTHENTICATED" && decodeErrorInstanceId(envelope.errorInstanceId) !== undefined) {
         const decoded = decodeErrorParameters(parameters, {  });
@@ -144,11 +178,17 @@ export function decodeO11yError(status: number, envelope: ErrorEnvelope): O11yEr
         if (decoded !== undefined) return new O11yUnavailableError(envelope, decoded as Record<string, never>);
       }
       break;
+    case "O11Y:UnsupportedQuery":
+      if (status === 412 && envelope.errorCode === "FAILED_PRECONDITION" && decodeErrorInstanceId(envelope.errorInstanceId) !== undefined) {
+        const decoded = decodeErrorParameters(parameters, {  });
+        if (decoded !== undefined) return new O11yUnsupportedQueryError(envelope, decoded as Record<string, never>);
+      }
+      break;
   }
   return new O11yUnknownError(status, envelope);
 }
 
 /** Narrow a O11y error received through a generic transport. */
 export function classifyO11yError(error: ServiceError): O11yError {
-  return error instanceof O11yUnknownError || error instanceof O11yConflictError || error instanceof O11yDeadlineExceededError || error instanceof O11yInvalidArgumentError || error instanceof O11yNotFoundError || error instanceof O11yUnauthenticatedError || error instanceof O11yUnavailableError ? error : decodeO11yError(error.status, error.envelope);
+  return error instanceof O11yUnknownError || error instanceof O11yConflictError || error instanceof O11yDeadlineExceededError || error instanceof O11yInvalidArgumentError || error instanceof O11yNotFoundError || error instanceof O11yQueryBudgetExceededError || error instanceof O11yUnauthenticatedError || error instanceof O11yUnavailableError || error instanceof O11yUnsupportedQueryError ? error : decodeO11yError(error.status, error.envelope);
 }

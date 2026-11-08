@@ -207,6 +207,61 @@ types:
       order: MetricOrder
       points: list<MetricPoint>
       truncation: optional<MetricTruncation>
+  DescribeMetricRequest:
+    docs: Resolve one exact raw OTLP metric name to the pinned official Prometheus aliases from complete bounded metadata. No independent name translation or unbounded catalog enumeration is implied.
+    fields:
+      metricName: string
+  MetricDefinitionResponse:
+    docs: Descriptor metadata and official aliases from one immutable Table version. Unsupported or ambiguous definitions fail explicitly.
+    fields:
+      tableId: uuid
+      versionId: uuid
+      protocolVersion: uint32
+      engine: string
+      mapping: string
+      metricName: string
+      unit: string
+      family: MetricFamily
+      aggregationTemporality: optional<string>
+      isMonotonic: optional<boolean>
+      aliases: list<string>
+  QueryMetricRangeRequest:
+    docs: >-
+      Evaluate PromQL over exactly one explicit raw OTLP metric name. Every selector must
+      select an official alias of that metric. Evaluation uses Prometheus binary64 values
+      and millisecond timestamps; it does not preserve raw int64 precision. Start and end
+      are inclusive, currently nonnegative, step must be positive. Range/lookback/source
+      and result budgets fail the request rather than returning truncated successful math.
+    fields:
+      metricName: string
+      query: string
+      startTimeUnixMillis: int64
+      endTimeUnixMillis: int64
+      stepMillis: int64
+  MetricLabel:
+    fields:
+      name: string
+      value: string
+  MetricRangeSample:
+    docs: One evaluated Prometheus binary64 result. IEEE bits preserve nonfinite values and negative zero in JSON; precision is that of the evaluator, not the raw OTLP observation.
+    fields:
+      timeUnixMillis: int64
+      valueBits: Float64Bits
+  MetricRangeSeries:
+    fields:
+      labels: list<MetricLabel>
+      samples: list<MetricRangeSample>
+  QueryMetricRangeResponse:
+    docs: Complete bounded evaluation of one exact immutable source version. Empty series is a successful empty result, distinct from unsupported input, exceeded budgets, failures and warnings.
+    fields:
+      tableId: uuid
+      versionId: uuid
+      protocolVersion: uint32
+      engine: string
+      mapping: string
+      series: list<MetricRangeSeries>
+      warnings: list<string>
+      infos: list<string>
 errors:
   Unavailable:
     code: UNAVAILABLE
@@ -220,6 +275,10 @@ errors:
     code: CONFLICT
   DeadlineExceeded:
     code: TIMEOUT
+  QueryBudgetExceeded:
+    code: FAILED_PRECONDITION
+  UnsupportedQuery:
+    code: FAILED_PRECONDITION
 services:
   o11y:
     auth: bearer
@@ -331,3 +390,23 @@ services:
         response: SearchMetricPointsResponse
         paginationExemption: Bounded points report truncation; cursor pagination and metric evaluation are separate capabilities.
         errors: [Unauthenticated, NotFound, InvalidArgument, Unavailable, DeadlineExceeded]
+      describe_metric:
+        docs: Resolve one metric definition with the current delegated user and complete bounded metadata from a single immutable Table version.
+        method: POST
+        path: /api/sinks/{sink_id}/metrics/definition
+        pathParameters:
+          sink_id: SinkId
+        request: DescribeMetricRequest
+        response: MetricDefinitionResponse
+        paginationExemption: One exact metric name with bounded aliases; metadata must be complete or the request fails.
+        errors: [Unauthenticated, NotFound, InvalidArgument, UnsupportedQuery, QueryBudgetExceeded, Unavailable, DeadlineExceeded]
+      query_metric_range:
+        docs: Execute the pinned reference Prometheus evaluator against complete bounded data read with the same delegated user credential. Worker processes receive protobuf data and no credentials.
+        method: POST
+        path: /api/sinks/{sink_id}/metrics/query/range
+        pathParameters:
+          sink_id: SinkId
+        request: QueryMetricRangeRequest
+        response: QueryMetricRangeResponse
+        paginationExemption: Evaluation is bounded and complete or fails; mathematical results cannot be paginated or truncated silently.
+        errors: [Unauthenticated, NotFound, InvalidArgument, UnsupportedQuery, QueryBudgetExceeded, Unavailable, DeadlineExceeded]

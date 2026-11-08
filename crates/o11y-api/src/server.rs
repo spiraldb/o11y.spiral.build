@@ -19,6 +19,10 @@ pub fn router<S: O11yApi + ?Sized>(service: Arc<S>) -> Router {
     Router::new()
         .route("/api/sinks/{sink_id}", put(handle_create_sink::<S>))
         .route(
+            "/api/sinks/{sink_id}/metrics/definition",
+            post(handle_describe_metric::<S>),
+        )
+        .route(
             "/api/sinks/{sink_id}/metrics",
             put(handle_enable_metrics::<S>),
         )
@@ -32,6 +36,10 @@ pub fn router<S: O11yApi + ?Sized>(service: Arc<S>) -> Router {
         .route(
             "/api/sinks/{sink_id}/traces/lookup",
             post(handle_lookup_trace::<S>),
+        )
+        .route(
+            "/api/sinks/{sink_id}/metrics/query/range",
+            post(handle_query_metric_range::<S>),
         )
         .route(
             "/api/sinks/{sink_id}/logs/search",
@@ -56,6 +64,16 @@ async fn handle_create_sink<S: O11yApi + ?Sized>(
     StrictJson(request): StrictJson<CreateSinkRequest>,
 ) -> Result<Response, RequestError> {
     let result = service.create_sink(auth_header, sink_id, request).await;
+    Ok(json_response(result))
+}
+
+async fn handle_describe_metric<S: O11yApi + ?Sized>(
+    State(service): State<Arc<S>>,
+    Authorization(auth_header): Authorization,
+    ContractPath((sink_id,)): ContractPath<(SinkId,)>,
+    StrictJson(request): StrictJson<DescribeMetricRequest>,
+) -> Result<Response, RequestError> {
+    let result = service.describe_metric(auth_header, sink_id, request).await;
     Ok(json_response(result))
 }
 
@@ -113,6 +131,18 @@ async fn handle_lookup_trace<S: O11yApi + ?Sized>(
     StrictJson(request): StrictJson<LookupTraceRequest>,
 ) -> Result<Response, RequestError> {
     let result = service.lookup_trace(auth_header, sink_id, request).await;
+    Ok(json_response(result))
+}
+
+async fn handle_query_metric_range<S: O11yApi + ?Sized>(
+    State(service): State<Arc<S>>,
+    Authorization(auth_header): Authorization,
+    ContractPath((sink_id,)): ContractPath<(SinkId,)>,
+    StrictJson(request): StrictJson<QueryMetricRangeRequest>,
+) -> Result<Response, RequestError> {
+    let result = service
+        .query_metric_range(auth_header, sink_id, request)
+        .await;
     Ok(json_response(result))
 }
 

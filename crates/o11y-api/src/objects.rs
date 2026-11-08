@@ -43,6 +43,28 @@ impl<'de> DeserializeStrict<'de> for CreateSinkRequest {
     }
 }
 
+/// Resolve one exact raw OTLP metric name to the pinned official Prometheus aliases from complete bounded metadata. No independent name translation or unbounded catalog enumeration is implied.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DescribeMetricRequest {
+    /// Contract field metricName.
+    #[serde(rename = "metricName")]
+    pub metric_name: String,
+}
+impl<'de> DeserializeStrict<'de> for DescribeMetricRequest {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "metricName")]
+            metric_name: Strict<String>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            metric_name: wire.metric_name.0,
+        })
+    }
+}
+
 /// EditableSinkLifecycle contract value.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EditableSinkLifecycle {
@@ -476,6 +498,92 @@ impl<'de> DeserializeStrict<'de> for LookupTraceRequest {
     }
 }
 
+/// Descriptor metadata and official aliases from one immutable Table version. Unsupported or ambiguous definitions fail explicitly.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MetricDefinitionResponse {
+    /// Contract field aggregationTemporality.
+    #[serde(rename = "aggregationTemporality")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aggregation_temporality: Option<String>,
+    /// Contract field aliases.
+    #[serde(rename = "aliases")]
+    pub aliases: Vec<String>,
+    /// Contract field engine.
+    #[serde(rename = "engine")]
+    pub engine: String,
+    /// Contract field family.
+    #[serde(rename = "family")]
+    pub family: MetricFamily,
+    /// Contract field isMonotonic.
+    #[serde(rename = "isMonotonic")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_monotonic: Option<bool>,
+    /// Contract field mapping.
+    #[serde(rename = "mapping")]
+    pub mapping: String,
+    /// Contract field metricName.
+    #[serde(rename = "metricName")]
+    pub metric_name: String,
+    /// Contract field protocolVersion.
+    #[serde(rename = "protocolVersion")]
+    pub protocol_version: u32,
+    /// Contract field tableId.
+    #[serde(rename = "tableId")]
+    pub table_id: Uuid,
+    /// Contract field unit.
+    #[serde(rename = "unit")]
+    pub unit: String,
+    /// Contract field versionId.
+    #[serde(rename = "versionId")]
+    pub version_id: Uuid,
+}
+impl<'de> DeserializeStrict<'de> for MetricDefinitionResponse {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "aggregationTemporality")]
+            #[serde(default)]
+            aggregation_temporality: Strict<Option<String>>,
+            #[serde(rename = "aliases")]
+            aliases: Strict<Vec<String>>,
+            #[serde(rename = "engine")]
+            engine: Strict<String>,
+            #[serde(rename = "family")]
+            family: Strict<MetricFamily>,
+            #[serde(rename = "isMonotonic")]
+            #[serde(default)]
+            is_monotonic: Strict<Option<bool>>,
+            #[serde(rename = "mapping")]
+            mapping: Strict<String>,
+            #[serde(rename = "metricName")]
+            metric_name: Strict<String>,
+            #[serde(rename = "protocolVersion")]
+            protocol_version: Strict<u32>,
+            #[serde(rename = "tableId")]
+            table_id: Strict<Uuid>,
+            #[serde(rename = "unit")]
+            unit: Strict<String>,
+            #[serde(rename = "versionId")]
+            version_id: Strict<Uuid>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            aggregation_temporality: wire.aggregation_temporality.0,
+            aliases: wire.aliases.0,
+            engine: wire.engine.0,
+            family: wire.family.0,
+            is_monotonic: wire.is_monotonic.0,
+            mapping: wire.mapping.0,
+            metric_name: wire.metric_name.0,
+            protocol_version: wire.protocol_version.0,
+            table_id: wire.table_id.0,
+            unit: wire.unit.0,
+            version_id: wire.version_id.0,
+        })
+    }
+}
+
 /// MetricFamily contract value.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MetricFamily {
@@ -537,6 +645,34 @@ impl<'de> DeserializeStrict<'de> for MetricFamily {
             __Known::Histogram => Self::Histogram,
             __Known::ExponentialHistogram => Self::ExponentialHistogram,
             __Known::Summary => Self::Summary,
+        })
+    }
+}
+
+/// MetricLabel contract value.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MetricLabel {
+    /// Contract field name.
+    #[serde(rename = "name")]
+    pub name: String,
+    /// Contract field value.
+    #[serde(rename = "value")]
+    pub value: String,
+}
+impl<'de> DeserializeStrict<'de> for MetricLabel {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "name")]
+            name: Strict<String>,
+            #[serde(rename = "value")]
+            value: Strict<String>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            name: wire.name.0,
+            value: wire.value.0,
         })
     }
 }
@@ -720,6 +856,62 @@ impl<'de> DeserializeStrict<'de> for MetricPoint {
     }
 }
 
+/// One evaluated Prometheus binary64 result. IEEE bits preserve nonfinite values and negative zero in JSON; precision is that of the evaluator, not the raw OTLP observation.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MetricRangeSample {
+    /// Contract field timeUnixMillis.
+    #[serde(rename = "timeUnixMillis")]
+    pub time_unix_millis: SafeLong,
+    /// Contract field valueBits.
+    #[serde(rename = "valueBits")]
+    pub value_bits: Float64Bits,
+}
+impl<'de> DeserializeStrict<'de> for MetricRangeSample {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "timeUnixMillis")]
+            time_unix_millis: Strict<SafeLong>,
+            #[serde(rename = "valueBits")]
+            value_bits: Strict<Float64Bits>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            time_unix_millis: wire.time_unix_millis.0,
+            value_bits: wire.value_bits.0,
+        })
+    }
+}
+
+/// MetricRangeSeries contract value.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MetricRangeSeries {
+    /// Contract field labels.
+    #[serde(rename = "labels")]
+    pub labels: Vec<MetricLabel>,
+    /// Contract field samples.
+    #[serde(rename = "samples")]
+    pub samples: Vec<MetricRangeSample>,
+}
+impl<'de> DeserializeStrict<'de> for MetricRangeSeries {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "labels")]
+            labels: Strict<Vec<MetricLabel>>,
+            #[serde(rename = "samples")]
+            samples: Strict<Vec<MetricRangeSample>>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            labels: wire.labels.0,
+            samples: wire.samples.0,
+        })
+    }
+}
+
 /// MetricTruncation contract value.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MetricTruncation {
@@ -788,6 +980,116 @@ impl<'de> DeserializeStrict<'de> for MetricsDestination {
         Ok(Self {
             binding: wire.binding.0,
             table_id: wire.table_id.0,
+        })
+    }
+}
+
+/// Evaluate PromQL over exactly one explicit raw OTLP metric name. Every selector must select an official alias of that metric. Evaluation uses Prometheus binary64 values and millisecond timestamps; it does not preserve raw int64 precision. Start and end are inclusive, currently nonnegative, step must be positive. Range/lookback/source and result budgets fail the request rather than returning truncated successful math.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QueryMetricRangeRequest {
+    /// Contract field endTimeUnixMillis.
+    #[serde(rename = "endTimeUnixMillis")]
+    pub end_time_unix_millis: SafeLong,
+    /// Contract field metricName.
+    #[serde(rename = "metricName")]
+    pub metric_name: String,
+    /// Contract field query.
+    #[serde(rename = "query")]
+    pub query: String,
+    /// Contract field startTimeUnixMillis.
+    #[serde(rename = "startTimeUnixMillis")]
+    pub start_time_unix_millis: SafeLong,
+    /// Contract field stepMillis.
+    #[serde(rename = "stepMillis")]
+    pub step_millis: SafeLong,
+}
+impl<'de> DeserializeStrict<'de> for QueryMetricRangeRequest {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "endTimeUnixMillis")]
+            end_time_unix_millis: Strict<SafeLong>,
+            #[serde(rename = "metricName")]
+            metric_name: Strict<String>,
+            #[serde(rename = "query")]
+            query: Strict<String>,
+            #[serde(rename = "startTimeUnixMillis")]
+            start_time_unix_millis: Strict<SafeLong>,
+            #[serde(rename = "stepMillis")]
+            step_millis: Strict<SafeLong>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            end_time_unix_millis: wire.end_time_unix_millis.0,
+            metric_name: wire.metric_name.0,
+            query: wire.query.0,
+            start_time_unix_millis: wire.start_time_unix_millis.0,
+            step_millis: wire.step_millis.0,
+        })
+    }
+}
+
+/// Complete bounded evaluation of one exact immutable source version. Empty series is a successful empty result, distinct from unsupported input, exceeded budgets, failures and warnings.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QueryMetricRangeResponse {
+    /// Contract field engine.
+    #[serde(rename = "engine")]
+    pub engine: String,
+    /// Contract field infos.
+    #[serde(rename = "infos")]
+    pub infos: Vec<String>,
+    /// Contract field mapping.
+    #[serde(rename = "mapping")]
+    pub mapping: String,
+    /// Contract field protocolVersion.
+    #[serde(rename = "protocolVersion")]
+    pub protocol_version: u32,
+    /// Contract field series.
+    #[serde(rename = "series")]
+    pub series: Vec<MetricRangeSeries>,
+    /// Contract field tableId.
+    #[serde(rename = "tableId")]
+    pub table_id: Uuid,
+    /// Contract field versionId.
+    #[serde(rename = "versionId")]
+    pub version_id: Uuid,
+    /// Contract field warnings.
+    #[serde(rename = "warnings")]
+    pub warnings: Vec<String>,
+}
+impl<'de> DeserializeStrict<'de> for QueryMetricRangeResponse {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "engine")]
+            engine: Strict<String>,
+            #[serde(rename = "infos")]
+            infos: Strict<Vec<String>>,
+            #[serde(rename = "mapping")]
+            mapping: Strict<String>,
+            #[serde(rename = "protocolVersion")]
+            protocol_version: Strict<u32>,
+            #[serde(rename = "series")]
+            series: Strict<Vec<MetricRangeSeries>>,
+            #[serde(rename = "tableId")]
+            table_id: Strict<Uuid>,
+            #[serde(rename = "versionId")]
+            version_id: Strict<Uuid>,
+            #[serde(rename = "warnings")]
+            warnings: Strict<Vec<String>>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            engine: wire.engine.0,
+            infos: wire.infos.0,
+            mapping: wire.mapping.0,
+            protocol_version: wire.protocol_version.0,
+            series: wire.series.0,
+            table_id: wire.table_id.0,
+            version_id: wire.version_id.0,
+            warnings: wire.warnings.0,
         })
     }
 }
@@ -1627,10 +1929,14 @@ pub enum O11yError {
     InvalidArgument {},
     /// O11Y:NotFound.
     NotFound {},
+    /// O11Y:QueryBudgetExceeded.
+    QueryBudgetExceeded {},
     /// O11Y:Unauthenticated.
     Unauthenticated {},
     /// O11Y:Unavailable.
     Unavailable {},
+    /// O11Y:UnsupportedQuery.
+    UnsupportedQuery {},
 }
 impl O11yError {
     /// HTTP status for this declared error.
@@ -1640,8 +1946,10 @@ impl O11yError {
             Self::DeadlineExceeded { .. } => 504,
             Self::InvalidArgument { .. } => 400,
             Self::NotFound { .. } => 404,
+            Self::QueryBudgetExceeded { .. } => 412,
             Self::Unauthenticated { .. } => 401,
             Self::Unavailable { .. } => 503,
+            Self::UnsupportedQuery { .. } => 412,
         }
     }
     /// Serialize only contract-declared error parameters.
@@ -1655,10 +1963,16 @@ impl O11yError {
                 ErrorEnvelope::new("INVALID_ARGUMENT", "O11Y:InvalidArgument", instance)
             }
             Self::NotFound {} => ErrorEnvelope::new("NOT_FOUND", "O11Y:NotFound", instance),
+            Self::QueryBudgetExceeded {} => {
+                ErrorEnvelope::new("FAILED_PRECONDITION", "O11Y:QueryBudgetExceeded", instance)
+            }
             Self::Unauthenticated {} => {
                 ErrorEnvelope::new("UNAUTHENTICATED", "O11Y:Unauthenticated", instance)
             }
             Self::Unavailable {} => ErrorEnvelope::new("UNAVAILABLE", "O11Y:Unavailable", instance),
+            Self::UnsupportedQuery {} => {
+                ErrorEnvelope::new("FAILED_PRECONDITION", "O11Y:UnsupportedQuery", instance)
+            }
         }
     }
     /// Decode a declared error and its typed error parameters.
@@ -1693,6 +2007,12 @@ impl O11yError {
                 }
                 Some(Self::NotFound {})
             }
+            "O11Y:QueryBudgetExceeded" => {
+                if envelope.error_code != "FAILED_PRECONDITION" {
+                    return None;
+                }
+                Some(Self::QueryBudgetExceeded {})
+            }
             "O11Y:Unauthenticated" => {
                 if envelope.error_code != "UNAUTHENTICATED" {
                     return None;
@@ -1705,6 +2025,12 @@ impl O11yError {
                 }
                 Some(Self::Unavailable {})
             }
+            "O11Y:UnsupportedQuery" => {
+                if envelope.error_code != "FAILED_PRECONDITION" {
+                    return None;
+                }
+                Some(Self::UnsupportedQuery {})
+            }
             _ => None,
         }
     }
@@ -1716,8 +2042,10 @@ impl Display for O11yError {
             Self::DeadlineExceeded {} => formatter.write_str("O11Y:DeadlineExceeded"),
             Self::InvalidArgument {} => formatter.write_str("O11Y:InvalidArgument"),
             Self::NotFound {} => formatter.write_str("O11Y:NotFound"),
+            Self::QueryBudgetExceeded {} => formatter.write_str("O11Y:QueryBudgetExceeded"),
             Self::Unauthenticated {} => formatter.write_str("O11Y:Unauthenticated"),
             Self::Unavailable {} => formatter.write_str("O11Y:Unavailable"),
+            Self::UnsupportedQuery {} => formatter.write_str("O11Y:UnsupportedQuery"),
         }
     }
 }
