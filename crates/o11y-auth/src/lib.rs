@@ -1,10 +1,15 @@
-//! Exact-sink producer authentication through the public Spiral SDK.
+//! Producer admission and delegated interactive authority through the public Spiral SDK.
 //!
-//! No credentials are retained, logged, or converted to query authority. Offline JWT
-//! verification is followed by a mandatory current installation admission check.
+//! Producer credentials are not retained. Delegated contexts forward the original user's
+//! SDK connection for one request. Credentials are never persisted or discovered ambiently.
 
+mod delegated;
 mod installation;
 
+pub use delegated::{
+    ConfigurationWritePermit, DelegatedAuthError, DelegatedAuthenticator, DelegatedContext,
+    InstallationSetup,
+};
 pub use installation::SpiralInstallationAdmission;
 
 use std::time::{SystemTime, UNIX_EPOCH};

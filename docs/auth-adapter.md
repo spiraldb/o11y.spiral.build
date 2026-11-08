@@ -1,6 +1,8 @@
 # Producer authentication adapter
 
-`o11y-auth` implements the producer-only trusted boundary for Task #5. It uses
+`o11y-auth` implements producer and delegated-user trusted boundaries for Task #5.
+The delegated request adapter is documented in [delegated-auth.md](delegated-auth.md).
+This page covers producer authentication. It uses
 public `spiral::auth::AppTokenVerifier` from pinned source
 `effb33017ee6039e2b0a69528200df81ec61e19d`, with default SDK features disabled
 and `app-token-verifier` plus `ring`. It loads no query engine or disk cache.
@@ -85,7 +87,6 @@ Tests sign real RS256 and ES256 JWTs with aws-lc-rs and serve local OIDC/JWKS
 HTTP fixtures through the actual SDK verifier. Repository and trait-provider
 doubles establish adapter semantics; the live provider tests exercise actual
 generated SDK clients against local HTTP fixtures. Neither establishes deployed
-service or native installation qualification. Interactive BFF
-OAuth, browser callbacks, real delegated-user authority and renewal of native
-installation credentials remain Task #5 work. No SPA auth provider or fake
+service or native installation qualification. Browser OAuth callbacks are owned by
+the public SDK. Deployed delegated-user qualification remains Task #5 work. No SPA auth provider or fake
 working login is mounted. No GCP deployment or external notification is made.
