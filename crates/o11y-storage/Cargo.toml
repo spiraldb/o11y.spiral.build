@@ -24,3 +24,9 @@ prost = "0.14"
 [dev-dependencies]
 uuid.workspace = true
 tokio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+reqwest.workspace = true
+spiral-sdk = { path = "../../.upstream/spiraldb/lang/rust/spiral-sdk", default-features = false, features = [
+  "private-key-auth",
+] }

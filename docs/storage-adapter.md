@@ -92,3 +92,41 @@ RUSTDOCFLAGS="-D warnings" cargo doc -p o11y-storage --no-deps
 Development uses public SDK source pinned to
 `effb33017ee6039e2b0a69528200df81ec61e19d`. No cloud deployment or released-package
 qualification is established here.
+
+## Opt-in real service qualification
+
+The `qualify_logs` example writes only to an explicitly provisioned, disposable
+`o11y-fixture-*` Project named in a private fixture manifest. It uses the registered
+App's private JWK to obtain renewable installation credentials through the public
+SDK; it never discovers personal credentials or accepts a static bearer token.
+The manifest contains version/run ID, Organization, API/auth URLs, sink ID,
+`resources.{project_id,application_id,installation_id}` and `provisioned: true`.
+Keep the JWK file and its parent private; never put it in the manifest or repository.
+
+```sh
+cargo run -p o11y-storage --example qualify_logs -- \
+  /private/path/owned-fixture/manifest.json \
+  /private/path/application-private.jwk.json \
+  https://scandal.spiraldb.dev
+```
+
+The example creates and publishes one empty `logs_qualification` Table binding on
+`main`, or reuses that binding within the same owned fixture Project. It appends
+two distinctive one-record batches with `SpiralLogsWriter`. A separately constructed
+renewable SDK connection reopens the same Table ID and scans at most 100 rows,
+checking native body/service/time/severity and official LogRecord/Resource/Scope
+protobuf decoding, including an integer above JavaScript's exact integer range.
+Each run adds two records. The overall service deadline is 120 seconds; expiry
+or failure never establishes that a remote commit did not happen. Errors identify
+only the failed stage and never print keys, tokens, payloads or raw SDK errors.
+It leaves fixture resources intact for a shared integration run; their owner must
+coordinate Project/App/Workload cleanup. Never use this fixture scan as a production
+search implementation or run it on an unrelated/customer Project.
+
+This path passed against the authorized Organization's existing development API,
+`https://api.spiraldb.dev`, authorization service `https://auth.spiraldb.com`, and
+remote ScanDAL `https://scandal.spiraldb.dev` on 2026-11-07 (America/New_York), using
+the pinned SDK source above. The first run created one Table; the final assertion
+rerun reused it. This is evidence for real SDK writes/commits and independent reads
+on that service pair, not Collector/HTTP intake, performance, failover, ambiguous
+response fault injection or production qualification. It performs no GCP deployment.
