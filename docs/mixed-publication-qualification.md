@@ -43,6 +43,11 @@ watched token files, and the unchanged restarted Collector delivered nonempty ex
 that expiry. Wrong-sink audience and generated interactive `getSink` probes with a producer
 credential returned 401. Independent SDK reads verified native values, exact large integers
 and double bits/nulls, typed record/point/span protobufs, resource/scope context and revision.
+The native checks cover sink/service identity, time, revision, name and nullable numeric
+values; family is checked for a valid range, not equality with the expected family. Native
+schema/processor UUID columns and every other native field are not independently compared
+by this harness. Exact known-protobuf equality is a separate check, not a substitute for
+those omitted native assertions.
 
 Final rows were `[9 logs, 9 spans, 72 points]` and `[6 logs, 6 spans, 48 points]`: **150 total**.
 Each exporter used a 64 KiB byte-sized persistent sending queue, one consumer, `fsync: true`,
