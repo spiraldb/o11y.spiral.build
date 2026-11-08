@@ -358,3 +358,19 @@ Local images/build cache remain; no image was pushed. No private fixture, key di
 resource or GCP operation was used. This mechanically qualifies current Linux artifacts and
 unconfigured HTTP/static behavior. Configured Linux PostgreSQL/Spiral authorization/evaluation,
 browser OAuth and chart pixels remain separate, unqualified boundaries for this artifact run.
+
+### Configured Linux intake checkpoint
+
+The [opt-in configured harness and its exact scope](configured-linux.md) qualified backend
+image `sha256:8f11cec599be9889f04b592ee3b5c4896de9a3b598a21f636a296d5a8ff08c03` from
+`2b9b920` against real committed-migration PostgreSQL and owned public Spiral resources.
+All three signals passed stock Collector HTTP/protobuf and gRPC publication before and after
+backend restart, with Linux token-file renewal past original credential expiry. Independent
+SDK native/protobuf reads matched 40 rows in the same three Tables. The
+[filtered evidence record](configured-linux-evidence.json) contains IDs/checksums and completed
+cleanup; generated private material and all owned local/cloud resources were removed.
+
+This extends the earlier health/static artifact evidence to this configured Linux intake path.
+It does not qualify later admission changes, remote PostgreSQL TLS, positive delegated-human
+interactive evaluation/browser OAuth, browser pixels, crash recovery or performance. No image
+was rebuilt/pushed and no GCP operation occurred for this proof.
