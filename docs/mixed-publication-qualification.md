@@ -109,6 +109,12 @@ SDK source. Do not point Cargo at a different target directory. The harness inte
 checks the frozen935 main/helper hashes; newer product artifacts need a separately recorded
 qualification. All modes create new fixtures and perform exact ownership-checked cleanup.
 
+This measured native runner requires the retained frozen artifacts; a clean build in a
+different checkout can have different debug-binary hashes. Accepting a freshly built fork
+requires explicit artifact provenance and separate qualification, not relabelling these
+records. Generic artifact preparation and clean-fork qualification remain part of
+[Task #22](https://github.com/spiraldb/o11y.spiral.build/issues/22).
+
 ```bash
 CARGO_UNSTABLE_BINDEPS=true cargo build --locked -p o11y --example qualify_mixed_runtime
 uv run scripts/qualify_mixed_runtime.py \
