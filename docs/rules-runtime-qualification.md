@@ -1,8 +1,12 @@
 # Rules-worker runtime qualification procedure
 
-This opt-in harness is **not run or live-qualified yet**. It is source for a bounded proof of
-the configured worker, public installation SDK, official Prometheus CLI and migrated PostgreSQL.
-Source-only policy tests do not establish a real worker or remote authority result.
+One bounded real-service run passed at clean app
+`cc9f30e7a20f3e5fd8ca91cfc7c6a57b037b9fa5` and SDK
+`60ab1a75bc127431fae15b66634251327e83536c`. It exercised the configured worker, renewable
+installation SDK flow, official Prometheus CLI and migrated PostgreSQL. The
+[filtered evidence](rules-runtime-evidence.json) separates that run from its failed saved-user
+preflight and records exact source/artifact identities, observations and cleanup. This is seeded
+configuration and installation-authorized execution, not a delegated-human API/browser proof.
 
 The fixture owns one uniquely named Project/Application/installation/Workload, one stable
 metrics-points Table and one seeded local sink/rule. At most two gauge points are sent (the
@@ -129,13 +133,77 @@ empty local ownership state before deleting generated key/token/certificate mate
 a manifest to conceal a leak. This first harness deliberately leaves live uninstall-denial proof
 out; normal cleanup uninstalls after the worker stops. Project lifecycle deletion is not physical GC.
 
-## Current validation status
+## Recorded result
 
-The integration owner reports all three new offline Rust oracle tests and scoped all-target
-clippy passing, including the nonsemantic lint correction at `b48de9b`. This agent did not build
-Rust because its completed target was removed and cold builds are prohibited. Eleven local Python
-policy tests pass, with scoped Ruff/typing checks. They cover manifest/profile isolation,
-module/engine/dependency/VCS/native build identity, tamper/path validation, absence/error/episode
-semantics, graceful worker termination, exact final snapshot/non-staleness and owned grant scope.
-No live fixture, credentials, application worker/server or Docker resource has been created by
-this source work. No live evidence exists yet.
+Two attempts used the same frozen app artifacts. Attempt `zq9lq7uu` stopped after 0.219 seconds
+with a saved-user `AuthorizationServiceError`, before provisioning any resources. Its generated
+private directory and Docker ownership state were independently verified clean. The public SDK
+`DeviceAuthBuilder.refresh_tokens(None)` then refreshed the existing saved login. Temporary
+helper/features/manifests were restored byte-for-byte before artifact/source revalidation. No
+new interactive login or consent was used. This failed preflight is not a worker qualification.
+
+Attempt `zcuk14ic` passed with the real grant-change option. The scenario took 110.210 seconds
+and cleanup 2.607 seconds, with zero scenario-budget overrun. Exactly two gauge points and two
+valid Collector exports were used. Two generated producer-to-interactive calls returned 401;
+two separate empty wrong-sink OTLP requests also returned 401. These negative requests are not
+additional published points.
+
+The stable points Table was `e00a6450-56b3-4d45-92fb-f9bcf576ed36`. Independent renewable
+installation reads verified selected native fields, exact known point/resource/scope protobufs,
+complete unique timestamps and the same native series identity. The first one-point version was
+`01a1bbd2-54a7-7530-b61b-76f3bb216d05`; the final two-point version was
+`01a1bbd3-62e9-7537-9a8d-f33b554e0267`. This is not an all-canonical-metrics-column oracle.
+
+Rule `5bc51860-d243-4bd6-b2d2-8c2f8b8ca57c` evaluated `o11y_rules_probe > 0` using the
+officially discovered alias, interval 15 seconds and `for` 15 seconds. Its healthy pending slot was
+`1794152505509` ms. Clean SIGTERM exited zero, and the entire stopped pending state/definition/
+schedule matched the prior observation. The restarted worker fired at `1794152520509` ms with
+the original active-since time and exact seven-label fixture map. All successful observations
+identified the admitted sink revision, exact Table/version and protocol 1 /
+`prometheus-v0.316.0` / `otlp-underscore-suffix-v1`.
+
+The owned installation's read grant was reduced through the public Apps SDK. Direct SDK denial
+was observed 0.295 seconds after successful approval, 1.037 seconds including the grant change
+call. Those are observations from this run, not an immediate or universal revocation guarantee.
+The worker's fresh post-approval slot `1794152535509` recorded `error/not_found`; its full firing
+instance, last-success time and source stayed equal to the previous firing observation. Restoring
+the original grant produced healthy firing at a fresh post-restoration slot without changing
+episode identity.
+
+The actual zero point resolved the instance at logical time `1794152565509` ms. Its source was
+exactly the independently verified final two-point version, and the first point was only 82,306
+ms old, within the five-minute lookback. Thus this observation does not rely on ordinary
+staleness to explain absence. The resolved instance retains its last-present value `"1"`.
+Disabling produced definition revision 2, reset state to `never` and stayed unchanged for more
+than one interval while the worker remained alive.
+
+The Rust main, renewal helper and qualifier were frozen from clean `cc9f30e`; hashes and
+compiler/lock identities are in the filtered report. The Go worker deliberately retains its
+actual earlier build source `8971a12e97736358eba24f04a8ad75e59dd969f3`, SHA-256
+`188e76872425c967902de1f8f93f1aee7bc2c6450eed68e634863982ce26077d`, Go 1.27.3 and
+`go build -trimpath` provenance. Its unchanged module tree, go.mod/go.sum, exact main module,
+pinned Prometheus/translator build identities, clean VCS state and native settings all passed
+validation against the live candidate. It was not rebuilt or relabelled as Go source `cc9f30e`.
+These are native macOS/arm64 app artifacts with local Docker dependencies, not a configured
+Linux or GCP deployment proof.
+
+Cleanup previewed and removed only the owned Project/Application/installation/Workload. Four
+fresh operator SDK reads returned 404; the integration owner independently verified the actual
+empty manifest, absent generated private directory, all recorded PIDs gone and empty exact-owner
+Docker container/volume/network state. No fixture remains. Project removal is lifecycle deletion,
+not proof of physical garbage collection. Committed JSON omits operator paths, credentials and
+raw SDK error bodies; raw local evidence and immutable artifacts remain separately retained.
+
+## Validation and limits
+
+The integration owner reported all three offline Rust oracle tests and scoped all-target clippy
+passing. Eleven local Python policy tests, scoped Ruff/typing, formatting and diff checks passed
+before the run. The report update itself uses only local evidence inspection and invariant/JSON
+checks; it does not rebuild or repeat the live run.
+
+This qualifies one seeded metrics-only sink/rule, a real renewable installation credential flow,
+selected native/known-protobuf data, ordinary graceful restart, grant-denial recovery and alert
+condition transitions. It does not qualify operation beyond the original installation-token
+expiry, live uninstall denial, hard-crash/lease-expiry recovery, multiple replicas, all metric
+families, capacity, all canonical metrics fields, delegated-human APIs/browser, outbox delivery,
+silences, recording writes, GCP or physical GC. The broader Task #15 acceptance remains open.

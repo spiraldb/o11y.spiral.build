@@ -1,0 +1,650 @@
+{
+  "qualification": "bounded real rules-worker and native metrics functional proof",
+  "live_source": {
+    "app_commit": "cc9f30e7a20f3e5fd8ca91cfc7c6a57b037b9fa5",
+    "app_dirty": false,
+    "spiral_commit": "60ab1a75bc127431fae15b66634251327e83536c",
+    "spiral_dirty": false,
+    "spiral_pin_sha256": "a6d1224ad51522723e91b36c9be58a1a4e4430712cd9049a0a7b82a7ed283b98",
+    "cargo_lock_sha256": "a32effb780782938d8d20d9189b2da553dfe8f3412fe99fbbe79616684eed7b9",
+    "rust_toolchain_sha256": "b764f65d4a7adefacad6656b92b7397416d09551f02c96fd1fa18323e4075c82"
+  },
+  "rust_artifact_build": {
+    "system": "Darwin",
+    "machine": "arm64",
+    "rustc_host": "aarch64-apple-darwin",
+    "rustc": "rustc 1.101.0-nightly (7189d39d9 2026-10-22)\nbinary: rustc\ncommit-hash: 7189d39d9ce936881b8132c6addeaf3e295cd455\ncommit-date: 2026-10-22\nhost: aarch64-apple-darwin\nrelease: 1.101.0-nightly\nLLVM version: 23.1.4",
+    "cargo": "cargo 1.101.0-nightly (15be64aa0 2026-10-20)",
+    "profile": "debug",
+    "commands": [
+      [
+        "cargo",
+        "build",
+        "--locked",
+        "--message-format=json",
+        "-p",
+        "o11y",
+        "--bin",
+        "o11y",
+        "--example",
+        "qualify_rules_runtime"
+      ],
+      [
+        "cargo",
+        "build",
+        "--locked",
+        "--message-format=json",
+        "-p",
+        "o11y-ingest",
+        "--example",
+        "renew_collector_token"
+      ]
+    ]
+  },
+  "rust_artifacts": {
+    "o11y": {
+      "path": "o11y",
+      "size": 174534568,
+      "sha256": "a3ac9ff6b19d3f533ee3fe7669dc45d7d9b4f88daac91125634b839df04a3f6b"
+    },
+    "renew_collector_token": {
+      "path": "renew_collector_token",
+      "size": 28473464,
+      "sha256": "0098d9896f443df5eb59ec7fe499f6f86697f58c4e549d25b0573e9f89fc9575"
+    },
+    "qualify_rules_runtime": {
+      "path": "qualify_rules_runtime",
+      "size": 158590984,
+      "sha256": "5d16fecf563a54f913eea0d65bc73f5288f4f5d2037f4143168148edccf9cc53"
+    }
+  },
+  "go_worker": {
+    "version": 1,
+    "path": "prometheus-worker",
+    "size": 26830418,
+    "sha256": "188e76872425c967902de1f8f93f1aee7bc2c6450eed68e634863982ce26077d",
+    "source_app_commit": "8971a12e97736358eba24f04a8ad75e59dd969f3",
+    "source_tree_sha256": "f0d54337ec8b84eaac4198e0222f1a656953a787750f545ad1ef697ba41fbc2e",
+    "go_mod_sha256": "206071c64c20d19d0226e59a71c5921ddc519c6fcaaccd6c625d26c553d5c561",
+    "go_sum_sha256": "8bd4dfdd0c7f346f9562f7ce778f47c625c30dcf1de1f6449c6469b6b2042f02",
+    "go_version": "go1.27.3"
+  },
+  "go_build_record": {
+    "source_app_commit": "8971a12e97736358eba24f04a8ad75e59dd969f3",
+    "source_dirty": false,
+    "module": "github.com/spiraldb/o11y.spiral.build/adapters/prometheus",
+    "working_directory_relative": "adapters/prometheus",
+    "command": [
+      "go",
+      "build",
+      "-trimpath",
+      "-o",
+      "<frozen-output>",
+      "."
+    ],
+    "command_output_path_redacted": true,
+    "go_version": "go1.27.3",
+    "sha256": "188e76872425c967902de1f8f93f1aee7bc2c6450eed68e634863982ce26077d",
+    "size": 26830418
+  },
+  "provenance_checks": {
+    "rust_and_go_worker_hashes_revalidated_by_integration_owner": true,
+    "go_module_tree_and_go_mod_go_sum_match_live_app": true,
+    "go_native_module_dependencies_and_clean_vcs_build_checked": true,
+    "temporary_sdk_refresh_helper_feature_manifest_changes_restored_byte_for_byte_before_revalidation": true,
+    "build_provenance_is_not_hermetic_attestation": true
+  },
+  "invocation": [
+    "uv",
+    "run",
+    "scripts/qualify_rules_runtime.py",
+    "--artifacts",
+    "<frozen-bundle>",
+    "--organization-id",
+    "<authorized-Organization>",
+    "--exercise-grant-change"
+  ],
+  "invocation_operator_paths_and_organization_redacted": true,
+  "attempts": [
+    {
+      "label": "zq9lq7uu",
+      "source_app_commit": "cc9f30e7a20f3e5fd8ca91cfc7c6a57b037b9fa5",
+      "result": "failed saved-user preflight before provisioning",
+      "error_type": "AuthorizationServiceError",
+      "scenario_elapsed_seconds": 0.219,
+      "cleanup_elapsed_seconds": 0.0,
+      "scenario_budget_seconds": 360,
+      "scenario_budget_overrun_seconds": 0,
+      "provisioned_resources": 0,
+      "published_points": 0,
+      "local_resources_empty": true,
+      "fixture_resources_empty": true,
+      "private_material_destroyed": true,
+      "integration_owner_independently_verified_private_and_docker_cleanup": true
+    },
+    {
+      "label": "zcuk14ic",
+      "source_app_commit": "cc9f30e7a20f3e5fd8ca91cfc7c6a57b037b9fa5",
+      "result": "passed",
+      "scenario_elapsed_seconds": 110.21,
+      "cleanup_elapsed_seconds": 2.607,
+      "scenario_budget_seconds": 360,
+      "scenario_budget_overrun_seconds": 0,
+      "core_qualified": true,
+      "grant_denial_qualified": true,
+      "owned_cloud_ids": {
+        "project_id": "o11y-fixture-668140",
+        "application_id": "client_6U4PIXRlZp4m",
+        "installation_id": "inst_RI0CvGHySAHP",
+        "workload_id": "work_xsY5E1vg0XMx"
+      },
+      "native_oracles": {
+        "first": {
+          "nativeProtoContextEqual": true,
+          "oneSeriesIdentity": true,
+          "pointCount": 1,
+          "tableId": "e00a6450-56b3-4d45-92fb-f9bcf576ed36",
+          "versionId": "01a1bbd2-54a7-7530-b61b-76f3bb216d05"
+        },
+        "final": {
+          "nativeProtoContextEqual": true,
+          "oneSeriesIdentity": true,
+          "pointCount": 2,
+          "tableId": "e00a6450-56b3-4d45-92fb-f9bcf576ed36",
+          "versionId": "01a1bbd3-62e9-7537-9a8d-f33b554e0267"
+        }
+      },
+      "proof": {
+        "table_id": "e00a6450-56b3-4d45-92fb-f9bcf576ed36",
+        "rule_id": "5bc51860-d243-4bd6-b2d2-8c2f8b8ca57c",
+        "points": [
+          {
+            "time": 1794152483203236000,
+            "value": 1
+          },
+          {
+            "time": 1794152552817360000,
+            "value": 0
+          }
+        ],
+        "definition": {
+          "id": "5bc51860-d243-4bd6-b2d2-8c2f8b8ca57c",
+          "revision": 2,
+          "sinkId": "d29cf93d-a99c-4b5b-8bd1-88a42931f237",
+          "spec": {
+            "name": "rules-29584a5f52ca4f0086724c52b8373cab",
+            "metricName": "o11y_rules_probe",
+            "serviceName": "o11y-rules-proof",
+            "query": "o11y_rules_probe > 0",
+            "intervalSeconds": 15,
+            "forSeconds": 15,
+            "isEnabled": false
+          }
+        },
+        "versions": [
+          "01a1bbd2-54a7-7530-b61b-76f3bb216d05",
+          "01a1bbd3-62e9-7537-9a8d-f33b554e0267"
+        ],
+        "alias": "o11y_rules_probe",
+        "expected_labels": {
+          "__name__": "o11y_rules_probe",
+          "fixture": "29584a5f52ca4f0086724c52b8373cab",
+          "job": "o11y-rules-proof",
+          "otel_scope_name": "rules-proof",
+          "otel_scope_schema_url": "rules-scope-schema",
+          "otel_scope_version": "1",
+          "service_name": "o11y-rules-proof"
+        },
+        "protocol": 1,
+        "engine": "prometheus-v0.316.0",
+        "mapping": "otlp-underscore-suffix-v1"
+      },
+      "observations": {
+        "pending": {
+          "definition": {
+            "id": "5bc51860-d243-4bd6-b2d2-8c2f8b8ca57c",
+            "revision": 1,
+            "sinkId": "d29cf93d-a99c-4b5b-8bd1-88a42931f237",
+            "spec": {
+              "name": "rules-29584a5f52ca4f0086724c52b8373cab",
+              "metricName": "o11y_rules_probe",
+              "serviceName": "o11y-rules-proof",
+              "query": "o11y_rules_probe > 0",
+              "intervalSeconds": 15,
+              "forSeconds": 15,
+              "isEnabled": true
+            }
+          },
+          "ruleRevision": 1,
+          "nextEvaluationAtMs": 1794152520509,
+          "isEvaluating": false,
+          "evaluation": {
+            "evaluationTimeMs": 1794152505509,
+            "completedAtMs": 1794152508045,
+            "lastSuccessTimeMs": 1794152505509,
+            "missedEvaluations": 0,
+            "health": "ok",
+            "error": null,
+            "source": {
+              "sinkRevision": 1,
+              "tableId": "e00a6450-56b3-4d45-92fb-f9bcf576ed36",
+              "versionId": "01a1bbd2-54a7-7530-b61b-76f3bb216d05",
+              "protocolVersion": 1,
+              "engine": "prometheus-v0.316.0",
+              "mapping": "otlp-underscore-suffix-v1"
+            },
+            "warnings": [],
+            "infos": [],
+            "instances": [
+              {
+                "labels": {
+                  "__name__": "o11y_rules_probe",
+                  "fixture": "29584a5f52ca4f0086724c52b8373cab",
+                  "job": "o11y-rules-proof",
+                  "otel_scope_name": "rules-proof",
+                  "otel_scope_schema_url": "rules-scope-schema",
+                  "otel_scope_version": "1",
+                  "service_name": "o11y-rules-proof"
+                },
+                "condition": "pending",
+                "activeSinceMs": 1794152505509,
+                "firingSinceMs": null,
+                "resolvedAtMs": null,
+                "lastSeenMs": 1794152505509,
+                "value": "1"
+              }
+            ]
+          }
+        },
+        "stopped_pending": {
+          "definition": {
+            "id": "5bc51860-d243-4bd6-b2d2-8c2f8b8ca57c",
+            "revision": 1,
+            "sinkId": "d29cf93d-a99c-4b5b-8bd1-88a42931f237",
+            "spec": {
+              "name": "rules-29584a5f52ca4f0086724c52b8373cab",
+              "metricName": "o11y_rules_probe",
+              "serviceName": "o11y-rules-proof",
+              "query": "o11y_rules_probe > 0",
+              "intervalSeconds": 15,
+              "forSeconds": 15,
+              "isEnabled": true
+            }
+          },
+          "ruleRevision": 1,
+          "nextEvaluationAtMs": 1794152520509,
+          "isEvaluating": false,
+          "evaluation": {
+            "evaluationTimeMs": 1794152505509,
+            "completedAtMs": 1794152508045,
+            "lastSuccessTimeMs": 1794152505509,
+            "missedEvaluations": 0,
+            "health": "ok",
+            "error": null,
+            "source": {
+              "sinkRevision": 1,
+              "tableId": "e00a6450-56b3-4d45-92fb-f9bcf576ed36",
+              "versionId": "01a1bbd2-54a7-7530-b61b-76f3bb216d05",
+              "protocolVersion": 1,
+              "engine": "prometheus-v0.316.0",
+              "mapping": "otlp-underscore-suffix-v1"
+            },
+            "warnings": [],
+            "infos": [],
+            "instances": [
+              {
+                "labels": {
+                  "__name__": "o11y_rules_probe",
+                  "fixture": "29584a5f52ca4f0086724c52b8373cab",
+                  "job": "o11y-rules-proof",
+                  "otel_scope_name": "rules-proof",
+                  "otel_scope_schema_url": "rules-scope-schema",
+                  "otel_scope_version": "1",
+                  "service_name": "o11y-rules-proof"
+                },
+                "condition": "pending",
+                "activeSinceMs": 1794152505509,
+                "firingSinceMs": null,
+                "resolvedAtMs": null,
+                "lastSeenMs": 1794152505509,
+                "value": "1"
+              }
+            ]
+          }
+        },
+        "firing_after_restart": {
+          "definition": {
+            "id": "5bc51860-d243-4bd6-b2d2-8c2f8b8ca57c",
+            "revision": 1,
+            "sinkId": "d29cf93d-a99c-4b5b-8bd1-88a42931f237",
+            "spec": {
+              "name": "rules-29584a5f52ca4f0086724c52b8373cab",
+              "metricName": "o11y_rules_probe",
+              "serviceName": "o11y-rules-proof",
+              "query": "o11y_rules_probe > 0",
+              "intervalSeconds": 15,
+              "forSeconds": 15,
+              "isEnabled": true
+            }
+          },
+          "ruleRevision": 1,
+          "nextEvaluationAtMs": 1794152535509,
+          "isEvaluating": false,
+          "evaluation": {
+            "evaluationTimeMs": 1794152520509,
+            "completedAtMs": 1794152522879,
+            "lastSuccessTimeMs": 1794152520509,
+            "missedEvaluations": 0,
+            "health": "ok",
+            "error": null,
+            "source": {
+              "sinkRevision": 1,
+              "tableId": "e00a6450-56b3-4d45-92fb-f9bcf576ed36",
+              "versionId": "01a1bbd2-54a7-7530-b61b-76f3bb216d05",
+              "protocolVersion": 1,
+              "engine": "prometheus-v0.316.0",
+              "mapping": "otlp-underscore-suffix-v1"
+            },
+            "warnings": [],
+            "infos": [],
+            "instances": [
+              {
+                "labels": {
+                  "__name__": "o11y_rules_probe",
+                  "fixture": "29584a5f52ca4f0086724c52b8373cab",
+                  "job": "o11y-rules-proof",
+                  "otel_scope_name": "rules-proof",
+                  "otel_scope_schema_url": "rules-scope-schema",
+                  "otel_scope_version": "1",
+                  "service_name": "o11y-rules-proof"
+                },
+                "condition": "firing",
+                "activeSinceMs": 1794152505509,
+                "firingSinceMs": 1794152520509,
+                "resolvedAtMs": null,
+                "lastSeenMs": 1794152520509,
+                "value": "1"
+              }
+            ]
+          }
+        },
+        "grant_error": {
+          "definition": {
+            "id": "5bc51860-d243-4bd6-b2d2-8c2f8b8ca57c",
+            "revision": 1,
+            "sinkId": "d29cf93d-a99c-4b5b-8bd1-88a42931f237",
+            "spec": {
+              "name": "rules-29584a5f52ca4f0086724c52b8373cab",
+              "metricName": "o11y_rules_probe",
+              "serviceName": "o11y-rules-proof",
+              "query": "o11y_rules_probe > 0",
+              "intervalSeconds": 15,
+              "forSeconds": 15,
+              "isEnabled": true
+            }
+          },
+          "ruleRevision": 1,
+          "nextEvaluationAtMs": 1794152550509,
+          "isEvaluating": false,
+          "evaluation": {
+            "evaluationTimeMs": 1794152535509,
+            "completedAtMs": 1794152536879,
+            "lastSuccessTimeMs": 1794152520509,
+            "missedEvaluations": 0,
+            "health": "error",
+            "error": "not_found",
+            "source": {
+              "sinkRevision": 1,
+              "tableId": "e00a6450-56b3-4d45-92fb-f9bcf576ed36",
+              "versionId": "01a1bbd2-54a7-7530-b61b-76f3bb216d05",
+              "protocolVersion": 1,
+              "engine": "prometheus-v0.316.0",
+              "mapping": "otlp-underscore-suffix-v1"
+            },
+            "warnings": [],
+            "infos": [],
+            "instances": [
+              {
+                "labels": {
+                  "__name__": "o11y_rules_probe",
+                  "fixture": "29584a5f52ca4f0086724c52b8373cab",
+                  "job": "o11y-rules-proof",
+                  "otel_scope_name": "rules-proof",
+                  "otel_scope_schema_url": "rules-scope-schema",
+                  "otel_scope_version": "1",
+                  "service_name": "o11y-rules-proof"
+                },
+                "condition": "firing",
+                "activeSinceMs": 1794152505509,
+                "firingSinceMs": 1794152520509,
+                "resolvedAtMs": null,
+                "lastSeenMs": 1794152520509,
+                "value": "1"
+              }
+            ]
+          }
+        },
+        "grant_recovered": {
+          "definition": {
+            "id": "5bc51860-d243-4bd6-b2d2-8c2f8b8ca57c",
+            "revision": 1,
+            "sinkId": "d29cf93d-a99c-4b5b-8bd1-88a42931f237",
+            "spec": {
+              "name": "rules-29584a5f52ca4f0086724c52b8373cab",
+              "metricName": "o11y_rules_probe",
+              "serviceName": "o11y-rules-proof",
+              "query": "o11y_rules_probe > 0",
+              "intervalSeconds": 15,
+              "forSeconds": 15,
+              "isEnabled": true
+            }
+          },
+          "ruleRevision": 1,
+          "nextEvaluationAtMs": 1794152565509,
+          "isEvaluating": false,
+          "evaluation": {
+            "evaluationTimeMs": 1794152550509,
+            "completedAtMs": 1794152552358,
+            "lastSuccessTimeMs": 1794152550509,
+            "missedEvaluations": 0,
+            "health": "ok",
+            "error": null,
+            "source": {
+              "sinkRevision": 1,
+              "tableId": "e00a6450-56b3-4d45-92fb-f9bcf576ed36",
+              "versionId": "01a1bbd2-54a7-7530-b61b-76f3bb216d05",
+              "protocolVersion": 1,
+              "engine": "prometheus-v0.316.0",
+              "mapping": "otlp-underscore-suffix-v1"
+            },
+            "warnings": [],
+            "infos": [],
+            "instances": [
+              {
+                "labels": {
+                  "__name__": "o11y_rules_probe",
+                  "fixture": "29584a5f52ca4f0086724c52b8373cab",
+                  "job": "o11y-rules-proof",
+                  "otel_scope_name": "rules-proof",
+                  "otel_scope_schema_url": "rules-scope-schema",
+                  "otel_scope_version": "1",
+                  "service_name": "o11y-rules-proof"
+                },
+                "condition": "firing",
+                "activeSinceMs": 1794152505509,
+                "firingSinceMs": 1794152520509,
+                "resolvedAtMs": null,
+                "lastSeenMs": 1794152550509,
+                "value": "1"
+              }
+            ]
+          }
+        },
+        "resolved": {
+          "definition": {
+            "id": "5bc51860-d243-4bd6-b2d2-8c2f8b8ca57c",
+            "revision": 1,
+            "sinkId": "d29cf93d-a99c-4b5b-8bd1-88a42931f237",
+            "spec": {
+              "name": "rules-29584a5f52ca4f0086724c52b8373cab",
+              "metricName": "o11y_rules_probe",
+              "serviceName": "o11y-rules-proof",
+              "query": "o11y_rules_probe > 0",
+              "intervalSeconds": 15,
+              "forSeconds": 15,
+              "isEnabled": true
+            }
+          },
+          "ruleRevision": 1,
+          "nextEvaluationAtMs": 1794152580509,
+          "isEvaluating": false,
+          "evaluation": {
+            "evaluationTimeMs": 1794152565509,
+            "completedAtMs": 1794152568584,
+            "lastSuccessTimeMs": 1794152565509,
+            "missedEvaluations": 0,
+            "health": "ok",
+            "error": null,
+            "source": {
+              "sinkRevision": 1,
+              "tableId": "e00a6450-56b3-4d45-92fb-f9bcf576ed36",
+              "versionId": "01a1bbd3-62e9-7537-9a8d-f33b554e0267",
+              "protocolVersion": 1,
+              "engine": "prometheus-v0.316.0",
+              "mapping": "otlp-underscore-suffix-v1"
+            },
+            "warnings": [],
+            "infos": [],
+            "instances": [
+              {
+                "labels": {
+                  "__name__": "o11y_rules_probe",
+                  "fixture": "29584a5f52ca4f0086724c52b8373cab",
+                  "job": "o11y-rules-proof",
+                  "otel_scope_name": "rules-proof",
+                  "otel_scope_schema_url": "rules-scope-schema",
+                  "otel_scope_version": "1",
+                  "service_name": "o11y-rules-proof"
+                },
+                "condition": "resolved",
+                "activeSinceMs": 1794152505509,
+                "firingSinceMs": 1794152520509,
+                "resolvedAtMs": 1794152565509,
+                "lastSeenMs": 1794152550509,
+                "value": "1"
+              }
+            ]
+          }
+        },
+        "disabled": {
+          "definition": {
+            "id": "5bc51860-d243-4bd6-b2d2-8c2f8b8ca57c",
+            "revision": 2,
+            "sinkId": "d29cf93d-a99c-4b5b-8bd1-88a42931f237",
+            "spec": {
+              "name": "rules-29584a5f52ca4f0086724c52b8373cab",
+              "metricName": "o11y_rules_probe",
+              "serviceName": "o11y-rules-proof",
+              "query": "o11y_rules_probe > 0",
+              "intervalSeconds": 15,
+              "forSeconds": 15,
+              "isEnabled": false
+            }
+          },
+          "ruleRevision": 2,
+          "nextEvaluationAtMs": 1794152584087,
+          "isEvaluating": false,
+          "evaluation": {
+            "evaluationTimeMs": null,
+            "completedAtMs": null,
+            "lastSuccessTimeMs": null,
+            "missedEvaluations": 0,
+            "health": "never",
+            "error": null,
+            "source": null,
+            "warnings": [],
+            "infos": [],
+            "instances": []
+          }
+        }
+      },
+      "grant_timing": {
+        "grant_approved_at_unix_ms": 1794152523646,
+        "grant_reduction_call_seconds": 0.742,
+        "grant_denial_observed_after_seconds": 1.037,
+        "read_denial_after_approval_seconds": 0.295,
+        "grant_restored_at_unix_ms": 1794152537895
+      },
+      "first_sample_age_at_resolution_ms": 82306,
+      "pending_worker_sigterm_exit_code": 0,
+      "disabled_state_unchanged_for_at_least_seconds": 16,
+      "disabled_worker_alive_before_and_after_wait": true,
+      "cleanup": {
+        "fresh_public_read_statuses": {
+          "project_id": 404,
+          "application_id": 404,
+          "installation_id": 404,
+          "workload_id": 404
+        },
+        "fixture_resources_empty": true,
+        "private_material_destroyed": true,
+        "local_resources_empty": true,
+        "integration_owner_independent_four_fresh_public_reads_404": true,
+        "integration_owner_verified_actual_manifest_empty_private_absent_recorded_pids_gone_exact_owner_docker_empty": true,
+        "project_removal": "lifecycle deletion; physical GC unqualified"
+      }
+    }
+  ],
+  "saved_login_refresh_between_attempts": {
+    "method": "public DeviceAuthBuilder.refresh_tokens(None)",
+    "result": "succeeded",
+    "new_interactive_login_or_consent": false,
+    "saved_tokens_or_credentials_copied_to_report": false
+  },
+  "request_units": {
+    "published_gauge_points": 2,
+    "valid_collector_exports": 2,
+    "producer_interactive_api_negative_calls": 2,
+    "producer_interactive_http_status": 401,
+    "empty_wrong_sink_otlp_negative_requests": 2,
+    "wrong_sink_http_status": 401,
+    "negative_calls_are_not_published_points": true
+  },
+  "qualified_native_oracle_scope": {
+    "selected_fields": [
+      "time_unix_nano",
+      "value_int",
+      "family",
+      "metric_name",
+      "sink_revision",
+      "sink_id",
+      "schema_revision",
+      "processor_revision",
+      "service_name",
+      "series_key"
+    ],
+    "exact_known_protobufs": [
+      "point_proto",
+      "resource_proto",
+      "scope_proto"
+    ],
+    "complete_unique_timestamp_coverage": true,
+    "one_full_series_identity": true,
+    "all_canonical_metrics_columns": false
+  },
+  "limits": {
+    "seeded_local_pg_sink_and_rule_only": true,
+    "configuration_control_api_qualified": false,
+    "delegated_query_api_qualified": false,
+    "human_oauth_or_browser_qualified": false,
+    "renewable_installation_credential_flow_qualified": true,
+    "beyond_original_installation_token_expiry_qualified": false,
+    "uninstall_during_worker_qualified": false,
+    "notification_delivery_qualified": false,
+    "durable_outbox_silences_recording_rules_qualified": false,
+    "all_metric_families_or_capacity_qualified": false,
+    "hard_crash_lease_expiry_or_multi_replica_live_qualified": false,
+    "gcp_deployment_or_paid_benchmark_used": false,
+    "physical_gc_qualified": false
+  }
+}
