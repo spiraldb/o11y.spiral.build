@@ -58,6 +58,7 @@ impl InstallationAdmission for Installation {
 }
 #[derive(Debug, PartialEq)]
 struct PublishedRequest {
+    signal: Signal,
     snapshot: SinkSnapshot,
     raw: Vec<u8>,
 }
@@ -78,6 +79,7 @@ impl LogsPublisher for Publisher {
     ) -> BoxFuture<'_, Result<(), PublishError>> {
         Box::pin(async move {
             self.captured.lock().push(PublishedRequest {
+                signal: Signal::Logs,
                 snapshot: sink.snapshot().clone(),
                 raw: logs.raw().to_vec(),
             });
@@ -98,6 +100,7 @@ impl TracesPublisher for Publisher {
     ) -> BoxFuture<'_, Result<(), PublishError>> {
         Box::pin(async move {
             self.captured.lock().push(PublishedRequest {
+                signal: Signal::Traces,
                 snapshot: sink.snapshot().clone(),
                 raw: traces.raw().to_vec(),
             });
@@ -264,6 +267,7 @@ async fn success_waits_for_publication_and_preserves_checked_snapshot_and_wire_b
     assert_eq!(
         fixture.publisher.captured.lock()[0],
         PublishedRequest {
+            signal: Signal::Logs,
             snapshot: fixture.snapshot.clone(),
             raw: payload().to_vec()
         }
@@ -437,3 +441,6 @@ async fn failed_body_stream_is_retryable_and_unsupported_methods_use_protobuf() 
 
 #[path = "grpc_tests.rs"]
 mod grpc_tests;
+
+#[path = "metrics_tests.rs"]
+mod metrics_tests;

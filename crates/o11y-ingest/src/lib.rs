@@ -1,4 +1,4 @@
-//! Bounded OTLP/HTTP and gRPC logs/traces intake. Success follows synchronous publication, never a queue handoff.
+//! Bounded OTLP/HTTP and gRPC logs/traces/metrics intake. Success follows synchronous publication, never a queue handoff.
 
 use std::error::Error as _;
 use std::sync::Arc;
@@ -16,8 +16,9 @@ use http_body_util::LengthLimitError;
 use o11y_auth::{AdmissionError, AuthenticatedSink, InstallationAdmission, ProducerAuthenticator};
 use o11y_model::{Signal, SinkId, SinkRepository};
 use o11y_telemetry::otlp::collector::logs::v1::ExportLogsServiceResponse;
+use o11y_telemetry::otlp::collector::metrics::v1::ExportMetricsServiceResponse;
 use o11y_telemetry::otlp::collector::trace::v1::ExportTraceServiceResponse;
-use o11y_telemetry::{Logs, Traces};
+use o11y_telemetry::{Logs, Metrics, Traces};
 use prost::Message;
 use tokio::sync::Semaphore;
 use tokio::time::timeout;
@@ -61,6 +62,24 @@ pub trait TracesPublisher: Send + Sync + 'static {
         sink: AuthenticatedSink,
         traces: Traces,
     ) -> BoxFuture<'_, Result<(), PublishError>>;
+}
+
+/// Metrics publication has the same synchronous, checked-revision contract as [`LogsPublisher`].
+/// Point families, temporality, exemplars and typed values remain official OTLP data; intake
+/// supplies no aggregation, normalization or deduplication. HTTP retains received bytes while
+/// official tonic decoding normalizes known protobuf fields.
+pub trait MetricsPublisher: Send + Sync + 'static {
+    fn publish(
+        &self,
+        sink: AuthenticatedSink,
+        metrics: Metrics,
+    ) -> BoxFuture<'_, Result<(), PublishError>>;
+}
+struct DisabledMetrics;
+impl MetricsPublisher for DisabledMetrics {
+    fn publish(&self, _: AuthenticatedSink, _: Metrics) -> BoxFuture<'_, Result<(), PublishError>> {
+        Box::pin(async { Err(PublishError::NotFound) })
+    }
 }
 
 struct DisabledTraces;
@@ -112,13 +131,16 @@ impl Default for IntakeLimits {
     }
 }
 
-struct Intake<R, I, P, T> {
+struct Intake<R, I, P, T, M> {
     authenticator: ProducerAuthenticator<R, I>,
     publisher: P,
     traces: T,
+    metrics: M,
     limits: IntakeLimits,
     permits: Semaphore,
 }
+
+type IntakeState<R, I, P, T, M> = State<Arc<Intake<R, I, P, T, M>>>;
 
 /// Compose only the logs OTLP route. No unauthenticated or no-op publisher is supplied.
 /// The host must separately bound connections/headers and configure TLS at its public origin.
@@ -137,10 +159,11 @@ where
             authenticator,
             publisher,
             traces: DisabledTraces,
+            metrics: DisabledMetrics,
             limits,
             permits: Semaphore::new(limits.max_concurrent_requests),
         }),
-        false,
+        Signals::Logs,
     )
 }
 
@@ -164,24 +187,68 @@ where
         authenticator,
         publisher,
         traces,
+        metrics: DisabledMetrics,
         limits,
         permits: Semaphore::new(limits.max_concurrent_requests),
     });
-    http_router(state.clone(), true).merge(grpc::router(state))
+    http_router(state.clone(), Signals::LogsTraces).merge(grpc::router(state, false))
 }
 
-fn http_router<R, I, P, T>(state: Arc<Intake<R, I, P, T>>, include_traces: bool) -> Router
+/// Compose HTTP and official gRPC logs, traces and metrics with one shared set of bounds.
+/// Existing [`signals_router`] remains logs/traces only. All enabled requests use a single
+/// checked sink revision and require synchronous publication before success; metrics are not
+/// aggregated, normalized or deduplicated by intake. The host owns HTTP/2, TLS and headers.
+pub fn all_signals_router<R, I, P, T, M>(
+    authenticator: ProducerAuthenticator<R, I>,
+    publisher: P,
+    traces: T,
+    metrics: M,
+    limits: IntakeLimits,
+) -> Router
 where
     R: SinkRepository + 'static,
     I: InstallationAdmission + 'static,
     P: LogsPublisher,
     T: TracesPublisher,
+    M: MetricsPublisher,
 {
-    let mut router = Router::new().route("/sinks/{sink_id}/v1/logs", post(export::<R, I, P, T>));
-    if include_traces {
+    let state = Arc::new(Intake {
+        authenticator,
+        publisher,
+        traces,
+        metrics,
+        limits,
+        permits: Semaphore::new(limits.max_concurrent_requests),
+    });
+    http_router(state.clone(), Signals::All).merge(grpc::router(state, true))
+}
+
+#[derive(Clone, Copy)]
+enum Signals {
+    Logs,
+    LogsTraces,
+    All,
+}
+
+fn http_router<R, I, P, T, M>(state: Arc<Intake<R, I, P, T, M>>, signals: Signals) -> Router
+where
+    R: SinkRepository + 'static,
+    I: InstallationAdmission + 'static,
+    P: LogsPublisher,
+    T: TracesPublisher,
+    M: MetricsPublisher,
+{
+    let mut router = Router::new().route("/sinks/{sink_id}/v1/logs", post(export::<R, I, P, T, M>));
+    if matches!(signals, Signals::LogsTraces | Signals::All) {
         router = router.route(
             "/sinks/{sink_id}/v1/traces",
-            post(export_traces::<R, I, P, T>),
+            post(export_traces::<R, I, P, T, M>),
+        );
+    }
+    if matches!(signals, Signals::All) {
+        router = router.route(
+            "/sinks/{sink_id}/v1/metrics",
+            post(export_metrics::<R, I, P, T, M>),
         );
     }
     router
@@ -197,8 +264,8 @@ where
         .with_state(state)
 }
 
-async fn export_traces<R, I, P, T>(
-    State(state): State<Arc<Intake<R, I, P, T>>>,
+async fn export_traces<R, I, P, T, M>(
+    State(state): IntakeState<R, I, P, T, M>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response
@@ -207,12 +274,13 @@ where
     I: InstallationAdmission + 'static,
     P: LogsPublisher,
     T: TracesPublisher,
+    M: MetricsPublisher,
 {
     export_signal(state, path, request, Signal::Traces).await
 }
 
-async fn export<R, I, P, T>(
-    State(state): State<Arc<Intake<R, I, P, T>>>,
+async fn export_metrics<R, I, P, T, M>(
+    State(state): IntakeState<R, I, P, T, M>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response
@@ -221,12 +289,28 @@ where
     I: InstallationAdmission + 'static,
     P: LogsPublisher,
     T: TracesPublisher,
+    M: MetricsPublisher,
+{
+    export_signal(state, path, request, Signal::Metrics).await
+}
+
+async fn export<R, I, P, T, M>(
+    State(state): IntakeState<R, I, P, T, M>,
+    path: Result<Path<String>, PathRejection>,
+    request: Request,
+) -> Response
+where
+    R: SinkRepository + 'static,
+    I: InstallationAdmission + 'static,
+    P: LogsPublisher,
+    T: TracesPublisher,
+    M: MetricsPublisher,
 {
     export_signal(state, path, request, Signal::Logs).await
 }
 
-async fn export_signal<R, I, P, T>(
-    state: Arc<Intake<R, I, P, T>>,
+async fn export_signal<R, I, P, T, M>(
+    state: Arc<Intake<R, I, P, T, M>>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
     signal: Signal,
@@ -236,6 +320,7 @@ where
     I: InstallationAdmission + 'static,
     P: LogsPublisher,
     T: TracesPublisher,
+    M: MetricsPublisher,
 {
     let Ok(_permit) = state.permits.try_acquire() else {
         return failure(
@@ -257,8 +342,8 @@ where
     }
 }
 
-async fn process<R, I, P, T>(
-    state: &Intake<R, I, P, T>,
+async fn process<R, I, P, T, M>(
+    state: &Intake<R, I, P, T, M>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
     signal: Signal,
@@ -268,6 +353,7 @@ where
     I: InstallationAdmission + 'static,
     P: LogsPublisher,
     T: TracesPublisher,
+    M: MetricsPublisher,
 {
     let Ok(Path(path)) = path else {
         return failure(StatusCode::BAD_REQUEST, "invalid sink identifier");
@@ -316,10 +402,12 @@ where
     enum Telemetry {
         Logs(Logs),
         Traces(Traces),
+        Metrics(Metrics),
     }
     let payload = match signal {
         Signal::Logs => Logs::decode(body.to_vec()).map(Telemetry::Logs),
         Signal::Traces => Traces::decode(body.to_vec()).map(Telemetry::Traces),
+        Signal::Metrics => Metrics::decode(body.to_vec()).map(Telemetry::Metrics),
         _ => return admission_failure(AdmissionError::NotFound),
     };
     let Ok(payload) = payload else {
@@ -346,6 +434,7 @@ where
     let result = match payload {
         Telemetry::Logs(logs) => state.publisher.publish(sink, logs).await,
         Telemetry::Traces(traces) => state.traces.publish(sink, traces).await,
+        Telemetry::Metrics(metrics) => state.metrics.publish(sink, metrics).await,
     };
     match result {
         Ok(()) => match signal {
@@ -355,12 +444,19 @@ where
                     partial_success: None,
                 },
             ),
-            _ => protobuf(
+            Signal::Traces => protobuf(
                 StatusCode::OK,
                 ExportTraceServiceResponse {
                     partial_success: None,
                 },
             ),
+            Signal::Metrics => protobuf(
+                StatusCode::OK,
+                ExportMetricsServiceResponse {
+                    partial_success: None,
+                },
+            ),
+            _ => admission_failure(AdmissionError::NotFound),
         },
         Err(PublishError::Invalid) => failure(StatusCode::BAD_REQUEST, "invalid telemetry"),
         Err(PublishError::NotFound) => admission_failure(AdmissionError::NotFound),

@@ -2,14 +2,18 @@
 
 `router(authenticator, logs_publisher, limits)` remains the HTTP logs-only entry point.
 `signals_router(authenticator, logs_publisher, traces_publisher, limits)` adds HTTP
-traces and the official generated tonic logs/traces services on the same Axum router:
+traces and the official generated tonic logs/traces services. The backward-compatible
+`all_signals_router(authenticator, logs_publisher, traces_publisher, metrics_publisher, limits)`
+also enables HTTP metrics and the generated tonic MetricsService on that same Axum router:
 
 | Protocol | Endpoint |
 | --- | --- |
 | HTTP protobuf logs | `/sinks/{sink_id}/v1/logs` |
 | HTTP protobuf traces | `/sinks/{sink_id}/v1/traces` |
+| HTTP protobuf metrics (all-signals router) | `/sinks/{sink_id}/v1/metrics` |
 | gRPC logs | `/opentelemetry.proto.collector.logs.v1.LogsService/Export` |
 | gRPC traces | `/opentelemetry.proto.collector.trace.v1.TraceService/Export` |
+| gRPC metrics (all-signals router) | `/opentelemetry.proto.collector.metrics.v1.MetricsService/Export` |
 
 Both use the standard `Authorization: Bearer …` header/metadata. The token audience
 is exactly `https://YOUR_APP_ORIGIN/sinks/SINK_UUID`, regardless of transport.
@@ -20,25 +24,30 @@ or custom Collector is needed. Producer Workload, installation, Organization,
 allowlist, current lifecycle and live installation checks are shared across protocols.
 The requested signal must be configured in the checked snapshot.
 
-A normal stock Collector can use these exporter settings (supply renewable
-short-lived credentials through the operator's standard configuration mechanism):
+A stock Collector can use these exporter settings with the
+[renewable credential file](../../docs/collector-credentials.md):
 
 ```yaml
+extensions:
+  bearertokenauth/o11y:
+    filename: /var/run/o11y-token/access.token
 exporters:
   otlp/o11y:
     endpoint: YOUR_APP_HOST:443
-    headers:
-      Authorization: "Bearer ${env:O11Y_PRODUCER_TOKEN}"
+    auth:
+      authenticator: bearertokenauth/o11y
     compression: none
   otlphttp/o11y:
     endpoint: https://YOUR_APP_ORIGIN/sinks/SINK_UUID
-    headers:
-      Authorization: "Bearer ${env:O11Y_PRODUCER_TOKEN}"
+    auth:
+      authenticator: bearertokenauth/o11y
     compression: none
+service:
+  extensions: [bearertokenauth/o11y]
 ```
 
-Choose one exporter in the logs/traces pipeline and configure its bounded queue
-and retry policy. The public host must support HTTP/2 for gRPC and enforce TLS,
+Choose one exporter in each enabled logs/traces/metrics pipeline and configure its
+bounded queue and retry policy. The public host must support HTTP/2 for gRPC and enforce TLS,
 raw connection/header limits and header-read timeouts. Local generated-client tests
 use HTTP/2 on loopback. The library does not implement TLS or provision identities.
 
@@ -47,12 +56,14 @@ message byte bound (default 1 MiB) and full request deadline (default 30 seconds
 Overflow is rejected immediately without a queue. The gRPC middleware bounds the
 complete unary body to the message limit plus its five framing bytes before tonic
 decodes it. No gRPC request or response compression is enabled; HTTP accepts only
-uncompressed protobuf. OTLP JSON and metrics are not implemented by this router.
+uncompressed protobuf. OTLP JSON is not implemented. Metrics routes require
+`all_signals_router`; the existing logs-only and logs/traces router APIs do not
+advertise or route metrics.
 
 Publishers receive the exact `AuthenticatedSink` snapshot checked for the request;
 never reload current routing to select destinations. Success must mean that all
-records/spans have finished real publication. No partial success, background task
-handoff or additional buffer is supplied. Failed or ambiguous publication does not
+records/spans/metric points have finished real publication. No partial success,
+background task handoff or additional buffer is supplied. Failed or ambiguous publication does not
 produce a success response. Retrying after an ambiguous commit may duplicate data.
 HTTP retains original protobuf bytes in its request wrapper. The official tonic
 decoder normalizes known protobuf fields and discards unknown fields; gRPC wrapper
@@ -69,8 +80,13 @@ credentials never appear in responses. Retry semantics follow the
 [OTLP specification](https://opentelemetry.io/docs/specs/otlp/).
 
 Tests use real generated tonic clients, signed producer JWTs and local OIDC/JWKS
-servers through the public SDK verifier. They cover both signals, HTTP compatibility,
+servers through the public SDK verifier. They cover all three signals, HTTP compatibility,
 checked revisions, one repository lookup, byte/concurrency/deadline bounds, denied
 credentials, disabled compression, publication waiting and opaque error mapping.
-They qualify protocol/library behavior; they do not claim deployed Spiral trace
-publication, stock Collector integration, cloud deployment or throughput results.
+Metrics tests also cover empty exports, malformed and oversized messages, all
+official metric families, wrong-signal denial, publication/error behavior and
+shared bounds. Intake does not aggregate, normalize or deduplicate metrics:
+temporality, exemplars, descriptors and typed point values pass to the host
+publisher in the official request wrapper. They qualify protocol/library behavior;
+they do not claim deployed Spiral metrics or trace publication, stock Collector
+integration, cloud deployment or throughput results.

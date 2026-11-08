@@ -12,6 +12,10 @@ use o11y_telemetry::otlp::collector::logs::v1::{
     ExportLogsServiceRequest, ExportLogsServiceResponse,
     logs_service_server::{LogsService, LogsServiceServer},
 };
+use o11y_telemetry::otlp::collector::metrics::v1::{
+    ExportMetricsServiceRequest, ExportMetricsServiceResponse,
+    metrics_service_server::{MetricsService, MetricsServiceServer},
+};
 use o11y_telemetry::otlp::collector::trace::v1::{
     ExportTraceServiceRequest, ExportTraceServiceResponse,
     trace_service_server::{TraceService, TraceServiceServer},
@@ -21,21 +25,27 @@ use tonic::{Request as GrpcRequest, Response as GrpcResponse, Status};
 use http_body_util::LengthLimitError;
 use o11y_auth::{AdmissionError, AuthenticatedSink, InstallationAdmission};
 use o11y_model::{Signal, SinkRepository};
-use o11y_telemetry::{Logs, Traces};
+use o11y_telemetry::{Logs, Metrics, Traces};
 use prost::Message as _;
 use tokio::time::timeout;
 
-use super::{Intake, LogsPublisher, PublishError, TracesPublisher, bearer};
+use super::{
+    Intake, IntakeState, LogsPublisher, MetricsPublisher, PublishError, TracesPublisher, bearer,
+};
 
-pub(super) fn router<R, I, P, T>(state: Arc<Intake<R, I, P, T>>) -> Router
+pub(super) fn router<R, I, P, T, M>(
+    state: Arc<Intake<R, I, P, T, M>>,
+    include_metrics: bool,
+) -> Router
 where
     R: SinkRepository + 'static,
     I: InstallationAdmission + 'static,
     P: LogsPublisher,
     T: TracesPublisher,
+    M: MetricsPublisher,
 {
     let service = Service(state.clone());
-    Router::new()
+    let mut router = Router::new()
         .route_service(
             "/opentelemetry.proto.collector.logs.v1.LogsService/Export",
             LogsServiceServer::new(service.clone())
@@ -43,13 +53,21 @@ where
         )
         .route_service(
             "/opentelemetry.proto.collector.trace.v1.TraceService/Export",
-            TraceServiceServer::new(service).max_decoding_message_size(state.limits.max_body_bytes),
-        )
-        .layer(from_fn_with_state(state, bounded::<R, I, P, T>))
+            TraceServiceServer::new(service.clone())
+                .max_decoding_message_size(state.limits.max_body_bytes),
+        );
+    if include_metrics {
+        router = router.route_service(
+            "/opentelemetry.proto.collector.metrics.v1.MetricsService/Export",
+            MetricsServiceServer::new(service)
+                .max_decoding_message_size(state.limits.max_body_bytes),
+        );
+    }
+    router.layer(from_fn_with_state(state, bounded::<R, I, P, T, M>))
 }
 
-async fn bounded<R, I, P, T>(
-    State(state): State<Arc<Intake<R, I, P, T>>>,
+async fn bounded<R, I, P, T, M>(
+    State(state): IntakeState<R, I, P, T, M>,
     request: Request,
     next: Next,
 ) -> Response
@@ -58,6 +76,7 @@ where
     I: InstallationAdmission + 'static,
     P: LogsPublisher,
     T: TracesPublisher,
+    M: MetricsPublisher,
 {
     let Ok(_permit) = state.permits.try_acquire() else {
         return Status::unavailable("intake temporarily overloaded").into_http::<Body>();
@@ -89,16 +108,16 @@ where
     }
 }
 
-struct Service<R, I, P, T>(Arc<Intake<R, I, P, T>>);
-impl<R, I, P, T> Clone for Service<R, I, P, T> {
+struct Service<R, I, P, T, M>(Arc<Intake<R, I, P, T, M>>);
+impl<R, I, P, T, M> Clone for Service<R, I, P, T, M> {
     fn clone(&self) -> Self {
         Self(self.0.clone())
     }
 }
-impl<R: SinkRepository, I: InstallationAdmission, P, T> Service<R, I, P, T> {
-    async fn admit<M>(
+impl<R: SinkRepository, I: InstallationAdmission, P, T, M> Service<R, I, P, T, M> {
+    async fn admit<Q>(
         &self,
-        request: &GrpcRequest<M>,
+        request: &GrpcRequest<Q>,
         signal: Signal,
     ) -> Result<AuthenticatedSink, Status> {
         let headers = request.metadata().as_ref();
@@ -121,12 +140,13 @@ impl<R: SinkRepository, I: InstallationAdmission, P, T> Service<R, I, P, T> {
     }
 }
 #[tonic::async_trait]
-impl<R, I, P, T> LogsService for Service<R, I, P, T>
+impl<R, I, P, T, M> LogsService for Service<R, I, P, T, M>
 where
     R: SinkRepository + 'static,
     I: InstallationAdmission + 'static,
     P: LogsPublisher,
     T: TracesPublisher,
+    M: MetricsPublisher,
 {
     async fn export(
         &self,
@@ -146,12 +166,13 @@ where
     }
 }
 #[tonic::async_trait]
-impl<R, I, P, T> TraceService for Service<R, I, P, T>
+impl<R, I, P, T, M> TraceService for Service<R, I, P, T, M>
 where
     R: SinkRepository + 'static,
     I: InstallationAdmission + 'static,
     P: LogsPublisher,
     T: TracesPublisher,
+    M: MetricsPublisher,
 {
     async fn export(
         &self,
@@ -166,6 +187,32 @@ where
             .await
             .map_err(publication)?;
         Ok(GrpcResponse::new(ExportTraceServiceResponse {
+            partial_success: None,
+        }))
+    }
+}
+#[tonic::async_trait]
+impl<R, I, P, T, M> MetricsService for Service<R, I, P, T, M>
+where
+    R: SinkRepository + 'static,
+    I: InstallationAdmission + 'static,
+    P: LogsPublisher,
+    T: TracesPublisher,
+    M: MetricsPublisher,
+{
+    async fn export(
+        &self,
+        request: GrpcRequest<ExportMetricsServiceRequest>,
+    ) -> Result<GrpcResponse<ExportMetricsServiceResponse>, Status> {
+        let sink = self.admit(&request, Signal::Metrics).await?;
+        let metrics = Metrics::decode(request.into_inner().encode_to_vec())
+            .map_err(|_| Status::invalid_argument("invalid telemetry"))?;
+        self.0
+            .metrics
+            .publish(sink, metrics)
+            .await
+            .map_err(publication)?;
+        Ok(GrpcResponse::new(ExportMetricsServiceResponse {
             partial_success: None,
         }))
     }
