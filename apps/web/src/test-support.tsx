@@ -53,6 +53,8 @@ export const sink: Objects.O11ySink = {
 export function row(body: string): Objects.O11yLogRow {
   return {
     bodyText: body,
+    sinkRevision: "1",
+    resourceValues: {},
     serviceName: "checkout",
     severityNumber: 17,
     severityText: "ERROR",
@@ -74,6 +76,8 @@ export function logResponse(
     versionId: "00000000-0000-4000-8000-000000000003",
     order: "stored",
     rows,
+    sinkRevision: "1",
+    resourceColumns: [],
     truncation,
   };
 }

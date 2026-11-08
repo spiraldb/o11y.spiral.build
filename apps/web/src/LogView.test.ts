@@ -29,7 +29,7 @@ it("exports only allowlisted draft state and preserves absent, empty and exact s
     endTimeUnixNano: "18446744073709551615",
   });
   expect(JSON.parse(json)).toEqual({
-    schemaVersion: 1,
+    schemaVersion: 2,
     sinkId: sink,
     filters: {
       serviceName: "",
@@ -73,7 +73,7 @@ it("rejects wrong versions, unknown/redundant fields, other sinks and authority-
   for (const value of [
     null,
     [],
-    { ...base, schemaVersion: 2 },
+    { ...base, schemaVersion: 3 },
     { ...base, token: "x" },
     { ...base, account: "x" },
     { ...base, apiUrl: "https://example.invalid" },
@@ -136,6 +136,6 @@ it("rejects malformed filters, unsupported ranges and non-exact uint64 decimal v
   ).toThrow();
   expect(() => importLogView("{", sink)).toThrow(/supported log view/);
   expect(() => importLogView(" ".repeat(MAX_LOG_VIEW_BYTES + 1), sink)).toThrow(
-    /16 KiB/,
+    /128 KiB/,
   );
 });

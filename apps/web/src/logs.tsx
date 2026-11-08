@@ -11,6 +11,7 @@ import {
 import type { BrowserRuntime } from "./auth.ts";
 import { errorMessage } from "./errors.ts";
 import { bestLogTime } from "./log-time.ts";
+import { validateResourceFilters } from "./log-resource-filters.ts";
 import {
   exportLogView,
   importLogView,
@@ -32,6 +33,7 @@ export interface LogFilters {
   severity: string;
   body: string;
   limit: string;
+  resourceFilters?: Objects.O11yLogResourceFilter[];
 }
 export const initialFilters: LogFilters = {
   minutes: "60",
@@ -63,6 +65,7 @@ export function searchRequest(
   if (![0, 1, 5, 9, 13, 17, 21].includes(minimumSeverity))
     throw new Error("Choose a supported minimum severity.");
   const ids = correlationIds(filters.traceId ?? "", filters.spanId ?? "");
+  validateResourceFilters(filters.resourceFilters ?? []);
   for (const value of [filters.service, filters.body]) {
     if (value !== undefined && new TextEncoder().encode(value).length > 1024)
       throw new Error("Service and body filters must fit 1,024 UTF-8 bytes.");
@@ -90,6 +93,9 @@ export function searchRequest(
     ...(ids.traceId ? { traceId: ids.traceId } : {}),
     ...(ids.spanId ? { spanId: ids.spanId } : {}),
     limit,
+    ...(filters.resourceFilters?.length
+      ? { resourceFilters: filters.resourceFilters }
+      : {}),
   };
 }
 
@@ -156,6 +162,9 @@ export function LogsExplorer({
     },
     [],
   );
+  const [resourceColumns, setResourceColumns] = useState<
+    Objects.O11yLogResourceColumn[]
+  >([]);
   const [validation, setValidation] = useState<string>();
   const results = useScopedQuery(
     ["logs", sink.id, selection],
@@ -163,6 +172,21 @@ export function LogsExplorer({
     selection !== undefined,
     explicitQueryPolicy,
   );
+  // Definitions are editing hints from the last successful search, not query authority.
+  useEffect(() => {
+    if (selection && results.isSuccess)
+      setResourceColumns(results.data.resourceColumns);
+  }, [results.data, results.isSuccess, selection]);
+  const changeResourceFilters = (
+    resourceFilters: Objects.O11yLogResourceFilter[],
+  ) => {
+    importGeneration.current++;
+    setViewMessage(undefined);
+    onCorrelationRetired?.();
+    setSelection(undefined);
+    setValidation(undefined);
+    setFilters((previous) => ({ ...previous, resourceFilters }));
+  };
   const change = (field: keyof LogFilters, value: string) => {
     importGeneration.current++;
     setViewMessage(undefined);
@@ -228,7 +252,7 @@ export function LogsExplorer({
     setViewMessage(undefined);
     try {
       if (file.size > MAX_LOG_VIEW_BYTES)
-        throw new Error("Log view files must be 16 KiB or smaller.");
+        throw new Error("Log view files must be 128 KiB or smaller.");
       const json = await file.text();
       if (generation !== importGeneration.current) return;
       const draft = logViewDraft(importLogView(json, sink.id));
@@ -276,7 +300,7 @@ export function LogsExplorer({
         </Button>
         <Field
           label="Import view"
-          hint="JSON, up to 16 KiB. Select the matching sink first. Import fills the form without searching."
+          hint="JSON, up to 128 KiB. Select the matching sink first. Import fills the form without searching."
         >
           <TextField
             type="file"
@@ -396,6 +420,112 @@ export function LogsExplorer({
             required
           />
         </Field>
+        <fieldset>
+          <legend>Resource column filters</legend>
+          <p className="hint">
+            Exact stored string equality; an empty value matches an empty
+            string, not null. All filters must match. Columns come from the last
+            search; access and configuration are checked again when searching.
+          </p>
+          {(filters.resourceFilters ?? []).map((filter, index) => (
+            <div key={index} className="inline-actions">
+              <Field label={`Resource column ${index + 1}`}>
+                <NativeSelect
+                  value={filter.columnName}
+                  onChange={(event) =>
+                    changeResourceFilters(
+                      (filters.resourceFilters ?? []).map((value, position) =>
+                        position === index
+                          ? { ...value, columnName: event.target.value }
+                          : value,
+                      ),
+                    )
+                  }
+                >
+                  {!resourceColumns.some(
+                    (column) => column.columnName === filter.columnName,
+                  ) ? (
+                    <option value={filter.columnName}>
+                      {filter.columnName || "Choose a column"} (not in last
+                      search)
+                    </option>
+                  ) : null}
+                  {resourceColumns.map((column) => (
+                    <option key={column.columnName} value={column.columnName}>
+                      {column.columnName} ·{" "}
+                      {JSON.stringify(column.attributeKey)}
+                    </option>
+                  ))}
+                </NativeSelect>
+              </Field>
+              <Field
+                label={`Exact resource value ${index + 1}`}
+                hint="Empty and whitespace strings are exact values."
+              >
+                <TextField
+                  value={filter.value}
+                  onChange={(event) =>
+                    changeResourceFilters(
+                      (filters.resourceFilters ?? []).map((value, position) =>
+                        position === index
+                          ? { ...value, value: event.target.value }
+                          : value,
+                      ),
+                    )
+                  }
+                />
+              </Field>
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={() =>
+                  changeResourceFilters(
+                    (filters.resourceFilters ?? []).filter(
+                      (_value, position) => position !== index,
+                    ),
+                  )
+                }
+              >
+                Remove resource filter {index + 1}
+              </Button>
+            </div>
+          ))}
+          <Button
+            type="button"
+            variant="ghost"
+            disabled={
+              (filters.resourceFilters?.length ?? 0) >= 16 ||
+              !resourceColumns.some(
+                (column) =>
+                  !filters.resourceFilters?.some(
+                    (filter) => filter.columnName === column.columnName,
+                  ),
+              )
+            }
+            onClick={() => {
+              const next = resourceColumns.find(
+                (column) =>
+                  !filters.resourceFilters?.some(
+                    (filter) => filter.columnName === column.columnName,
+                  ),
+              );
+              if (next)
+                changeResourceFilters([
+                  ...(filters.resourceFilters ?? []),
+                  { columnName: next.columnName, value: "" },
+                ]);
+            }}
+          >
+            Add resource filter
+          </Button>
+          {!resourceColumns.length ? (
+            <p className="hint">
+              No configured resource columns in the last search response.
+              Imported filters remain editable and will be checked by the
+              service.
+            </p>
+          ) : null}
+        </fieldset>
         <Button type="submit" variant="primary">
           Search logs
         </Button>
@@ -522,6 +652,7 @@ export function LogsExplorer({
                       key={`${data.versionId}:${index}`}
                       row={row}
                       onTraceSelected={onTraceSelected}
+                      resourceColumns={data.resourceColumns}
                     />
                   ))}
                 </tbody>
@@ -537,6 +668,25 @@ export function LogsExplorer({
               <dd>{data.versionId}</dd>
               <dt>Order</dt>
               <dd>{data.order}</dd>
+              <dt>Selected configuration revision</dt>
+              <dd>{data.sinkRevision}</dd>
+              <dt>Resource column definitions</dt>
+              <dd>
+                {data.resourceColumns.length ? (
+                  <ul>
+                    {data.resourceColumns.map((column) => (
+                      <li key={column.columnName}>
+                        {column.columnName}:{" "}
+                        <code style={{ whiteSpace: "pre-wrap" }}>
+                          {JSON.stringify(column.attributeKey)}
+                        </code>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  "None"
+                )}
+              </dd>
             </dl>
           </details>
         </>
@@ -547,8 +697,10 @@ export function LogsExplorer({
 function LogRow({
   row,
   onTraceSelected,
+  resourceColumns,
 }: {
   row: Objects.O11yLogRow;
+  resourceColumns: Objects.O11yLogResourceColumn[];
   onTraceSelected?: (id: string) => void;
 }) {
   const time = bestLogTime(row);
@@ -597,6 +749,8 @@ function LogRow({
             <dd>
               {timestamp(row.ingestedAtUnixNano)} · {row.ingestedAtUnixNano} ns
             </dd>
+            <dt>Record sink revision</dt>
+            <dd>{row.sinkRevision}</dd>
             <dt>Severity number</dt>
             <dd>{row.severityNumber}</dd>
             {row.eventName ? (
@@ -635,6 +789,36 @@ function LogRow({
             <dd>{row.flags}</dd>
           </dl>
         </details>
+        {resourceColumns.length ? (
+          <details>
+            <summary>Native resource values</summary>
+            <p className="hint">
+              Stored native values at this snapshot. Null can reflect a
+              missing/non-string attribute, an earlier revision or unfilled
+              data; it does not establish backfill coverage. Existing adopted
+              columns can contain older values unrelated to the current
+              definition.
+            </p>
+            <dl>
+              {resourceColumns.map((column) => (
+                <div key={column.columnName}>
+                  <dt>{column.columnName}</dt>
+                  <dd>
+                    <code style={{ whiteSpace: "pre-wrap" }}>
+                      {Object.hasOwn(row.resourceValues, column.columnName)
+                        ? row.resourceValues[column.columnName] === null
+                          ? "null"
+                          : JSON.stringify(
+                              row.resourceValues[column.columnName],
+                            )
+                        : "Value not returned"}
+                    </code>
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          </details>
+        ) : null}
       </td>
     </tr>
   );
