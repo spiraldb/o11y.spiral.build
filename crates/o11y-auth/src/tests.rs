@@ -10,7 +10,10 @@ use o11y_model::{
     SinkReference, SinkRevision, TableId,
 };
 use serde_json::{Value, json};
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicUsize, Ordering},
+};
 use uuid::Uuid;
 use wiremock::{
     Mock, MockServer, ResponseTemplate,
@@ -280,4 +283,81 @@ async fn unknown_rotated_key_is_refetched_after_sdk_rate_limit() {
         .with_priority(1).mount(&f.server).await;
     tokio::time::sleep(std::time::Duration::from_secs(10)).await;
     f.auth.authenticate(f.sink.clone(), &rotated).await.unwrap();
+}
+
+struct CountingRepository {
+    repo: Repository,
+    reads: Arc<AtomicUsize>,
+}
+impl SinkRepository for CountingRepository {
+    fn current(&self, sink: SinkId) -> BoxFuture<'_, Result<CurrentSink, DomainError>> {
+        self.reads.fetch_add(1, Ordering::SeqCst);
+        self.repo.current(sink)
+    }
+    fn retained(
+        &self,
+        reference: SinkReference,
+    ) -> BoxFuture<'_, Result<SinkSnapshot, DomainError>> {
+        self.repo.retained(reference)
+    }
+}
+struct UpdatingInstallation {
+    repo: Repository,
+    checked: Arc<Mutex<Option<SinkSnapshot>>>,
+}
+impl InstallationAdmission for UpdatingInstallation {
+    fn current<'a>(
+        &'a self,
+        snapshot: &'a SinkSnapshot,
+    ) -> BoxFuture<'a, Result<InstallationPermit, AdmissionError>> {
+        Box::pin(async move {
+            *self.checked.lock().unwrap() = Some(snapshot.clone());
+            let mut current = self.repo.0.lock().unwrap();
+            current.snapshot.reference.revision = SinkRevision(2u64.into());
+            current.snapshot.destinations[0].table_id = TableId(Uuid::new_v4());
+            Ok(InstallationPermit {
+                scope: snapshot.installation.clone(),
+                expires_at_unix_nanos: now()? + 60_000_000_000,
+            })
+        })
+    }
+}
+
+#[tokio::test]
+async fn admission_preserves_checked_snapshot_when_current_changes_during_gate() {
+    let f = Fixture::new().await;
+    let original = f.repo.0.lock().unwrap().snapshot.clone();
+    let reads = Arc::new(AtomicUsize::new(0));
+    let checked = Arc::new(Mutex::new(None));
+    let auth = ProducerAuthenticator::new(
+        "https://o11y.example",
+        AppTokenVerifier::new(
+            reqwest::Client::new(),
+            "https://o11y.example",
+            Url::parse(&f.server.uri()).unwrap(),
+        ),
+        CountingRepository {
+            repo: f.repo.clone(),
+            reads: reads.clone(),
+        },
+        UpdatingInstallation {
+            repo: f.repo.clone(),
+            checked: checked.clone(),
+        },
+    )
+    .unwrap();
+    let admitted = auth
+        .authenticate_sink(f.sink.clone(), &f.token(&f.claims(), false))
+        .await
+        .unwrap();
+    assert_eq!(reads.load(Ordering::SeqCst), 1);
+    assert_eq!(*checked.lock().unwrap(), Some(original.clone()));
+    assert_eq!(admitted.snapshot(), &original);
+    assert_eq!(
+        admitted.producer().audience().sink_id,
+        original.reference.id
+    );
+    let newer = &f.repo.0.lock().unwrap().snapshot;
+    assert_ne!(admitted.snapshot().reference, newer.reference);
+    assert_ne!(admitted.snapshot().destinations, newer.destinations);
 }

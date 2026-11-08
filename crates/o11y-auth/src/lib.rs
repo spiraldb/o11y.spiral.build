@@ -52,6 +52,23 @@ pub trait InstallationAdmission: Send + Sync {
     ) -> BoxFuture<'a, Result<InstallationPermit, AdmissionError>>;
 }
 
+/// Producer identity paired with the exact immutable sink revision checked during admission.
+/// Intake must use this snapshot for routing, processing and the accepted envelope reference.
+/// This value does not fence revocation racing an already admitted request.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AuthenticatedSink {
+    producer: VerifiedProducer,
+    snapshot: SinkSnapshot,
+}
+impl AuthenticatedSink {
+    pub fn producer(&self) -> &VerifiedProducer {
+        &self.producer
+    }
+    pub fn snapshot(&self) -> &SinkSnapshot {
+        &self.snapshot
+    }
+}
+
 /// Requires an explicit verifier and current-state providers; never discovers credentials.
 /// Construction accepts only a canonical HTTPS origin without credentials, path or suffixes.
 pub struct ProducerAuthenticator<R, I> {
@@ -90,13 +107,24 @@ impl<R: SinkRepository, I: InstallationAdmission> ProducerAuthenticator<R, I> {
         })
     }
 
-    /// Token is the bearer value only. HTTP adapters extract it from Authorization,
-    /// never query parameters. Returns identity only after every admission check.
+    /// Returns identity only, without proof for any subsequently loaded routing revision.
+    /// Intake must use [`Self::authenticate_sink`] to retain the checked configuration.
     pub async fn authenticate(
         &self,
         sink: SinkId,
         token: &str,
     ) -> Result<VerifiedProducer, AdmissionError> {
+        Ok(self.authenticate_sink(sink, token).await?.producer)
+    }
+
+    /// Verifies authority against one current snapshot and returns that exact snapshot.
+    /// Token is the bearer value only, extracted from Authorization, never query parameters.
+    /// Use the returned revision/destinations for acceptance without reloading current state.
+    pub async fn authenticate_sink(
+        &self,
+        sink: SinkId,
+        token: &str,
+    ) -> Result<AuthenticatedSink, AdmissionError> {
         let claims = self
             .verifier
             .verify(token)
@@ -143,14 +171,15 @@ impl<R: SinkRepository, I: InstallationAdmission> ProducerAuthenticator<R, I> {
         if permit.scope != snapshot.installation || expiry <= now()? {
             return Err(AdmissionError::NotFound);
         }
-        Ok(VerifiedProducer::from_verified_claims(
+        let producer = VerifiedProducer::from_verified_claims(
             ProducerAudience {
-                installation: snapshot.installation,
+                installation: snapshot.installation.clone(),
                 sink_id: sink,
                 producer_id,
             },
             expiry,
-        ))
+        );
+        Ok(AuthenticatedSink { producer, snapshot })
     }
 }
 

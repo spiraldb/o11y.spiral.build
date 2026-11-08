@@ -27,6 +27,16 @@ No production installation checker is supplied or qualified by this slice.
 The returned producer identity expires at the earlier token/permit deadline.
 Callers must not treat it as a reusable session or query authority.
 
+Intake calls `authenticate_sink`, which returns `AuthenticatedSink` with private
+fields and read-only producer/snapshot accessors. The snapshot is exactly the
+immutable revision checked by the current installation gate. Use its destinations,
+processing policy and reference when constructing the accepted envelope; do not
+reload current state for routing after admission. `authenticate` remains an
+identity-only convenience and supplies no proof for a later loaded revision.
+A configuration change during admission can advance current state while the
+returned checked revision remains unchanged and retained. This is no distributed
+transaction or fence against revocation racing an already admitted request.
+
 The SDK caches JWKS for five minutes and rate-limits unknown-key refresh to ten
 seconds. This cache is signing-key state, not installation revocation state.
 Key removal can remain effective only after that SDK cache expires; deployment
