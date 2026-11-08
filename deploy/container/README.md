@@ -166,3 +166,33 @@ and rejected an Application ID before file access. No credentials or mounts were
 those invocations prove executable packaging/CLI behavior, not real token exchange or renewal.
 Live Spiral/Collector credential qualification is separate from these OCI smoke results.
 All smoke containers and the private network were removed; local images/build cache remain.
+
+### Metrics checkpoint
+
+On 2026-11-08, both locked **linux/arm64** builds passed from app
+`981649b6e9c9ba6be56d0e8034a639a5e2a80748`, including logs, traces and metrics runtime
+composition and the idle Summary NaN compatibility fix. The reused clean SDK archive was
+checked against pinned `effb33017ee6039e2b0a69528200df81ec61e19d`: all 6,085 tracked
+file/symlink blobs matched Git, with only the preparation revision marker added. Host build
+artifacts and the `.upstream` symlink were not build inputs.
+
+The backend and renewal helper completed their locked release builds. Linux `npm ci`,
+typecheck and Vite build passed with the public chart dependencies; Vite emitted a separate
+`metrics-Ci-JQbzf.js` chunk (626.46 kB before gzip). Public smoke-only browser configuration
+was supplied without credentials. The previously described upstream build warnings remain.
+Local image identities are:
+
+- Backend: `sha256:b239394ebef1541dc85cad1c00fe73246d9aa56db4dfa137f4d250bb2248e636`.
+- Web: `sha256:588c06988ef9798448e1873174fc3637495ecd45cf007ee60b926730d556ff53`.
+
+The existing credential-free smoke passed health, API proxying, callback fallback, initial
+asset serving, missing-asset 404, non-root execution, and graceful exit `[0, 0]` after backend
+SIGTERM and nginx SIGQUIT. Network-disabled, read-only helper invocations returned the
+expected usage error and rejected an Application ID before key access (both exit 1).
+All owned smoke containers and the private network were removed; images and build cache
+remain. No cloud fixture or private credential directory was accessed or changed.
+
+These results qualify Linux packaging and the unconfigured HTTP/static shell. They do not
+exercise configured Linux PostgreSQL/Spiral access, signal publication, browser OAuth,
+public gRPC ingress, or chart canvas rendering. The separately documented live service
+qualification does not extend those claims to these Linux images.
