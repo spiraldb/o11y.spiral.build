@@ -10,7 +10,8 @@ bytes, hard RSS limits, power-loss durability or exactly-once delivery.
 The filtered [evidence](mixed-publication-evidence.json) records Table/version identities,
 counts, source/artifact identities and cleanup. Credentials and private paths are omitted.
 The last live scenario's qualifier/harness source hashes identify the live-source checkpoint;
-subsequent evidence-persistence edits are recorded separately.
+subsequent evidence-persistence edits are recorded separately. The live-source checkpoint is
+`23782d820cec7a7b663823b7326be0e72a686515` on `agent/mixed-qualification`.
 
 ## Frozen-runtime queue and ambiguous-response scenario
 

@@ -52,8 +52,9 @@ impl Middleware for PublicationFault {
         next: Next<'_>,
     ) -> reqwest_middleware::Result<Response> {
         if self.matches(&request) && self.toggle.is_file() {
-            let after = fs::read(&self.toggle).is_ok_and(|value| value == b"after");
-            if after {
+            let lose_response_after_commit =
+                fs::read(&self.toggle).is_ok_and(|value| value == b"after");
+            if lose_response_after_commit {
                 let response = next.run(request, extensions).await?;
                 if response.status() != StatusCode::OK {
                     return Ok(response);

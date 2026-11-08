@@ -249,6 +249,7 @@ def run(args):
         if fixture is None:
             raise Failure("fixture_not_recorded")
         first = cloud.load(fixture)
+        evidence["owned_cloud_ids"] = dict(first["resources"])
         project_wire, apps_wire, workloads_wire = [
             cloud.wire(cloud.sdk(), name) for name in ["project", "apps", "workloads"]
         ]
@@ -258,6 +259,7 @@ def run(args):
             )
         ).project
         extra_project = project.id
+        evidence["extra_project_id"] = extra_project
         write_json(
             state / "extra-project.json",
             {
@@ -796,11 +798,12 @@ http {{
             "queue_bytes_per_exporter": 65536,
             "pre_wal_batch": False,
             "collector_crash": (
-                "not performed in publication-only mode"
+                "not performed in isolated publication probes"
                 if args.publication_only or args.catalog_response_loss
                 else "SIGKILL then same retained volume"
             ),
         }
+        evidence["catalog_response_loss_qualified"] = "catalog_commit_response_loss" in evidence
         evidence.setdefault("publication_fault_qualified", False)
         evidence["passed"] = True
     except Exception as error:
@@ -809,6 +812,7 @@ http {{
         )
         raise
     finally:
+        write_json(state / "evidence.json", evidence)
         if server:
             server.shutdown()
             server.server_close()
@@ -829,6 +833,8 @@ http {{
             evidence["extra_project_cleanup_status"] = 404
         if fixture:
             ids = dict(cloud.load(fixture)["resources"])
+            evidence.setdefault("owned_cloud_ids", ids)
+            write_json(state / "evidence.json", evidence)
             cloud.cleanup(fixture, client, execute=False)
             cloud.cleanup(fixture, client, execute=True)
             for field, read in [
@@ -842,7 +848,12 @@ http {{
             if cloud.load(fixture)["resources"]:
                 raise Failure("cleanup_manifest_not_empty")
             evidence["cloud_cleanup"] = {field: 404 for field in ids}
+            evidence["fixture_resources_empty"] = True
         owned.remove_volumes()
+        evidence["local_tracking_empty"] = (
+            not owned.containers and not owned.volumes and owned.network is None
+        )
+        evidence["owned_process_handles_empty"] = not processes.handles
         for i in range(2):
             observed = private / str(i) / "read-observations.jsonl"
             if observed.exists():
