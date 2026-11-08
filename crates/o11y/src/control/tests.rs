@@ -151,6 +151,7 @@ impl Fixture {
             let version = Uuid::new_v4();
             let locator = format!("logs_{index}");
             let value = NamedSink {
+                traces_binding: None,
                 name: format!("sink-{index}"),
                 logs_binding: Some(LogsBinding::new(PROJECT, "main", locator.clone()).unwrap()),
                 sink: CurrentSink {
@@ -605,4 +606,138 @@ async fn creation_retries_compare_authorized_configuration_and_foreign_ids_stay_
         ),
         404
     );
+}
+
+#[tokio::test]
+async fn trace_enable_retries_preserve_logs_and_recheck_every_destination() {
+    let fixture = Fixture::new().await;
+    let mut named = fixture.named[1].clone();
+    let id = named.sink.snapshot.reference.id.clone();
+    let logs_destination = named.sink.snapshot.destinations[0].clone();
+    // Store a completed enable operation with a distinct Table; every SDK read remains delegated.
+    let traces = fixture.named[2].sink.snapshot.destinations[0].clone();
+    named.traces_binding = fixture.named[2].logs_binding.clone();
+    named.sink.snapshot.destinations.push(SignalDestination {
+        signal: Signal::Traces,
+        table_id: traces.table_id.clone(),
+        processing: ProcessingRevision {
+            schema: TRACES_SCHEMA_V1,
+            processor: TRACES_PROCESSOR_V1,
+        },
+    });
+    let enabled = fixture
+        .db
+        .installation(scope())
+        .replace(named)
+        .await
+        .unwrap();
+    for revision in [1, 2] {
+        let result = fixture
+            .client
+            .enable_traces(
+                auth("delegate-a"),
+                id.clone(),
+                EnableTracesRequest {
+                    expected_revision: SinkRevision(revision.into()),
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(result.revision, SinkRevision(2.into()));
+        assert_eq!(result.logs_table_id, logs_destination.table_id.0);
+        assert_eq!(result.traces.unwrap().table_id, traces.table_id.0);
+    }
+    // A current editable revision does not let an old retry overwrite a subsequent edit.
+    let mut edited = enabled.clone();
+    edited.name = "updated after enable".into();
+    fixture
+        .db
+        .installation(scope())
+        .replace(edited)
+        .await
+        .unwrap();
+    assert_eq!(
+        error_status(
+            fixture
+                .client
+                .enable_traces(
+                    auth("delegate-a"),
+                    id.clone(),
+                    EnableTracesRequest {
+                        expected_revision: SinkRevision(1.into())
+                    }
+                )
+                .await
+        ),
+        409
+    );
+    // Remove access to the trace destination. Neither config nor trace lookup may expose it.
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "/api/tables/{}/versions/{}",
+            traces.table_id, fixture.versions[2]
+        )))
+        .and(header("authorization", "Bearer delegate-a"))
+        .respond_with(ResponseTemplate::new(404))
+        .with_priority(1)
+        .mount(&fixture.platform)
+        .await;
+    assert_eq!(
+        error_status(
+            fixture
+                .client
+                .get_sink(auth("delegate-a"), id.clone())
+                .await
+        ),
+        404
+    );
+    assert_eq!(
+        error_status(
+            fixture
+                .client
+                .lookup_trace(
+                    auth("delegate-a"),
+                    id,
+                    LookupTraceRequest {
+                        trace_id: "0123456789abcdef0123456789abcdef".into(),
+                        limit: Some(1)
+                    }
+                )
+                .await
+        ),
+        404
+    );
+    assert_eq!(
+        fixture
+            .db
+            .installation(scope())
+            .named(enabled.sink.snapshot.reference.id.clone())
+            .await
+            .unwrap()
+            .sink
+            .snapshot
+            .destinations[0],
+        logs_destination
+    );
+}
+
+#[test]
+fn trace_lookup_ids_are_exact_nonzero_binary_ids() {
+    assert_eq!(
+        parse_trace_id("0123456789ABCDEF0123456789abcdef").unwrap(),
+        [
+            1, 35, 69, 103, 137, 171, 205, 239, 1, 35, 69, 103, 137, 171, 205, 239
+        ]
+    );
+    for value in [
+        "0".repeat(32),
+        "f".repeat(31),
+        "g".repeat(32),
+        "é".repeat(16),
+    ] {
+        assert!(matches!(
+            parse_trace_id(&value),
+            Err(O11yError::InvalidArgument {})
+        ));
+    }
 }

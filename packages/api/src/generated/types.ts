@@ -8,6 +8,8 @@ export type O11yCreateSinkRequest = { allowedProducerIds: Array<string>; name: s
 
 export type O11yEditableSinkLifecycle = "active" | "suspended" | (string & {});
 
+export type O11yEnableTracesRequest = { expectedRevision: O11ySinkRevision; };
+
 export type O11yHealthResponse = { status: O11yHealthStatus; version: string; };
 
 export type O11yHealthStatus = "alive" | (string & {});
@@ -22,13 +24,19 @@ export type O11yLogTruncation = "rows" | "response_bytes" | (string & {});
 
 export type O11yLogsBinding = { branch: string; path: string; projectId: string; };
 
+export type O11yLookupTraceRequest = { limit?: (number) | (null); traceId: string; };
+
 export type O11ySearchLogsRequest = { bodyContains?: (string) | (null); endTimeUnixNano: string; limit?: (number) | (null); minimumSeverity?: (number) | (null); serviceName?: (string) | (null); startTimeUnixNano: string; };
 
 export type O11ySearchLogsResponse = { order: O11yLogOrder; rows: Array<O11yLogRow>; tableId: string; truncation?: (O11yLogTruncation) | (null); versionId: string; };
 
+export type O11ySearchTracesRequest = { endTimeUnixNano: string; limit?: (number) | (null); serviceName?: (string) | (null); startTimeUnixNano: string; };
+
+export type O11ySearchTracesResponse = { order: O11yTraceOrder; spans: Array<O11ySpanRow>; tableId: string; truncation?: (O11yTraceTruncation) | (null); versionId: string; };
+
 export type O11ySignal = "logs" | "metrics" | "traces" | (string & {});
 
-export type O11ySink = { allowedProducerIds: Array<string>; id: O11ySinkId; lifecycle: O11ySinkLifecycle; logsBinding: O11yLogsBinding; logsTableId: string; name: string; revision: O11ySinkRevision; };
+export type O11ySink = { allowedProducerIds: Array<string>; id: O11ySinkId; lifecycle: O11ySinkLifecycle; logsBinding: O11yLogsBinding; logsTableId: string; name: string; revision: O11ySinkRevision; traces?: (O11yTraceDestination) | (null); };
 
 export type O11ySinkId = string;
 
@@ -39,5 +47,13 @@ export type O11ySinkPage = { nextPageToken?: (string) | (null); sinks: Array<O11
 export type O11ySinkReference = { id: O11ySinkId; revision: O11ySinkRevision; };
 
 export type O11ySinkRevision = string;
+
+export type O11ySpanRow = { endTimeUnixNano: string; flags: number; ingestedAtUnixNano: string; kind: number; name: string; parentSpanId: string; serviceName?: (string) | (null); spanId: string; startTimeUnixNano: string; statusCode?: (number) | (null); statusMessage?: (string) | (null); traceId: string; };
+
+export type O11yTraceDestination = { binding: O11yLogsBinding; tableId: string; };
+
+export type O11yTraceOrder = "stored" | (string & {});
+
+export type O11yTraceTruncation = "spans" | "response_bytes" | (string & {});
 
 export type O11yUpdateSinkRequest = { allowedProducerIds: Array<string>; expectedRevision: O11ySinkRevision; lifecycle: O11yEditableSinkLifecycle; name: string; };

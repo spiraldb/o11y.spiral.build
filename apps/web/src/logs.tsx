@@ -64,7 +64,9 @@ export function timestamp(value: string): string {
 export function LogsExplorer({
   sink,
   runtime,
+  onTraceSelected,
 }: {
+  onTraceSelected?: (id: string) => void;
   sink: Objects.O11ySink;
   runtime: BrowserRuntime;
 }) {
@@ -219,7 +221,11 @@ export function LogsExplorer({
                 </thead>
                 <tbody>
                   {data.rows.map((row, index) => (
-                    <LogRow key={`${data.versionId}:${index}`} row={row} />
+                    <LogRow
+                      key={`${data.versionId}:${index}`}
+                      row={row}
+                      onTraceSelected={onTraceSelected}
+                    />
                   ))}
                 </tbody>
               </table>
@@ -241,7 +247,13 @@ export function LogsExplorer({
     </section>
   );
 }
-function LogRow({ row }: { row: Objects.O11yLogRow }) {
+function LogRow({
+  row,
+  onTraceSelected,
+}: {
+  row: Objects.O11yLogRow;
+  onTraceSelected?: (id: string) => void;
+}) {
   return (
     <tr>
       <td className="log-time">{timestamp(row.timeUnixNano)}</td>
@@ -278,7 +290,21 @@ function LogRow({ row }: { row: Objects.O11yLogRow }) {
             {row.traceId ? (
               <>
                 <dt>Trace ID</dt>
-                <dd>{row.traceId}</dd>
+                <dd>
+                  {onTraceSelected &&
+                  /^[0-9a-f]{32}$/i.test(row.traceId) &&
+                  !/^0+$/.test(row.traceId) ? (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => onTraceSelected(row.traceId)}
+                    >
+                      Open trace {row.traceId}
+                    </Button>
+                  ) : (
+                    row.traceId
+                  )}
+                </dd>
               </>
             ) : null}
             {row.spanId ? (

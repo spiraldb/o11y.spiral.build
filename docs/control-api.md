@@ -1,11 +1,11 @@
-# Delegated sink configuration and log search
+# Delegated sink configuration and signal search
 
 `o11y::control::ControlPlane` implements the generated `O11yApi` service. The host
 constructs it with `DelegatedAuthenticator` and an already migrated
 `PostgresSinkDatabase`, then mounts `o11y_api::server::router(Arc::new(control))`.
 `contracts/o11y.yaml` owns request, response, lifecycle, pagination and error shapes;
 this module introduces no alternate HTTP DTOs or hand-written endpoint JSON.
-The configured runtime supplies the whole-request 30-second deadline; log scans
+The configured runtime supplies the whole-request 30-second deadline; signal scans
 also have a 20-second internal deadline. Health remains process liveness only.
 
 ## Authority and visibility
@@ -18,16 +18,16 @@ installation credential can replace it. A cached database row is not authorizati
 
 The database facade is installation-scoped. Before exposing a sink, the backend
 resolves its stored namespace binding with the delegated client, verifies the stable
-logs Table ID, and performs an actual public `tables().get_version` read. The returned
+signal Table IDs, and performs an actual public `tables().get_version` read. The returned
 owning Project must match the locator. Native Table UUIDs are never passed as generic
 Authz resource IDs. Missing/denied resources, other installations, deleted/uninstalled
 sinks, legacy rows without a binding and unsupported signal configurations are hidden
-with the same 404. Initial HTTP configuration serves logs only; suspended sinks remain
+with the same 404. Configuration reads check each enabled destination; suspended sinks remain
 visible and editable. Table read failures that are transient abort the request with 503.
 No hidden count, parent ID or partial successful page is exposed.
 
 Configuration writes additionally call `authorize_configuration_write` for the old
-existing destination before comparing or changing its revision. That helper derives
+existing destinations before comparing or changing its revision. That helper derives
 the owning Project from the authorized exact Table read, then checks delegable
 `table:write` on that Project with the same credential. Permission changes can race
 subsequent operations; these are ordinary platform revocation semantics, not a
@@ -61,6 +61,32 @@ Names require 1–256 UTF-8 bytes with non-whitespace content and no control cha
 Producer allowlists contain at most 64 unique, nonempty `work_` IDs of at most 256 bytes,
 without whitespace/control characters. An empty allowlist is valid setup state and
 admits no producer by itself; it is not a platform grant.
+
+## Enabling traces
+
+The generated `enableTraces` operation (`PUT /api/sinks/{sink_id}/traces`) takes only
+an expected revision. It checks current delegated read/write access to the sink's
+existing destinations, then provisions `o11y_<sink-uuid-without-hyphens>_spans` in the
+checked logs Project and branch. The customer-owned spans Table is recorded as an
+additional signal destination; the logs Table, producers and lifecycle are preserved.
+No new Project or parent ID is accepted for an existing sink.
+
+Table creation, schema-compatible adoption after an ambiguous attempt, authorization
+and PostgreSQL CAS follow the same ordinary retry rules as logs creation. An exact
+retry of the immediately preceding enable operation returns its existing configuration;
+a retry spanning later edits conflicts. A request at the current revision is also
+idempotent when traces are already enabled. No disable, Table relocation, data purge,
+maintenance scheduler or stronger cross-store transaction is implied.
+
+Trace lookup accepts a nonzero 32-character hexadecimal trace ID. Trace search takes
+an inclusive/exclusive span-start-time window and optional exact service name. Both
+use native sink and signal predicates before the N+1 result bound, the same delegated
+client, a 20-second deadline and at most 1,000 spans / 4 MiB serialized JSON. Responses
+include the exact Table/version, stored order and explicit truncation. Canonical Tables
+retain official span/resource/scope protobuf including attributes, events and links;
+the initial UI/API projects identity, timing, service, operation, status and relationships.
+Duplicates and late/missing parents remain visible. This baseline does not establish
+an index, bounded physical scan bytes, newest-first order or trace completeness.
 
 ## Listing and search
 

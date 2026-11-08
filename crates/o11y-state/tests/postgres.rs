@@ -104,6 +104,7 @@ fn scope() -> InstallationScope {
 }
 fn sink(scope: &InstallationScope) -> NamedSink {
     NamedSink {
+        traces_binding: None,
         name: "production".into(),
         logs_binding: None,
         sink: CurrentSink {
@@ -678,4 +679,40 @@ async fn shared_database_scopes_page_locators_and_retained_codec_roundtrip() {
         PostgresSinkDatabase::open(db.client().await).await,
         Err(DomainError::Invalid)
     ));
+}
+
+#[tokio::test]
+async fn trace_bindings_roundtrip_without_changing_historical_log_bindings() {
+    let db = Database::start().await;
+    let scope = scope();
+    let store = db.store(&scope).await;
+    let mut original = sink(&scope);
+    original.logs_binding = Some(LogsBinding::new("project_trace_state", "main", "logs").unwrap());
+    store.create(original.clone()).await.unwrap();
+    let mut next = original.clone();
+    next.traces_binding = Some(LogsBinding::new("project_trace_state", "main", "spans").unwrap());
+    let next = store.replace(next).await.unwrap();
+    let restarted = PostgresSinkDatabase::open(db.client().await).await.unwrap();
+    assert_eq!(
+        restarted
+            .installation(scope)
+            .named(next.sink.snapshot.reference.id.clone())
+            .await
+            .unwrap(),
+        next
+    );
+    let historical = restarted
+        .directory()
+        .retained_named(original.sink.snapshot.reference.clone())
+        .await
+        .unwrap();
+    assert_eq!(historical, original);
+    assert!(historical.traces_binding.is_none());
+    let mut invalid = next;
+    invalid
+        .sink
+        .snapshot
+        .destinations
+        .retain(|d| d.signal != Signal::Traces);
+    assert_eq!(store.replace(invalid).await, Err(DomainError::Invalid));
 }

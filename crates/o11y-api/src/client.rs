@@ -102,6 +102,39 @@ impl O11yClient {
         serde_json::from_slice(&bytes)
             .map_err(|_| CallError::protocol_response(status, "invalid JSON response"))
     }
+    /// Enable traces after checking delegated write authority to the existing sink and newly provisioned Table. Existing trace configuration is returned for a matching retry.
+    pub async fn enable_traces_http(
+        &self,
+        auth_header: AuthHeader,
+        sink_id: SinkId,
+        request: EnableTracesRequest,
+    ) -> Result<Sink, CallError<O11yError>> {
+        let mut url = self.base.clone();
+        {
+            let mut path = url.path_segments_mut().map_err(|_| {
+                CallError::<O11yError>::protocol("base URL cannot contain path segments")
+            })?;
+            path.pop_if_empty();
+            path.push("api");
+            path.push("sinks");
+            let segment = sink_id.to_string();
+            if matches!(segment.as_str(), "." | "..") {
+                return Err(CallError::<O11yError>::protocol("dot path segment"));
+            }
+            path.push(&segment);
+            path.push("traces");
+        }
+        let builder = self.http.put(url).header("accept", "application/json");
+        let builder = builder.header("authorization", auth_header.as_str());
+        let builder = builder
+            .header("content-type", "application/json")
+            .json(&request);
+        let response = self.send(builder, "application/json").await?;
+        let status = response.status().as_u16();
+        let bytes = bounded_body(response, 8 * 1024 * 1024).await?;
+        serde_json::from_slice(&bytes)
+            .map_err(|_| CallError::protocol_response(status, "invalid JSON response"))
+    }
     /// Report process liveness. This endpoint does not contact tenant resources.
     pub async fn get_health_http(&self) -> Result<HealthResponse, CallError<O11yError>> {
         let mut url = self.base.clone();
@@ -211,6 +244,40 @@ impl O11yClient {
             .map_ok(|page| stream::iter(page.sinks.into_iter().map(Ok::<_, CallError<O11yError>>)))
             .try_flatten()
     }
+    /// Read committed spans for one trace ID using the delegated user and native ID predicate before result limits.
+    pub async fn lookup_trace_http(
+        &self,
+        auth_header: AuthHeader,
+        sink_id: SinkId,
+        request: LookupTraceRequest,
+    ) -> Result<SearchTracesResponse, CallError<O11yError>> {
+        let mut url = self.base.clone();
+        {
+            let mut path = url.path_segments_mut().map_err(|_| {
+                CallError::<O11yError>::protocol("base URL cannot contain path segments")
+            })?;
+            path.pop_if_empty();
+            path.push("api");
+            path.push("sinks");
+            let segment = sink_id.to_string();
+            if matches!(segment.as_str(), "." | "..") {
+                return Err(CallError::<O11yError>::protocol("dot path segment"));
+            }
+            path.push(&segment);
+            path.push("traces");
+            path.push("lookup");
+        }
+        let builder = self.http.post(url).header("accept", "application/json");
+        let builder = builder.header("authorization", auth_header.as_str());
+        let builder = builder
+            .header("content-type", "application/json")
+            .json(&request);
+        let response = self.send(builder, "application/json").await?;
+        let status = response.status().as_u16();
+        let bytes = bounded_body(response, 8 * 1024 * 1024).await?;
+        serde_json::from_slice(&bytes)
+            .map_err(|_| CallError::protocol_response(status, "invalid JSON response"))
+    }
     /// Read a bounded filtered window from the sink's exact committed Table version using current delegated user authority.
     pub async fn search_logs_http(
         &self,
@@ -232,6 +299,40 @@ impl O11yClient {
             }
             path.push(&segment);
             path.push("logs");
+            path.push("search");
+        }
+        let builder = self.http.post(url).header("accept", "application/json");
+        let builder = builder.header("authorization", auth_header.as_str());
+        let builder = builder
+            .header("content-type", "application/json")
+            .json(&request);
+        let response = self.send(builder, "application/json").await?;
+        let status = response.status().as_u16();
+        let bytes = bounded_body(response, 8 * 1024 * 1024).await?;
+        serde_json::from_slice(&bytes)
+            .map_err(|_| CallError::protocol_response(status, "invalid JSON response"))
+    }
+    /// Read a bounded committed span window using delegated user authority and native predicates before result limits.
+    pub async fn search_traces_http(
+        &self,
+        auth_header: AuthHeader,
+        sink_id: SinkId,
+        request: SearchTracesRequest,
+    ) -> Result<SearchTracesResponse, CallError<O11yError>> {
+        let mut url = self.base.clone();
+        {
+            let mut path = url.path_segments_mut().map_err(|_| {
+                CallError::<O11yError>::protocol("base URL cannot contain path segments")
+            })?;
+            path.pop_if_empty();
+            path.push("api");
+            path.push("sinks");
+            let segment = sink_id.to_string();
+            if matches!(segment.as_str(), "." | "..") {
+                return Err(CallError::<O11yError>::protocol("dot path segment"));
+            }
+            path.push(&segment);
+            path.push("traces");
             path.push("search");
         }
         let builder = self.http.post(url).header("accept", "application/json");
@@ -385,6 +486,15 @@ impl O11yApi for O11yClient {
         let response = Self::create_sink_http(self, auth_header, sink_id, request).await?;
         Ok(response)
     }
+    async fn enable_traces(
+        &self,
+        auth_header: AuthHeader,
+        sink_id: SinkId,
+        request: EnableTracesRequest,
+    ) -> Result<Sink, CallError<O11yError>> {
+        let response = Self::enable_traces_http(self, auth_header, sink_id, request).await?;
+        Ok(response)
+    }
     async fn get_health(&self) -> Result<HealthResponse, CallError<O11yError>> {
         let response = Self::get_health_http(self).await?;
         Ok(response)
@@ -405,6 +515,15 @@ impl O11yApi for O11yClient {
         let response = Self::list_sinks_http(self, auth_header, request).await?;
         Ok(response)
     }
+    async fn lookup_trace(
+        &self,
+        auth_header: AuthHeader,
+        sink_id: SinkId,
+        request: LookupTraceRequest,
+    ) -> Result<SearchTracesResponse, CallError<O11yError>> {
+        let response = Self::lookup_trace_http(self, auth_header, sink_id, request).await?;
+        Ok(response)
+    }
     async fn search_logs(
         &self,
         auth_header: AuthHeader,
@@ -412,6 +531,15 @@ impl O11yApi for O11yClient {
         request: SearchLogsRequest,
     ) -> Result<SearchLogsResponse, CallError<O11yError>> {
         let response = Self::search_logs_http(self, auth_header, sink_id, request).await?;
+        Ok(response)
+    }
+    async fn search_traces(
+        &self,
+        auth_header: AuthHeader,
+        sink_id: SinkId,
+        request: SearchTracesRequest,
+    ) -> Result<SearchTracesResponse, CallError<O11yError>> {
+        let response = Self::search_traces_http(self, auth_header, sink_id, request).await?;
         Ok(response)
     }
     async fn update_sink(

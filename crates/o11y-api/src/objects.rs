@@ -87,6 +87,28 @@ impl<'de> DeserializeStrict<'de> for EditableSinkLifecycle {
     }
 }
 
+/// Provision a stable spans Table in the sink’s existing Project and branch, preserving its logs destination. Retry at the same expected revision.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EnableTracesRequest {
+    /// Contract field expectedRevision.
+    #[serde(rename = "expectedRevision")]
+    pub expected_revision: SinkRevision,
+}
+impl<'de> DeserializeStrict<'de> for EnableTracesRequest {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "expectedRevision")]
+            expected_revision: Strict<SinkRevision>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            expected_revision: wire.expected_revision.0,
+        })
+    }
+}
+
 /// Process liveness only. This does not attest to authentication, ingestion, or storage readiness.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HealthResponse {
@@ -385,6 +407,36 @@ impl<'de> DeserializeStrict<'de> for LogsBinding {
     }
 }
 
+/// Exact nonzero 16-byte trace ID in hexadecimal. Results are committed spans, not a completeness assertion.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LookupTraceRequest {
+    /// Contract field limit.
+    #[serde(rename = "limit")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<i32>,
+    /// Contract field traceId.
+    #[serde(rename = "traceId")]
+    pub trace_id: String,
+}
+impl<'de> DeserializeStrict<'de> for LookupTraceRequest {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "limit")]
+            #[serde(default)]
+            limit: Strict<Option<i32>>,
+            #[serde(rename = "traceId")]
+            trace_id: Strict<String>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            limit: wire.limit.0,
+            trace_id: wire.trace_id.0,
+        })
+    }
+}
+
 /// Search an inclusive start and exclusive end time window. Text matching is literal and case sensitive. Rows use stored order.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SearchLogsRequest {
@@ -493,6 +545,98 @@ impl<'de> DeserializeStrict<'de> for SearchLogsResponse {
     }
 }
 
+/// Search span start time in an inclusive start and exclusive end window, with optional exact service name.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SearchTracesRequest {
+    /// Contract field endTimeUnixNano.
+    #[serde(rename = "endTimeUnixNano")]
+    pub end_time_unix_nano: SafeUnsignedLong,
+    /// Contract field limit.
+    #[serde(rename = "limit")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<i32>,
+    /// Contract field serviceName.
+    #[serde(rename = "serviceName")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service_name: Option<String>,
+    /// Contract field startTimeUnixNano.
+    #[serde(rename = "startTimeUnixNano")]
+    pub start_time_unix_nano: SafeUnsignedLong,
+}
+impl<'de> DeserializeStrict<'de> for SearchTracesRequest {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "endTimeUnixNano")]
+            end_time_unix_nano: Strict<SafeUnsignedLong>,
+            #[serde(rename = "limit")]
+            #[serde(default)]
+            limit: Strict<Option<i32>>,
+            #[serde(rename = "serviceName")]
+            #[serde(default)]
+            service_name: Strict<Option<String>>,
+            #[serde(rename = "startTimeUnixNano")]
+            start_time_unix_nano: Strict<SafeUnsignedLong>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            end_time_unix_nano: wire.end_time_unix_nano.0,
+            limit: wire.limit.0,
+            service_name: wire.service_name.0,
+            start_time_unix_nano: wire.start_time_unix_nano.0,
+        })
+    }
+}
+
+/// One immutable version with explicit result bounds. Duplicate spans are retained; missing or late parents do not imply a complete trace. No index or physical scan-cost guarantee is implied.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SearchTracesResponse {
+    /// Contract field order.
+    #[serde(rename = "order")]
+    pub order: TraceOrder,
+    /// Contract field spans.
+    #[serde(rename = "spans")]
+    pub spans: Vec<SpanRow>,
+    /// Contract field tableId.
+    #[serde(rename = "tableId")]
+    pub table_id: Uuid,
+    /// Contract field truncation.
+    #[serde(rename = "truncation")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub truncation: Option<TraceTruncation>,
+    /// Contract field versionId.
+    #[serde(rename = "versionId")]
+    pub version_id: Uuid,
+}
+impl<'de> DeserializeStrict<'de> for SearchTracesResponse {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "order")]
+            order: Strict<TraceOrder>,
+            #[serde(rename = "spans")]
+            spans: Strict<Vec<SpanRow>>,
+            #[serde(rename = "tableId")]
+            table_id: Strict<Uuid>,
+            #[serde(rename = "truncation")]
+            #[serde(default)]
+            truncation: Strict<Option<TraceTruncation>>,
+            #[serde(rename = "versionId")]
+            version_id: Strict<Uuid>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            order: wire.order.0,
+            spans: wire.spans.0,
+            table_id: wire.table_id.0,
+            truncation: wire.truncation.0,
+            version_id: wire.version_id.0,
+        })
+    }
+}
+
 /// Signal contract value.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Signal {
@@ -568,6 +712,10 @@ pub struct Sink {
     /// Contract field revision.
     #[serde(rename = "revision")]
     pub revision: SinkRevision,
+    /// Contract field traces.
+    #[serde(rename = "traces")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub traces: Option<TraceDestination>,
 }
 impl<'de> DeserializeStrict<'de> for Sink {
     fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
@@ -588,6 +736,9 @@ impl<'de> DeserializeStrict<'de> for Sink {
             name: Strict<String>,
             #[serde(rename = "revision")]
             revision: Strict<SinkRevision>,
+            #[serde(rename = "traces")]
+            #[serde(default)]
+            traces: Strict<Option<TraceDestination>>,
         }
         let wire = __Wire::deserialize(deserializer)?;
         Ok(Self {
@@ -598,6 +749,7 @@ impl<'de> DeserializeStrict<'de> for Sink {
             logs_table_id: wire.logs_table_id.0,
             name: wire.name.0,
             revision: wire.revision.0,
+            traces: wire.traces.0,
         })
     }
 }
@@ -747,6 +899,209 @@ impl<'de> DeserializeStrict<'de> for SinkRevision {
         Ok(Self(
             Strict::<SafeUnsignedLong>::deserialize(deserializer)?.0,
         ))
+    }
+}
+
+/// SpanRow contract value.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpanRow {
+    /// Contract field endTimeUnixNano.
+    #[serde(rename = "endTimeUnixNano")]
+    pub end_time_unix_nano: SafeUnsignedLong,
+    /// Contract field flags.
+    #[serde(rename = "flags")]
+    pub flags: u32,
+    /// Contract field ingestedAtUnixNano.
+    #[serde(rename = "ingestedAtUnixNano")]
+    pub ingested_at_unix_nano: SafeUnsignedLong,
+    /// Contract field kind.
+    #[serde(rename = "kind")]
+    pub kind: i32,
+    /// Contract field name.
+    #[serde(rename = "name")]
+    pub name: String,
+    /// Contract field parentSpanId.
+    #[serde(rename = "parentSpanId")]
+    pub parent_span_id: String,
+    /// Contract field serviceName.
+    #[serde(rename = "serviceName")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service_name: Option<String>,
+    /// Contract field spanId.
+    #[serde(rename = "spanId")]
+    pub span_id: String,
+    /// Contract field startTimeUnixNano.
+    #[serde(rename = "startTimeUnixNano")]
+    pub start_time_unix_nano: SafeUnsignedLong,
+    /// Contract field statusCode.
+    #[serde(rename = "statusCode")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status_code: Option<i32>,
+    /// Contract field statusMessage.
+    #[serde(rename = "statusMessage")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status_message: Option<String>,
+    /// Contract field traceId.
+    #[serde(rename = "traceId")]
+    pub trace_id: String,
+}
+impl<'de> DeserializeStrict<'de> for SpanRow {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "endTimeUnixNano")]
+            end_time_unix_nano: Strict<SafeUnsignedLong>,
+            #[serde(rename = "flags")]
+            flags: Strict<u32>,
+            #[serde(rename = "ingestedAtUnixNano")]
+            ingested_at_unix_nano: Strict<SafeUnsignedLong>,
+            #[serde(rename = "kind")]
+            kind: Strict<i32>,
+            #[serde(rename = "name")]
+            name: Strict<String>,
+            #[serde(rename = "parentSpanId")]
+            parent_span_id: Strict<String>,
+            #[serde(rename = "serviceName")]
+            #[serde(default)]
+            service_name: Strict<Option<String>>,
+            #[serde(rename = "spanId")]
+            span_id: Strict<String>,
+            #[serde(rename = "startTimeUnixNano")]
+            start_time_unix_nano: Strict<SafeUnsignedLong>,
+            #[serde(rename = "statusCode")]
+            #[serde(default)]
+            status_code: Strict<Option<i32>>,
+            #[serde(rename = "statusMessage")]
+            #[serde(default)]
+            status_message: Strict<Option<String>>,
+            #[serde(rename = "traceId")]
+            trace_id: Strict<String>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            end_time_unix_nano: wire.end_time_unix_nano.0,
+            flags: wire.flags.0,
+            ingested_at_unix_nano: wire.ingested_at_unix_nano.0,
+            kind: wire.kind.0,
+            name: wire.name.0,
+            parent_span_id: wire.parent_span_id.0,
+            service_name: wire.service_name.0,
+            span_id: wire.span_id.0,
+            start_time_unix_nano: wire.start_time_unix_nano.0,
+            status_code: wire.status_code.0,
+            status_message: wire.status_message.0,
+            trace_id: wire.trace_id.0,
+        })
+    }
+}
+
+/// Stable spans Table and operational namespace binding; the binding is not an authorization claim.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TraceDestination {
+    /// Contract field binding.
+    #[serde(rename = "binding")]
+    pub binding: LogsBinding,
+    /// Contract field tableId.
+    #[serde(rename = "tableId")]
+    pub table_id: Uuid,
+}
+impl<'de> DeserializeStrict<'de> for TraceDestination {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "binding")]
+            binding: Strict<LogsBinding>,
+            #[serde(rename = "tableId")]
+            table_id: Strict<Uuid>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            binding: wire.binding.0,
+            table_id: wire.table_id.0,
+        })
+    }
+}
+
+/// TraceOrder contract value.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TraceOrder {
+    /// A known contract value.
+    Stored,
+    /// A value introduced by a newer server.
+    Unknown(String),
+}
+impl Serialize for TraceOrder {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(match self {
+            Self::Stored => "stored",
+            Self::Unknown(value) => value,
+        })
+    }
+}
+impl<'de> Deserialize<'de> for TraceOrder {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(match String::deserialize(deserializer)?.as_str() {
+            "stored" => Self::Stored,
+            value => Self::Unknown(value.to_owned()),
+        })
+    }
+}
+impl<'de> DeserializeStrict<'de> for TraceOrder {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        enum __Known {
+            #[serde(rename = "stored")]
+            Stored,
+        }
+        Ok(match __Known::deserialize(deserializer)? {
+            __Known::Stored => Self::Stored,
+        })
+    }
+}
+
+/// TraceTruncation contract value.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TraceTruncation {
+    /// A known contract value.
+    Spans,
+    /// A known contract value.
+    ResponseBytes,
+    /// A value introduced by a newer server.
+    Unknown(String),
+}
+impl Serialize for TraceTruncation {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(match self {
+            Self::Spans => "spans",
+            Self::ResponseBytes => "response_bytes",
+            Self::Unknown(value) => value,
+        })
+    }
+}
+impl<'de> Deserialize<'de> for TraceTruncation {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(match String::deserialize(deserializer)?.as_str() {
+            "spans" => Self::Spans,
+            "response_bytes" => Self::ResponseBytes,
+            value => Self::Unknown(value.to_owned()),
+        })
+    }
+}
+impl<'de> DeserializeStrict<'de> for TraceTruncation {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        enum __Known {
+            #[serde(rename = "spans")]
+            Spans,
+            #[serde(rename = "response_bytes")]
+            ResponseBytes,
+        }
+        Ok(match __Known::deserialize(deserializer)? {
+            __Known::Spans => Self::Spans,
+            __Known::ResponseBytes => Self::ResponseBytes,
+        })
     }
 }
 

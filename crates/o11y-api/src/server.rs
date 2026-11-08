@@ -18,12 +18,24 @@ use std::sync::Arc;
 pub fn router<S: O11yApi + ?Sized>(service: Arc<S>) -> Router {
     Router::new()
         .route("/api/sinks/{sink_id}", put(handle_create_sink::<S>))
+        .route(
+            "/api/sinks/{sink_id}/traces",
+            put(handle_enable_traces::<S>),
+        )
         .route("/api/health", get(handle_get_health::<S>))
         .route("/api/sinks/{sink_id}", get(handle_get_sink::<S>))
         .route("/api/sinks/list", post(handle_list_sinks::<S>))
         .route(
+            "/api/sinks/{sink_id}/traces/lookup",
+            post(handle_lookup_trace::<S>),
+        )
+        .route(
             "/api/sinks/{sink_id}/logs/search",
             post(handle_search_logs::<S>),
+        )
+        .route(
+            "/api/sinks/{sink_id}/traces/search",
+            post(handle_search_traces::<S>),
         )
         .route("/api/sinks/{sink_id}", patch(handle_update_sink::<S>))
         .with_state(service)
@@ -36,6 +48,16 @@ async fn handle_create_sink<S: O11yApi + ?Sized>(
     StrictJson(request): StrictJson<CreateSinkRequest>,
 ) -> Result<Response, RequestError> {
     let result = service.create_sink(auth_header, sink_id, request).await;
+    Ok(json_response(result))
+}
+
+async fn handle_enable_traces<S: O11yApi + ?Sized>(
+    State(service): State<Arc<S>>,
+    Authorization(auth_header): Authorization,
+    ContractPath((sink_id,)): ContractPath<(SinkId,)>,
+    StrictJson(request): StrictJson<EnableTracesRequest>,
+) -> Result<Response, RequestError> {
+    let result = service.enable_traces(auth_header, sink_id, request).await;
     Ok(json_response(result))
 }
 
@@ -66,6 +88,16 @@ async fn handle_list_sinks<S: O11yApi + ?Sized>(
     Ok(json_response(result))
 }
 
+async fn handle_lookup_trace<S: O11yApi + ?Sized>(
+    State(service): State<Arc<S>>,
+    Authorization(auth_header): Authorization,
+    ContractPath((sink_id,)): ContractPath<(SinkId,)>,
+    StrictJson(request): StrictJson<LookupTraceRequest>,
+) -> Result<Response, RequestError> {
+    let result = service.lookup_trace(auth_header, sink_id, request).await;
+    Ok(json_response(result))
+}
+
 async fn handle_search_logs<S: O11yApi + ?Sized>(
     State(service): State<Arc<S>>,
     Authorization(auth_header): Authorization,
@@ -73,6 +105,16 @@ async fn handle_search_logs<S: O11yApi + ?Sized>(
     StrictJson(request): StrictJson<SearchLogsRequest>,
 ) -> Result<Response, RequestError> {
     let result = service.search_logs(auth_header, sink_id, request).await;
+    Ok(json_response(result))
+}
+
+async fn handle_search_traces<S: O11yApi + ?Sized>(
+    State(service): State<Arc<S>>,
+    Authorization(auth_header): Authorization,
+    ContractPath((sink_id,)): ContractPath<(SinkId,)>,
+    StrictJson(request): StrictJson<SearchTracesRequest>,
+) -> Result<Response, RequestError> {
+    let result = service.search_traces(auth_header, sink_id, request).await;
     Ok(json_response(result))
 }
 

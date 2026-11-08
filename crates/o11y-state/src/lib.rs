@@ -27,21 +27,25 @@ use tokio_postgres::{Client, Row, Transaction};
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct NamedSink {
     pub name: String,
-    pub logs_binding: Option<LogsBinding>,
+    pub logs_binding: Option<TableBinding>,
+    pub traces_binding: Option<TableBinding>,
     pub sink: CurrentSink,
 }
 
-/// Operational namespace locator. The snapshot's logs Table ID is the separate expected
+/// Operational namespace locator. The snapshot's signal Table ID is the separate expected
 /// identity; callers must resolve this locator and verify that exact ID with the SDK.
 /// This is never an authorization claim or a caller-supplied parent used for permission.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct LogsBinding {
+pub struct TableBinding {
     pub project_id: String,
     pub branch: String,
     pub path: String,
 }
-impl LogsBinding {
+/// Compatibility name for existing logs-only hosts.
+pub type LogsBinding = TableBinding;
+
+impl TableBinding {
     pub fn new(
         project_id: impl Into<String>,
         branch: impl Into<String>,

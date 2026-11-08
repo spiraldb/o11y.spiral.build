@@ -15,6 +15,13 @@ pub trait O11yApi: Send + Sync + 'static {
         sink_id: SinkId,
         request: CreateSinkRequest,
     ) -> Result<Sink, CallError<O11yError>>;
+    /// Enable traces after checking delegated write authority to the existing sink and newly provisioned Table. Existing trace configuration is returned for a matching retry.
+    async fn enable_traces(
+        &self,
+        auth_header: AuthHeader,
+        sink_id: SinkId,
+        request: EnableTracesRequest,
+    ) -> Result<Sink, CallError<O11yError>>;
     /// Report process liveness. This endpoint does not contact tenant resources.
     async fn get_health(&self) -> Result<HealthResponse, CallError<O11yError>>;
     /// Read a sink after checking the caller's current delegated access to its destination.
@@ -29,6 +36,13 @@ pub trait O11yApi: Send + Sync + 'static {
         auth_header: AuthHeader,
         request: ListSinksRequest,
     ) -> Result<SinkPage, CallError<O11yError>>;
+    /// Read committed spans for one trace ID using the delegated user and native ID predicate before result limits.
+    async fn lookup_trace(
+        &self,
+        auth_header: AuthHeader,
+        sink_id: SinkId,
+        request: LookupTraceRequest,
+    ) -> Result<SearchTracesResponse, CallError<O11yError>>;
     /// Read a bounded filtered window from the sink's exact committed Table version using current delegated user authority.
     async fn search_logs(
         &self,
@@ -36,6 +50,13 @@ pub trait O11yApi: Send + Sync + 'static {
         sink_id: SinkId,
         request: SearchLogsRequest,
     ) -> Result<SearchLogsResponse, CallError<O11yError>>;
+    /// Read a bounded committed span window using delegated user authority and native predicates before result limits.
+    async fn search_traces(
+        &self,
+        auth_header: AuthHeader,
+        sink_id: SinkId,
+        request: SearchTracesRequest,
+    ) -> Result<SearchTracesResponse, CallError<O11yError>>;
     /// Update name, producer allowlist and lifecycle after checking current delegated write authority to the existing destination.
     async fn update_sink(
         &self,

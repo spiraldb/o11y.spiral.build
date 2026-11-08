@@ -54,13 +54,15 @@ cannot replace the new account's state. Cancellation does not undo an already ad
 server mutation. A sink creation retry retains its generated UUID while its request
 fields remain unchanged.
 
-The initial workspace supports logs sinks, name/producer/state edits and committed log
-search. Workloads and credentials are managed through Spiral under their existing
-privileged setup flow. Collector instructions contain a secret placeholder, never a
-browser token; operators supply and renew the exact-sink producer credential. The
-minimal forwarding configuration accepts SDK OTLP HTTP/gRPC at the stock Collector
-and sends uncompressed OTLP HTTP logs to the application, with its export queue off.
-It is not a fleet credential-renewal or persistent-queue configuration.
+The workspace supports logs sinks, opt-in traces, name/producer/state edits and bounded
+committed log/span search. Workloads and credentials are managed through Spiral under their existing
+privileged setup flow. Collector instructions use stock `bearertokenauth` with a private
+file maintained by the public SDK Workload renewal helper; no browser or installation
+token enters the snippet. Mount its whole token directory and follow the
+[renewal guide](../../docs/collector-credentials.md). The minimal forwarding configuration
+accepts SDK OTLP HTTP/gRPC at the stock Collector and sends uncompressed OTLP HTTP logs
+and enabled traces to the application, with its export queue off. It is not a complete
+persistent-queue or fleet deployment configuration.
 Keep an existing qualified queue/retry policy for outage and restart tolerance; see the
 [Collector persistent-queue reference](../../deploy/local/collector-qualification.md).
 
@@ -71,8 +73,15 @@ The client reports row/response-byte truncation and preserves nanosecond timesta
 fractions with integer arithmetic. Only string bodies appear in this first table view.
 No sample production data or successful empty fallback is supplied when a service fails.
 
+Enable traces to provision the spans Table in the sink's existing Project. Trace search
+uses a span-start-time window and optional exact service name; lookup uses one nonzero
+32-character hexadecimal trace ID. Log record details link to that trace when enabled.
+Span rows show exact timing, duration, status and whether each parent appears in the
+returned results. Late spans, sampling and result limits can leave gaps; duplicates
+are retained. No complete-trace or indexed lookup performance claim is made.
+
 DOM tests use real published components and generated clients with explicit test
 transports/auth-state doubles. They cover auth rendering, callback handoff, delegated
 headers, installation failures, stale-request cancellation, creation retry identity and
-bounded log results. They do not establish a live browser sign-in or deployed end-to-end
+bounded log/trace results, trace enablement, correlation and missing-parent display. They do not establish a live browser sign-in or deployed end-to-end
 journey. Full browser/real-service qualification is a separate check.

@@ -126,6 +126,7 @@ fn snapshot() -> SinkSnapshot {
 fn routing_requires_exact_admitted_revision_and_retained_locator() {
     let snapshot = snapshot();
     let retained = NamedSink {
+        traces_binding: None,
         name: "runtime".into(),
         sink: CurrentSink {
             snapshot: snapshot.clone(),
@@ -133,25 +134,25 @@ fn routing_requires_exact_admitted_revision_and_retained_locator() {
         },
         logs_binding: Some(LogsBinding::new("project", "main", "logs/retained").unwrap()),
     };
-    let target = checked_logs_target(&snapshot, retained.clone()).unwrap();
+    let target = checked_target(&snapshot, retained.clone(), Signal::Logs).unwrap();
     assert_eq!(target.binding.path, "logs/retained");
     assert_eq!(target.table_id, snapshot.destinations[0].table_id);
     let mut wrong = retained.clone();
     wrong.sink.snapshot.reference.revision = SinkRevision(2u64.into());
     assert!(matches!(
-        checked_logs_target(&snapshot, wrong),
+        checked_target(&snapshot, wrong, Signal::Logs),
         Err(PublishError::NotFound)
     ));
     let mut wrong = retained.clone();
     wrong.sink.snapshot.destinations[0].table_id = TableId(Uuid::new_v4());
     assert!(matches!(
-        checked_logs_target(&snapshot, wrong),
+        checked_target(&snapshot, wrong, Signal::Logs),
         Err(PublishError::NotFound)
     ));
     let mut missing = retained;
     missing.logs_binding = None;
     assert!(matches!(
-        checked_logs_target(&snapshot, missing),
+        checked_target(&snapshot, missing, Signal::Logs),
         Err(PublishError::NotFound)
     ));
 }
@@ -266,4 +267,40 @@ async fn rejected_application_credentials_never_fall_back_to_database_or_persona
     fs::remove_file(file_path).unwrap();
     assert!(matches!(result, Err(RuntimeError::Platform)));
     assert_eq!(server.received_requests().await.unwrap().len(), 1);
+}
+
+#[test]
+fn trace_routing_uses_the_retained_signal_binding_and_expected_table_identity() {
+    let mut snapshot = snapshot();
+    let trace_table = TableId(Uuid::new_v4());
+    snapshot.destinations.push(SignalDestination {
+        signal: Signal::Traces,
+        table_id: trace_table.clone(),
+        processing: snapshot.destinations[0].processing.clone(),
+    });
+    let retained = NamedSink {
+        name: "signals".into(),
+        logs_binding: Some(LogsBinding::new("project", "main", "logs/retained").unwrap()),
+        traces_binding: Some(LogsBinding::new("project", "main", "spans/retained").unwrap()),
+        sink: CurrentSink {
+            snapshot: snapshot.clone(),
+            lifecycle: SinkLifecycle::Active,
+        },
+    };
+    let target = checked_target(&snapshot, retained.clone(), Signal::Traces).unwrap();
+    assert_eq!(target.binding.path, "spans/retained");
+    assert_eq!(target.table_id, trace_table);
+    assert_eq!(
+        checked_target(&snapshot, retained.clone(), Signal::Logs)
+            .unwrap()
+            .binding
+            .path,
+        "logs/retained"
+    );
+    let mut missing = retained;
+    missing.traces_binding = None;
+    assert!(matches!(
+        checked_target(&snapshot, missing, Signal::Traces),
+        Err(PublishError::NotFound)
+    ));
 }

@@ -15,6 +15,7 @@ import { useSpiralQueryScope } from "@spiraldb/react/spiral";
 import type { BrowserRuntime } from "./auth.ts";
 import { errorMessage } from "./errors.ts";
 import { useScopedQuery } from "./queries.ts";
+import { TracesExplorer } from "./traces.tsx";
 import { LogsExplorer } from "./logs.tsx";
 
 type Sink = Objects.O11ySink;
@@ -67,6 +68,11 @@ export function SinkWorkspace({ runtime }: { runtime: BrowserRuntime }) {
   const cache = useQueryClient();
   const [selectedId, setSelectedId] = useState<string>();
   const [creating, setCreating] = useState(false);
+  const [selectedTrace, setSelectedTrace] = useState<{
+    sinkId: string;
+    traceId: string;
+    selection: number;
+  }>();
   const listKey = [...scope.key, "o11y", "sinks"];
   const list = useInfiniteQuery({
     queryKey: listKey,
@@ -103,7 +109,7 @@ export function SinkWorkspace({ runtime }: { runtime: BrowserRuntime }) {
     <div className="sink-workspace">
       <aside className="panel sink-sidebar" aria-label="Sinks">
         <div className="section-heading">
-          <h2>Logs sinks</h2>
+          <h2>Telemetry sinks</h2>
           <Button size="sm" onClick={() => setCreating(true)}>
             New sink
           </Button>
@@ -188,6 +194,26 @@ export function SinkWorkspace({ runtime }: { runtime: BrowserRuntime }) {
                 key={selected.data.id}
                 sink={selected.data}
                 runtime={runtime}
+                onTraceSelected={
+                  selected.data.traces
+                    ? (traceId) =>
+                        setSelectedTrace((previous) => ({
+                          sinkId: selected.data!.id,
+                          traceId,
+                          selection: (previous?.selection ?? 0) + 1,
+                        }))
+                    : undefined
+                }
+              />
+              <TracesExplorer
+                key={`${selected.data.id}:${selectedTrace?.sinkId === selected.data.id ? selectedTrace.selection : ""}`}
+                sink={selected.data}
+                runtime={runtime}
+                initialTraceId={
+                  selectedTrace?.sinkId === selected.data.id
+                    ? selectedTrace.traceId
+                    : undefined
+                }
               />
             </>
           ) : null
@@ -306,6 +332,7 @@ function SinkDetails({
   const [lifecycle, setLifecycle] = useState(sink.lifecycle);
   const [validation, setValidation] = useState<string>();
   const save = useSave();
+  const enable = useSave();
   const editable =
     sink.lifecycle === "active" || sink.lifecycle === "suspended";
   const submit = (event: FormEvent) => {
@@ -341,6 +368,37 @@ function SinkDetails({
         {sink.logsBinding.branch} <span aria-hidden="true">/</span>{" "}
         {sink.logsBinding.path}
       </p>
+      {sink.traces ? (
+        <p className="destination">Spans: {sink.traces.binding.path}</p>
+      ) : editable ? (
+        <div className="inline-actions">
+          <Button
+            loading={enable.busy}
+            onClick={() =>
+              void enable.run(
+                (signal) =>
+                  runtime.api.enableTraces(
+                    sink.id,
+                    { expectedRevision: sink.revision },
+                    { signal },
+                  ),
+                onSaved,
+              )
+            }
+          >
+            Enable traces
+          </Button>
+          <span className="hint">
+            Adds a stable spans Table in this Project.
+          </span>
+        </div>
+      ) : null}
+      {enable.error ? (
+        <Callout tone="error" title="Could not enable traces">
+          <p>{enable.error}</p>
+          <Button onClick={onReload}>Reload sink</Button>
+        </Callout>
+      ) : null}
       <details>
         <summary>Collector setup</summary>
         <CollectorSetup sink={sink} origin={runtime.config.o11yOrigin} />
@@ -395,7 +453,10 @@ function SinkDetails({
 function CollectorSetup({ sink, origin }: { sink: Sink; origin: string }) {
   const [copyStatus, setCopyStatus] = useState<string>();
   const audience = `${origin}/sinks/${sink.id}`;
-  const config = `receivers:
+  const config = `extensions:
+  bearertokenauth/spiral:
+    filename: /var/run/o11y-token/access.token
+receivers:
   otlp:
     protocols:
       grpc:
@@ -406,16 +467,24 @@ exporters:
   otlphttp/o11y:
     endpoint: ${JSON.stringify(audience)}
     compression: none
-    headers:
-      Authorization: "Bearer \${env:O11Y_PRODUCER_TOKEN}"
+    auth:
+      authenticator: bearertokenauth/spiral
     sending_queue:
       enabled: false
 service:
+  extensions: [bearertokenauth/spiral]
   pipelines:
     logs:
       receivers: [otlp]
       exporters: [otlphttp/o11y]
-`;
+${
+  sink.traces
+    ? `    traces:
+      receivers: [otlp]
+      exporters: [otlphttp/o11y]
+`
+    : ""
+}`;
   return (
     <div className="collector-setup">
       <ol>
@@ -427,14 +496,15 @@ service:
           with the exact audience <code>{audience}</code>.
         </li>
         <li>
-          Obtain a short-lived producer token using that Workload’s credentials.
-          Supply it as <code>O11Y_PRODUCER_TOKEN</code> through your Collector’s
-          secret configuration.
+          Run the Workload token renewal helper, then mount its private token
+          directory read-only at <code>/var/run/o11y-token</code>. Mount the
+          whole directory so the Collector observes token replacements. Keep the
+          private Workload key outside the Collector.
         </li>
         <li>
-          Forward logs with the stock OpenTelemetry Collector. This minimal
-          synchronous configuration waits for publication and uses no local
-          export queue.
+          Forward logs{sink.traces ? " and traces" : ""} with the stock
+          OpenTelemetry Collector. This minimal synchronous configuration waits
+          for publication and uses no local export queue.
         </li>
       </ol>
       <pre tabIndex={0}>
@@ -473,8 +543,18 @@ service:
         .
       </p>
       <p className="hint">
-        Keep the producer credential renewed. This sink accepts OTLP HTTP
-        Protobuf logs; the Collector can receive SDK traffic over HTTP or gRPC.
+        Follow the{" "}
+        <a
+          className="sp-link"
+          href="https://github.com/spiraldb/o11y.spiral.build/blob/feat/installed-observability/docs/collector-credentials.md"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          Workload credential renewal guide
+        </a>{" "}
+        before starting the Collector. This sink accepts OTLP HTTP Protobuf logs
+        {sink.traces ? " and traces" : ""}; the Collector can receive SDK
+        traffic over HTTP or gRPC.
       </p>
     </div>
   );

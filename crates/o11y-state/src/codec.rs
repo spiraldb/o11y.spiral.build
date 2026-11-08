@@ -6,7 +6,7 @@ use o11y_model::{
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{LogsBinding, NamedSink};
+use crate::{NamedSink, TableBinding};
 
 /// Owned persistence format, deliberately distinct from endpoint objects.
 #[derive(Serialize, Deserialize)]
@@ -19,7 +19,9 @@ struct RevisionV1 {
     installation: String,
     name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    logs_binding: Option<LogsBinding>,
+    logs_binding: Option<TableBinding>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    traces_binding: Option<TableBinding>,
     lifecycle: LifecycleV1,
     destinations: Vec<DestinationV1>,
     producers: Vec<String>,
@@ -51,6 +53,7 @@ pub(crate) fn encode(value: &NamedSink) -> Result<Vec<u8>, DomainError> {
         installation: snapshot.installation.installation_id.to_string(),
         name: value.name.clone(),
         logs_binding: value.logs_binding.clone(),
+        traces_binding: value.traces_binding.clone(),
         lifecycle: match value.sink.lifecycle {
             SinkLifecycle::Active => LifecycleV1::Active,
             SinkLifecycle::Suspended => LifecycleV1::Suspended,
@@ -92,6 +95,7 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<NamedSink, DomainError> {
     let value = NamedSink {
         name: record.name,
         logs_binding: record.logs_binding,
+        traces_binding: record.traces_binding,
         sink: CurrentSink {
             lifecycle: match record.lifecycle {
                 LifecycleV1::Active => SinkLifecycle::Active,
@@ -139,14 +143,19 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<NamedSink, DomainError> {
 pub(crate) fn validate(value: &NamedSink) -> Result<(), DomainError> {
     let snapshot = &value.sink.snapshot;
     snapshot.validate()?;
-    if let Some(binding) = &value.logs_binding {
-        binding.validate()?;
-        if !snapshot
-            .destinations
-            .iter()
-            .any(|destination| destination.signal == Signal::Logs)
-        {
-            return Err(DomainError::Invalid);
+    for (signal, binding) in [
+        (Signal::Logs, &value.logs_binding),
+        (Signal::Traces, &value.traces_binding),
+    ] {
+        if let Some(binding) = binding {
+            binding.validate()?;
+            if !snapshot
+                .destinations
+                .iter()
+                .any(|destination| destination.signal == signal)
+            {
+                return Err(DomainError::Invalid);
+            }
         }
     }
     if value.name.trim().is_empty()

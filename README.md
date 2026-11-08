@@ -12,13 +12,14 @@ The accepted architecture is in [DESIGN.md](DESIGN.md); reusable platform owners
 ## Current implementation
 
 The configured Rust service exposes delegated sink create/read/update/list and bounded log
-search, plus exact-sink-authenticated OTLP HTTP/protobuf logs intake. It uses PostgreSQL
+and trace search, plus exact-sink-authenticated OTLP HTTP/protobuf and standard gRPC
+logs/traces intake. It uses PostgreSQL
 configuration and renewable installation credentials to publish to stable customer-owned
 Tables through the public SDK. Without runtime configuration, only liveness is usable and
 tenant operations fail closed. The separate web app needs a registered Application to sign in.
 
 The browser uses released public `@spiraldb/sdk` BrowserAuth and `@spiraldb/react` components
-for sign-in, installation setup, Project selection, sink management and log exploration.
+for sign-in, installation setup, Project selection, sink management, log exploration and trace lookup.
 App-owned requests use the generated `@o11y/api` client and the same delegated user credential.
 Interactive requests never use the broader background installation credential.
 
@@ -29,8 +30,14 @@ use an explicit installation fixture; human browser OAuth and live delegated-use
 remain separate qualification. Browser rendering has not been checked in the current locked
 and browser-disabled environment.
 
-Metrics/traces have official protocol models and fixtures, but their running intake/query/UI,
-producer refresh inside a Collector, tail/pagination, production deployment and wider operational
+Each sink starts with logs; enabling traces provisions a stable spans Table in the same
+Project. Trace-ID and service/time searches return bounded committed spans, including explicit
+limits and missing-parent relationships. Native predicates precede result limits; no indexed
+lookup latency or physical scan-cost guarantee is claimed. A public SDK Workload-token helper
+feeds the stock Collector's bearer-file extension. Running-Collector file rotation is qualified
+against a synthetic auth target; live credential/publication checks are recorded separately.
+
+Metrics intake/query/UI, tail/pagination, production deployment and wider operational
 capabilities remain under the epic's tasks. No capacity or production availability claim is made.
 
 The existing `apps/logs/`, `packages/otel_schema/` and `infra/` directories contain the historical
@@ -65,8 +72,12 @@ No GCP deployment is authorized before Monday, 2026-11-09, and renewed login.
   replay after restart. No broker is required.
 - [Control API](docs/control-api.md) and [delegated authentication](docs/delegated-auth.md):
   resource-scoped sink operations and user-authorized queries.
-- [Logs intake](docs/otlp-intake.md) and [Table writer/search](docs/storage-adapter.md): bounded
-  synchronous HTTP/protobuf logs publication, conventional retries and searchable native fields.
+- [Signal intake](docs/otlp-intake.md) and [Table writer/search](docs/storage-adapter.md): bounded
+  synchronous HTTP/protobuf and gRPC signal publication, conventional retries and searchable native fields.
+- [Collector credential renewal](docs/collector-credentials.md): Workload tokens and stock
+  bearer-file auth, with explicit rotation and failure limits.
+- [Trace storage/search](docs/traces-storage.md): stable spans, typed protocol data and bounded
+  native trace-ID or service/time predicates.
 - [Sink state](docs/state-adapter.md) and [producer authentication](docs/auth-adapter.md):
   immutable PostgreSQL revisions and public SDK credential verification with a mandatory
   current installation check and platform-enforced write authorization.

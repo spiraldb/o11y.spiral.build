@@ -26,13 +26,13 @@ use spiral_contract::call::CallError;
 /// Opaque failures safe for an intake adapter to map without logging upstream payloads.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum StorageError {
-    #[error("invalid or oversized logs batch")]
+    #[error("invalid or oversized telemetry batch")]
     Invalid,
     #[error("resource not found or not authorized")]
     NotFound,
     #[error("storage temporarily unavailable")]
     Unavailable,
-    #[error("publication outcome unknown; retry may duplicate logs")]
+    #[error("publication outcome unknown; retry may duplicate telemetry")]
     Ambiguous,
 }
 

@@ -38,6 +38,15 @@ types:
       projectId: string
       branch: string
       path: string
+  TraceDestination:
+    docs: Stable spans Table and operational namespace binding; the binding is not an authorization claim.
+    fields:
+      tableId: uuid
+      binding: LogsBinding
+  EnableTracesRequest:
+    docs: Provision a stable spans Table in the sink’s existing Project and branch, preserving its logs destination. Retry at the same expected revision.
+    fields:
+      expectedRevision: SinkRevision
   Sink:
     fields:
       id: SinkId
@@ -46,6 +55,7 @@ types:
       lifecycle: SinkLifecycle
       logsTableId: uuid
       logsBinding: LogsBinding
+      traces: optional<TraceDestination>
       allowedProducerIds: list<string>
   CreateSinkRequest:
     docs: Create a logs sink and stable customer-owned Table in an approved Project. Reuse the addressed sink ID when retrying.
@@ -102,6 +112,44 @@ types:
       order: LogOrder
       rows: list<LogRow>
       truncation: optional<LogTruncation>
+  LookupTraceRequest:
+    docs: Exact nonzero 16-byte trace ID in hexadecimal. Results are committed spans, not a completeness assertion.
+    fields:
+      traceId: string
+      limit: optional<int32>
+  SearchTracesRequest:
+    docs: Search span start time in an inclusive start and exclusive end window, with optional exact service name.
+    fields:
+      startTimeUnixNano: uint64
+      endTimeUnixNano: uint64
+      serviceName: optional<string>
+      limit: optional<int32>
+  SpanRow:
+    fields:
+      traceId: string
+      spanId: string
+      parentSpanId: string
+      startTimeUnixNano: uint64
+      endTimeUnixNano: uint64
+      ingestedAtUnixNano: uint64
+      name: string
+      kind: int32
+      serviceName: optional<string>
+      statusCode: optional<int32>
+      statusMessage: optional<string>
+      flags: uint32
+  TraceOrder:
+    enum: [stored]
+  TraceTruncation:
+    enum: [spans, response_bytes]
+  SearchTracesResponse:
+    docs: One immutable version with explicit result bounds. Duplicate spans are retained; missing or late parents do not imply a complete trace. No index or physical scan-cost guarantee is implied.
+    fields:
+      tableId: uuid
+      versionId: uuid
+      order: TraceOrder
+      spans: list<SpanRow>
+      truncation: optional<TraceTruncation>
 errors:
   Unavailable:
     code: UNAVAILABLE
@@ -175,4 +223,34 @@ services:
         request: SearchLogsRequest
         response: SearchLogsResponse
         paginationExemption: A bounded result window reports truncation explicitly; cursor pagination is a separate capability.
+        errors: [Unauthenticated, NotFound, InvalidArgument, Unavailable, DeadlineExceeded]
+      enable_traces:
+        docs: Enable traces after checking delegated write authority to the existing sink and newly provisioned Table. Existing trace configuration is returned for a matching retry.
+        method: PUT
+        path: /api/sinks/{sink_id}/traces
+        pathParameters:
+          sink_id: SinkId
+        request: EnableTracesRequest
+        response: Sink
+        paginationExemption: One sink with at most 64 configured producer identities.
+        errors: [Unauthenticated, NotFound, InvalidArgument, Conflict, Unavailable, DeadlineExceeded]
+      lookup_trace:
+        docs: Read committed spans for one trace ID using the delegated user and native ID predicate before result limits.
+        method: POST
+        path: /api/sinks/{sink_id}/traces/lookup
+        pathParameters:
+          sink_id: SinkId
+        request: LookupTraceRequest
+        response: SearchTracesResponse
+        paginationExemption: Bounded span results report truncation; no completeness assertion or cursor is implied.
+        errors: [Unauthenticated, NotFound, InvalidArgument, Unavailable, DeadlineExceeded]
+      search_traces:
+        docs: Read a bounded committed span window using delegated user authority and native predicates before result limits.
+        method: POST
+        path: /api/sinks/{sink_id}/traces/search
+        pathParameters:
+          sink_id: SinkId
+        request: SearchTracesRequest
+        response: SearchTracesResponse
+        paginationExemption: Bounded span results report truncation; no completeness assertion or cursor is implied.
         errors: [Unauthenticated, NotFound, InvalidArgument, Unavailable, DeadlineExceeded]

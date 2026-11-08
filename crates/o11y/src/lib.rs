@@ -9,8 +9,9 @@ use async_trait::async_trait;
 use axum::Router;
 use o11y_api::O11yApi;
 use o11y_api::objects::{
-    CreateSinkRequest, HealthResponse, HealthStatus, ListSinksRequest, O11yError,
-    SearchLogsRequest, SearchLogsResponse, Sink, SinkId, SinkPage, UpdateSinkRequest,
+    CreateSinkRequest, EnableTracesRequest, HealthResponse, HealthStatus, ListSinksRequest,
+    LookupTraceRequest, O11yError, SearchLogsRequest, SearchLogsResponse, SearchTracesRequest,
+    SearchTracesResponse, Sink, SinkId, SinkPage, UpdateSinkRequest,
 };
 use o11y_api::server;
 use spiral_contract::auth::AuthHeader;
@@ -20,6 +21,30 @@ struct Application;
 
 #[async_trait]
 impl O11yApi for Application {
+    async fn enable_traces(
+        &self,
+        _: AuthHeader,
+        _: SinkId,
+        _: EnableTracesRequest,
+    ) -> Result<Sink, CallError<O11yError>> {
+        Err(O11yError::Unavailable {}.into())
+    }
+    async fn lookup_trace(
+        &self,
+        _: AuthHeader,
+        _: SinkId,
+        _: LookupTraceRequest,
+    ) -> Result<SearchTracesResponse, CallError<O11yError>> {
+        Err(O11yError::Unavailable {}.into())
+    }
+    async fn search_traces(
+        &self,
+        _: AuthHeader,
+        _: SinkId,
+        _: SearchTracesRequest,
+    ) -> Result<SearchTracesResponse, CallError<O11yError>> {
+        Err(O11yError::Unavailable {}.into())
+    }
     async fn create_sink(
         &self,
         _: AuthHeader,

@@ -14,6 +14,11 @@ export class O11yClient extends RawClient {
     return this.request<Types.O11ySink>("PUT", `/api/sinks/${encodePathSegment(String(sinkId))}`, request, { ...options, authenticated: true });
   }
 
+  /** PUT /api/sinks/{sink_id}/traces. */
+  enableTraces(sinkId: Types.O11ySinkId, request: Types.O11yEnableTracesRequest, options: CallOptions = {}): Promise<Types.O11ySink> {
+    return this.request<Types.O11ySink>("PUT", `/api/sinks/${encodePathSegment(String(sinkId))}/traces`, request, { ...options, authenticated: true });
+  }
+
   /** GET /api/health. */
   getHealth(options: CallOptions = {}): Promise<Types.O11yHealthResponse> {
     return this.request<Types.O11yHealthResponse>("GET", `/api/health`, undefined, { ...options, authenticated: false });
@@ -48,9 +53,19 @@ export class O11yClient extends RawClient {
     }
   }
 
+  /** POST /api/sinks/{sink_id}/traces/lookup. */
+  lookupTrace(sinkId: Types.O11ySinkId, request: Types.O11yLookupTraceRequest, options: CallOptions = {}): Promise<Types.O11ySearchTracesResponse> {
+    return this.request<Types.O11ySearchTracesResponse>("POST", `/api/sinks/${encodePathSegment(String(sinkId))}/traces/lookup`, request, { ...options, authenticated: true });
+  }
+
   /** POST /api/sinks/{sink_id}/logs/search. */
   searchLogs(sinkId: Types.O11ySinkId, request: Types.O11ySearchLogsRequest, options: CallOptions = {}): Promise<Types.O11ySearchLogsResponse> {
     return this.request<Types.O11ySearchLogsResponse>("POST", `/api/sinks/${encodePathSegment(String(sinkId))}/logs/search`, request, { ...options, authenticated: true });
+  }
+
+  /** POST /api/sinks/{sink_id}/traces/search. */
+  searchTraces(sinkId: Types.O11ySinkId, request: Types.O11ySearchTracesRequest, options: CallOptions = {}): Promise<Types.O11ySearchTracesResponse> {
+    return this.request<Types.O11ySearchTracesResponse>("POST", `/api/sinks/${encodePathSegment(String(sinkId))}/traces/search`, request, { ...options, authenticated: true });
   }
 
   /** PATCH /api/sinks/{sink_id}. */

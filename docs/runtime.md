@@ -1,7 +1,7 @@
 # Configured local/proxy runtime
 
 `o11y::runtime::configured_router()` composes the real generated control-plane
-routes and synchronous OTLP logs intake. It returns None only when no configured
+routes and synchronous OTLP logs/traces intake over HTTP/protobuf and standard gRPC. It returns None only when no configured
 runtime variables are present; the caller can then serve the default health shell.
 Partial, invalid or unauthorized configuration returns an opaque startup error and
 must stop startup. It never converts such an error into an unconfigured shell.
@@ -58,7 +58,7 @@ on every request; actual Table writes and Catalog publication enforce current
 destination grants through that installation's client.
 
 Intake loads `directory.retained_named(admitted_snapshot.reference)`, requires exact
-snapshot equality, and reads the historical logs locator from that revision.
+snapshot equality, and reads the historical signal locator from that revision.
 Missing locators and mismatched snapshots fail closed. The writer resolves the
 configured Project/branch/path and requires the expected stable Table ID before
 append, then awaits real Catalog publication. It never reloads current routing,
@@ -71,8 +71,11 @@ user credential and active installation intersection. API routes are bounded to
 32 concurrent requests with immediate canonical Unavailable errors, a 30-second
 deadline, 1 MiB body buffering and parsed header limits of 64 values/16 KiB. These
 limits use generated contract errors, not hand-written JSON. OTLP keeps its own
-16-request/30-second/1-MiB limits and protobuf failures. The routers are merged
-without combining two custom fallbacks.
+16-request/30-second/1-MiB limits and protobuf failures. The HTTP and gRPC intake share one semaphore and full-request deadlines. Standard gRPC
+method paths derive routing from the verified exact-sink audience in Authorization.
+The listener/proxy must support HTTP/2 (h2c on local loopback or TLS/ALPN publicly);
+HTTP/protobuf uses `/sinks/{id}/v1/logs` and `/sinks/{id}/v1/traces`. Compression remains
+unsupported. The routers merge with one custom fallback.
 
 The listening server/reverse proxy must bound connections, raw header parsing,
 HTTP header-read time and TLS; middleware limits apply after headers are parsed.

@@ -24,11 +24,13 @@ use o11y_auth::{
     AdmissionError, AuthenticatedSink, DelegatedAuthenticator, InstallationAdmission,
     InstallationPermit, ProducerAuthenticator, SpiralInstallationAdmission,
 };
-use o11y_ingest::{IntakeLimits, LogsPublisher, PublishError, router as intake_router};
+use o11y_ingest::{
+    IntakeLimits, LogsPublisher, PublishError, TracesPublisher, signals_router as intake_router,
+};
 use o11y_model::{ClientId, DomainError, Signal, SinkSnapshot, TableId};
 use o11y_state::{LogsBinding, NamedSink, PostgresSinkDatabase, PostgresSinkDirectory};
-use o11y_storage::{SpiralLogsWriter, StorageError};
-use o11y_telemetry::Logs;
+use o11y_storage::{SpiralLogsWriter, SpiralTracesWriter, StorageError};
+use o11y_telemetry::{Logs, Traces};
 use parking_lot::Mutex;
 use reqwest_middleware::ClientWithMiddleware;
 use spiral::Client;
@@ -271,33 +273,40 @@ impl InstallationAdmission for DynamicInstallationAdmission {
         })
     }
 }
-struct DynamicLogsPublisher {
+#[derive(Clone)]
+struct DynamicPublisher {
     directory: PostgresSinkDirectory,
     clients: Arc<InstallationClients>,
 }
-struct LogsTarget {
+struct SignalTarget {
     binding: LogsBinding,
     table_id: TableId,
 }
-fn checked_logs_target(
+fn checked_target(
     snapshot: &SinkSnapshot,
     retained: NamedSink,
-) -> Result<LogsTarget, PublishError> {
+    signal: Signal,
+) -> Result<SignalTarget, PublishError> {
     if retained.sink.snapshot != *snapshot {
         return Err(PublishError::NotFound);
     }
-    let binding = retained.logs_binding.ok_or(PublishError::NotFound)?;
+    let binding = match signal {
+        Signal::Logs => retained.logs_binding,
+        Signal::Traces => retained.traces_binding,
+        _ => return Err(PublishError::NotFound),
+    }
+    .ok_or(PublishError::NotFound)?;
     binding.validate().map_err(|_| PublishError::NotFound)?;
     let table_id = snapshot
         .destinations
         .iter()
-        .find(|destination| destination.signal == Signal::Logs)
+        .find(|destination| destination.signal == signal)
         .ok_or(PublishError::NotFound)?
         .table_id
         .clone();
-    Ok(LogsTarget { binding, table_id })
+    Ok(SignalTarget { binding, table_id })
 }
-impl LogsPublisher for DynamicLogsPublisher {
+impl LogsPublisher for DynamicPublisher {
     fn publish(
         &self,
         sink: AuthenticatedSink,
@@ -313,7 +322,7 @@ impl LogsPublisher for DynamicLogsPublisher {
                     DomainError::NotFound => PublishError::NotFound,
                     _ => PublishError::Unavailable,
                 })?;
-            let target = checked_logs_target(snapshot, retained)?;
+            let target = checked_target(snapshot, retained, Signal::Logs)?;
             let client = self
                 .clients
                 .client(&snapshot.installation.installation_id)
@@ -330,6 +339,45 @@ impl LogsPublisher for DynamicLogsPublisher {
             )
             .map_err(publish_error)?;
             writer.publish(snapshot, &logs).await.map_err(publish_error)
+        })
+    }
+}
+impl TracesPublisher for DynamicPublisher {
+    fn publish(
+        &self,
+        sink: AuthenticatedSink,
+        traces: Traces,
+    ) -> BoxFuture<'_, Result<(), PublishError>> {
+        Box::pin(async move {
+            let snapshot = sink.snapshot();
+            let retained = self
+                .directory
+                .retained_named(snapshot.reference.clone())
+                .await
+                .map_err(|error| match error {
+                    DomainError::NotFound => PublishError::NotFound,
+                    _ => PublishError::Unavailable,
+                })?;
+            let target = checked_target(snapshot, retained, Signal::Traces)?;
+            let client = self
+                .clients
+                .client(&snapshot.installation.installation_id)
+                .map_err(|_| PublishError::Unavailable)?;
+            let project = client
+                .project(&target.binding.project_id)
+                .map_err(|_| PublishError::NotFound)?;
+            let writer = SpiralTracesWriter::new(
+                project,
+                target.binding.branch,
+                target.binding.path,
+                snapshot.installation.clone(),
+                target.table_id,
+            )
+            .map_err(publish_error)?;
+            writer
+                .publish(snapshot, &traces)
+                .await
+                .map_err(publish_error)
         })
     }
 }
@@ -419,9 +467,11 @@ async fn build(config: RuntimeConfig) -> Result<Router, RuntimeError> {
     )
     .map_err(|_| RuntimeError::Configuration)?;
     let api = bounded_api(api_router(Arc::new(ControlPlane::new(delegated, database))));
+    let publisher = DynamicPublisher { directory, clients };
     let intake = intake_router(
         producer,
-        DynamicLogsPublisher { directory, clients },
+        publisher.clone(),
+        publisher,
         IntakeLimits::default(),
     );
     // Generated API routes have no custom fallback; the intake owns the only fallback.
