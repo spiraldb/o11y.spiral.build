@@ -259,3 +259,44 @@ UID/GID 65532, with no default `O11Y_PROMETHEUS*` environment setting. No creden
 fixture or private key directory was read; images/build cache remain local and no image was
 pushed. These results cover executable packaging and the unconfigured shell, not Rust evaluator
 wiring, configured source reads, interactive authorization or a deployment.
+
+### Integrated Rust evaluator host checkpoint
+
+On 2026-11-08, the locked **linux/arm64** backend build passed from pushed source
+`a06a286f8285ea3560f4a808660216007d557e61`. This source includes the complete pinned metrics
+reader, Rust query execution host, generated describe/range API handlers, optional worker-path
+configuration, and the reviewed gauge-start/error-classification/CLI-argument fixes. The Linux
+release build compiled `o11y-query` and the backend, then completed the locked producer renewal
+example build. The packaged Go worker build confirmed Go 1.27.3, Linux/arm64 and `CGO_ENABLED=0`.
+
+Before building, all 6,085 file/symlink blobs in the reused clean named SDK archive were
+revalidated against `effb33017ee6039e2b0a69528200df81ec61e19d`; the revision marker was its
+only additional file. The build used the Dockerfile's pinned base indexes:
+
+- Rust builder: `sha256:f49565f188ee00bc2a18dd418183f2c5f23ef7d6e691890517ed341a598f67c3`.
+- Go builder: `sha256:af1bfc2614ebb1dbd31af514b78740fd678850e76498762b425ecee4c5c6ea80`.
+- Debian runtime: `sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2`.
+
+The local backend image `o11y-backend:query-integrated-a06a286` has identity
+`sha256:11e8fd832c464d40e96478ed010de157c5a78cf6b5ba92839bcfde7427637629`.
+The unchanged metrics UI image was reused only for static/proxy smoke:
+`sha256:588c06988ef9798448e1873174fc3637495ecd45cf007ee60b926730d556ff53`.
+The existing ownership-checked runner passed backend health 200, static health 204,
+same-origin API proxy 200, callback fallback 200, missing assets 404, non-root execution,
+and graceful backend/nginx exit `[0, 0]`.
+
+Separate capability-dropped, read-only, **network-disabled** worker invocations passed plan
+and describe checks using synthetic official zero-point histogram protobuf. Responses verified
+protocol 1, engine `prometheus-v0.316.0`, expected lookback bounds and sorted official aliases.
+Image inspection confirmed the default Rust entrypoint, UID/GID 65532, and no default
+`O11Y_PROMETHEUS*` setting. Setting only
+`O11Y_PROMETHEUS_WORKER=/usr/local/bin/o11y-prometheus` without App configuration exited 1
+with a configuration error before listening, rather than enabling an anonymous query mode.
+
+All helper containers were tracked by immutable ID and ownership label, then removed. The
+health/static runner removed its owned containers and private network. Images and normal build
+cache remain local; no image was pushed. No configured fixture, cloud resource, private key
+or GCP service was accessed. This result mechanically qualifies the integrated Rust code and
+worker as Linux artifacts plus the unconfigured HTTP/static shell. It does **not** qualify
+configured Linux PostgreSQL/Spiral reads, authenticated end-to-end Linux evaluation, human
+OAuth, the pending new UI image or browser rendering; those require separate evidence.
