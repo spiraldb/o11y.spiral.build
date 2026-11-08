@@ -3,6 +3,10 @@
 //! No credentials are retained, logged, or converted to query authority. Offline JWT
 //! verification is followed by a mandatory current installation/grant check.
 
+mod installation;
+
+pub use installation::SpiralInstallationAdmission;
+
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use futures::future::BoxFuture;
