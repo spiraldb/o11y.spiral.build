@@ -23,14 +23,19 @@ and retained queue volume. Receivers bind ephemeral loopback host ports. The tar
 has no published port, sends no external telemetry, and initially returns HTTP 503.
 The script submits the official protobuf fixtures in `fixtures/otel/` for all three
 signals, fills each queue until HTTP 503, SIGKILLs the Collector, restarts it with the
-same volume, then restores the target. Every acknowledged request must arrive with
-an identical typed protobuf payload. Queue-full, retry and metadata-reload logs are
+same volume, then restores the target. Each request carries a unique string resource
+attribute, `o11y.qualification.request_id`, constructed with the official Python
+protobuf classes. Only full-success acknowledgements enter the required ID/payload
+set; overflow requests do not. Every acknowledged ID must replay with its exact
+payload; duplicate deliveries cannot replace a missing ID. After removing only the
+marker, each replay must also match the original typed fixture semantics. Queue-full, retry and metadata-reload logs are
 required. This qualifies HTTP protobuf collection; gRPC is boot-verified only.
 The target returns valid empty OTLP protobuf success responses. It is a protocol
 fixture: success there is neither application acceptance nor Spiral publication.
 
-The run records accepted, rejected and replayed request counts. Replays may duplicate
-requests; there is no exactly-once claim. Failed startup prints its recovery path.
+The run records accepted, rejected and replayed request counts, acknowledged IDs and
+payload hashes, and unique replayed IDs. Replays may duplicate requests; there is no
+exactly-once claim. Failed startup prints its recovery path.
 Cleanup reuses `integration.py`'s project identity, Compose checksum and ownership
 label checks before any destructive command. It refuses unowned resources and never
 prunes Docker or stops shared/platform containers. State directories remain for

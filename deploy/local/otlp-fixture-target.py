@@ -23,7 +23,10 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get("Content-Type") != "application/x-protobuf":
             self.send_error(415)
             return
-        (STATE / f"{signal}-{uuid4().hex}.pb").write_bytes(body)
+        path = STATE / f"{signal}-{uuid4().hex}.pb"
+        temporary = path.with_suffix(".tmp")
+        temporary.write_bytes(body)
+        temporary.replace(path)
         # Empty serialized Export*ServiceResponse is a valid full-success OTLP response.
         self.send_response(200)
         self.send_header("Content-Type", "application/x-protobuf")

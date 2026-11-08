@@ -16,10 +16,24 @@ import urllib.request
 import uuid
 from collections.abc import Callable
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from opentelemetry.proto.collector.logs.v1.logs_service_pb2 import ExportLogsServiceRequest
+    from opentelemetry.proto.collector.metrics.v1.metrics_service_pb2 import (
+        ExportMetricsServiceRequest,
+    )
+    from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceRequest
 
 from integration import OWNER, ROOT, compose, owned_resources
 
 SIGNALS = ("logs", "metrics", "traces")
+MARKER = "o11y.qualification.request_id"
+RESOURCE_FIELD = {
+    "logs": "resource_logs",
+    "metrics": "resource_metrics",
+    "traces": "resource_spans",
+}
 
 
 def start() -> Path:
@@ -99,7 +113,7 @@ def healthy(url: str) -> bool:
         return response.status == 200
 
 
-def send(url: str, signal: str) -> int:
+def send(url: str, signal: str, payload: bytes) -> int:
     from opentelemetry.proto.collector.logs.v1.logs_service_pb2 import ExportLogsServiceResponse
     from opentelemetry.proto.collector.metrics.v1.metrics_service_pb2 import (
         ExportMetricsServiceResponse,
@@ -113,7 +127,7 @@ def send(url: str, signal: str) -> int:
     }[signal]
     request = urllib.request.Request(
         f"{url}/v1/{signal}",
-        data=(ROOT / f"fixtures/otel/{signal}.pb").read_bytes(),
+        data=payload,
         headers={"Content-Type": "application/x-protobuf"},
     )
     try:
@@ -127,7 +141,9 @@ def send(url: str, signal: str) -> int:
         return error.code
 
 
-def validate_payload(signal: str, payload: bytes) -> None:
+def decode(
+    signal: str, payload: bytes
+) -> ExportLogsServiceRequest | ExportMetricsServiceRequest | ExportTraceServiceRequest:
     from opentelemetry.proto.collector.logs.v1.logs_service_pb2 import ExportLogsServiceRequest
     from opentelemetry.proto.collector.metrics.v1.metrics_service_pb2 import (
         ExportMetricsServiceRequest,
@@ -139,34 +155,82 @@ def validate_payload(signal: str, payload: bytes) -> None:
         "metrics": ExportMetricsServiceRequest,
         "traces": ExportTraceServiceRequest,
     }[signal]
-    expected = request_type.FromString((ROOT / f"fixtures/otel/{signal}.pb").read_bytes())
-    actual = request_type.FromString(payload)
-    # Deterministic serialization also compares NaN and preserves repeated attribute ordering.
-    if actual.SerializeToString(deterministic=True) != expected.SerializeToString(
+    return request_type.FromString(payload)
+
+
+def marked_payload(signal: str, request_id: str) -> bytes:
+    request = decode(signal, (ROOT / f"fixtures/otel/{signal}.pb").read_bytes())
+    resource = getattr(request, RESOURCE_FIELD[signal])[0].resource
+    assert not any(attribute.key == MARKER for attribute in resource.attributes)
+    resource.attributes.add(key=MARKER).value.string_value = request_id
+    return request.SerializeToString(deterministic=True)
+
+
+def validate_payload(signal: str, payload: bytes) -> str:
+    """Extract exactly one identity, then independently compare original fixture semantics."""
+    actual = decode(signal, payload)
+    resources = getattr(actual, RESOURCE_FIELD[signal])
+    assert len(resources) == 1, f"expected one {signal} fixture resource"
+    attributes = resources[0].resource.attributes
+    markers = [index for index, attribute in enumerate(attributes) if attribute.key == MARKER]
+    assert len(markers) == 1, f"expected one {signal} request identity"
+    marker = attributes[markers[0]].value
+    assert marker.WhichOneof("value") == "string_value" and marker.string_value
+    request_id = marker.string_value
+    del attributes[markers[0]]
+    expected = decode(signal, (ROOT / f"fixtures/otel/{signal}.pb").read_bytes())
+    # Deterministic serialization compares NaN and preserves repeated attribute ordering.
+    assert actual.SerializeToString(deterministic=True) == expected.SerializeToString(
         deterministic=True
-    ):
-        raise AssertionError(f"typed {signal} payload differs from official protobuf fixture")
+    ), f"typed {signal} payload differs from official protobuf fixture"
+    return request_id
+
+
+def received_payloads(
+    state: Path, acknowledged: dict[str, dict[str, bytes]]
+) -> dict[str, list[str]]:
+    """Validate each delivery without letting duplicates replace a missing identity."""
+    received: dict[str, list[str]] = {signal: [] for signal in SIGNALS}
+    for signal in SIGNALS:
+        for path in (state / "target").glob(f"{signal}-*.pb"):
+            payload = path.read_bytes()
+            request_id = validate_payload(signal, payload)
+            assert request_id in acknowledged[signal], f"unacknowledged {signal} request replayed"
+            canonical = decode(signal, payload).SerializeToString(deterministic=True)
+            assert canonical == acknowledged[signal][request_id], "acknowledged payload changed"
+            received[signal].append(request_id)
+    return received
+
+
+def replay_complete(
+    acknowledged: dict[str, dict[str, bytes]], received: dict[str, list[str]]
+) -> bool:
+    return all(set(acknowledged[signal]) == set(received[signal]) for signal in SIGNALS)
 
 
 def qualify(state: Path) -> None:
     owned_resources(state)
     url = origin(state, 4318)
     wait_until(lambda: healthy(origin(state, 13133)), "Collector ready")
-    accepted = dict.fromkeys(SIGNALS, 0)
+    acknowledged: dict[str, dict[str, bytes]] = {signal: {} for signal in SIGNALS}
     for signal in SIGNALS:
-        assert send(url, signal) == 200, signal
-        accepted[signal] += 1
+        request_id = uuid.uuid4().hex
+        payload = marked_payload(signal, request_id)
+        assert send(url, signal, payload) == 200, signal
+        acknowledged[signal][request_id] = payload
     wait_until(lambda: (state / "target/attempts").exists(), "target receives retryable failures")
     # Fill each signal's byte-sized queue; a full queue must reject new input.
     rejected = {}
     for signal in SIGNALS:
         for _ in range(100):
-            status = send(url, signal)
+            request_id = uuid.uuid4().hex
+            payload = marked_payload(signal, request_id)
+            status = send(url, signal, payload)
             if status != 200:
                 assert status == 503, (signal, status)
                 rejected[signal] = status
                 break
-            accepted[signal] += 1
+            acknowledged[signal][request_id] = payload
         else:
             raise AssertionError(f"{signal} queue did not reject at configured bound")
     assert not list((state / "target").glob("*.pb")), "target unexpectedly accepted data"
@@ -176,18 +240,11 @@ def qualify(state: Path) -> None:
     wait_until(lambda: healthy(origin(state, 13133)), "Collector ready after SIGKILL")
     (state / "target/available").touch()
     wait_until(
-        lambda: all(
-            len(list((state / "target").glob(f"{signal}-*.pb"))) >= count
-            for signal, count in accepted.items()
-        ),
-        "all acknowledged payloads replayed",
+        lambda: replay_complete(acknowledged, received_payloads(state, acknowledged)),
+        "all acknowledged request identities replayed",
     )
-    received = {}
-    for signal in SIGNALS:
-        files = list((state / "target").glob(f"{signal}-*.pb"))
-        for path in files:
-            validate_payload(signal, path.read_bytes())
-        received[signal] = len(files)
+    received = received_payloads(state, acknowledged)
+    assert replay_complete(acknowledged, received), "missing acknowledged request identities"
     logs = compose(state, "logs", "--no-color", "collector")
     assert "Exporting failed. Will retry" in logs, "missing exporter retry evidence"
     assert "Loaded queue metadata" in logs, "missing persistent restart evidence"
@@ -200,9 +257,24 @@ def qualify(state: Path) -> None:
     report = {
         "collector": "0.139.0",
         "client": "OTLP HTTP protobuf official fixtures; gRPC boot only",
-        "accepted_requests": accepted,
+        "accepted_requests": {signal: len(payloads) for signal, payloads in acknowledged.items()},
+        "acknowledged_request_ids": {
+            signal: sorted(payloads) for signal, payloads in acknowledged.items()
+        },
+        "acknowledged_payload_sha256": {
+            signal: {
+                identity: hashlib.sha256(payload).hexdigest()
+                for identity, payload in payloads.items()
+            }
+            for signal, payloads in acknowledged.items()
+        },
         "overflow_http_status": rejected,
-        "received_valid_typed_requests": received,
+        "received_valid_typed_requests": {
+            signal: len(identities) for signal, identities in received.items()
+        },
+        "replayed_request_ids": {
+            signal: sorted(set(identities)) for signal, identities in received.items()
+        },
         "target": "private standard OTLP protocol fixture, not application intake",
         "failure": "Collector SIGKILL with retained local volume, not host/disk loss",
     }
