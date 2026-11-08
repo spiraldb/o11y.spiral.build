@@ -158,12 +158,15 @@ fn query_authority_covers_each_source_and_expires_closed() {
             table_version_id: VersionId(Uuid::now_v7()),
         }],
         visibility: TailVisibility::Committed,
-        committed_through_unix_nanos: None,
+        latest_publication_at_unix_nanos: None,
         evaluated_at_unix_nanos: 1,
         completeness: Incompleteness::Complete,
         data: (),
     };
     assert_eq!(result.authorize(&context, 9), Ok(()));
+    result.visibility = TailVisibility::Accepted;
+    assert_eq!(result.authorize(&context, 9), Err(DomainError::Unsupported));
+    result.visibility = TailVisibility::Committed;
     assert_eq!(result.authorize(&context, 10), Err(DomainError::NotFound));
     assert_eq!(
         result.authorize(&context, 20),

@@ -177,13 +177,21 @@ Every raw, index and enrichment Table read participates in authorization and
 cache identity, together with QueryIdentity and effective authority revision.
 Filters precede limits, top-k and aggregation. Limits, unavailable sources and
 partial coverage are explicit, along with evaluation time, committed freshness
-and accepted-versus-committed tail visibility. Empty replay is not committed
-freshness. Accepted tails must never be represented as durable Table results.
+and committed tail visibility. `latest_publication_at_unix_nanos` is the latest
+observed publication time, for information only. It is not an event-time
+completeness watermark: late telemetry can still arrive with earlier event
+timestamps. Empty replay is not committed freshness. `TailVisibility::Accepted`
+is reserved and `QueryResult::authorize` rejects it as Unsupported: uncommitted
+buffer records cannot claim exact committed Table-version provenance.
+[Task #10](https://github.com/spiraldb/o11y.spiral.build/issues/10) must define a
+distinct buffer result/frontier/cursor before accepted-tail results can be served.
 This wrapper does not implement PromQL, metric duplicate/delta handling or
 signal-specific query semantics; those require their own qualified adapters.
 
 `EnrichmentBinding` records exact source/enrichment frontiers, definition version
-and a public alignment identity. Separate source-aligned Tables retain source
+and a proposed app/adapter alignment proof reference. This UUID is not a
+verified public API identifier; aligned access remains unsupported until the
+public API/service pair is qualified. Separate source-aligned Tables retain source
 row identity and cardinality; they are not a generic join substitute. The
 validator catches cardinality and same-Table misuse; the adapter must prove
 native alignment through supported public APIs. Fresh values, fresh null,

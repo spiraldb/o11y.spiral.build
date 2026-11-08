@@ -25,7 +25,9 @@ pub struct QueryResult<T> {
     pub version: ContractVersion,
     pub source: Vec<SourceFrontier>,
     pub visibility: TailVisibility,
-    pub committed_through_unix_nanos: Option<u64>,
+    /// Latest observed publication time, informational only. Late events can arrive later;
+    /// this is neither an event-time completeness watermark nor an intake frontier.
+    pub latest_publication_at_unix_nanos: Option<u64>,
     pub evaluated_at_unix_nanos: u64,
     pub completeness: Incompleteness,
     pub data: T,
@@ -33,13 +35,17 @@ pub struct QueryResult<T> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TailVisibility {
     Committed,
-    /// Intake acceptance is not publication; accepted tails cannot masquerade as Table reads.
+    /// Reserved for a future buffer result/cursor contract (Task #10). Unsupported in
+    /// QueryResult: an accepted buffer record has no committed Table-version provenance.
     Accepted,
 }
 impl<T> QueryResult<T> {
     /// Authorization of every raw/derived source is required even for cached results. Current
     /// grants must first be refreshed by the adapter; an old context is not a revocation cache.
     pub fn authorize(&self, context: &AuthorizedQueryContext, now: u64) -> Result<(), DomainError> {
+        if self.visibility == TailVisibility::Accepted {
+            return Err(DomainError::Unsupported);
+        }
         if self.source.is_empty() {
             return Err(DomainError::Invalid);
         }
@@ -62,7 +68,8 @@ pub struct EnrichmentBinding {
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Alignment {
-    /// Immutable public alignment identity, qualified against the installed public APIs.
+    /// Proposed app/adapter proof reference, not a verified public API identifier.
+    /// Aligned access remains unsupported until its public API/service pair is qualified.
     pub id: Uuid,
     pub source_rows: u64,
     pub enrichment_rows: u64,
