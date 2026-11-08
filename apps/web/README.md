@@ -54,14 +54,14 @@ cannot replace the new account's state. Cancellation does not undo an already ad
 server mutation. A sink creation retry retains its generated UUID while its request
 fields remain unchanged.
 
-The workspace supports logs sinks, opt-in traces, name/producer/state edits and bounded
-committed log/span search. Workloads and credentials are managed through Spiral under their existing
+The workspace supports logs sinks, opt-in traces and metrics, name/producer/state edits and bounded
+committed log/span/raw-point search. Workloads and credentials are managed through Spiral under their existing
 privileged setup flow. Collector instructions use stock `bearertokenauth` with a private
 file maintained by the public SDK Workload renewal helper; no browser or installation
 token enters the snippet. Mount its whole token directory and follow the
 [renewal guide](../../docs/collector-credentials.md). The minimal forwarding configuration
 accepts SDK OTLP HTTP/gRPC at the stock Collector and sends uncompressed OTLP HTTP logs
-and enabled traces to the application, with its export queue off. It is not a complete
+and enabled traces/metrics to the application, with its export queue off. It is not a complete
 persistent-queue or fleet deployment configuration.
 Keep an existing qualified queue/retry policy for outage and restart tolerance; see the
 [Collector persistent-queue reference](../../deploy/local/collector-qualification.md).
@@ -80,8 +80,32 @@ Span rows show exact timing, duration, status and whether each parent appears in
 returned results. Late spans, sampling and result limits can leave gaps; duplicates
 are retained. No complete-trace or indexed lookup performance claim is made.
 
+Enable metrics to provision one stable raw-points Table in the sink's Project. Search an exact
+metric name or canonical series key, a point observation/end-time window, and an optional exact
+service name. Results show the committed version, stored order and point/response-size limits.
+Duplicate observations remain present. Integer values remain exact decimal strings; floating
+values show decoded binary64 values and their original unsigned bit patterns, including NaN,
+infinities and negative zero. Each point shows family, temporality, monotonicity and flags.
+`NO_RECORDED_VALUE` markers appear explicitly as missing/stale observations and are never plotted.
+Histogram bucket/quantile arrays, exemplars and attributes remain in the customer Table; this
+first view exposes the scalar projection rather than reconstructing those structures.
+
+The metrics explorer and its chart code load only for an enabled metrics destination.
+The public `@spiraldb/react/charts` ScatterPlot shows raw numeric observations for one selected
+series. Its x coordinates are relative seconds from an exact BigInt nanosecond origin. It does
+not join observations with lines or compute rates, delta totals, percentiles or PromQL. The UI
+reports omitted points: non-finite values, values outside ±9,007,199,254,740,991, unknown times,
+unsafe time offsets, missing/stale markers and points without scalar numeric values remain in
+the raw table. Truncated snapshots may omit relevant observations and are not a complete stream.
+
 DOM tests use real published components and generated clients with explicit test
 transports/auth-state doubles. They cover auth rendering, callback handoff, delegated
 headers, installation failures, stale-request cancellation, creation retry identity and
 bounded log/trace results, trace enablement, correlation and missing-parent display. They do not establish a live browser sign-in or deployed end-to-end
 journey. Full browser/real-service qualification is a separate check.
+
+Metric DOM tests additionally cover opt-in enablement, generated delegated name/key requests,
+exact integers and exceptional float bits, stale markers, duplicate/limited results, one-series
+plot selection, and retired query/session cancellation. The actual public chart mounts in
+JSDOM with explicit observer/media shims; zero layout prevents canvas initialization. Canvas
+visualization and a complete real-service browser journey remain unqualified here.

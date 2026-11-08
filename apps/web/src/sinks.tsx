@@ -1,4 +1,11 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { continuationToken, type Objects } from "@o11y/api";
 import {
@@ -17,6 +24,12 @@ import { errorMessage } from "./errors.ts";
 import { useScopedQuery } from "./queries.ts";
 import { TracesExplorer } from "./traces.tsx";
 import { LogsExplorer } from "./logs.tsx";
+
+const MetricsExplorer = lazy(() =>
+  import("./metrics.tsx").then((module) => ({
+    default: module.MetricsExplorer,
+  })),
+);
 
 type Sink = Objects.O11ySink;
 
@@ -190,6 +203,17 @@ export function SinkWorkspace({ runtime }: { runtime: BrowserRuntime }) {
                 onSaved={saved}
                 onReload={() => void selected.refetch()}
               />
+              {selected.data.metrics ? (
+                <Suspense
+                  fallback={<p role="status">Loading metric explorer…</p>}
+                >
+                  <MetricsExplorer
+                    key={`metrics:${selected.data.id}`}
+                    sink={selected.data}
+                    runtime={runtime}
+                  />
+                </Suspense>
+              ) : null}
               <LogsExplorer
                 key={selected.data.id}
                 sink={selected.data}
@@ -333,6 +357,7 @@ function SinkDetails({
   const [validation, setValidation] = useState<string>();
   const save = useSave();
   const enable = useSave();
+  const enableMetrics = useSave();
   const editable =
     sink.lifecycle === "active" || sink.lifecycle === "suspended";
   const submit = (event: FormEvent) => {
@@ -396,6 +421,39 @@ function SinkDetails({
       {enable.error ? (
         <Callout tone="error" title="Could not enable traces">
           <p>{enable.error}</p>
+          <Button onClick={onReload}>Reload sink</Button>
+        </Callout>
+      ) : null}
+      {sink.metrics ? (
+        <p className="destination">
+          Metric points: {sink.metrics.binding.path}
+        </p>
+      ) : editable ? (
+        <div className="inline-actions">
+          <Button
+            loading={enableMetrics.busy}
+            onClick={() =>
+              void enableMetrics.run(
+                (signal) =>
+                  runtime.api.enableMetrics(
+                    sink.id,
+                    { expectedRevision: sink.revision },
+                    { signal },
+                  ),
+                onSaved,
+              )
+            }
+          >
+            Enable metrics
+          </Button>
+          <span className="hint">
+            Adds a stable raw-points Table in this Project.
+          </span>
+        </div>
+      ) : null}
+      {enableMetrics.error ? (
+        <Callout tone="error" title="Could not enable metrics">
+          <p>{enableMetrics.error}</p>
           <Button onClick={onReload}>Reload sink</Button>
         </Callout>
       ) : null}
@@ -484,7 +542,14 @@ ${
       exporters: [otlphttp/o11y]
 `
     : ""
-}`;
+}${
+    sink.metrics
+      ? `    metrics:
+      receivers: [otlp]
+      exporters: [otlphttp/o11y]
+`
+      : ""
+  }`;
   return (
     <div className="collector-setup">
       <ol>
@@ -502,9 +567,10 @@ ${
           private Workload key outside the Collector.
         </li>
         <li>
-          Forward logs{sink.traces ? " and traces" : ""} with the stock
-          OpenTelemetry Collector. This minimal synchronous configuration waits
-          for publication and uses no local export queue.
+          Forward logs{sink.traces ? ", traces" : ""}
+          {sink.metrics ? " and metrics" : ""} with the stock OpenTelemetry
+          Collector. This minimal synchronous configuration waits for
+          publication and uses no local export queue.
         </li>
       </ol>
       <pre tabIndex={0}>
@@ -553,7 +619,8 @@ ${
           Workload credential renewal guide
         </a>{" "}
         before starting the Collector. This sink accepts OTLP HTTP Protobuf logs
-        {sink.traces ? " and traces" : ""}; the Collector can receive SDK
+        {sink.traces ? ", traces" : ""}
+        {sink.metrics ? " and metrics" : ""}; the Collector can receive SDK
         traffic over HTTP or gRPC.
       </p>
     </div>
