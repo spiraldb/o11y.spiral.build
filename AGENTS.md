@@ -56,6 +56,23 @@ Preserve these instructions in issue/PR handoffs:
   and aligned column access. Qualify supported public APIs rather than replacing these with
   raw-data rewrites or silently claiming a generic join is the aligned path.
 
+## Core scope clarification — 2026-11-08
+
+The user clarified that the near-term deliverable is a relatively small core application
+that demonstrates Spiral's power. Broad SaaS replacement is the long-term direction, not a
+requirement to implement every epic feature now. Prioritize a coherent install -> configure
+sink -> send standard telemetry -> explore flow and consolidation of the current application.
+Do not resume alerts/notification/recording/Grafana feature expansion merely because planned
+subtasks exist. Already implemented extras can be evaluated separately; this does not authorize
+removing them without considering the core application and the user's subsequent direction.
+
+Observability-specific behavior belongs in this application permanently: OTLP mapping,
+log/trace/metric semantics, compatibility adapters, observability UI and alert behavior.
+Use and improve reusable platform primitives for identity, storage, generic ingestion,
+execution, lifecycle, limits and extensibility. The application can become smaller over time
+as those primitives improve; moving domain behavior into Spiral to reduce app size is not the
+goal. Keep this boundary in issue and agent handoffs.
+
 ## Contracts and platform boundaries
 
 Every app-owned HTTP API is defined in `contracts/` using Spiral contract IR. Generate Rust
