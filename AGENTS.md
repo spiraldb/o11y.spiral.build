@@ -1,0 +1,106 @@
+# Agent guidance
+
+## Work ownership
+
+The implementation plan is [Epic #1](https://github.com/spiraldb/o11y.spiral.build/issues/1).
+Use its native Task sub-issues for scope, dependencies, acceptance and progress. Claim the
+owning issue before changing code. Do not add repository plan files or generated work boards.
+
+Use an isolated branch/worktree per task. One integration owner controls shared contracts,
+root manifests and lockfiles, migration numbering, Compose and integration into
+`feat/installed-observability`. Coordinate those changes rather than resolving them independently.
+Never create an alternate Cargo target directory to evade lock contention.
+
+The Python logs/GCP implementation is a historical prototype, not the new app architecture.
+The reviewed prototype is preserved on `archive/prototype-review-20261107` at `c755dc8`.
+Do not merge its daily-table, static-query-token or three-application design into the new app.
+Read README.md for implemented behavior and DESIGN.md for accepted architectural boundaries.
+Source files own current crate/API inventories.
+
+## Explicit user instructions
+
+Preserve these instructions in issue/PR handoffs:
+
+- No GCP deployment before Monday, 2026-11-09, and renewed user login. Local validation and
+  preparing deployment artifacts are authorized; passing a local test is not cloud qualification.
+- Orb Docker integration is authorized. Spiral Organization test Projects/installations may be
+  used with unique run names, bounded load and cleanup limited to resources created by the run.
+  Do not alter unrelated Organization resources.
+- Local Cargo/uv source dependencies are authorized during development. Pin the Spiral source;
+  migrate to released dependencies before claiming a standalone release. Linux builds must not
+  consume macOS native artifacts or assume a host symlink is in the build context.
+- Table maintenance belongs to Table policies. Do not build an app compaction/maintenance
+  scheduler or give an app first-party Task permissions.
+- Schema evolution and cheap column appends are first-class. Enrichments use additional Tables
+  and aligned column access. Qualify supported public APIs rather than replacing these with
+  raw-data rewrites or silently claiming a generic join is the aligned path.
+
+## Contracts and platform boundaries
+
+Every app-owned HTTP API is defined in `contracts/` using Spiral contract IR. Generate Rust
+models/service/server/client and TypeScript bindings. Never hand-write duplicate wire DTOs,
+manual JSON endpoint clients or UI-specific platform routes. OTLP and OAuth retain the wire
+shapes prescribed by their specifications. Shared internal interfaces are versioned and owned.
+
+Use public Spiral SDK/service contracts. Do not call private engine internals, invent privileged
+service identities, or make lower platform services call higher services through callbacks.
+New platform dependencies require their owning service's architectural review.
+
+An interactive query uses user authority intersected with the active installation. It cannot
+fall back to a broader installation token. Producers have ingestion authority for the exact sink
+audience; their credentials cannot query data. Background roles use renewable installation
+authority. Verify exact audience, issuer, signature, lifetime and allowed producer/installation.
+
+Resource denials conceal existence with the same public shape as a missing resource. Authorize
+cache hits, cursors and derived-data access too. Do not persist reusable credentials in queue
+envelopes or configuration exports.
+
+## Data and durability
+
+Use stable customer-owned Tables. Time/shard layout is physical organization, not a new Table
+per day, host, metric or series. Preserve lossless OTel types, timestamps, identity and provenance.
+
+Accepted envelopes freeze destination, sink/config revision and processing version. Changing a
+sink cannot reroute old backlog. Intake success requires the tested durable acceptance boundary.
+For JetStream, file backing and PubAck alone do not establish crash-safe persistence; pin and
+verify fsync, capacity, retention and replication behavior. Never expire/evict uncommitted
+acknowledged records to make room for new traffic.
+
+Persist recognizable publication intent/output identity before an external commit. A PostgreSQL
+lease check does not fence an in-flight Spiral commit. Recover ambiguous outcomes through proven
+public APIs before retrying or advancing checkpoints. If an API cannot support the contract,
+gate the affected lane and link its platform owner; keep independent work moving.
+
+Preserve current authority during replay. Suspension pauses unpublishable backlog; do not silently
+drop accepted data or bypass revoked permissions. Separate producer retries from consumer replay.
+Do not claim end-to-end exactly-once delivery.
+
+Filter before limits/top-k/aggregation. Query limits, incompleteness, source frontiers and freshness
+are explicit. Missing/stale/unavailable enrichment is not automatically a negative match.
+Never average percentiles or blindly double-add retried delta metrics.
+
+Table policies, logical expiry, buffer trimming and physical reachability-aware reclamation have
+different contracts. Never directly delete Spiral object paths or use an age-only bucket rule.
+Do not initialize the SDK's desktop disk cache in hosted query workers. Any hosted serving
+facility must have explicit ownership, bounds, source versions and authorization isolation.
+
+## Validation
+
+Use scoped Rust checks/tests during iteration; format changed Rust and run scoped clippy for
+nontrivial changes. Regenerate contracts and run `python3 scripts/contracts.py --check`.
+Run TypeScript typecheck/tests/build for UI/client changes.
+
+Database tests use containerized PostgreSQL with committed app migrations, never SQLite or a
+hand-written alternate test schema. Integration uses real local Spiral services or explicitly
+configured test resources. A passing fake does not qualify SDK/server behavior.
+
+Add tests for meaningful semantics and failure boundaries, not reversible cosmetic changes.
+Report exact commands, source/SDK/service versions and unsupported behavior. Distinguish source,
+released package, deployed service, local integration and production qualification.
+
+No unmeasured capacity/latency/price claims. Do not dispatch paid platform benchmark runners
+without approval. App estimates are not authoritative bills. No external notification sends
+during tests without an explicitly configured authorized destination.
+
+Before committing, inspect the diff for secrets, accidental generated drift and unrelated changes.
+Use `TODO(name):` if a TODO is necessary; do not add FIXME markers.

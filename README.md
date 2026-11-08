@@ -1,46 +1,37 @@
 # o11y.spiral.build
 
-Observability apps (logs, traces, metrics) built on the Spiral platform. The thesis is that
-Spiral should provide primitives good enough that a product like Datadog can be built on top
-of it as a thin application. Everything here is either a thin app (schema, OTLP flattening,
-query translation, UI) or infrastructure that stands in for a platform primitive that does
-not exist yet, marked with the platform feature that will replace it.
+One observability application installed into a Spiral Organization, with customer-owned
+telemetry, configurable sinks and a native operating experience.
 
-Logs, traces and metrics are separate Spiral Applications with separate tables, query
-translators and UIs. They share only a convention: the OpenTelemetry semantic-convention
-resource columns every table carries, `trace_id` and `span_id` as the cross-signal keys,
-and deep links between apps. Logs come first; traces and metrics follow. See
-[DESIGN.md](DESIGN.md) for the decisions behind the structure.
+The clean-sheet implementation is tracked in
+[Epic #1](https://github.com/spiraldb/o11y.spiral.build/issues/1).
+It replaces [the prototype epic](https://github.com/spiraldb/spiraldb/issues/9790).
+The accepted architecture is in [DESIGN.md](DESIGN.md); reusable platform ownership is in
+[UPSTREAM.md](UPSTREAM.md).
 
-## Layout
+## Current implementation
 
-```
-DESIGN.md                  design and decisions (source of truth)
-pyproject.toml             uv workspace root
-packages/otel_schema/      shared resource convention, schemas and OTLP flatteners
-apps/logs/                 spiral-o11y-logs: writer, query service, live tail
-apps/traces/               planned
-apps/metrics/              planned
-infra/                     collector config, GCP scripts, Grafana, local stack
-scripts/                   sample log generators, smoke checks
-```
+This branch is the implementation foundation, not a completed observability service.
+It establishes Rust/TypeScript tooling, generated API bindings and a real health endpoint.
+Installation, sink management, ingestion and signal queries are delivered by the epic's tasks;
+their acceptance must be verified against real services before they are advertised as working.
 
-## Tests
+The existing `apps/logs/`, `packages/otel_schema/` and `infra/` directories contain the historical
+Python/GCP prototype. Its scripts are not the new app's startup or deployment procedure.
+The reviewed prototype work is preserved separately on
+`archive/prototype-review-20261107` at `c755dc8`.
 
-```bash
-uv sync
-uv run pytest
-uv run ruff check .
-uv run ruff format .
-```
+## Development
 
-Unit tests run without Spiral credentials. Integration tests skip unless `SPIRAL_TOKEN`
-and `O11Y_TARGET_PROJECT` are set.
+Read [AGENTS.md](AGENTS.md) for task ownership and validation boundaries. Bootstrap and run
+commands for the foundation are in [the development reference](docs/development.md).
 
-## Local stack
+Development may use a pinned local Spiral checkout through `.upstream/spiraldb`.
+This is an explicit source dependency, not a released SDK. Container builds need a matching
+Linux source build or released artifact.
 
-See [infra/README.md](infra/README.md).
+Orb Docker is available for integration testing. The platform's temporary local stack is
+started from the selected Spiral source checkout with `./spiraldb/local_up.sh --local`.
+New app integration orchestration belongs under `deploy/local/`.
 
-## Deploy
-
-See [infra/README.md](infra/README.md).
+No GCP deployment is authorized before Monday, 2026-11-09, and renewed login.
