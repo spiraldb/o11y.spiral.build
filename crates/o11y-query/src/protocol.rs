@@ -1,7 +1,13 @@
-use crate::{ENGINE, MAPPING, PROTOCOL_VERSION, QueryError, RangeQuery, Result};
-use serde::Deserialize;
+use crate::{ENGINE, InstantQuery, MAPPING, PROTOCOL_VERSION, QueryError, RangeQuery, Result};
+use serde::{
+    Deserialize, Deserializer,
+    de::{Error as _, MapAccess, Visitor},
+};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt,
+};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -32,16 +38,35 @@ struct Matcher {
     value: String,
 }
 pub(crate) fn check_plan(bytes: &[u8], request: &RangeQuery) -> Result<Plan> {
-    let p: Plan = serde_json::from_slice(bytes).map_err(|_| QueryError::Corrupt)?;
-    if p.version != PROTOCOL_VERSION
-        || p.engine != ENGINE
-        || p.translation != MAPPING
-        || p.query_sha256 != format!("{:x}", Sha256::digest(request.query.as_bytes()))
-        || p.kind != "range"
+    let p = checked_plan(bytes, &request.query)?;
+    if p.kind != "range"
         || p.time_ms != 0
         || p.start_ms != request.start_ms
         || p.end_ms != request.end_ms
         || p.step_ms != request.step_ms
+    {
+        return Err(QueryError::Corrupt);
+    }
+    Ok(p)
+}
+pub(crate) fn check_instant_plan(bytes: &[u8], request: &InstantQuery) -> Result<Plan> {
+    let p = checked_plan(bytes, &request.query)?;
+    if p.kind != "instant"
+        || p.time_ms != request.time_ms
+        || p.start_ms != 0
+        || p.end_ms != 0
+        || p.step_ms != 0
+    {
+        return Err(QueryError::Corrupt);
+    }
+    Ok(p)
+}
+fn checked_plan(bytes: &[u8], query: &str) -> Result<Plan> {
+    let p: Plan = serde_json::from_slice(bytes).map_err(|_| QueryError::Corrupt)?;
+    if p.version != PROTOCOL_VERSION
+        || p.engine != ENGINE
+        || p.translation != MAPPING
+        || p.query_sha256 != format!("{:x}", Sha256::digest(query.as_bytes()))
         || p.source_min_ms > p.source_max_ms
         || i128::from(p.source_max_ms) - i128::from(p.source_min_ms) > 31 * 24 * 3600 * 1000
     {
@@ -74,9 +99,9 @@ pub struct MatrixSeries {
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Response {
+struct Response<T> {
     status: String,
-    data: Matrix,
+    data: T,
     #[serde(default)]
     warnings: Vec<String>,
     #[serde(default)]
@@ -102,23 +127,11 @@ pub(crate) struct ParsedMatrix {
     pub infos: Vec<String>,
 }
 pub(crate) fn matrix(bytes: &[u8], request: &RangeQuery) -> Result<ParsedMatrix> {
-    let r: Response = serde_json::from_slice(bytes).map_err(|_| QueryError::Corrupt)?;
+    let r: Response<Matrix> = serde_json::from_slice(bytes).map_err(|_| QueryError::Corrupt)?;
     if r.status != "success" || r.data.result_type != "matrix" {
         return Err(QueryError::Corrupt);
     }
-    // Complete-source admission is separate from legitimate evaluator annotations.
-    if r.warnings.len() > 128
-        || r.infos.len() > 128
-        || r.warnings.iter().chain(&r.infos).any(|s| s.len() > 4096)
-        || r.warnings
-            .iter()
-            .chain(&r.infos)
-            .map(String::len)
-            .sum::<usize>()
-            > 64 * 1024
-    {
-        return Err(QueryError::BudgetExceeded);
-    }
+    check_annotations(&r.warnings, &r.infos)?;
     if r.data.result.len() > 1000 {
         return Err(QueryError::BudgetExceeded);
     }
@@ -145,8 +158,7 @@ pub(crate) fn matrix(bytes: &[u8], request: &RangeQuery) -> Result<ParsedMatrix>
                     % i128::from(request.step_ms)
                     != 0
                 || previous.is_some_and(|v| v >= timestamp_ms)
-                || !(matches!(value.as_str(), "NaN" | "+Inf" | "-Inf")
-                    || value.parse::<f64>().is_ok_and(f64::is_finite))
+                || !valid_value(&value)
             {
                 return Err(QueryError::Corrupt);
             }
@@ -167,6 +179,139 @@ pub(crate) fn matrix(bytes: &[u8], request: &RangeQuery) -> Result<ParsedMatrix>
         infos: r.infos,
     })
 }
+fn check_annotations(warnings: &[String], infos: &[String]) -> Result<()> {
+    // Complete-source admission is separate from legitimate evaluator annotations.
+    if warnings.len() > 128
+        || infos.len() > 128
+        || warnings.iter().chain(infos).any(|s| s.len() > 4096)
+        || warnings.iter().chain(infos).map(String::len).sum::<usize>() > 64 * 1024
+    {
+        return Err(QueryError::BudgetExceeded);
+    }
+    Ok(())
+}
+fn valid_value(value: &str) -> bool {
+    matches!(value, "NaN" | "+Inf" | "-Inf") || value.parse::<f64>().is_ok_and(f64::is_finite)
+}
+
+/// One official instant-vector sample. Presence, including zero or NaN, is significant for
+/// alert conditions; this host never applies a second truthiness or threshold test.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct InstantSample {
+    pub metric: BTreeMap<String, String>,
+    pub timestamp_ms: i64,
+    pub value: String,
+}
+#[derive(Deserialize)]
+#[serde(
+    tag = "resultType",
+    content = "result",
+    rename_all = "lowercase",
+    deny_unknown_fields
+)]
+enum InstantData {
+    Vector(Vec<InstantSeries>),
+    Scalar((serde_json::Number, String)),
+    String((serde_json::Number, String)),
+    Matrix(Vec<Series>),
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct InstantSeries {
+    #[serde(deserialize_with = "unique_labels")]
+    metric: BTreeMap<String, String>,
+    value: (serde_json::Number, String),
+}
+fn unique_labels<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<BTreeMap<String, String>, D::Error> {
+    struct Labels;
+    impl<'de> Visitor<'de> for Labels {
+        type Value = BTreeMap<String, String>;
+        fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+            formatter.write_str("a unique label map")
+        }
+        fn visit_map<M: MapAccess<'de>>(
+            self,
+            mut map: M,
+        ) -> std::result::Result<Self::Value, M::Error> {
+            let mut labels = BTreeMap::new();
+            while let Some((name, value)) = map.next_entry::<String, String>()? {
+                if labels.insert(name, value).is_some() {
+                    return Err(M::Error::custom("duplicate label"));
+                }
+            }
+            Ok(labels)
+        }
+    }
+    deserializer.deserialize_map(Labels)
+}
+#[derive(Debug)]
+pub(crate) struct ParsedVector {
+    pub vector: Vec<InstantSample>,
+    pub warnings: Vec<String>,
+    pub infos: Vec<String>,
+}
+pub(crate) fn vector(bytes: &[u8], request: &InstantQuery) -> Result<ParsedVector> {
+    let r: Response<InstantData> =
+        serde_json::from_slice(bytes).map_err(|_| QueryError::Corrupt)?;
+    if r.status != "success" {
+        return Err(QueryError::Corrupt);
+    }
+    check_annotations(&r.warnings, &r.infos)?;
+    let series = match r.data {
+        InstantData::Vector(series) => series,
+        InstantData::Scalar((timestamp, value)) => {
+            if milliseconds(&timestamp.to_string())? != request.time_ms || !valid_value(&value) {
+                return Err(QueryError::Corrupt);
+            }
+            return Err(QueryError::Unsupported);
+        }
+        InstantData::String((timestamp, _)) => {
+            if milliseconds(&timestamp.to_string())? != request.time_ms {
+                return Err(QueryError::Corrupt);
+            }
+            return Err(QueryError::Unsupported);
+        }
+        InstantData::Matrix(series) => {
+            for series in series {
+                for (timestamp, value) in series.values {
+                    milliseconds(&timestamp.to_string())?;
+                    if !valid_value(&value) {
+                        return Err(QueryError::Corrupt);
+                    }
+                }
+            }
+            return Err(QueryError::Unsupported);
+        }
+    };
+    if series.len() > 1000 {
+        return Err(QueryError::BudgetExceeded);
+    }
+    let mut seen = BTreeSet::new();
+    let mut vector = Vec::with_capacity(series.len());
+    for sample in series {
+        if !seen.insert(sample.metric.clone()) {
+            return Err(QueryError::Corrupt);
+        }
+        let (timestamp, value) = sample.value;
+        let timestamp_ms = milliseconds(&timestamp.to_string())?;
+        if timestamp_ms != request.time_ms || !valid_value(&value) {
+            return Err(QueryError::Corrupt);
+        }
+        vector.push(InstantSample {
+            metric: sample.metric,
+            timestamp_ms,
+            value,
+        });
+    }
+    Ok(ParsedVector {
+        vector,
+        warnings: r.warnings,
+        infos: r.infos,
+    })
+}
+
 fn milliseconds(seconds: &str) -> Result<i64> {
     let (negative, value) = seconds
         .strip_prefix('-')
