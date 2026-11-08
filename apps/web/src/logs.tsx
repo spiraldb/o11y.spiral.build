@@ -10,6 +10,7 @@ import {
 
 import type { BrowserRuntime } from "./auth.ts";
 import { errorMessage } from "./errors.ts";
+import { bestLogTime } from "./log-time.ts";
 import { explicitQueryPolicy, useScopedQuery } from "./queries.ts";
 import {
   correlationIds,
@@ -297,7 +298,7 @@ export function LogsExplorer({
       ) : null}
       {timeWindow ? (
         <Callout title="Correlation time window">
-          Event time from{" "}
+          Log time from{" "}
           {timeWindow.startTimeUnixNano === "0"
             ? "1970-01-01T00:00:00.000000000Z"
             : timestamp(timeWindow.startTimeUnixNano)}{" "}
@@ -327,7 +328,7 @@ export function LogsExplorer({
       ) : null}
       {selection ? (
         <p className="query-window">
-          Event time from{" "}
+          Log time from{" "}
           {selection.request.startTimeUnixNano === "0"
             ? "1970-01-01T00:00:00.000000000Z"
             : timestamp(selection.request.startTimeUnixNano)}{" "}
@@ -337,6 +338,11 @@ export function LogsExplorer({
       ) : (
         <p>Filters changed. Search logs to apply them.</p>
       )}
+      <p className="hint">
+        Log time uses event time when available, otherwise observed time, then
+        ingestion time. Records with all three times unknown are outside
+        time-window searches.
+      </p>
       {!selection ? null : results.isPending ? (
         <p role="status">Searching committed logs…</p>
       ) : results.isError ? (
@@ -385,7 +391,7 @@ export function LogsExplorer({
                 </caption>
                 <thead>
                   <tr>
-                    <th scope="col">Event time (UTC)</th>
+                    <th scope="col">Log time (UTC)</th>
                     <th scope="col">Severity</th>
                     <th scope="col">Service</th>
                     <th scope="col">Body</th>
@@ -426,9 +432,21 @@ function LogRow({
   row: Objects.O11yLogRow;
   onTraceSelected?: (id: string) => void;
 }) {
+  const time = bestLogTime(row);
   return (
     <tr>
-      <td className="log-time">{timestamp(row.timeUnixNano)}</td>
+      <td className="log-time">
+        <div>
+          {time.kind === "known"
+            ? timestamp(time.unixNano)
+            : time.kind === "unknown"
+              ? "Unknown time"
+              : "Invalid time"}
+        </div>
+        {time.kind !== "unknown" ? (
+          <span className="hint">{time.source}</span>
+        ) : null}
+      </td>
       <td>
         <span
           className={`severity ${row.severityNumber >= 17 ? "severity-error" : row.severityNumber >= 13 ? "severity-warn" : ""}`}
@@ -447,10 +465,19 @@ function LogRow({
         <details>
           <summary>Record details</summary>
           <dl>
-            <dt>Observed</dt>
-            <dd>{timestamp(row.observedTimeUnixNano)}</dd>
-            <dt>Ingested</dt>
-            <dd>{timestamp(row.ingestedAtUnixNano)}</dd>
+            <dt>Event time</dt>
+            <dd>
+              {timestamp(row.timeUnixNano)} · {row.timeUnixNano} ns
+            </dd>
+            <dt>Observed time</dt>
+            <dd>
+              {timestamp(row.observedTimeUnixNano)} · {row.observedTimeUnixNano}{" "}
+              ns
+            </dd>
+            <dt>Ingested time</dt>
+            <dd>
+              {timestamp(row.ingestedAtUnixNano)} · {row.ingestedAtUnixNano} ns
+            </dd>
             <dt>Severity number</dt>
             <dd>{row.severityNumber}</dd>
             {row.eventName ? (
