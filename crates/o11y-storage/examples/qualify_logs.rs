@@ -352,6 +352,8 @@ async fn qualify() -> Result<(), &'static str> {
         start_time_unix_nanos: 1_700_000_000_000_000_000,
         end_time_unix_nanos: 1_700_000_000_000_000_010,
         service_name: Some("o11y-qualification".into()),
+        trace_id: None,
+        span_id: None,
         minimum_severity: Some(9),
         body_contains,
         max_rows: 1,

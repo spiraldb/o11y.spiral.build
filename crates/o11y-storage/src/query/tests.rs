@@ -1,7 +1,10 @@
 use std::time::Duration;
 
-use arrow_array::{ArrayRef, BinaryArray, Int32Array, StringArray, UInt32Array, UInt64Array};
-use arrow_schema::{Field, Schema};
+use arrow_array::{
+    ArrayRef, BinaryArray, Int32Array, StringArray, StructArray as ArrowStructArray, UInt32Array,
+    UInt64Array,
+};
+use arrow_schema::{DataType, Field, Schema};
 use o11y_model::{
     ClientId, ContractVersion, OrgId, ProcessingRevision, SignalDestination, SinkId, SinkReference,
     SinkRevision,
@@ -15,6 +18,7 @@ use vortex_array::arrays::{BoolArray, PrimitiveArray, StructArray, VarBinArray};
 use vortex_array::expr::proto::ExprSerializeProtoExt;
 use vortex_array::proto::expr::Expr;
 use vortex_array::{IntoArray, VortexSessionExecute};
+use vortex_arrow::ArrowSessionExt;
 use vortex_session::VortexSession;
 
 use super::*;
@@ -28,6 +32,8 @@ fn request() -> SearchLogsRequest {
         start_time_unix_nanos: 10,
         end_time_unix_nanos: 20,
         service_name: Some("checkout".into()),
+        trace_id: None,
+        span_id: None,
         minimum_severity: Some(9),
         body_contains: None,
         max_rows: 2,
@@ -181,6 +187,14 @@ fn rows_and_byte_limits_are_honest_and_do_not_allocate_oversized_output() {
 fn invalid_bounds_filters_and_expired_deadlines_fail_closed() {
     let good = request();
     good.validate().unwrap();
+    let mut exact_empty_service = good.clone();
+    exact_empty_service.service_name = Some(String::new());
+    exact_empty_service.validate().unwrap();
+    exact_empty_service.body_contains = Some(String::new());
+    assert_eq!(exact_empty_service.validate(), Err(DomainError::Invalid));
+    let mut oversized_service = good.clone();
+    oversized_service.service_name = Some("é".repeat(513));
+    assert_eq!(oversized_service.validate(), Err(DomainError::Invalid));
     let mut bad = good.clone();
     bad.end_time_unix_nanos = bad.start_time_unix_nanos;
     assert_eq!(bad.validate(), Err(DomainError::Invalid));
@@ -256,4 +270,239 @@ async fn foreign_target_and_scope_fail_before_network_access() {
         searcher.search(&snapshot, request()).await,
         Err(DomainError::NotFound)
     );
+    snapshot.installation = searcher.installation.clone();
+    for (trace_id, span_id) in [
+        (Some([0; 16]), None),
+        (None, Some([2; 8])),
+        (Some([1; 16]), Some([0; 8])),
+    ] {
+        let mut invalid = request();
+        invalid.trace_id = trace_id;
+        invalid.span_id = span_id;
+        assert_eq!(
+            searcher.search(&snapshot, invalid).await,
+            Err(DomainError::Invalid)
+        );
+    }
+}
+
+// Full projection plus filter columns, with sparse targets after more than one SDK batch.
+fn correlation_batch() -> RecordBatch {
+    let len = 145;
+    let base = batch(vec![Some("needle"); len]);
+    let mut columns = base.columns().to_vec();
+    let mut time = vec![11_u64; len];
+    time[130] = 10;
+    time[131] = 19;
+    time[135] = 9;
+    time[136] = 20;
+    columns[0] = Arc::new(UInt64Array::from(time));
+    columns[1] = Arc::new(UInt64Array::from_iter_values((0..len).map(|i| i as u64)));
+    let mut severity = vec![9_i32; len];
+    severity[131] = 10;
+    severity[137] = 8;
+    columns[3] = Arc::new(Int32Array::from(severity));
+    let mut services = vec![Some("checkout"); len];
+    services[131] = Some("inventory");
+    services[143] = None;
+    services[144] = Some("");
+    columns[5] = Arc::new(StringArray::from(services));
+    let mut traces = vec![Some(vec![9_u8; 16]); len];
+    for value in &mut traces[130..] {
+        *value = Some(vec![1; 16]);
+    }
+    traces[133] = Some(vec![9; 16]);
+    traces[139] = None;
+    traces[140] = Some(vec![]);
+    traces[141] = Some(vec![0; 16]);
+    columns[7] = Arc::new(BinaryArray::from_iter(traces));
+    let mut spans = vec![vec![8_u8; 8]; len];
+    for value in &mut spans[130..] {
+        *value = vec![2; 8];
+    }
+    spans[131] = vec![3; 8];
+    spans[138] = vec![4; 8];
+    spans[142] = vec![];
+    columns[8] = Arc::new(BinaryArray::from_iter_values(spans));
+    let mut sinks = vec![sink().to_string(); len];
+    sinks[134] = "foreign".into();
+    columns.push(Arc::new(StringArray::from(sinks)));
+    let mut fields = base.schema().fields().to_vec();
+    fields.push(Arc::new(Field::new("sink_id", DataType::Utf8, true)));
+    RecordBatch::try_new(Arc::new(Schema::new(fields)), columns).unwrap()
+}
+
+// Apply the actual public expression, then its native N+1 limit. No residual Rust filter.
+fn correlated_selection(batch: &RecordBatch, request: &SearchLogsRequest) -> RecordBatch {
+    let options = scan_options(request, &sink()).unwrap();
+    assert_eq!(options.batch_rows, Some(128));
+    let session = VortexSession::empty();
+    let mut context = session.create_execution_ctx();
+    let schema = batch.schema();
+    let native = session
+        .arrow()
+        .from_arrow_record_batch(batch.clone(), schema.as_ref())
+        .unwrap();
+    let filter = options.filter.unwrap().to_vortex(&session).unwrap();
+    let matches = native
+        .clone()
+        .apply(&filter)
+        .unwrap()
+        .execute::<BoolArray>(&mut context)
+        .unwrap();
+    let filtered = native
+        .filter(matches.to_mask_fill_null_false(&mut context))
+        .unwrap();
+    let limited = filtered
+        .slice(0..filtered.len().min(options.limit.unwrap() as usize))
+        .unwrap();
+    let target = Field::new("rows", DataType::Struct(schema.fields().clone()), false);
+    let arrow = session
+        .arrow()
+        .execute_arrow(limited, Some(&target), &mut context)
+        .unwrap();
+    let columns = arrow
+        .as_any()
+        .downcast_ref::<ArrowStructArray>()
+        .unwrap()
+        .columns()
+        .to_vec();
+    RecordBatch::try_new(schema, columns).unwrap()
+}
+fn selected_indices(batch: &RecordBatch) -> Vec<u64> {
+    let indices = batch
+        .column_by_name("observed_time_unix_nano")
+        .unwrap()
+        .as_any()
+        .downcast_ref::<UInt64Array>()
+        .unwrap();
+    indices.values().to_vec()
+}
+#[test]
+fn public_binary_trace_and_span_filters_precede_limit_and_keep_all_native_scopes() {
+    let batch = correlation_batch();
+    let mut request = request();
+    request.trace_id = Some([1; 16]);
+    request.service_name = None;
+    request.max_rows = 100;
+    assert_eq!(
+        selected_indices(&correlated_selection(&batch, &request)),
+        [130, 131, 132, 138, 142, 143, 144]
+    );
+    request.span_id = Some([2; 8]);
+    assert_eq!(
+        selected_indices(&correlated_selection(&batch, &request)),
+        [130, 132, 143, 144]
+    );
+    request.service_name = Some("checkout".into());
+    assert_eq!(
+        selected_indices(&correlated_selection(&batch, &request)),
+        [130, 132]
+    );
+    request.service_name = Some("inventory".into());
+    assert!(selected_indices(&correlated_selection(&batch, &request)).is_empty());
+    request.service_name = Some(String::new());
+    assert_eq!(
+        selected_indices(&correlated_selection(&batch, &request)),
+        [144]
+    );
+    request.service_name = None;
+    request.span_id = Some([3; 8]);
+    request.max_rows = 1;
+    let selected = correlated_selection(&batch, &request);
+    assert_eq!(selected_indices(&selected), [131]); // Match beyond 130 preceding noise rows.
+    let mut result = result();
+    let mut bytes = RESPONSE_OVERHEAD;
+    assert!(!consume_batch(&mut result, &selected, &request, &mut bytes).unwrap());
+    assert_eq!(result.rows.len(), 1);
+    assert_eq!(result.truncation, None);
+    assert_eq!(result.rows[0].service_name.as_deref(), Some("inventory"));
+    assert_eq!(result.rows[0].trace_id, [1; 16]);
+    assert_eq!(result.rows[0].span_id, [3; 8]);
+    request.trace_id = Some([4; 16]);
+    assert!(selected_indices(&correlated_selection(&batch, &request)).is_empty());
+}
+#[test]
+fn correlation_preserves_unfiltered_defaults_and_reports_row_and_byte_truncation() {
+    let batch = correlation_batch();
+    let mut request = request();
+    request.service_name = None;
+    assert_eq!(
+        selected_indices(&correlated_selection(&batch, &request)),
+        [0, 1, 2]
+    );
+    request.trace_id = Some([1; 16]);
+    request.span_id = Some([2; 8]);
+    request.max_rows = 1;
+    let selected = correlated_selection(&batch, &request);
+    assert_eq!(selected_indices(&selected), [130, 132]); // Native limit is N+1 after correlation.
+    let mut rows = result();
+    let mut bytes = RESPONSE_OVERHEAD;
+    assert!(consume_batch(&mut rows, &selected, &request, &mut bytes).unwrap());
+    assert_eq!(rows.rows.len(), 1);
+    assert_eq!(rows.truncation, Some(LogSearchLimit::Rows));
+    let mut bounded = result();
+    let mut bytes = RESPONSE_OVERHEAD;
+    request.max_response_bytes = RESPONSE_OVERHEAD + 1;
+    assert!(consume_batch(&mut bounded, &selected, &request, &mut bytes).unwrap());
+    assert!(bounded.rows.is_empty());
+    assert_eq!(bounded.truncation, Some(LogSearchLimit::ResponseBytes));
+}
+#[test]
+fn invalid_zero_and_unscoped_span_ids_are_rejected() {
+    for (trace, span) in [
+        (Some([0; 16]), None),
+        (None, Some([2; 8])),
+        (Some([1; 16]), Some([0; 8])),
+    ] {
+        let mut request = request();
+        request.trace_id = trace;
+        request.span_id = span;
+        assert_eq!(request.validate(), Err(DomainError::Invalid));
+    }
+    let mut request = request();
+    request.trace_id = Some([0xff; 16]);
+    request.span_id = Some([0xff; 8]);
+    request.validate().unwrap();
+    let mut trace = [0; 16];
+    trace[15] = 1;
+    let mut span = [0; 8];
+    span[7] = 2;
+    request.trace_id = Some(trace);
+    request.span_id = Some(span);
+    request.validate().unwrap();
+}
+
+#[test]
+fn body_and_binary_correlation_are_one_native_conjunction() {
+    let mut request = request();
+    request.body_contains = Some("literal.*[]".into());
+    request.trace_id = Some([1; 16]);
+    request.span_id = Some([2; 8]);
+    let options = scan_options(&request, &sink()).unwrap();
+    let proto = Expr::decode(options.filter.unwrap().to_bytes().unwrap().as_slice()).unwrap();
+    fn contains<'a>(node: &'a Expr, id: &str, found: &mut Vec<&'a Expr>) {
+        if node.id == id {
+            found.push(node);
+        }
+        for child in &node.children {
+            contains(child, id, found);
+        }
+    }
+    let mut calls = vec![];
+    contains(&proto, "spql.str.contains", &mut calls);
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].children.len(), 2);
+    assert_eq!(
+        calls[0].children[1],
+        lit("literal.*[]").serialize_proto().unwrap()
+    );
+    // Both fixed binary literals survive serialization; neither becomes a hex/string predicate.
+    let trace_literal = lit([1_u8; 16].as_slice()).serialize_proto().unwrap();
+    let span_literal = lit([2_u8; 8].as_slice()).serialize_proto().unwrap();
+    let mut literals = vec![];
+    contains(&proto, &trace_literal.id, &mut literals);
+    assert!(literals.contains(&&trace_literal));
+    assert!(literals.contains(&&span_literal));
+    assert_eq!(options.limit, Some(3));
 }
