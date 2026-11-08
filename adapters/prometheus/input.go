@@ -160,6 +160,9 @@ func convert(ctx context.Context, data []byte, name string) (*memoryStore, map[s
 	if proto.Unmarshal(data, request) != nil {
 		return nil, nil, invalidInput
 	}
+	return convertRequest(ctx, request, name)
+}
+func convertRequest(ctx context.Context, request *collectorpb.ExportMetricsServiceRequest, name string) (*memoryStore, map[string]bool, error) {
 	state := inputState{groups: map[string]*pointGroup{}}
 	for _, resource := range request.ResourceMetrics {
 		if resource == nil {

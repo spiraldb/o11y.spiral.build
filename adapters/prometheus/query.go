@@ -58,7 +58,7 @@ func prepare(ctx context.Context, o options) (plan, promql.Query, error) {
 		q.Close()
 		return plan{}, nil, inputLimit
 	}
-	p := plan{Version: protocolVersion, Engine: engineVersion, Translation: "otlp-underscore-suffix-v1", QuerySHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(o.query))), Kind: "instant", TimeMS: o.timeMS, MinMS: min, MaxMS: max, Selectors: [][]matcher{}}
+	p := plan{Version: protocolVersion, Engine: engineVersion, Translation: translationVersion, QuerySHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(o.query))), Kind: "instant", TimeMS: o.timeMS, MinMS: min, MaxMS: max, Selectors: [][]matcher{}}
 	if o.isRange {
 		p.Kind = "range"
 		p.TimeMS = 0

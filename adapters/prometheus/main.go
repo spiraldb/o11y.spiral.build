@@ -16,6 +16,7 @@ import (
 
 const engineVersion = "prometheus-v0.316.0"
 const protocolVersion = 1
+const translationVersion = "otlp-underscore-suffix-v1"
 const maxInputBytes = 8 << 20
 const maxOutputBytes = 4 << 20
 const maxPoints = 20000
@@ -77,7 +78,22 @@ func parseOptions(args []string) (options, error) {
 	seen := map[string]bool{}
 	f.Visit(func(v *flag.Flag) { seen[v.Name] = true })
 	o.isRange = seen["start-ms"] || seen["end-ms"] || seen["step-ms"]
-	if o.mode != "plan" && o.mode != "eval" || o.query == "" || len(o.query) > maxQueryBytes || o.timeout <= 0 || o.timeout > 20*time.Second {
+	if o.timeout <= 0 || o.timeout > 20*time.Second {
+		return o, invalidOptions
+	}
+	if o.mode == "describe" {
+		if seen["query"] || seen["time-ms"] || o.isRange {
+			return o, invalidOptions
+		}
+		if !o.complete {
+			return o, incompleteInput
+		}
+		if o.rawName == "" || len(o.rawName) > 1024 {
+			return o, invalidOptions
+		}
+		return o, nil
+	}
+	if o.mode != "plan" && o.mode != "eval" || o.query == "" || len(o.query) > maxQueryBytes {
 		return o, invalidOptions
 	}
 	if o.isRange {
@@ -147,6 +163,24 @@ func run(ctx context.Context, args []string, input io.Reader) ([]byte, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, o.timeout)
 	defer cancel()
+	if o.mode == "describe" {
+		data, err := readInput(ctx, input)
+		if err != nil {
+			return nil, err
+		}
+		description, err := describe(ctx, data, o.rawName)
+		if err != nil {
+			return nil, err
+		}
+		output, err := encodeOutput(description)
+		if err != nil {
+			return nil, err
+		}
+		if err = contextFailure(ctx); err != nil {
+			return nil, err
+		}
+		return output, nil
+	}
 	p, q, err := prepare(ctx, o)
 	if err != nil {
 		return nil, err

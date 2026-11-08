@@ -33,7 +33,7 @@ parser, histogram arithmetic, rate/reset functions or query evaluator.
 
 ## CLI protocol V1
 
-One process handles exactly one command and exits. Successful stdout contains **one JSON
+One process handles exactly one `plan`, `describe` or `eval` command and exits. Successful stdout contains **one JSON
 value and a newline**, with no logging or input/query echo. Failed commands exit 1, leave
 stdout empty, and write one static error code to stderr. No upstream error bodies, payloads,
 credentials or stack traces are intentionally printed. The host must drain stdout/stderr,
@@ -113,6 +113,33 @@ descriptor. Success stdout uses the standard Prometheus shape:
 value JSON serializers and optional evaluator `warnings`/`infos`. Scalar, vector and matrix
 results are preserved. Warnings are result annotations, not logs or input echoes. Output
 limits fail the command; they never return an unmarked partial aggregate/matrix.
+
+## Descriptor discovery
+
+`describe` accepts bounded **complete metadata** in official OTLP protobuf, with one or more
+matching zero-point Metric descriptors. It shares eval's supported-family, descriptor agreement,
+name translation, typed context, byte/descriptor/context and output checks. It performs no
+query planning/evaluation and rejects every actual point, including a no-recorded-value point.
+No query or time flags are accepted. Missing, ambiguous or unsupported definitions fail with
+existing static codes; input/result truncation is never success.
+
+```sh
+/private/run/o11y-prometheus describe --raw-metric-name latency --complete-input \
+  < /private/run/complete-empty-point-descriptors.pb
+```
+
+The versioned internal response for a cumulative explicit histogram is exactly:
+
+```json
+{"version":1,"engine":"prometheus-v0.316.0","translation":"otlp-underscore-suffix-v1","raw_metric_name":"latency","unit":"s","family":"histogram","aggregation_temporality":"cumulative","aliases":["latency_seconds_bucket","latency_seconds_count","latency_seconds_sum"]}
+```
+
+`raw_metric_name`, `unit`, `family` and sorted `aliases` are always present. A gauge has
+`family: "gauge"` and omits temporality/monotonicity. A cumulative sum has `family: "sum"`,
+`aggregation_temporality: "cumulative"` and `is_monotonic` as an explicit boolean, including
+false. Histograms omit `is_monotonic`. Names come from the same official translator used for
+evaluation; UI/host code should use this discovery response instead of duplicating the mapper.
+The Rust API/IPC/runtime integration for planning, discovery and evaluation remains pending.
 
 ## Mapping and supported scope
 
