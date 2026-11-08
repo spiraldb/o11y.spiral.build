@@ -19,8 +19,8 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - name: Check bootstrap and generator scripts
         run: |
-          uv tool run ruff@0.17.4 format --check scripts/contracts.py scripts/setup-spiral.py scripts/spiral_source.py scripts/test_spiral_source.py
-          uv tool run ruff@0.17.4 check scripts/contracts.py scripts/setup-spiral.py scripts/spiral_source.py scripts/test_spiral_source.py
+          uv tool run ruff@0.17.4 format --check scripts
+          uv tool run ruff@0.17.4 check scripts
           python3 -m unittest discover -s scripts -p 'test_*.py'
       - name: Check UI and generated client
         run: |
@@ -65,3 +65,29 @@ jobs:
           cargo fmt --check
           cargo test --locked --workspace
           cargo clippy --locked --workspace --all-targets -- -D warnings
+
+  local-dependencies:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Start isolated dependency stack
+        id: dependencies
+        run: |
+          state_file="$RUNNER_TEMP/o11y-local-state"
+          uv run --script scripts/integration.py up > "$state_file"
+          state=$(head -n 1 "$state_file")
+          printf 'state=%s\n' "$state" >> "$GITHUB_OUTPUT"
+      - name: Qualify capacity and restart persistence
+        env:
+          O11Y_LOCAL_STATE: ${{ steps.dependencies.outputs.state }}
+        run: uv run --script scripts/integration.py smoke "$O11Y_LOCAL_STATE"
+      - name: Clean up only this run's resources
+        if: always()
+        run: |
+          state_file="$RUNNER_TEMP/o11y-local-state"
+          if [ -s "$state_file" ]; then
+            state=$(head -n 1 "$state_file")
+            uv run --script scripts/integration.py cleanup "$state" --execute
+            uv run --script scripts/integration.py status "$state"
+          fi

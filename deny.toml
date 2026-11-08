@@ -6,6 +6,8 @@ allow = [
   "ISC",
   "MIT",
   "Unicode-3.0",
+  # Approved in the platform allow-list; required by the public SDK gzip transport.
+  "Zlib",
 ]
 
 [licenses.private]

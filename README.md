@@ -13,6 +13,8 @@ The accepted architecture is in [DESIGN.md](DESIGN.md); reusable platform owners
 
 This branch is the implementation foundation, not a completed observability service.
 It establishes Rust/TypeScript tooling, generated API bindings and a real health endpoint.
+It also provides lossless typed OTLP decoding and fixtures, shared authority/replay/publication
+contracts, and an isolated Docker dependency stack with capacity and restart qualification.
 The browser shell uses the public `@spiraldb/react` theme and controls, with the generated
 `@o11y/api` client for application-owned endpoints.
 Installation, sink management, ingestion and signal queries are delivered by the epic's tasks;
@@ -37,3 +39,15 @@ started from the selected Spiral source checkout with `./spiraldb/local_up.sh --
 New app integration orchestration belongs under `deploy/local/`.
 
 No GCP deployment is authorized before Monday, 2026-11-09, and renewed login.
+
+## Backend development references
+
+- [Domain contracts](docs/domain-contracts.md): sink revisions, authority, buffer ownership,
+  public SDK recovery, query budgets and source-aligned enrichment boundaries.
+- [Telemetry representation](docs/telemetry-model.md): official OTLP types, canonical metric
+  identity, lossless fixtures and the columnar storage boundary.
+- [Local dependency qualification](docs/local-integration.md): isolated PostgreSQL/JetStream,
+  optional Collector, real restart/capacity checks and ownership-checked cleanup.
+
+These libraries and dependency checks do not yet implement authenticated OTLP acceptance,
+Spiral publication or an operational telemetry query service.
