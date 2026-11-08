@@ -44,9 +44,12 @@ coverage, row identity, old snapshots and maintenance without rewriting raw tele
 
 ## Temporary adapters and release boundary
 
-PostgreSQL stores app configuration/sessions/leases/publication intents. NATS JetStream provides
-the initial durable buffer. Both have explicit interfaces so reusable platform state/ingestion
-can replace them without changing customer sink semantics.
+PostgreSQL is the initial app configuration/session/lease/publication-intent store. The standard
+collection path remains OTel SDKs and the stock Collector, including its persistent export queue.
+The NATS JetStream harness qualifies an optional backend-buffer candidate; no broker-specific
+app adapter is selected. Prefer managed Spiral ingestion for durable backend acceptance when
+available. Until then, acknowledgments require qualified Spiral publication or qualified backend
+append. Collection retry queues and regional durable acceptance have different failure models.
 
 Local Cargo/uv paths are authorized during development. Pin the selected source and record
 actual tested versions. Generic contract tooling and Axum transport must become independently

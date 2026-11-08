@@ -54,11 +54,17 @@ OTLP intake validates authority, protocol and budgets, then durably appends a ve
 The envelope freezes destination, configuration/schema/processing revision and source identity;
 it contains no reusable credentials.
 
-The initial buffer adapter uses NATS JetStream with file-backed persistence, partitioned
-subjects, explicit byte bounds and reject-new pressure behavior. Pin and qualify fsync,
-replication and retention for the exact server version. A file-backed PubAck with deferred
-fsync alone does not establish OS-crash-safe acceptance. Unpublished acknowledged records
-must not expire or be evicted.
+The standard customer path is OTel SDKs -> stock Collector -> an OTLP endpoint. Reuse the
+Collector's bounded persistent export queue and retry machinery. Its local queue is not a
+replicated regional acceptance service. The receiver acknowledges only after qualified durable
+Spiral publication or qualified backend append; an in-memory handoff is insufficient.
+
+A separate backend broker is optional, justified by asynchronous publication, backlog and
+availability requirements. Managed Spiral ingestion is the target owner of that capability.
+The current NATS JetStream local profiles are qualification experiments, not a customer
+protocol or a settled production dependency. Any chosen buffer must qualify file persistence,
+fsync, replication, capacity and retention. Unpublished acknowledged records must not expire
+or be evicted. No broker-specific app adapter is required merely because the harness exists.
 
 PostgreSQL stores durable publication intents and source checkpoints. Freeze recognizable
 operation/output identities before publication, persist prepared receipts and recover ambiguous
