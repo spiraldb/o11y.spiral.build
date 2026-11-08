@@ -1,0 +1,11 @@
+# Configure resource string log columns
+
+Open **Resource string columns** below the selected sink's details to load its current mappings. This section does not load configuration while closed. Add a new native column name and the exact resource attribute key it should receive. Column names start with `attr_`, then a lowercase letter, and contain only lowercase letters, digits or underscores, up to 64 bytes. Keys are nonempty and at most 1,024 UTF-8 bytes; whitespace is significant. Listed keys are quoted, with control characters escaped, to make their exact text visible. Each sink supports at most 16 unique names and keys.
+
+Configuration is add-only here. Existing names cannot be remapped and a key cannot be assigned to a second column. Values apply to future accepted requests using the new immutable sink revision. Missing or non-string values produce null; empty strings remain empty. A selected duplicate resource key is rejected at intake. Original known OTLP fields remain retained in the existing per-record/resource/scope protobuf projection.
+
+This operation does not backfill data. The backend may adopt a compatible existing nullable string column, including after a partial configuration attempt; old values in that column are not evidence of the current mapping. Already in-flight requests can still use an earlier revision and append null to newly configured columns. There is no global cutover guarantee, deletion or type-editing control.
+
+The editor saves with the revision returned by its current column-list response. A concurrent change requires **Refresh columns** and another explicit save; a conflict does not automatically rewrite or retry configuration. A confirmed response updates the displayed definitions and refreshes sink details. The exact native Table/version and sink revision remain available in configuration details.
+
+Requests use the current delegated session through generated application APIs. Closing the section or changing account/sink/session cancels its pending work. Cancellation does not undo a configuration already committed by the server; reopen or refresh to see the current definitions. No broader installation credential is used. Validation covers form boundaries and generated-client DOM transport fixtures; it does not establish browser pixels or a live configuration mutation.

@@ -24,6 +24,7 @@ import { errorMessage } from "./errors.ts";
 import { useScopedQuery } from "./queries.ts";
 import { TracesExplorer } from "./traces.tsx";
 import { LogsExplorer } from "./logs.tsx";
+import { LogResourceColumns } from "./log-resource-columns.tsx";
 import type { LogCorrelationSelection } from "./log-correlation.ts";
 
 const MetricsExplorer = lazy(() =>
@@ -216,6 +217,12 @@ export function SinkWorkspace({ runtime }: { runtime: BrowserRuntime }) {
                 runtime={runtime}
                 onSaved={saved}
                 onReload={() => void selected.refetch()}
+              />
+              <LogResourceColumns
+                key={`log-columns:${selected.data.id}`}
+                sink={selected.data}
+                runtime={runtime}
+                onRevisionSaved={() => void selected.refetch()}
               />
               {selected.data.metrics ? (
                 <Suspense

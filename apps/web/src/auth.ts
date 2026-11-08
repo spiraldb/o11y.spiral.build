@@ -1,4 +1,5 @@
 import { AuthError, BrowserAuth, Client } from "@spiraldb/sdk";
+import { withHttpPolicy } from "@spiraldb/sdk/http";
 import { O11yClient } from "@o11y/api";
 
 export interface WebEnvironment {
@@ -100,7 +101,10 @@ export function createRuntime(
     sdk: new Client({ apiUrl: config.apiUrl, token, fetch }),
     api: new O11yClient(new URL(config.redirectUri).origin, {
       token,
-      fetch,
+      fetch: withHttpPolicy(fetch ?? globalThis.fetch.bind(globalThis), {
+        retryOwner: { operation: "o11y-browser-interaction" },
+        maxRetries: 0,
+      }),
       cache: "no-store",
     }),
   };
