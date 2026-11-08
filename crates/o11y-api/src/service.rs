@@ -15,6 +15,13 @@ pub trait O11yApi: Send + Sync + 'static {
         sink_id: SinkId,
         request: CreateSinkRequest,
     ) -> Result<Sink, CallError<O11yError>>;
+    /// Enable a stable raw-points Table after checking current delegated write authority to all configured destinations and the newly provisioned Table.
+    async fn enable_metrics(
+        &self,
+        auth_header: AuthHeader,
+        sink_id: SinkId,
+        request: EnableMetricsRequest,
+    ) -> Result<Sink, CallError<O11yError>>;
     /// Enable traces after checking delegated write authority to the existing sink and newly provisioned Table. Existing trace configuration is returned for a matching retry.
     async fn enable_traces(
         &self,
@@ -50,6 +57,13 @@ pub trait O11yApi: Send + Sync + 'static {
         sink_id: SinkId,
         request: SearchLogsRequest,
     ) -> Result<SearchLogsResponse, CallError<O11yError>>;
+    /// Select raw metric observations using native sink/name-or-series/time predicates before result limits, with the current delegated user credential.
+    async fn search_metric_points(
+        &self,
+        auth_header: AuthHeader,
+        sink_id: SinkId,
+        request: SearchMetricPointsRequest,
+    ) -> Result<SearchMetricPointsResponse, CallError<O11yError>>;
     /// Read a bounded committed span window using delegated user authority and native predicates before result limits.
     async fn search_traces(
         &self,

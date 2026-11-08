@@ -19,6 +19,10 @@ pub fn router<S: O11yApi + ?Sized>(service: Arc<S>) -> Router {
     Router::new()
         .route("/api/sinks/{sink_id}", put(handle_create_sink::<S>))
         .route(
+            "/api/sinks/{sink_id}/metrics",
+            put(handle_enable_metrics::<S>),
+        )
+        .route(
             "/api/sinks/{sink_id}/traces",
             put(handle_enable_traces::<S>),
         )
@@ -32,6 +36,10 @@ pub fn router<S: O11yApi + ?Sized>(service: Arc<S>) -> Router {
         .route(
             "/api/sinks/{sink_id}/logs/search",
             post(handle_search_logs::<S>),
+        )
+        .route(
+            "/api/sinks/{sink_id}/metrics/points/search",
+            post(handle_search_metric_points::<S>),
         )
         .route(
             "/api/sinks/{sink_id}/traces/search",
@@ -48,6 +56,16 @@ async fn handle_create_sink<S: O11yApi + ?Sized>(
     StrictJson(request): StrictJson<CreateSinkRequest>,
 ) -> Result<Response, RequestError> {
     let result = service.create_sink(auth_header, sink_id, request).await;
+    Ok(json_response(result))
+}
+
+async fn handle_enable_metrics<S: O11yApi + ?Sized>(
+    State(service): State<Arc<S>>,
+    Authorization(auth_header): Authorization,
+    ContractPath((sink_id,)): ContractPath<(SinkId,)>,
+    StrictJson(request): StrictJson<EnableMetricsRequest>,
+) -> Result<Response, RequestError> {
+    let result = service.enable_metrics(auth_header, sink_id, request).await;
     Ok(json_response(result))
 }
 
@@ -105,6 +123,18 @@ async fn handle_search_logs<S: O11yApi + ?Sized>(
     StrictJson(request): StrictJson<SearchLogsRequest>,
 ) -> Result<Response, RequestError> {
     let result = service.search_logs(auth_header, sink_id, request).await;
+    Ok(json_response(result))
+}
+
+async fn handle_search_metric_points<S: O11yApi + ?Sized>(
+    State(service): State<Arc<S>>,
+    Authorization(auth_header): Authorization,
+    ContractPath((sink_id,)): ContractPath<(SinkId,)>,
+    StrictJson(request): StrictJson<SearchMetricPointsRequest>,
+) -> Result<Response, RequestError> {
+    let result = service
+        .search_metric_points(auth_header, sink_id, request)
+        .await;
     Ok(json_response(result))
 }
 

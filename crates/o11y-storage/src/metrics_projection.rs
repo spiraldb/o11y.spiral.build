@@ -38,7 +38,8 @@ pub enum MetricFamily {
 }
 
 /// One stable Table for all names, series and point families. Native scalar columns support
-/// bounded selection; detailed distributions/exemplars remain in official point protobufs.
+/// bounded selection; typed distribution child columns support later kernels/statistics.
+/// Official point protobufs also retain complete distributions, exemplars and attributes.
 pub fn metrics_schema() -> SchemaRef {
     let fields = [
         ("service_name", DataType::Utf8),

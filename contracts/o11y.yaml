@@ -43,6 +43,15 @@ types:
     fields:
       tableId: uuid
       binding: LogsBinding
+  MetricsDestination:
+    docs: Stable raw-points Table for all metric names, series and point families in this sink.
+    fields:
+      tableId: uuid
+      binding: LogsBinding
+  EnableMetricsRequest:
+    docs: Provision a stable points Table in the existing sink Project/branch, preserving other destinations. Reuse the expected revision for an exact retry.
+    fields:
+      expectedRevision: SinkRevision
   EnableTracesRequest:
     docs: Provision a stable spans Table in the sink’s existing Project and branch, preserving its logs destination. Retry at the same expected revision.
     fields:
@@ -56,6 +65,7 @@ types:
       logsTableId: uuid
       logsBinding: LogsBinding
       traces: optional<TraceDestination>
+      metrics: optional<MetricsDestination>
       allowedProducerIds: list<string>
   CreateSinkRequest:
     docs: Create a logs sink and stable customer-owned Table in an approved Project. Reuse the addressed sink ID when retrying.
@@ -150,6 +160,53 @@ types:
       order: TraceOrder
       spans: list<SpanRow>
       truncation: optional<TraceTruncation>
+  Float64Bits:
+    docs: Exact IEEE-754 binary64 bits encoded as a decimal uint64 string. Decode with integer/bit operations; preserves NaN payloads, infinities and negative zero without JSON number coercion.
+    alias: uint64
+  MetricFamily:
+    enum: [gauge, sum, histogram, exponential_histogram, summary]
+  SearchMetricPointsRequest:
+    docs: Select exactly one nonempty metricName or canonical lowercase seriesKey hex, with point observation/end time in an inclusive-start exclusive-end window. This returns raw observations, not aggregation or PromQL.
+    fields:
+      metricName: optional<string>
+      seriesKey: optional<string>
+      startTimeUnixNano: uint64
+      endTimeUnixNano: uint64
+      serviceName: optional<string>
+      limit: optional<int32>
+  MetricPoint:
+    docs: Raw point projection. Exactly typed integers and double bit patterns stay distinct. Histogram bucket/quantile arrays, exemplars and attributes remain in the canonical customer Table. No retry deduplication, delta accumulation or rate conversion is implied.
+    fields:
+      metricName: string
+      unit: string
+      description: string
+      family: MetricFamily
+      aggregationTemporality: optional<int32>
+      isMonotonic: optional<boolean>
+      startTimeUnixNano: uint64
+      timeUnixNano: uint64
+      ingestedAtUnixNano: uint64
+      serviceName: optional<string>
+      flags: uint32
+      valueInt: optional<int64>
+      valueDoubleBits: optional<Float64Bits>
+      count: optional<uint64>
+      sumBits: optional<Float64Bits>
+      minBits: optional<Float64Bits>
+      maxBits: optional<Float64Bits>
+      seriesKey: string
+  MetricOrder:
+    enum: [stored]
+  MetricTruncation:
+    enum: [points, response_bytes]
+  SearchMetricPointsResponse:
+    docs: Bounded raw points from one exact immutable version. Duplicate observations remain visible. Stored order and exhausted matching scan do not establish a complete stream or scan-byte bound.
+    fields:
+      tableId: uuid
+      versionId: uuid
+      order: MetricOrder
+      points: list<MetricPoint>
+      truncation: optional<MetricTruncation>
 errors:
   Unavailable:
     code: UNAVAILABLE
@@ -253,4 +310,24 @@ services:
         request: SearchTracesRequest
         response: SearchTracesResponse
         paginationExemption: Bounded span results report truncation; no completeness assertion or cursor is implied.
+        errors: [Unauthenticated, NotFound, InvalidArgument, Unavailable, DeadlineExceeded]
+      enable_metrics:
+        docs: Enable a stable raw-points Table after checking current delegated write authority to all configured destinations and the newly provisioned Table.
+        method: PUT
+        path: /api/sinks/{sink_id}/metrics
+        pathParameters:
+          sink_id: SinkId
+        request: EnableMetricsRequest
+        response: Sink
+        paginationExemption: One sink with at most 64 configured producer identities.
+        errors: [Unauthenticated, NotFound, InvalidArgument, Conflict, Unavailable, DeadlineExceeded]
+      search_metric_points:
+        docs: Select raw metric observations using native sink/name-or-series/time predicates before result limits, with the current delegated user credential.
+        method: POST
+        path: /api/sinks/{sink_id}/metrics/points/search
+        pathParameters:
+          sink_id: SinkId
+        request: SearchMetricPointsRequest
+        response: SearchMetricPointsResponse
+        paginationExemption: Bounded points report truncation; cursor pagination and metric evaluation are separate capabilities.
         errors: [Unauthenticated, NotFound, InvalidArgument, Unavailable, DeadlineExceeded]

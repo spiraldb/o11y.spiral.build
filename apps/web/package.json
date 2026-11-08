@@ -13,6 +13,8 @@
     "@spiraldb/react": "0.1.3",
     "@spiraldb/sdk": "0.1.8",
     "@tanstack/react-query": "5.107.1",
+    "apache-arrow": "21.2.0",
+    "echarts": "6.1.0",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },

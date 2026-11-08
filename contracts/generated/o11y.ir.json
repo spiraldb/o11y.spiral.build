@@ -85,6 +85,20 @@
       "type": "string",
       "x-spiral-kind": "enum"
     },
+    "o11y.EnableMetricsRequest": {
+      "additionalProperties": false,
+      "description": "Provision a stable points Table in the existing sink Project/branch, preserving other destinations. Reuse the expected revision for an exact retry.",
+      "properties": {
+        "expectedRevision": {
+          "$ref": "#/components/schemas/o11y.SinkRevision"
+        }
+      },
+      "required": [
+        "expectedRevision"
+      ],
+      "type": "object",
+      "x-spiral-kind": "object"
+    },
     "o11y.EnableTracesRequest": {
       "additionalProperties": false,
       "description": "Provision a stable spans Table in the sink\u2019s existing Project and branch, preserving its logs destination. Retry at the same expected revision.",
@@ -98,6 +112,25 @@
       ],
       "type": "object",
       "x-spiral-kind": "object"
+    },
+    "o11y.Float64Bits": {
+      "anyOf": [
+        {
+          "pattern": "^[0-9]+$",
+          "type": "string"
+        },
+        {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        }
+      ],
+      "description": "Exact IEEE-754 binary64 bits encoded as a decimal uint64 string. Decode with integer/bit operations; preserves NaN payloads, infinities and negative zero without JSON number coercion.",
+      "x-spiral-alias": "uint64",
+      "x-spiral-kind": "alias",
+      "x-spiral-safelong": "uint64",
+      "x-spiral-safelong-output": "string",
+      "x-spiral-wire-type": "uint64"
     },
     "o11y.HealthResponse": {
       "additionalProperties": false,
@@ -329,6 +362,258 @@
       "type": "object",
       "x-spiral-kind": "object"
     },
+    "o11y.MetricFamily": {
+      "enum": [
+        "gauge",
+        "sum",
+        "histogram",
+        "exponential_histogram",
+        "summary"
+      ],
+      "type": "string",
+      "x-spiral-kind": "enum"
+    },
+    "o11y.MetricOrder": {
+      "enum": [
+        "stored"
+      ],
+      "type": "string",
+      "x-spiral-kind": "enum"
+    },
+    "o11y.MetricPoint": {
+      "additionalProperties": false,
+      "description": "Raw point projection. Exactly typed integers and double bit patterns stay distinct. Histogram bucket/quantile arrays, exemplars and attributes remain in the canonical customer Table. No retry deduplication, delta accumulation or rate conversion is implied.",
+      "properties": {
+        "aggregationTemporality": {
+          "anyOf": [
+            {
+              "format": "int32",
+              "maximum": 2147483647,
+              "minimum": -2147483648,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "count": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "pattern": "^[0-9]+$",
+                  "type": "string"
+                },
+                {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              ],
+              "x-spiral-safelong": "uint64",
+              "x-spiral-safelong-output": "string",
+              "x-spiral-wire-type": "uint64"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "description": {
+          "type": "string"
+        },
+        "family": {
+          "$ref": "#/components/schemas/o11y.MetricFamily"
+        },
+        "flags": {
+          "format": "uint32",
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "ingestedAtUnixNano": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9]+$",
+              "type": "string"
+            },
+            {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            }
+          ],
+          "x-spiral-safelong": "uint64",
+          "x-spiral-safelong-output": "string",
+          "x-spiral-wire-type": "uint64"
+        },
+        "isMonotonic": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "maxBits": {
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/o11y.Float64Bits"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "metricName": {
+          "type": "string"
+        },
+        "minBits": {
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/o11y.Float64Bits"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "seriesKey": {
+          "type": "string"
+        },
+        "serviceName": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "startTimeUnixNano": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9]+$",
+              "type": "string"
+            },
+            {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            }
+          ],
+          "x-spiral-safelong": "uint64",
+          "x-spiral-safelong-output": "string",
+          "x-spiral-wire-type": "uint64"
+        },
+        "sumBits": {
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/o11y.Float64Bits"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "timeUnixNano": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9]+$",
+              "type": "string"
+            },
+            {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            }
+          ],
+          "x-spiral-safelong": "uint64",
+          "x-spiral-safelong-output": "string",
+          "x-spiral-wire-type": "uint64"
+        },
+        "unit": {
+          "type": "string"
+        },
+        "valueDoubleBits": {
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/o11y.Float64Bits"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "valueInt": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "pattern": "^-?[0-9]+$",
+                  "type": "string"
+                },
+                {
+                  "maximum": 9007199254740991,
+                  "minimum": -9007199254740991,
+                  "type": "integer"
+                }
+              ],
+              "x-spiral-safelong": "int64",
+              "x-spiral-safelong-output": "string",
+              "x-spiral-wire-type": "int64"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "description",
+        "family",
+        "flags",
+        "ingestedAtUnixNano",
+        "metricName",
+        "seriesKey",
+        "startTimeUnixNano",
+        "timeUnixNano",
+        "unit"
+      ],
+      "type": "object",
+      "x-spiral-kind": "object"
+    },
+    "o11y.MetricTruncation": {
+      "enum": [
+        "points",
+        "response_bytes"
+      ],
+      "type": "string",
+      "x-spiral-kind": "enum"
+    },
+    "o11y.MetricsDestination": {
+      "additionalProperties": false,
+      "description": "Stable raw-points Table for all metric names, series and point families in this sink.",
+      "properties": {
+        "binding": {
+          "$ref": "#/components/schemas/o11y.LogsBinding"
+        },
+        "tableId": {
+          "format": "uuid",
+          "type": "string"
+        }
+      },
+      "required": [
+        "binding",
+        "tableId"
+      ],
+      "type": "object",
+      "x-spiral-kind": "object"
+    },
     "o11y.SearchLogsRequest": {
       "additionalProperties": false,
       "description": "Search an inclusive start and exclusive end time window. Text matching is literal and case sensitive. Rows use stored order.",
@@ -454,6 +739,134 @@
       "required": [
         "order",
         "rows",
+        "tableId",
+        "versionId"
+      ],
+      "type": "object",
+      "x-spiral-kind": "object"
+    },
+    "o11y.SearchMetricPointsRequest": {
+      "additionalProperties": false,
+      "description": "Select exactly one nonempty metricName or canonical lowercase seriesKey hex, with point observation/end time in an inclusive-start exclusive-end window. This returns raw observations, not aggregation or PromQL.",
+      "properties": {
+        "endTimeUnixNano": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9]+$",
+              "type": "string"
+            },
+            {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            }
+          ],
+          "x-spiral-safelong": "uint64",
+          "x-spiral-safelong-output": "string",
+          "x-spiral-wire-type": "uint64"
+        },
+        "limit": {
+          "anyOf": [
+            {
+              "format": "int32",
+              "maximum": 2147483647,
+              "minimum": -2147483648,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "metricName": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "seriesKey": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "serviceName": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "startTimeUnixNano": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9]+$",
+              "type": "string"
+            },
+            {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            }
+          ],
+          "x-spiral-safelong": "uint64",
+          "x-spiral-safelong-output": "string",
+          "x-spiral-wire-type": "uint64"
+        }
+      },
+      "required": [
+        "endTimeUnixNano",
+        "startTimeUnixNano"
+      ],
+      "type": "object",
+      "x-spiral-kind": "object"
+    },
+    "o11y.SearchMetricPointsResponse": {
+      "additionalProperties": false,
+      "description": "Bounded raw points from one exact immutable version. Duplicate observations remain visible. Stored order and exhausted matching scan do not establish a complete stream or scan-byte bound.",
+      "properties": {
+        "order": {
+          "$ref": "#/components/schemas/o11y.MetricOrder"
+        },
+        "points": {
+          "items": {
+            "$ref": "#/components/schemas/o11y.MetricPoint"
+          },
+          "type": "array"
+        },
+        "tableId": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "truncation": {
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/o11y.MetricTruncation"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "versionId": {
+          "format": "uuid",
+          "type": "string"
+        }
+      },
+      "required": [
+        "order",
+        "points",
         "tableId",
         "versionId"
       ],
@@ -598,6 +1011,16 @@
         "logsTableId": {
           "format": "uuid",
           "type": "string"
+        },
+        "metrics": {
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/o11y.MetricsDestination"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "name": {
           "type": "string"
@@ -928,6 +1351,33 @@
         },
         {
           "auth": "bearer",
+          "description": "Enable a stable raw-points Table after checking current delegated write authority to all configured destinations and the newly provisioned Table.",
+          "error": "O11YError",
+          "errors": [
+            "O11Y:Unauthenticated",
+            "O11Y:NotFound",
+            "O11Y:InvalidArgument",
+            "O11Y:Conflict",
+            "O11Y:Unavailable",
+            "O11Y:DeadlineExceeded"
+          ],
+          "method": "PUT",
+          "name": "enable_metrics",
+          "paginationExemption": "One sink with at most 64 configured producer identities.",
+          "path": "/api/sinks/{sink_id}/metrics",
+          "pathParameters": [
+            {
+              "name": "sink_id",
+              "type": "SinkId"
+            }
+          ],
+          "request": "EnableMetricsRequest",
+          "requestBody": "json",
+          "response": "Sink",
+          "responseBody": "json"
+        },
+        {
+          "auth": "bearer",
           "description": "Enable traces after checking delegated write authority to the existing sink and newly provisioned Table. Existing trace configuration is returned for a matching retry.",
           "error": "O11YError",
           "errors": [
@@ -1069,6 +1519,32 @@
           "request": "SearchLogsRequest",
           "requestBody": "json",
           "response": "SearchLogsResponse",
+          "responseBody": "json"
+        },
+        {
+          "auth": "bearer",
+          "description": "Select raw metric observations using native sink/name-or-series/time predicates before result limits, with the current delegated user credential.",
+          "error": "O11YError",
+          "errors": [
+            "O11Y:Unauthenticated",
+            "O11Y:NotFound",
+            "O11Y:InvalidArgument",
+            "O11Y:Unavailable",
+            "O11Y:DeadlineExceeded"
+          ],
+          "method": "POST",
+          "name": "search_metric_points",
+          "paginationExemption": "Bounded points report truncation; cursor pagination and metric evaluation are separate capabilities.",
+          "path": "/api/sinks/{sink_id}/metrics/points/search",
+          "pathParameters": [
+            {
+              "name": "sink_id",
+              "type": "SinkId"
+            }
+          ],
+          "request": "SearchMetricPointsRequest",
+          "requestBody": "json",
+          "response": "SearchMetricPointsResponse",
           "responseBody": "json"
         },
         {

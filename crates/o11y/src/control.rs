@@ -5,9 +5,10 @@ use arrow_array::RecordBatch;
 use async_trait::async_trait;
 use o11y_api::O11yApi;
 use o11y_api::objects::{
-    CreateSinkRequest, EditableSinkLifecycle, EnableTracesRequest, HealthResponse, HealthStatus,
-    ListSinksRequest, LogOrder, LogRow, LogTruncation, LogsBinding as WireLogsBinding,
-    LookupTraceRequest, O11yError, SearchLogsRequest, SearchLogsResponse, SearchTracesRequest,
+    CreateSinkRequest, EditableSinkLifecycle, EnableMetricsRequest, EnableTracesRequest,
+    HealthResponse, HealthStatus, ListSinksRequest, LogOrder, LogRow, LogTruncation,
+    LogsBinding as WireLogsBinding, LookupTraceRequest, O11yError, SearchLogsRequest,
+    SearchLogsResponse, SearchMetricPointsRequest, SearchMetricPointsResponse, SearchTracesRequest,
     SearchTracesResponse, Sink, SinkId, SinkLifecycle as WireLifecycle, SinkPage, SpanRow,
     TraceDestination, TraceOrder, TraceTruncation, UpdateSinkRequest,
 };
@@ -630,6 +631,23 @@ impl ControlPlane {
 
 #[async_trait]
 impl O11yApi for ControlPlane {
+    // Replaced by configured metrics implementation before advertising metrics setup.
+    async fn enable_metrics(
+        &self,
+        _: AuthHeader,
+        _: SinkId,
+        _: EnableMetricsRequest,
+    ) -> ApiResult<Sink> {
+        Err(unavailable().into())
+    }
+    async fn search_metric_points(
+        &self,
+        _: AuthHeader,
+        _: SinkId,
+        _: SearchMetricPointsRequest,
+    ) -> ApiResult<SearchMetricPointsResponse> {
+        Err(unavailable().into())
+    }
     async fn enable_traces(
         &self,
         auth: AuthHeader,
@@ -775,6 +793,7 @@ fn to_wire(named: NamedSink) -> ControlResult<Sink> {
         None
     };
     Ok(Sink {
+        metrics: None,
         id: named.sink.snapshot.reference.id.clone(),
         name: named.name.clone(),
         revision: named.sink.snapshot.reference.revision.clone(),

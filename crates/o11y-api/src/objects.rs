@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use spiral_contract::error::{ErrorEnvelope, ServiceError};
-use spiral_contract::safelong::SafeUnsignedLong;
+use spiral_contract::safelong::{SafeLong, SafeUnsignedLong};
 use spiral_contract::strict::{DeserializeStrict, Strict};
 use std::error::Error as StdError;
 use std::fmt::{self, Display, Formatter};
@@ -87,6 +87,28 @@ impl<'de> DeserializeStrict<'de> for EditableSinkLifecycle {
     }
 }
 
+/// Provision a stable points Table in the existing sink Project/branch, preserving other destinations. Reuse the expected revision for an exact retry.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EnableMetricsRequest {
+    /// Contract field expectedRevision.
+    #[serde(rename = "expectedRevision")]
+    pub expected_revision: SinkRevision,
+}
+impl<'de> DeserializeStrict<'de> for EnableMetricsRequest {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "expectedRevision")]
+            expected_revision: Strict<SinkRevision>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            expected_revision: wire.expected_revision.0,
+        })
+    }
+}
+
 /// Provision a stable spans Table in the sink’s existing Project and branch, preserving its logs destination. Retry at the same expected revision.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EnableTracesRequest {
@@ -106,6 +128,23 @@ impl<'de> DeserializeStrict<'de> for EnableTracesRequest {
         Ok(Self {
             expected_revision: wire.expected_revision.0,
         })
+    }
+}
+
+/// Exact IEEE-754 binary64 bits encoded as a decimal uint64 string. Decode with integer/bit operations; preserves NaN payloads, infinities and negative zero without JSON number coercion.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Float64Bits(pub SafeUnsignedLong);
+impl std::fmt::Display for Float64Bits {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(formatter)
+    }
+}
+impl<'de> DeserializeStrict<'de> for Float64Bits {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(Self(
+            Strict::<SafeUnsignedLong>::deserialize(deserializer)?.0,
+        ))
     }
 }
 
@@ -437,6 +476,322 @@ impl<'de> DeserializeStrict<'de> for LookupTraceRequest {
     }
 }
 
+/// MetricFamily contract value.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MetricFamily {
+    /// A known contract value.
+    Gauge,
+    /// A known contract value.
+    Sum,
+    /// A known contract value.
+    Histogram,
+    /// A known contract value.
+    ExponentialHistogram,
+    /// A known contract value.
+    Summary,
+    /// A value introduced by a newer server.
+    Unknown(String),
+}
+impl Serialize for MetricFamily {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(match self {
+            Self::Gauge => "gauge",
+            Self::Sum => "sum",
+            Self::Histogram => "histogram",
+            Self::ExponentialHistogram => "exponential_histogram",
+            Self::Summary => "summary",
+            Self::Unknown(value) => value,
+        })
+    }
+}
+impl<'de> Deserialize<'de> for MetricFamily {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(match String::deserialize(deserializer)?.as_str() {
+            "gauge" => Self::Gauge,
+            "sum" => Self::Sum,
+            "histogram" => Self::Histogram,
+            "exponential_histogram" => Self::ExponentialHistogram,
+            "summary" => Self::Summary,
+            value => Self::Unknown(value.to_owned()),
+        })
+    }
+}
+impl<'de> DeserializeStrict<'de> for MetricFamily {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        enum __Known {
+            #[serde(rename = "gauge")]
+            Gauge,
+            #[serde(rename = "sum")]
+            Sum,
+            #[serde(rename = "histogram")]
+            Histogram,
+            #[serde(rename = "exponential_histogram")]
+            ExponentialHistogram,
+            #[serde(rename = "summary")]
+            Summary,
+        }
+        Ok(match __Known::deserialize(deserializer)? {
+            __Known::Gauge => Self::Gauge,
+            __Known::Sum => Self::Sum,
+            __Known::Histogram => Self::Histogram,
+            __Known::ExponentialHistogram => Self::ExponentialHistogram,
+            __Known::Summary => Self::Summary,
+        })
+    }
+}
+
+/// MetricOrder contract value.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MetricOrder {
+    /// A known contract value.
+    Stored,
+    /// A value introduced by a newer server.
+    Unknown(String),
+}
+impl Serialize for MetricOrder {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(match self {
+            Self::Stored => "stored",
+            Self::Unknown(value) => value,
+        })
+    }
+}
+impl<'de> Deserialize<'de> for MetricOrder {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(match String::deserialize(deserializer)?.as_str() {
+            "stored" => Self::Stored,
+            value => Self::Unknown(value.to_owned()),
+        })
+    }
+}
+impl<'de> DeserializeStrict<'de> for MetricOrder {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        enum __Known {
+            #[serde(rename = "stored")]
+            Stored,
+        }
+        Ok(match __Known::deserialize(deserializer)? {
+            __Known::Stored => Self::Stored,
+        })
+    }
+}
+
+/// Raw point projection. Exactly typed integers and double bit patterns stay distinct. Histogram bucket/quantile arrays, exemplars and attributes remain in the canonical customer Table. No retry deduplication, delta accumulation or rate conversion is implied.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MetricPoint {
+    /// Contract field aggregationTemporality.
+    #[serde(rename = "aggregationTemporality")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aggregation_temporality: Option<i32>,
+    /// Contract field count.
+    #[serde(rename = "count")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub count: Option<SafeUnsignedLong>,
+    /// Contract field description.
+    #[serde(rename = "description")]
+    pub description: String,
+    /// Contract field family.
+    #[serde(rename = "family")]
+    pub family: MetricFamily,
+    /// Contract field flags.
+    #[serde(rename = "flags")]
+    pub flags: u32,
+    /// Contract field ingestedAtUnixNano.
+    #[serde(rename = "ingestedAtUnixNano")]
+    pub ingested_at_unix_nano: SafeUnsignedLong,
+    /// Contract field isMonotonic.
+    #[serde(rename = "isMonotonic")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_monotonic: Option<bool>,
+    /// Contract field maxBits.
+    #[serde(rename = "maxBits")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_bits: Option<Float64Bits>,
+    /// Contract field metricName.
+    #[serde(rename = "metricName")]
+    pub metric_name: String,
+    /// Contract field minBits.
+    #[serde(rename = "minBits")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_bits: Option<Float64Bits>,
+    /// Contract field seriesKey.
+    #[serde(rename = "seriesKey")]
+    pub series_key: String,
+    /// Contract field serviceName.
+    #[serde(rename = "serviceName")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service_name: Option<String>,
+    /// Contract field startTimeUnixNano.
+    #[serde(rename = "startTimeUnixNano")]
+    pub start_time_unix_nano: SafeUnsignedLong,
+    /// Contract field sumBits.
+    #[serde(rename = "sumBits")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sum_bits: Option<Float64Bits>,
+    /// Contract field timeUnixNano.
+    #[serde(rename = "timeUnixNano")]
+    pub time_unix_nano: SafeUnsignedLong,
+    /// Contract field unit.
+    #[serde(rename = "unit")]
+    pub unit: String,
+    /// Contract field valueDoubleBits.
+    #[serde(rename = "valueDoubleBits")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value_double_bits: Option<Float64Bits>,
+    /// Contract field valueInt.
+    #[serde(rename = "valueInt")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value_int: Option<SafeLong>,
+}
+impl<'de> DeserializeStrict<'de> for MetricPoint {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "aggregationTemporality")]
+            #[serde(default)]
+            aggregation_temporality: Strict<Option<i32>>,
+            #[serde(rename = "count")]
+            #[serde(default)]
+            count: Strict<Option<SafeUnsignedLong>>,
+            #[serde(rename = "description")]
+            description: Strict<String>,
+            #[serde(rename = "family")]
+            family: Strict<MetricFamily>,
+            #[serde(rename = "flags")]
+            flags: Strict<u32>,
+            #[serde(rename = "ingestedAtUnixNano")]
+            ingested_at_unix_nano: Strict<SafeUnsignedLong>,
+            #[serde(rename = "isMonotonic")]
+            #[serde(default)]
+            is_monotonic: Strict<Option<bool>>,
+            #[serde(rename = "maxBits")]
+            #[serde(default)]
+            max_bits: Strict<Option<Float64Bits>>,
+            #[serde(rename = "metricName")]
+            metric_name: Strict<String>,
+            #[serde(rename = "minBits")]
+            #[serde(default)]
+            min_bits: Strict<Option<Float64Bits>>,
+            #[serde(rename = "seriesKey")]
+            series_key: Strict<String>,
+            #[serde(rename = "serviceName")]
+            #[serde(default)]
+            service_name: Strict<Option<String>>,
+            #[serde(rename = "startTimeUnixNano")]
+            start_time_unix_nano: Strict<SafeUnsignedLong>,
+            #[serde(rename = "sumBits")]
+            #[serde(default)]
+            sum_bits: Strict<Option<Float64Bits>>,
+            #[serde(rename = "timeUnixNano")]
+            time_unix_nano: Strict<SafeUnsignedLong>,
+            #[serde(rename = "unit")]
+            unit: Strict<String>,
+            #[serde(rename = "valueDoubleBits")]
+            #[serde(default)]
+            value_double_bits: Strict<Option<Float64Bits>>,
+            #[serde(rename = "valueInt")]
+            #[serde(default)]
+            value_int: Strict<Option<SafeLong>>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            aggregation_temporality: wire.aggregation_temporality.0,
+            count: wire.count.0,
+            description: wire.description.0,
+            family: wire.family.0,
+            flags: wire.flags.0,
+            ingested_at_unix_nano: wire.ingested_at_unix_nano.0,
+            is_monotonic: wire.is_monotonic.0,
+            max_bits: wire.max_bits.0,
+            metric_name: wire.metric_name.0,
+            min_bits: wire.min_bits.0,
+            series_key: wire.series_key.0,
+            service_name: wire.service_name.0,
+            start_time_unix_nano: wire.start_time_unix_nano.0,
+            sum_bits: wire.sum_bits.0,
+            time_unix_nano: wire.time_unix_nano.0,
+            unit: wire.unit.0,
+            value_double_bits: wire.value_double_bits.0,
+            value_int: wire.value_int.0,
+        })
+    }
+}
+
+/// MetricTruncation contract value.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MetricTruncation {
+    /// A known contract value.
+    Points,
+    /// A known contract value.
+    ResponseBytes,
+    /// A value introduced by a newer server.
+    Unknown(String),
+}
+impl Serialize for MetricTruncation {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(match self {
+            Self::Points => "points",
+            Self::ResponseBytes => "response_bytes",
+            Self::Unknown(value) => value,
+        })
+    }
+}
+impl<'de> Deserialize<'de> for MetricTruncation {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(match String::deserialize(deserializer)?.as_str() {
+            "points" => Self::Points,
+            "response_bytes" => Self::ResponseBytes,
+            value => Self::Unknown(value.to_owned()),
+        })
+    }
+}
+impl<'de> DeserializeStrict<'de> for MetricTruncation {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        enum __Known {
+            #[serde(rename = "points")]
+            Points,
+            #[serde(rename = "response_bytes")]
+            ResponseBytes,
+        }
+        Ok(match __Known::deserialize(deserializer)? {
+            __Known::Points => Self::Points,
+            __Known::ResponseBytes => Self::ResponseBytes,
+        })
+    }
+}
+
+/// Stable raw-points Table for all metric names, series and point families in this sink.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MetricsDestination {
+    /// Contract field binding.
+    #[serde(rename = "binding")]
+    pub binding: LogsBinding,
+    /// Contract field tableId.
+    #[serde(rename = "tableId")]
+    pub table_id: Uuid,
+}
+impl<'de> DeserializeStrict<'de> for MetricsDestination {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "binding")]
+            binding: Strict<LogsBinding>,
+            #[serde(rename = "tableId")]
+            table_id: Strict<Uuid>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            binding: wire.binding.0,
+            table_id: wire.table_id.0,
+        })
+    }
+}
+
 /// Search an inclusive start and exclusive end time window. Text matching is literal and case sensitive. Rows use stored order.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SearchLogsRequest {
@@ -538,6 +893,114 @@ impl<'de> DeserializeStrict<'de> for SearchLogsResponse {
         Ok(Self {
             order: wire.order.0,
             rows: wire.rows.0,
+            table_id: wire.table_id.0,
+            truncation: wire.truncation.0,
+            version_id: wire.version_id.0,
+        })
+    }
+}
+
+/// Select exactly one nonempty metricName or canonical lowercase seriesKey hex, with point observation/end time in an inclusive-start exclusive-end window. This returns raw observations, not aggregation or PromQL.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SearchMetricPointsRequest {
+    /// Contract field endTimeUnixNano.
+    #[serde(rename = "endTimeUnixNano")]
+    pub end_time_unix_nano: SafeUnsignedLong,
+    /// Contract field limit.
+    #[serde(rename = "limit")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<i32>,
+    /// Contract field metricName.
+    #[serde(rename = "metricName")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metric_name: Option<String>,
+    /// Contract field seriesKey.
+    #[serde(rename = "seriesKey")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub series_key: Option<String>,
+    /// Contract field serviceName.
+    #[serde(rename = "serviceName")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service_name: Option<String>,
+    /// Contract field startTimeUnixNano.
+    #[serde(rename = "startTimeUnixNano")]
+    pub start_time_unix_nano: SafeUnsignedLong,
+}
+impl<'de> DeserializeStrict<'de> for SearchMetricPointsRequest {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "endTimeUnixNano")]
+            end_time_unix_nano: Strict<SafeUnsignedLong>,
+            #[serde(rename = "limit")]
+            #[serde(default)]
+            limit: Strict<Option<i32>>,
+            #[serde(rename = "metricName")]
+            #[serde(default)]
+            metric_name: Strict<Option<String>>,
+            #[serde(rename = "seriesKey")]
+            #[serde(default)]
+            series_key: Strict<Option<String>>,
+            #[serde(rename = "serviceName")]
+            #[serde(default)]
+            service_name: Strict<Option<String>>,
+            #[serde(rename = "startTimeUnixNano")]
+            start_time_unix_nano: Strict<SafeUnsignedLong>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            end_time_unix_nano: wire.end_time_unix_nano.0,
+            limit: wire.limit.0,
+            metric_name: wire.metric_name.0,
+            series_key: wire.series_key.0,
+            service_name: wire.service_name.0,
+            start_time_unix_nano: wire.start_time_unix_nano.0,
+        })
+    }
+}
+
+/// Bounded raw points from one exact immutable version. Duplicate observations remain visible. Stored order and exhausted matching scan do not establish a complete stream or scan-byte bound.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SearchMetricPointsResponse {
+    /// Contract field order.
+    #[serde(rename = "order")]
+    pub order: MetricOrder,
+    /// Contract field points.
+    #[serde(rename = "points")]
+    pub points: Vec<MetricPoint>,
+    /// Contract field tableId.
+    #[serde(rename = "tableId")]
+    pub table_id: Uuid,
+    /// Contract field truncation.
+    #[serde(rename = "truncation")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub truncation: Option<MetricTruncation>,
+    /// Contract field versionId.
+    #[serde(rename = "versionId")]
+    pub version_id: Uuid,
+}
+impl<'de> DeserializeStrict<'de> for SearchMetricPointsResponse {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "order")]
+            order: Strict<MetricOrder>,
+            #[serde(rename = "points")]
+            points: Strict<Vec<MetricPoint>>,
+            #[serde(rename = "tableId")]
+            table_id: Strict<Uuid>,
+            #[serde(rename = "truncation")]
+            #[serde(default)]
+            truncation: Strict<Option<MetricTruncation>>,
+            #[serde(rename = "versionId")]
+            version_id: Strict<Uuid>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            order: wire.order.0,
+            points: wire.points.0,
             table_id: wire.table_id.0,
             truncation: wire.truncation.0,
             version_id: wire.version_id.0,
@@ -706,6 +1169,10 @@ pub struct Sink {
     /// Contract field logsTableId.
     #[serde(rename = "logsTableId")]
     pub logs_table_id: Uuid,
+    /// Contract field metrics.
+    #[serde(rename = "metrics")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metrics: Option<MetricsDestination>,
     /// Contract field name.
     #[serde(rename = "name")]
     pub name: String,
@@ -732,6 +1199,9 @@ impl<'de> DeserializeStrict<'de> for Sink {
             logs_binding: Strict<LogsBinding>,
             #[serde(rename = "logsTableId")]
             logs_table_id: Strict<Uuid>,
+            #[serde(rename = "metrics")]
+            #[serde(default)]
+            metrics: Strict<Option<MetricsDestination>>,
             #[serde(rename = "name")]
             name: Strict<String>,
             #[serde(rename = "revision")]
@@ -747,6 +1217,7 @@ impl<'de> DeserializeStrict<'de> for Sink {
             lifecycle: wire.lifecycle.0,
             logs_binding: wire.logs_binding.0,
             logs_table_id: wire.logs_table_id.0,
+            metrics: wire.metrics.0,
             name: wire.name.0,
             revision: wire.revision.0,
             traces: wire.traces.0,
