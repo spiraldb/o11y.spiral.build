@@ -56,7 +56,10 @@ fields remain unchanged.
 
 The workspace supports logs sinks, opt-in traces and metrics, name/producer/state edits and bounded
 committed log/span/raw-point search, native metric discovery and explicit evaluated metric
-ranges. The [metrics UI guide](../../docs/metrics-ui.md) describes official aliases, input
+ranges. The expandable [metric alert panel](../../docs/alert-rules.md) adds rule editing,
+explicit draft/saved previews and separately loaded durable evaluation status. Firing condition
+and evaluation health are distinct; notification delivery is not available yet.
+The [metrics UI guide](../../docs/metrics-ui.md) describes official aliases, input
 scope, supported evaluation and chart limits. Workloads and credentials are managed through Spiral under their existing
 privileged setup flow. Collector instructions use stock `bearertokenauth` with a private
 file maintained by the public SDK Workload renewal helper; no browser or installation
