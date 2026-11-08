@@ -29,6 +29,474 @@
       "o11y.()": {
         "type": "null"
       },
+      "o11y.AlertCondition": {
+        "enum": [
+          "pending",
+          "firing",
+          "resolved"
+        ],
+        "type": "string",
+        "x-spiral-kind": "enum"
+      },
+      "o11y.AlertEvaluationFailure": {
+        "enum": [
+          "invalid",
+          "not_found",
+          "inactive",
+          "unsupported",
+          "budget_exceeded",
+          "deadline_exceeded",
+          "unavailable",
+          "corrupt"
+        ],
+        "type": "string",
+        "x-spiral-kind": "enum"
+      },
+      "o11y.AlertEvaluationHealth": {
+        "enum": [
+          "never",
+          "ok",
+          "error"
+        ],
+        "type": "string",
+        "x-spiral-kind": "enum"
+      },
+      "o11y.AlertEvaluationState": {
+        "additionalProperties": false,
+        "description": "Evaluation health is distinct from instance condition. Failures preserve previous instances and last successful source. Elapsed pending time across errors or missed slots is not proof of continuously observed telemetry. A never-evaluated rule has no fabricated success. Resolved history is bounded; active instances are never silently truncated.",
+        "properties": {
+          "completedAtUnixMillis": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "pattern": "^-?[0-9]+$",
+                    "type": "string"
+                  },
+                  {
+                    "maximum": 9007199254740991,
+                    "minimum": -9007199254740991,
+                    "type": "integer"
+                  }
+                ],
+                "x-spiral-safelong": "int64",
+                "x-spiral-safelong-output": "string",
+                "x-spiral-wire-type": "int64"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/o11y.AlertEvaluationFailure"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "evaluationTimeUnixMillis": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "pattern": "^-?[0-9]+$",
+                    "type": "string"
+                  },
+                  {
+                    "maximum": 9007199254740991,
+                    "minimum": -9007199254740991,
+                    "type": "integer"
+                  }
+                ],
+                "x-spiral-safelong": "int64",
+                "x-spiral-safelong-output": "string",
+                "x-spiral-wire-type": "int64"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "health": {
+            "$ref": "#/components/schemas/o11y.AlertEvaluationHealth"
+          },
+          "infos": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "instances": {
+            "items": {
+              "$ref": "#/components/schemas/o11y.AlertInstance"
+            },
+            "type": "array"
+          },
+          "lastSuccessTimeUnixMillis": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "pattern": "^-?[0-9]+$",
+                    "type": "string"
+                  },
+                  {
+                    "maximum": 9007199254740991,
+                    "minimum": -9007199254740991,
+                    "type": "integer"
+                  }
+                ],
+                "x-spiral-safelong": "int64",
+                "x-spiral-safelong-output": "string",
+                "x-spiral-wire-type": "int64"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "missedEvaluations": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9]+$",
+                "type": "string"
+              },
+              {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            ],
+            "x-spiral-safelong": "uint64",
+            "x-spiral-safelong-output": "string",
+            "x-spiral-wire-type": "uint64"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/o11y.AlertSourceProvenance"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "health",
+          "infos",
+          "instances",
+          "missedEvaluations",
+          "warnings"
+        ],
+        "type": "object",
+        "x-spiral-kind": "object"
+      },
+      "o11y.AlertInstance": {
+        "additionalProperties": false,
+        "properties": {
+          "activeSinceUnixMillis": {
+            "anyOf": [
+              {
+                "pattern": "^-?[0-9]+$",
+                "type": "string"
+              },
+              {
+                "maximum": 9007199254740991,
+                "minimum": -9007199254740991,
+                "type": "integer"
+              }
+            ],
+            "x-spiral-safelong": "int64",
+            "x-spiral-safelong-output": "string",
+            "x-spiral-wire-type": "int64"
+          },
+          "condition": {
+            "$ref": "#/components/schemas/o11y.AlertCondition"
+          },
+          "firingSinceUnixMillis": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "pattern": "^-?[0-9]+$",
+                    "type": "string"
+                  },
+                  {
+                    "maximum": 9007199254740991,
+                    "minimum": -9007199254740991,
+                    "type": "integer"
+                  }
+                ],
+                "x-spiral-safelong": "int64",
+                "x-spiral-safelong-output": "string",
+                "x-spiral-wire-type": "int64"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "labels": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "lastSeenUnixMillis": {
+            "anyOf": [
+              {
+                "pattern": "^-?[0-9]+$",
+                "type": "string"
+              },
+              {
+                "maximum": 9007199254740991,
+                "minimum": -9007199254740991,
+                "type": "integer"
+              }
+            ],
+            "x-spiral-safelong": "int64",
+            "x-spiral-safelong-output": "string",
+            "x-spiral-wire-type": "int64"
+          },
+          "resolvedAtUnixMillis": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "pattern": "^-?[0-9]+$",
+                    "type": "string"
+                  },
+                  {
+                    "maximum": 9007199254740991,
+                    "minimum": -9007199254740991,
+                    "type": "integer"
+                  }
+                ],
+                "x-spiral-safelong": "int64",
+                "x-spiral-safelong-output": "string",
+                "x-spiral-wire-type": "int64"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "value": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "activeSinceUnixMillis",
+          "condition",
+          "labels",
+          "lastSeenUnixMillis",
+          "value"
+        ],
+        "type": "object",
+        "x-spiral-kind": "object"
+      },
+      "o11y.AlertRule": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/o11y.AlertRuleId"
+          },
+          "revision": {
+            "$ref": "#/components/schemas/o11y.AlertRuleRevision"
+          },
+          "sinkId": {
+            "$ref": "#/components/schemas/o11y.SinkId"
+          },
+          "spec": {
+            "$ref": "#/components/schemas/o11y.AlertRuleSpec"
+          }
+        },
+        "required": [
+          "id",
+          "revision",
+          "sinkId",
+          "spec"
+        ],
+        "type": "object",
+        "x-spiral-kind": "object"
+      },
+      "o11y.AlertRuleEvaluationResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "evaluation": {
+            "$ref": "#/components/schemas/o11y.AlertEvaluationState"
+          },
+          "isEvaluating": {
+            "type": "boolean"
+          },
+          "nextEvaluationTimeUnixMillis": {
+            "anyOf": [
+              {
+                "pattern": "^-?[0-9]+$",
+                "type": "string"
+              },
+              {
+                "maximum": 9007199254740991,
+                "minimum": -9007199254740991,
+                "type": "integer"
+              }
+            ],
+            "x-spiral-safelong": "int64",
+            "x-spiral-safelong-output": "string",
+            "x-spiral-wire-type": "int64"
+          },
+          "ruleRevision": {
+            "$ref": "#/components/schemas/o11y.AlertRuleRevision"
+          }
+        },
+        "required": [
+          "evaluation",
+          "isEvaluating",
+          "nextEvaluationTimeUnixMillis",
+          "ruleRevision"
+        ],
+        "type": "object",
+        "x-spiral-kind": "object"
+      },
+      "o11y.AlertRuleId": {
+        "format": "uuid",
+        "type": "string",
+        "x-spiral-alias": "uuid",
+        "x-spiral-kind": "alias"
+      },
+      "o11y.AlertRuleRevision": {
+        "anyOf": [
+          {
+            "pattern": "^[0-9]+$",
+            "type": "string"
+          },
+          {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        ],
+        "x-spiral-alias": "uint64",
+        "x-spiral-kind": "alias",
+        "x-spiral-safelong": "uint64",
+        "x-spiral-safelong-output": "string",
+        "x-spiral-wire-type": "uint64"
+      },
+      "o11y.AlertRuleSpec": {
+        "additionalProperties": false,
+        "description": "A single-metric official PromQL vector condition. Nonempty vectors activate one instance per complete label set, including zero-valued samples. Interval is 15 through 3600 seconds; for is 0 through 604800 seconds. Structural validation does not establish query support or a successful evaluation. Saving any edit starts fresh evaluation and pending state.",
+        "properties": {
+          "forSeconds": {
+            "format": "uint32",
+            "maximum": 4294967295,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "intervalSeconds": {
+            "format": "uint32",
+            "maximum": 4294967295,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "isEnabled": {
+            "type": "boolean"
+          },
+          "metricName": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "query": {
+            "type": "string"
+          },
+          "serviceName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "forSeconds",
+          "intervalSeconds",
+          "isEnabled",
+          "metricName",
+          "name",
+          "query"
+        ],
+        "type": "object",
+        "x-spiral-kind": "object"
+      },
+      "o11y.AlertRulesResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "rules": {
+            "items": {
+              "$ref": "#/components/schemas/o11y.AlertRule"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "rules"
+        ],
+        "type": "object",
+        "x-spiral-kind": "object"
+      },
+      "o11y.AlertSourceProvenance": {
+        "additionalProperties": false,
+        "properties": {
+          "engine": {
+            "type": "string"
+          },
+          "mapping": {
+            "type": "string"
+          },
+          "protocolVersion": {
+            "format": "uint32",
+            "maximum": 4294967295,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "sinkRevision": {
+            "$ref": "#/components/schemas/o11y.SinkRevision"
+          },
+          "tableId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "versionId": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "engine",
+          "mapping",
+          "protocolVersion",
+          "sinkRevision",
+          "tableId",
+          "versionId"
+        ],
+        "type": "object",
+        "x-spiral-kind": "object"
+      },
       "o11y.ConfigureLogResourceColumnRequest": {
         "additionalProperties": false,
         "description": "Add one immutable resource-string mapping at the expected sink revision. The addressed native column must begin attr_ and have at most 64 ASCII characters; the exact nonempty attribute key has at most 1024 UTF8 bytes. A compatible existing nullable UTF8 column may be adopted for future writes. A matching retry returns current configuration without redefining it.",
@@ -43,6 +511,24 @@
         "required": [
           "attributeKey",
           "expectedRevision"
+        ],
+        "type": "object",
+        "x-spiral-kind": "object"
+      },
+      "o11y.CreateAlertRuleRequest": {
+        "additionalProperties": false,
+        "description": "Create the globally addressed rule in the identified sink. An exact retry can return the existing definition after current delegated write authorization.",
+        "properties": {
+          "sinkId": {
+            "$ref": "#/components/schemas/o11y.SinkId"
+          },
+          "spec": {
+            "$ref": "#/components/schemas/o11y.AlertRuleSpec"
+          }
+        },
+        "required": [
+          "sinkId",
+          "spec"
         ],
         "type": "object",
         "x-spiral-kind": "object"
@@ -68,6 +554,19 @@
           "allowedProducerIds",
           "name",
           "projectId"
+        ],
+        "type": "object",
+        "x-spiral-kind": "object"
+      },
+      "o11y.DeleteAlertRuleRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "expectedRevision": {
+            "$ref": "#/components/schemas/o11y.AlertRuleRevision"
+          }
+        },
+        "required": [
+          "expectedRevision"
         ],
         "type": "object",
         "x-spiral-kind": "object"
@@ -682,6 +1181,44 @@
         "type": "string",
         "x-spiral-kind": "enum"
       },
+      "o11y.MetricInstantSample": {
+        "additionalProperties": false,
+        "description": "One official binary64 sample. Decimal text preserves negative zero and nonfinite values without JSON number coercion. Vector presence, including a zero value, satisfies an alert condition.",
+        "properties": {
+          "labels": {
+            "items": {
+              "$ref": "#/components/schemas/o11y.MetricLabel"
+            },
+            "type": "array"
+          },
+          "timeUnixMillis": {
+            "anyOf": [
+              {
+                "pattern": "^-?[0-9]+$",
+                "type": "string"
+              },
+              {
+                "maximum": 9007199254740991,
+                "minimum": -9007199254740991,
+                "type": "integer"
+              }
+            ],
+            "x-spiral-safelong": "int64",
+            "x-spiral-safelong-output": "string",
+            "x-spiral-wire-type": "int64"
+          },
+          "value": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "labels",
+          "timeUnixMillis",
+          "value"
+        ],
+        "type": "object",
+        "x-spiral-kind": "object"
+      },
       "o11y.MetricLabel": {
         "additionalProperties": false,
         "properties": {
@@ -1035,6 +1572,151 @@
         "required": [
           "binding",
           "tableId"
+        ],
+        "type": "object",
+        "x-spiral-kind": "object"
+      },
+      "o11y.PreviewAlertRuleRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "timeUnixMillis": {
+            "anyOf": [
+              {
+                "pattern": "^-?[0-9]+$",
+                "type": "string"
+              },
+              {
+                "maximum": 9007199254740991,
+                "minimum": -9007199254740991,
+                "type": "integer"
+              }
+            ],
+            "x-spiral-safelong": "int64",
+            "x-spiral-safelong-output": "string",
+            "x-spiral-wire-type": "int64"
+          }
+        },
+        "required": [
+          "timeUnixMillis"
+        ],
+        "type": "object",
+        "x-spiral-kind": "object"
+      },
+      "o11y.PreviewAlertRuleResponse": {
+        "additionalProperties": false,
+        "description": "Evaluate the saved specification with current delegated user authority. This does not mutate background evaluation, pending state or notification delivery.",
+        "properties": {
+          "result": {
+            "$ref": "#/components/schemas/o11y.QueryMetricInstantResponse"
+          },
+          "ruleRevision": {
+            "$ref": "#/components/schemas/o11y.AlertRuleRevision"
+          }
+        },
+        "required": [
+          "result",
+          "ruleRevision"
+        ],
+        "type": "object",
+        "x-spiral-kind": "object"
+      },
+      "o11y.QueryMetricInstantRequest": {
+        "additionalProperties": false,
+        "description": "Evaluate an official PromQL instant vector at an explicit Unix millisecond timestamp over one raw OTLP metric universe. Every selector must select an official alias of that metric. Optional serviceName is an exact native input scope, separate from PromQL labels. Non-vector results and incomplete input fail explicitly.",
+        "properties": {
+          "metricName": {
+            "type": "string"
+          },
+          "query": {
+            "type": "string"
+          },
+          "serviceName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "timeUnixMillis": {
+            "anyOf": [
+              {
+                "pattern": "^-?[0-9]+$",
+                "type": "string"
+              },
+              {
+                "maximum": 9007199254740991,
+                "minimum": -9007199254740991,
+                "type": "integer"
+              }
+            ],
+            "x-spiral-safelong": "int64",
+            "x-spiral-safelong-output": "string",
+            "x-spiral-wire-type": "int64"
+          }
+        },
+        "required": [
+          "metricName",
+          "query",
+          "timeUnixMillis"
+        ],
+        "type": "object",
+        "x-spiral-kind": "object"
+      },
+      "o11y.QueryMetricInstantResponse": {
+        "additionalProperties": false,
+        "description": "Complete bounded instant vector from one exact immutable source version. An empty vector is a successful absence, distinct from unsupported input, budget errors and failed reads.",
+        "properties": {
+          "engine": {
+            "type": "string"
+          },
+          "infos": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "mapping": {
+            "type": "string"
+          },
+          "protocolVersion": {
+            "format": "uint32",
+            "maximum": 4294967295,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "tableId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "vector": {
+            "items": {
+              "$ref": "#/components/schemas/o11y.MetricInstantSample"
+            },
+            "type": "array"
+          },
+          "versionId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "engine",
+          "infos",
+          "mapping",
+          "protocolVersion",
+          "tableId",
+          "vector",
+          "versionId",
+          "warnings"
         ],
         "type": "object",
         "x-spiral-kind": "object"
@@ -1892,6 +2574,24 @@
         "type": "string",
         "x-spiral-kind": "enum"
       },
+      "o11y.UpdateAlertRuleRequest": {
+        "additionalProperties": false,
+        "description": "Replace the rule specification at the expected revision after current delegated write authorization. Every edit resets evaluation state and invalidates prior evaluation leases.",
+        "properties": {
+          "expectedRevision": {
+            "$ref": "#/components/schemas/o11y.AlertRuleRevision"
+          },
+          "spec": {
+            "$ref": "#/components/schemas/o11y.AlertRuleSpec"
+          }
+        },
+        "required": [
+          "expectedRevision",
+          "spec"
+        ],
+        "type": "object",
+        "x-spiral-kind": "object"
+      },
       "o11y.UpdateSinkRequest": {
         "additionalProperties": false,
         "description": "Atomically update a sink configuration at the expected revision. This does not move its Table or erase data.",
@@ -1936,6 +2636,587 @@
   },
   "openapi": "3.1.1",
   "paths": {
+    "/api/alert-rules/{rule_id}": {
+      "delete": {
+        "description": "Tombstone the rule at its expected revision after checking current delegated source write authority. Customer telemetry remains owned by the customer.",
+        "operationId": "o11y.delete_alert_rule",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "rule_id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/o11y.AlertRuleId"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/o11y.DeleteAlertRuleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "null"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:InvalidArgument"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:Unauthenticated"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:NotFound"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:Conflict"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:Unavailable"
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:DeadlineExceeded"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-spiral-request-body": "json",
+        "x-spiral-request-type": "DeleteAlertRuleRequest",
+        "x-spiral-response-body": "json",
+        "x-spiral-response-type": "()"
+      },
+      "get": {
+        "description": "Derive the rule's sink from its global identity, then check current delegated source visibility.",
+        "operationId": "o11y.get_alert_rule",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "rule_id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/o11y.AlertRuleId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/o11y.AlertRule"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:Unauthenticated"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:NotFound"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:Unavailable"
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:DeadlineExceeded"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-spiral-pagination-exemption": "One structurally bounded rule definition.",
+        "x-spiral-request-body": "json",
+        "x-spiral-request-type": null,
+        "x-spiral-response-body": "json",
+        "x-spiral-response-type": "AlertRule"
+      },
+      "patch": {
+        "description": "Check current delegated source write authority before revision conflicts or idempotent retries. Saving resets evaluation and pending state.",
+        "operationId": "o11y.update_alert_rule",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "rule_id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/o11y.AlertRuleId"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/o11y.UpdateAlertRuleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/o11y.AlertRule"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:InvalidArgument"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:Unauthenticated"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:NotFound"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:Conflict"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:Unavailable"
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:DeadlineExceeded"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-spiral-pagination-exemption": "One structurally bounded rule definition.",
+        "x-spiral-request-body": "json",
+        "x-spiral-request-type": "UpdateAlertRuleRequest",
+        "x-spiral-response-body": "json",
+        "x-spiral-response-type": "AlertRule"
+      },
+      "put": {
+        "description": "Create an alert rule after checking current delegated visibility and metrics Table write authority. Rule storage never grants access to its source.",
+        "operationId": "o11y.create_alert_rule",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "rule_id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/o11y.AlertRuleId"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/o11y.CreateAlertRuleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/o11y.AlertRule"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:InvalidArgument"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:Unauthenticated"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:NotFound"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:Conflict"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:Unavailable"
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:DeadlineExceeded"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-spiral-pagination-exemption": "One structurally bounded rule definition.",
+        "x-spiral-request-body": "json",
+        "x-spiral-request-type": "CreateAlertRuleRequest",
+        "x-spiral-response-body": "json",
+        "x-spiral-response-type": "AlertRule"
+      }
+    },
+    "/api/alert-rules/{rule_id}/evaluation": {
+      "get": {
+        "description": "Read the current bounded evaluation state after checking current delegated source visibility. Pending and firing conditions do not imply notification delivery.",
+        "operationId": "o11y.get_alert_rule_evaluation",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "rule_id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/o11y.AlertRuleId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/o11y.AlertRuleEvaluationResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:Unauthenticated"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:NotFound"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:Unavailable"
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:DeadlineExceeded"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-spiral-pagination-exemption": "One bounded evaluation with at most one thousand instances and two MiB persisted state.",
+        "x-spiral-request-body": "json",
+        "x-spiral-request-type": null,
+        "x-spiral-response-body": "json",
+        "x-spiral-response-type": "AlertRuleEvaluationResponse"
+      }
+    },
+    "/api/alert-rules/{rule_id}/preview": {
+      "post": {
+        "description": "Evaluate a saved rule with the same current delegated user credential, without changing background state. Disabled rules may be previewed; source authority is still required.",
+        "operationId": "o11y.preview_alert_rule",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "rule_id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/o11y.AlertRuleId"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/o11y.PreviewAlertRuleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/o11y.PreviewAlertRuleResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:InvalidArgument"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:Unauthenticated"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:NotFound"
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:QueryBudgetExceeded, O11Y:UnsupportedQuery"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:Unavailable"
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:DeadlineExceeded"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-spiral-pagination-exemption": "Complete bounded vector results cannot be paginated or silently truncated.",
+        "x-spiral-request-body": "json",
+        "x-spiral-request-type": "PreviewAlertRuleRequest",
+        "x-spiral-response-body": "json",
+        "x-spiral-response-type": "PreviewAlertRuleResponse"
+      }
+    },
     "/api/health": {
       "get": {
         "description": "Report process liveness. This endpoint does not contact tenant resources.",
@@ -2351,6 +3632,84 @@
         "x-spiral-request-type": "CreateSinkRequest",
         "x-spiral-response-body": "json",
         "x-spiral-response-type": "Sink"
+      }
+    },
+    "/api/sinks/{sink_id}/alert-rules": {
+      "get": {
+        "description": "List bounded rule definitions after checking current delegated source visibility. Evaluation state is a separate resource read.",
+        "operationId": "o11y.list_alert_rules",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sink_id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/o11y.SinkId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/o11y.AlertRulesResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:Unauthenticated"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:NotFound"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:Unavailable"
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:DeadlineExceeded"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-spiral-pagination-exemption": "At most one hundred active rule definitions per sink.",
+        "x-spiral-request-body": "json",
+        "x-spiral-request-type": null,
+        "x-spiral-response-body": "json",
+        "x-spiral-response-type": "AlertRulesResponse"
       }
     },
     "/api/sinks/{sink_id}/logs/columns": {
@@ -3055,6 +4414,114 @@
         "x-spiral-request-type": "SearchMetricPointsRequest",
         "x-spiral-response-body": "json",
         "x-spiral-response-type": "SearchMetricPointsResponse"
+      }
+    },
+    "/api/sinks/{sink_id}/metrics/query/instant": {
+      "post": {
+        "description": "Evaluate a complete bounded instant vector with the same delegated user credential. No installation fallback or persisted rule state is involved.",
+        "operationId": "o11y.query_metric_instant",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sink_id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/o11y.SinkId"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/o11y.QueryMetricInstantRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/o11y.QueryMetricInstantResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:InvalidArgument"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:Unauthenticated"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:NotFound"
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:QueryBudgetExceeded, O11Y:UnsupportedQuery"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:Unavailable"
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:DeadlineExceeded"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-spiral-pagination-exemption": "Complete bounded mathematical results cannot be paginated or silently truncated.",
+        "x-spiral-request-body": "json",
+        "x-spiral-request-type": "QueryMetricInstantRequest",
+        "x-spiral-response-body": "json",
+        "x-spiral-response-type": "QueryMetricInstantResponse"
       }
     },
     "/api/sinks/{sink_id}/metrics/query/range": {

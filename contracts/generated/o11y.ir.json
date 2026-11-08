@@ -66,6 +66,474 @@
     "o11y.()": {
       "type": "null"
     },
+    "o11y.AlertCondition": {
+      "enum": [
+        "pending",
+        "firing",
+        "resolved"
+      ],
+      "type": "string",
+      "x-spiral-kind": "enum"
+    },
+    "o11y.AlertEvaluationFailure": {
+      "enum": [
+        "invalid",
+        "not_found",
+        "inactive",
+        "unsupported",
+        "budget_exceeded",
+        "deadline_exceeded",
+        "unavailable",
+        "corrupt"
+      ],
+      "type": "string",
+      "x-spiral-kind": "enum"
+    },
+    "o11y.AlertEvaluationHealth": {
+      "enum": [
+        "never",
+        "ok",
+        "error"
+      ],
+      "type": "string",
+      "x-spiral-kind": "enum"
+    },
+    "o11y.AlertEvaluationState": {
+      "additionalProperties": false,
+      "description": "Evaluation health is distinct from instance condition. Failures preserve previous instances and last successful source. Elapsed pending time across errors or missed slots is not proof of continuously observed telemetry. A never-evaluated rule has no fabricated success. Resolved history is bounded; active instances are never silently truncated.",
+      "properties": {
+        "completedAtUnixMillis": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "pattern": "^-?[0-9]+$",
+                  "type": "string"
+                },
+                {
+                  "maximum": 9007199254740991,
+                  "minimum": -9007199254740991,
+                  "type": "integer"
+                }
+              ],
+              "x-spiral-safelong": "int64",
+              "x-spiral-safelong-output": "string",
+              "x-spiral-wire-type": "int64"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "error": {
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/o11y.AlertEvaluationFailure"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "evaluationTimeUnixMillis": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "pattern": "^-?[0-9]+$",
+                  "type": "string"
+                },
+                {
+                  "maximum": 9007199254740991,
+                  "minimum": -9007199254740991,
+                  "type": "integer"
+                }
+              ],
+              "x-spiral-safelong": "int64",
+              "x-spiral-safelong-output": "string",
+              "x-spiral-wire-type": "int64"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "health": {
+          "$ref": "#/components/schemas/o11y.AlertEvaluationHealth"
+        },
+        "infos": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "instances": {
+          "items": {
+            "$ref": "#/components/schemas/o11y.AlertInstance"
+          },
+          "type": "array"
+        },
+        "lastSuccessTimeUnixMillis": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "pattern": "^-?[0-9]+$",
+                  "type": "string"
+                },
+                {
+                  "maximum": 9007199254740991,
+                  "minimum": -9007199254740991,
+                  "type": "integer"
+                }
+              ],
+              "x-spiral-safelong": "int64",
+              "x-spiral-safelong-output": "string",
+              "x-spiral-wire-type": "int64"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "missedEvaluations": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9]+$",
+              "type": "string"
+            },
+            {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            }
+          ],
+          "x-spiral-safelong": "uint64",
+          "x-spiral-safelong-output": "string",
+          "x-spiral-wire-type": "uint64"
+        },
+        "source": {
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/o11y.AlertSourceProvenance"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "warnings": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "health",
+        "infos",
+        "instances",
+        "missedEvaluations",
+        "warnings"
+      ],
+      "type": "object",
+      "x-spiral-kind": "object"
+    },
+    "o11y.AlertInstance": {
+      "additionalProperties": false,
+      "properties": {
+        "activeSinceUnixMillis": {
+          "anyOf": [
+            {
+              "pattern": "^-?[0-9]+$",
+              "type": "string"
+            },
+            {
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            }
+          ],
+          "x-spiral-safelong": "int64",
+          "x-spiral-safelong-output": "string",
+          "x-spiral-wire-type": "int64"
+        },
+        "condition": {
+          "$ref": "#/components/schemas/o11y.AlertCondition"
+        },
+        "firingSinceUnixMillis": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "pattern": "^-?[0-9]+$",
+                  "type": "string"
+                },
+                {
+                  "maximum": 9007199254740991,
+                  "minimum": -9007199254740991,
+                  "type": "integer"
+                }
+              ],
+              "x-spiral-safelong": "int64",
+              "x-spiral-safelong-output": "string",
+              "x-spiral-wire-type": "int64"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "labels": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "lastSeenUnixMillis": {
+          "anyOf": [
+            {
+              "pattern": "^-?[0-9]+$",
+              "type": "string"
+            },
+            {
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            }
+          ],
+          "x-spiral-safelong": "int64",
+          "x-spiral-safelong-output": "string",
+          "x-spiral-wire-type": "int64"
+        },
+        "resolvedAtUnixMillis": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "pattern": "^-?[0-9]+$",
+                  "type": "string"
+                },
+                {
+                  "maximum": 9007199254740991,
+                  "minimum": -9007199254740991,
+                  "type": "integer"
+                }
+              ],
+              "x-spiral-safelong": "int64",
+              "x-spiral-safelong-output": "string",
+              "x-spiral-wire-type": "int64"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "activeSinceUnixMillis",
+        "condition",
+        "labels",
+        "lastSeenUnixMillis",
+        "value"
+      ],
+      "type": "object",
+      "x-spiral-kind": "object"
+    },
+    "o11y.AlertRule": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/components/schemas/o11y.AlertRuleId"
+        },
+        "revision": {
+          "$ref": "#/components/schemas/o11y.AlertRuleRevision"
+        },
+        "sinkId": {
+          "$ref": "#/components/schemas/o11y.SinkId"
+        },
+        "spec": {
+          "$ref": "#/components/schemas/o11y.AlertRuleSpec"
+        }
+      },
+      "required": [
+        "id",
+        "revision",
+        "sinkId",
+        "spec"
+      ],
+      "type": "object",
+      "x-spiral-kind": "object"
+    },
+    "o11y.AlertRuleEvaluationResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "evaluation": {
+          "$ref": "#/components/schemas/o11y.AlertEvaluationState"
+        },
+        "isEvaluating": {
+          "type": "boolean"
+        },
+        "nextEvaluationTimeUnixMillis": {
+          "anyOf": [
+            {
+              "pattern": "^-?[0-9]+$",
+              "type": "string"
+            },
+            {
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            }
+          ],
+          "x-spiral-safelong": "int64",
+          "x-spiral-safelong-output": "string",
+          "x-spiral-wire-type": "int64"
+        },
+        "ruleRevision": {
+          "$ref": "#/components/schemas/o11y.AlertRuleRevision"
+        }
+      },
+      "required": [
+        "evaluation",
+        "isEvaluating",
+        "nextEvaluationTimeUnixMillis",
+        "ruleRevision"
+      ],
+      "type": "object",
+      "x-spiral-kind": "object"
+    },
+    "o11y.AlertRuleId": {
+      "format": "uuid",
+      "type": "string",
+      "x-spiral-alias": "uuid",
+      "x-spiral-kind": "alias"
+    },
+    "o11y.AlertRuleRevision": {
+      "anyOf": [
+        {
+          "pattern": "^[0-9]+$",
+          "type": "string"
+        },
+        {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        }
+      ],
+      "x-spiral-alias": "uint64",
+      "x-spiral-kind": "alias",
+      "x-spiral-safelong": "uint64",
+      "x-spiral-safelong-output": "string",
+      "x-spiral-wire-type": "uint64"
+    },
+    "o11y.AlertRuleSpec": {
+      "additionalProperties": false,
+      "description": "A single-metric official PromQL vector condition. Nonempty vectors activate one instance per complete label set, including zero-valued samples. Interval is 15 through 3600 seconds; for is 0 through 604800 seconds. Structural validation does not establish query support or a successful evaluation. Saving any edit starts fresh evaluation and pending state.",
+      "properties": {
+        "forSeconds": {
+          "format": "uint32",
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "intervalSeconds": {
+          "format": "uint32",
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "isEnabled": {
+          "type": "boolean"
+        },
+        "metricName": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "query": {
+          "type": "string"
+        },
+        "serviceName": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "forSeconds",
+        "intervalSeconds",
+        "isEnabled",
+        "metricName",
+        "name",
+        "query"
+      ],
+      "type": "object",
+      "x-spiral-kind": "object"
+    },
+    "o11y.AlertRulesResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "rules": {
+          "items": {
+            "$ref": "#/components/schemas/o11y.AlertRule"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "rules"
+      ],
+      "type": "object",
+      "x-spiral-kind": "object"
+    },
+    "o11y.AlertSourceProvenance": {
+      "additionalProperties": false,
+      "properties": {
+        "engine": {
+          "type": "string"
+        },
+        "mapping": {
+          "type": "string"
+        },
+        "protocolVersion": {
+          "format": "uint32",
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sinkRevision": {
+          "$ref": "#/components/schemas/o11y.SinkRevision"
+        },
+        "tableId": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "versionId": {
+          "format": "uuid",
+          "type": "string"
+        }
+      },
+      "required": [
+        "engine",
+        "mapping",
+        "protocolVersion",
+        "sinkRevision",
+        "tableId",
+        "versionId"
+      ],
+      "type": "object",
+      "x-spiral-kind": "object"
+    },
     "o11y.ConfigureLogResourceColumnRequest": {
       "additionalProperties": false,
       "description": "Add one immutable resource-string mapping at the expected sink revision. The addressed native column must begin attr_ and have at most 64 ASCII characters; the exact nonempty attribute key has at most 1024 UTF8 bytes. A compatible existing nullable UTF8 column may be adopted for future writes. A matching retry returns current configuration without redefining it.",
@@ -80,6 +548,24 @@
       "required": [
         "attributeKey",
         "expectedRevision"
+      ],
+      "type": "object",
+      "x-spiral-kind": "object"
+    },
+    "o11y.CreateAlertRuleRequest": {
+      "additionalProperties": false,
+      "description": "Create the globally addressed rule in the identified sink. An exact retry can return the existing definition after current delegated write authorization.",
+      "properties": {
+        "sinkId": {
+          "$ref": "#/components/schemas/o11y.SinkId"
+        },
+        "spec": {
+          "$ref": "#/components/schemas/o11y.AlertRuleSpec"
+        }
+      },
+      "required": [
+        "sinkId",
+        "spec"
       ],
       "type": "object",
       "x-spiral-kind": "object"
@@ -105,6 +591,19 @@
         "allowedProducerIds",
         "name",
         "projectId"
+      ],
+      "type": "object",
+      "x-spiral-kind": "object"
+    },
+    "o11y.DeleteAlertRuleRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "expectedRevision": {
+          "$ref": "#/components/schemas/o11y.AlertRuleRevision"
+        }
+      },
+      "required": [
+        "expectedRevision"
       ],
       "type": "object",
       "x-spiral-kind": "object"
@@ -719,6 +1218,44 @@
       "type": "string",
       "x-spiral-kind": "enum"
     },
+    "o11y.MetricInstantSample": {
+      "additionalProperties": false,
+      "description": "One official binary64 sample. Decimal text preserves negative zero and nonfinite values without JSON number coercion. Vector presence, including a zero value, satisfies an alert condition.",
+      "properties": {
+        "labels": {
+          "items": {
+            "$ref": "#/components/schemas/o11y.MetricLabel"
+          },
+          "type": "array"
+        },
+        "timeUnixMillis": {
+          "anyOf": [
+            {
+              "pattern": "^-?[0-9]+$",
+              "type": "string"
+            },
+            {
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            }
+          ],
+          "x-spiral-safelong": "int64",
+          "x-spiral-safelong-output": "string",
+          "x-spiral-wire-type": "int64"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "labels",
+        "timeUnixMillis",
+        "value"
+      ],
+      "type": "object",
+      "x-spiral-kind": "object"
+    },
     "o11y.MetricLabel": {
       "additionalProperties": false,
       "properties": {
@@ -1072,6 +1609,151 @@
       "required": [
         "binding",
         "tableId"
+      ],
+      "type": "object",
+      "x-spiral-kind": "object"
+    },
+    "o11y.PreviewAlertRuleRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "timeUnixMillis": {
+          "anyOf": [
+            {
+              "pattern": "^-?[0-9]+$",
+              "type": "string"
+            },
+            {
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            }
+          ],
+          "x-spiral-safelong": "int64",
+          "x-spiral-safelong-output": "string",
+          "x-spiral-wire-type": "int64"
+        }
+      },
+      "required": [
+        "timeUnixMillis"
+      ],
+      "type": "object",
+      "x-spiral-kind": "object"
+    },
+    "o11y.PreviewAlertRuleResponse": {
+      "additionalProperties": false,
+      "description": "Evaluate the saved specification with current delegated user authority. This does not mutate background evaluation, pending state or notification delivery.",
+      "properties": {
+        "result": {
+          "$ref": "#/components/schemas/o11y.QueryMetricInstantResponse"
+        },
+        "ruleRevision": {
+          "$ref": "#/components/schemas/o11y.AlertRuleRevision"
+        }
+      },
+      "required": [
+        "result",
+        "ruleRevision"
+      ],
+      "type": "object",
+      "x-spiral-kind": "object"
+    },
+    "o11y.QueryMetricInstantRequest": {
+      "additionalProperties": false,
+      "description": "Evaluate an official PromQL instant vector at an explicit Unix millisecond timestamp over one raw OTLP metric universe. Every selector must select an official alias of that metric. Optional serviceName is an exact native input scope, separate from PromQL labels. Non-vector results and incomplete input fail explicitly.",
+      "properties": {
+        "metricName": {
+          "type": "string"
+        },
+        "query": {
+          "type": "string"
+        },
+        "serviceName": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "timeUnixMillis": {
+          "anyOf": [
+            {
+              "pattern": "^-?[0-9]+$",
+              "type": "string"
+            },
+            {
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            }
+          ],
+          "x-spiral-safelong": "int64",
+          "x-spiral-safelong-output": "string",
+          "x-spiral-wire-type": "int64"
+        }
+      },
+      "required": [
+        "metricName",
+        "query",
+        "timeUnixMillis"
+      ],
+      "type": "object",
+      "x-spiral-kind": "object"
+    },
+    "o11y.QueryMetricInstantResponse": {
+      "additionalProperties": false,
+      "description": "Complete bounded instant vector from one exact immutable source version. An empty vector is a successful absence, distinct from unsupported input, budget errors and failed reads.",
+      "properties": {
+        "engine": {
+          "type": "string"
+        },
+        "infos": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "mapping": {
+          "type": "string"
+        },
+        "protocolVersion": {
+          "format": "uint32",
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "tableId": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "vector": {
+          "items": {
+            "$ref": "#/components/schemas/o11y.MetricInstantSample"
+          },
+          "type": "array"
+        },
+        "versionId": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "warnings": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "engine",
+        "infos",
+        "mapping",
+        "protocolVersion",
+        "tableId",
+        "vector",
+        "versionId",
+        "warnings"
       ],
       "type": "object",
       "x-spiral-kind": "object"
@@ -1929,6 +2611,24 @@
       "type": "string",
       "x-spiral-kind": "enum"
     },
+    "o11y.UpdateAlertRuleRequest": {
+      "additionalProperties": false,
+      "description": "Replace the rule specification at the expected revision after current delegated write authorization. Every edit resets evaluation state and invalidates prior evaluation leases.",
+      "properties": {
+        "expectedRevision": {
+          "$ref": "#/components/schemas/o11y.AlertRuleRevision"
+        },
+        "spec": {
+          "$ref": "#/components/schemas/o11y.AlertRuleSpec"
+        }
+      },
+      "required": [
+        "expectedRevision",
+        "spec"
+      ],
+      "type": "object",
+      "x-spiral-kind": "object"
+    },
     "o11y.UpdateSinkRequest": {
       "additionalProperties": false,
       "description": "Atomically update a sink configuration at the expected revision. This does not move its Table or erase data.",
@@ -1996,6 +2696,33 @@
         },
         {
           "auth": "bearer",
+          "description": "Create an alert rule after checking current delegated visibility and metrics Table write authority. Rule storage never grants access to its source.",
+          "error": "O11YError",
+          "errors": [
+            "O11Y:Unauthenticated",
+            "O11Y:NotFound",
+            "O11Y:InvalidArgument",
+            "O11Y:Conflict",
+            "O11Y:Unavailable",
+            "O11Y:DeadlineExceeded"
+          ],
+          "method": "PUT",
+          "name": "create_alert_rule",
+          "paginationExemption": "One structurally bounded rule definition.",
+          "path": "/api/alert-rules/{rule_id}",
+          "pathParameters": [
+            {
+              "name": "rule_id",
+              "type": "AlertRuleId"
+            }
+          ],
+          "request": "CreateAlertRuleRequest",
+          "requestBody": "json",
+          "response": "AlertRule",
+          "responseBody": "json"
+        },
+        {
+          "auth": "bearer",
           "description": "Create the addressed sink and a stable logs Table using the delegated user's approved Project authority. A conflicting configuration never overwrites an existing sink.",
           "error": "O11YError",
           "errors": [
@@ -2019,6 +2746,32 @@
           "request": "CreateSinkRequest",
           "requestBody": "json",
           "response": "Sink",
+          "responseBody": "json"
+        },
+        {
+          "auth": "bearer",
+          "description": "Tombstone the rule at its expected revision after checking current delegated source write authority. Customer telemetry remains owned by the customer.",
+          "error": "O11YError",
+          "errors": [
+            "O11Y:Unauthenticated",
+            "O11Y:NotFound",
+            "O11Y:InvalidArgument",
+            "O11Y:Conflict",
+            "O11Y:Unavailable",
+            "O11Y:DeadlineExceeded"
+          ],
+          "method": "DELETE",
+          "name": "delete_alert_rule",
+          "path": "/api/alert-rules/{rule_id}",
+          "pathParameters": [
+            {
+              "name": "rule_id",
+              "type": "AlertRuleId"
+            }
+          ],
+          "request": "DeleteAlertRuleRequest",
+          "requestBody": "json",
+          "response": "()",
           "responseBody": "json"
         },
         {
@@ -2130,6 +2883,56 @@
           "responseBody": "json"
         },
         {
+          "auth": "bearer",
+          "description": "Derive the rule's sink from its global identity, then check current delegated source visibility.",
+          "error": "O11YError",
+          "errors": [
+            "O11Y:Unauthenticated",
+            "O11Y:NotFound",
+            "O11Y:Unavailable",
+            "O11Y:DeadlineExceeded"
+          ],
+          "method": "GET",
+          "name": "get_alert_rule",
+          "paginationExemption": "One structurally bounded rule definition.",
+          "path": "/api/alert-rules/{rule_id}",
+          "pathParameters": [
+            {
+              "name": "rule_id",
+              "type": "AlertRuleId"
+            }
+          ],
+          "request": null,
+          "requestBody": "json",
+          "response": "AlertRule",
+          "responseBody": "json"
+        },
+        {
+          "auth": "bearer",
+          "description": "Read the current bounded evaluation state after checking current delegated source visibility. Pending and firing conditions do not imply notification delivery.",
+          "error": "O11YError",
+          "errors": [
+            "O11Y:Unauthenticated",
+            "O11Y:NotFound",
+            "O11Y:Unavailable",
+            "O11Y:DeadlineExceeded"
+          ],
+          "method": "GET",
+          "name": "get_alert_rule_evaluation",
+          "paginationExemption": "One bounded evaluation with at most one thousand instances and two MiB persisted state.",
+          "path": "/api/alert-rules/{rule_id}/evaluation",
+          "pathParameters": [
+            {
+              "name": "rule_id",
+              "type": "AlertRuleId"
+            }
+          ],
+          "request": null,
+          "requestBody": "json",
+          "response": "AlertRuleEvaluationResponse",
+          "responseBody": "json"
+        },
+        {
           "auth": "none",
           "description": "Report process liveness. This endpoint does not contact tenant resources.",
           "error": "O11YError",
@@ -2168,6 +2971,31 @@
           "request": null,
           "requestBody": "json",
           "response": "Sink",
+          "responseBody": "json"
+        },
+        {
+          "auth": "bearer",
+          "description": "List bounded rule definitions after checking current delegated source visibility. Evaluation state is a separate resource read.",
+          "error": "O11YError",
+          "errors": [
+            "O11Y:Unauthenticated",
+            "O11Y:NotFound",
+            "O11Y:Unavailable",
+            "O11Y:DeadlineExceeded"
+          ],
+          "method": "GET",
+          "name": "list_alert_rules",
+          "paginationExemption": "At most one hundred active rule definitions per sink.",
+          "path": "/api/sinks/{sink_id}/alert-rules",
+          "pathParameters": [
+            {
+              "name": "sink_id",
+              "type": "SinkId"
+            }
+          ],
+          "request": null,
+          "requestBody": "json",
+          "response": "AlertRulesResponse",
           "responseBody": "json"
         },
         {
@@ -2244,6 +3072,62 @@
           "request": "LookupTraceRequest",
           "requestBody": "json",
           "response": "SearchTracesResponse",
+          "responseBody": "json"
+        },
+        {
+          "auth": "bearer",
+          "description": "Evaluate a saved rule with the same current delegated user credential, without changing background state. Disabled rules may be previewed; source authority is still required.",
+          "error": "O11YError",
+          "errors": [
+            "O11Y:Unauthenticated",
+            "O11Y:NotFound",
+            "O11Y:InvalidArgument",
+            "O11Y:UnsupportedQuery",
+            "O11Y:QueryBudgetExceeded",
+            "O11Y:Unavailable",
+            "O11Y:DeadlineExceeded"
+          ],
+          "method": "POST",
+          "name": "preview_alert_rule",
+          "paginationExemption": "Complete bounded vector results cannot be paginated or silently truncated.",
+          "path": "/api/alert-rules/{rule_id}/preview",
+          "pathParameters": [
+            {
+              "name": "rule_id",
+              "type": "AlertRuleId"
+            }
+          ],
+          "request": "PreviewAlertRuleRequest",
+          "requestBody": "json",
+          "response": "PreviewAlertRuleResponse",
+          "responseBody": "json"
+        },
+        {
+          "auth": "bearer",
+          "description": "Evaluate a complete bounded instant vector with the same delegated user credential. No installation fallback or persisted rule state is involved.",
+          "error": "O11YError",
+          "errors": [
+            "O11Y:Unauthenticated",
+            "O11Y:NotFound",
+            "O11Y:InvalidArgument",
+            "O11Y:UnsupportedQuery",
+            "O11Y:QueryBudgetExceeded",
+            "O11Y:Unavailable",
+            "O11Y:DeadlineExceeded"
+          ],
+          "method": "POST",
+          "name": "query_metric_instant",
+          "paginationExemption": "Complete bounded mathematical results cannot be paginated or silently truncated.",
+          "path": "/api/sinks/{sink_id}/metrics/query/instant",
+          "pathParameters": [
+            {
+              "name": "sink_id",
+              "type": "SinkId"
+            }
+          ],
+          "request": "QueryMetricInstantRequest",
+          "requestBody": "json",
+          "response": "QueryMetricInstantResponse",
           "responseBody": "json"
         },
         {
@@ -2350,6 +3234,33 @@
           "request": "SearchTracesRequest",
           "requestBody": "json",
           "response": "SearchTracesResponse",
+          "responseBody": "json"
+        },
+        {
+          "auth": "bearer",
+          "description": "Check current delegated source write authority before revision conflicts or idempotent retries. Saving resets evaluation and pending state.",
+          "error": "O11YError",
+          "errors": [
+            "O11Y:Unauthenticated",
+            "O11Y:NotFound",
+            "O11Y:InvalidArgument",
+            "O11Y:Conflict",
+            "O11Y:Unavailable",
+            "O11Y:DeadlineExceeded"
+          ],
+          "method": "PATCH",
+          "name": "update_alert_rule",
+          "paginationExemption": "One structurally bounded rule definition.",
+          "path": "/api/alert-rules/{rule_id}",
+          "pathParameters": [
+            {
+              "name": "rule_id",
+              "type": "AlertRuleId"
+            }
+          ],
+          "request": "UpdateAlertRuleRequest",
+          "requestBody": "json",
+          "response": "AlertRule",
           "responseBody": "json"
         },
         {

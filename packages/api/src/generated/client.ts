@@ -14,9 +14,19 @@ export class O11yClient extends RawClient {
     return this.request<Types.O11yLogResourceColumnsResponse>("PUT", `/api/sinks/${encodePathSegment(String(sinkId))}/logs/columns/${encodePathSegment(String(columnName))}`, request, { ...options, authenticated: true });
   }
 
+  /** PUT /api/alert-rules/{rule_id}. */
+  createAlertRule(ruleId: Types.O11yAlertRuleId, request: Types.O11yCreateAlertRuleRequest, options: CallOptions = {}): Promise<Types.O11yAlertRule> {
+    return this.request<Types.O11yAlertRule>("PUT", `/api/alert-rules/${encodePathSegment(String(ruleId))}`, request, { ...options, authenticated: true });
+  }
+
   /** PUT /api/sinks/{sink_id}. */
   createSink(sinkId: Types.O11ySinkId, request: Types.O11yCreateSinkRequest, options: CallOptions = {}): Promise<Types.O11ySink> {
     return this.request<Types.O11ySink>("PUT", `/api/sinks/${encodePathSegment(String(sinkId))}`, request, { ...options, authenticated: true });
+  }
+
+  /** DELETE /api/alert-rules/{rule_id}. */
+  deleteAlertRule(ruleId: Types.O11yAlertRuleId, request: Types.O11yDeleteAlertRuleRequest, options: CallOptions = {}): Promise<null> {
+    return this.request<null>("DELETE", `/api/alert-rules/${encodePathSegment(String(ruleId))}`, request, { ...options, authenticated: true });
   }
 
   /** POST /api/sinks/{sink_id}/metrics/definition. */
@@ -39,6 +49,16 @@ export class O11yClient extends RawClient {
     return this.request<Types.O11ySink>("PUT", `/api/sinks/${encodePathSegment(String(sinkId))}/traces`, request, { ...options, authenticated: true });
   }
 
+  /** GET /api/alert-rules/{rule_id}. */
+  getAlertRule(ruleId: Types.O11yAlertRuleId, options: CallOptions = {}): Promise<Types.O11yAlertRule> {
+    return this.request<Types.O11yAlertRule>("GET", `/api/alert-rules/${encodePathSegment(String(ruleId))}`, undefined, { ...options, authenticated: true });
+  }
+
+  /** GET /api/alert-rules/{rule_id}/evaluation. */
+  getAlertRuleEvaluation(ruleId: Types.O11yAlertRuleId, options: CallOptions = {}): Promise<Types.O11yAlertRuleEvaluationResponse> {
+    return this.request<Types.O11yAlertRuleEvaluationResponse>("GET", `/api/alert-rules/${encodePathSegment(String(ruleId))}/evaluation`, undefined, { ...options, authenticated: true });
+  }
+
   /** GET /api/health. */
   getHealth(options: CallOptions = {}): Promise<Types.O11yHealthResponse> {
     return this.request<Types.O11yHealthResponse>("GET", `/api/health`, undefined, { ...options, authenticated: false });
@@ -47,6 +67,11 @@ export class O11yClient extends RawClient {
   /** GET /api/sinks/{sink_id}. */
   getSink(sinkId: Types.O11ySinkId, options: CallOptions = {}): Promise<Types.O11ySink> {
     return this.request<Types.O11ySink>("GET", `/api/sinks/${encodePathSegment(String(sinkId))}`, undefined, { ...options, authenticated: true });
+  }
+
+  /** GET /api/sinks/{sink_id}/alert-rules. */
+  listAlertRules(sinkId: Types.O11ySinkId, options: CallOptions = {}): Promise<Types.O11yAlertRulesResponse> {
+    return this.request<Types.O11yAlertRulesResponse>("GET", `/api/sinks/${encodePathSegment(String(sinkId))}/alert-rules`, undefined, { ...options, authenticated: true });
   }
 
   /** GET /api/sinks/{sink_id}/logs/columns. */
@@ -83,6 +108,16 @@ export class O11yClient extends RawClient {
     return this.request<Types.O11ySearchTracesResponse>("POST", `/api/sinks/${encodePathSegment(String(sinkId))}/traces/lookup`, request, { ...options, authenticated: true });
   }
 
+  /** POST /api/alert-rules/{rule_id}/preview. */
+  previewAlertRule(ruleId: Types.O11yAlertRuleId, request: Types.O11yPreviewAlertRuleRequest, options: CallOptions = {}): Promise<Types.O11yPreviewAlertRuleResponse> {
+    return this.request<Types.O11yPreviewAlertRuleResponse>("POST", `/api/alert-rules/${encodePathSegment(String(ruleId))}/preview`, request, { ...options, authenticated: true });
+  }
+
+  /** POST /api/sinks/{sink_id}/metrics/query/instant. */
+  queryMetricInstant(sinkId: Types.O11ySinkId, request: Types.O11yQueryMetricInstantRequest, options: CallOptions = {}): Promise<Types.O11yQueryMetricInstantResponse> {
+    return this.request<Types.O11yQueryMetricInstantResponse>("POST", `/api/sinks/${encodePathSegment(String(sinkId))}/metrics/query/instant`, request, { ...options, authenticated: true });
+  }
+
   /** POST /api/sinks/{sink_id}/metrics/query/range. */
   queryMetricRange(sinkId: Types.O11ySinkId, request: Types.O11yQueryMetricRangeRequest, options: CallOptions = {}): Promise<Types.O11yQueryMetricRangeResponse> {
     return this.request<Types.O11yQueryMetricRangeResponse>("POST", `/api/sinks/${encodePathSegment(String(sinkId))}/metrics/query/range`, request, { ...options, authenticated: true });
@@ -101,6 +136,11 @@ export class O11yClient extends RawClient {
   /** POST /api/sinks/{sink_id}/traces/search. */
   searchTraces(sinkId: Types.O11ySinkId, request: Types.O11ySearchTracesRequest, options: CallOptions = {}): Promise<Types.O11ySearchTracesResponse> {
     return this.request<Types.O11ySearchTracesResponse>("POST", `/api/sinks/${encodePathSegment(String(sinkId))}/traces/search`, request, { ...options, authenticated: true });
+  }
+
+  /** PATCH /api/alert-rules/{rule_id}. */
+  updateAlertRule(ruleId: Types.O11yAlertRuleId, request: Types.O11yUpdateAlertRuleRequest, options: CallOptions = {}): Promise<Types.O11yAlertRule> {
+    return this.request<Types.O11yAlertRule>("PATCH", `/api/alert-rules/${encodePathSegment(String(ruleId))}`, request, { ...options, authenticated: true });
   }
 
   /** PATCH /api/sinks/{sink_id}. */

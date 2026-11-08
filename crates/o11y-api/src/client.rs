@@ -110,6 +110,38 @@ impl O11yClient {
         serde_json::from_slice(&bytes)
             .map_err(|_| CallError::protocol_response(status, "invalid JSON response"))
     }
+    /// Create an alert rule after checking current delegated visibility and metrics Table write authority. Rule storage never grants access to its source.
+    pub async fn create_alert_rule_http(
+        &self,
+        auth_header: AuthHeader,
+        rule_id: AlertRuleId,
+        request: CreateAlertRuleRequest,
+    ) -> Result<AlertRule, CallError<O11yError>> {
+        let mut url = self.base.clone();
+        {
+            let mut path = url.path_segments_mut().map_err(|_| {
+                CallError::<O11yError>::protocol("base URL cannot contain path segments")
+            })?;
+            path.pop_if_empty();
+            path.push("api");
+            path.push("alert-rules");
+            let segment = rule_id.to_string();
+            if matches!(segment.as_str(), "." | "..") {
+                return Err(CallError::<O11yError>::protocol("dot path segment"));
+            }
+            path.push(&segment);
+        }
+        let builder = self.http.put(url).header("accept", "application/json");
+        let builder = builder.header("authorization", auth_header.as_str());
+        let builder = builder
+            .header("content-type", "application/json")
+            .json(&request);
+        let response = self.send(builder, "application/json").await?;
+        let status = response.status().as_u16();
+        let bytes = bounded_body(response, 8 * 1024 * 1024).await?;
+        serde_json::from_slice(&bytes)
+            .map_err(|_| CallError::protocol_response(status, "invalid JSON response"))
+    }
     /// Create the addressed sink and a stable logs Table using the delegated user's approved Project authority. A conflicting configuration never overwrites an existing sink.
     pub async fn create_sink_http(
         &self,
@@ -132,6 +164,38 @@ impl O11yClient {
             path.push(&segment);
         }
         let builder = self.http.put(url).header("accept", "application/json");
+        let builder = builder.header("authorization", auth_header.as_str());
+        let builder = builder
+            .header("content-type", "application/json")
+            .json(&request);
+        let response = self.send(builder, "application/json").await?;
+        let status = response.status().as_u16();
+        let bytes = bounded_body(response, 8 * 1024 * 1024).await?;
+        serde_json::from_slice(&bytes)
+            .map_err(|_| CallError::protocol_response(status, "invalid JSON response"))
+    }
+    /// Tombstone the rule at its expected revision after checking current delegated source write authority. Customer telemetry remains owned by the customer.
+    pub async fn delete_alert_rule_http(
+        &self,
+        auth_header: AuthHeader,
+        rule_id: AlertRuleId,
+        request: DeleteAlertRuleRequest,
+    ) -> Result<(), CallError<O11yError>> {
+        let mut url = self.base.clone();
+        {
+            let mut path = url.path_segments_mut().map_err(|_| {
+                CallError::<O11yError>::protocol("base URL cannot contain path segments")
+            })?;
+            path.pop_if_empty();
+            path.push("api");
+            path.push("alert-rules");
+            let segment = rule_id.to_string();
+            if matches!(segment.as_str(), "." | "..") {
+                return Err(CallError::<O11yError>::protocol("dot path segment"));
+            }
+            path.push(&segment);
+        }
+        let builder = self.http.delete(url).header("accept", "application/json");
         let builder = builder.header("authorization", auth_header.as_str());
         let builder = builder
             .header("content-type", "application/json")
@@ -277,6 +341,63 @@ impl O11yClient {
         serde_json::from_slice(&bytes)
             .map_err(|_| CallError::protocol_response(status, "invalid JSON response"))
     }
+    /// Derive the rule's sink from its global identity, then check current delegated source visibility.
+    pub async fn get_alert_rule_http(
+        &self,
+        auth_header: AuthHeader,
+        rule_id: AlertRuleId,
+    ) -> Result<AlertRule, CallError<O11yError>> {
+        let mut url = self.base.clone();
+        {
+            let mut path = url.path_segments_mut().map_err(|_| {
+                CallError::<O11yError>::protocol("base URL cannot contain path segments")
+            })?;
+            path.pop_if_empty();
+            path.push("api");
+            path.push("alert-rules");
+            let segment = rule_id.to_string();
+            if matches!(segment.as_str(), "." | "..") {
+                return Err(CallError::<O11yError>::protocol("dot path segment"));
+            }
+            path.push(&segment);
+        }
+        let builder = self.http.get(url).header("accept", "application/json");
+        let builder = builder.header("authorization", auth_header.as_str());
+        let response = self.send(builder, "application/json").await?;
+        let status = response.status().as_u16();
+        let bytes = bounded_body(response, 8 * 1024 * 1024).await?;
+        serde_json::from_slice(&bytes)
+            .map_err(|_| CallError::protocol_response(status, "invalid JSON response"))
+    }
+    /// Read the current bounded evaluation state after checking current delegated source visibility. Pending and firing conditions do not imply notification delivery.
+    pub async fn get_alert_rule_evaluation_http(
+        &self,
+        auth_header: AuthHeader,
+        rule_id: AlertRuleId,
+    ) -> Result<AlertRuleEvaluationResponse, CallError<O11yError>> {
+        let mut url = self.base.clone();
+        {
+            let mut path = url.path_segments_mut().map_err(|_| {
+                CallError::<O11yError>::protocol("base URL cannot contain path segments")
+            })?;
+            path.pop_if_empty();
+            path.push("api");
+            path.push("alert-rules");
+            let segment = rule_id.to_string();
+            if matches!(segment.as_str(), "." | "..") {
+                return Err(CallError::<O11yError>::protocol("dot path segment"));
+            }
+            path.push(&segment);
+            path.push("evaluation");
+        }
+        let builder = self.http.get(url).header("accept", "application/json");
+        let builder = builder.header("authorization", auth_header.as_str());
+        let response = self.send(builder, "application/json").await?;
+        let status = response.status().as_u16();
+        let bytes = bounded_body(response, 8 * 1024 * 1024).await?;
+        serde_json::from_slice(&bytes)
+            .map_err(|_| CallError::protocol_response(status, "invalid JSON response"))
+    }
     /// Report process liveness. This endpoint does not contact tenant resources.
     pub async fn get_health_http(&self) -> Result<HealthResponse, CallError<O11yError>> {
         let mut url = self.base.clone();
@@ -314,6 +435,35 @@ impl O11yClient {
                 return Err(CallError::<O11yError>::protocol("dot path segment"));
             }
             path.push(&segment);
+        }
+        let builder = self.http.get(url).header("accept", "application/json");
+        let builder = builder.header("authorization", auth_header.as_str());
+        let response = self.send(builder, "application/json").await?;
+        let status = response.status().as_u16();
+        let bytes = bounded_body(response, 8 * 1024 * 1024).await?;
+        serde_json::from_slice(&bytes)
+            .map_err(|_| CallError::protocol_response(status, "invalid JSON response"))
+    }
+    /// List bounded rule definitions after checking current delegated source visibility. Evaluation state is a separate resource read.
+    pub async fn list_alert_rules_http(
+        &self,
+        auth_header: AuthHeader,
+        sink_id: SinkId,
+    ) -> Result<AlertRulesResponse, CallError<O11yError>> {
+        let mut url = self.base.clone();
+        {
+            let mut path = url.path_segments_mut().map_err(|_| {
+                CallError::<O11yError>::protocol("base URL cannot contain path segments")
+            })?;
+            path.pop_if_empty();
+            path.push("api");
+            path.push("sinks");
+            let segment = sink_id.to_string();
+            if matches!(segment.as_str(), "." | "..") {
+                return Err(CallError::<O11yError>::protocol("dot path segment"));
+            }
+            path.push(&segment);
+            path.push("alert-rules");
         }
         let builder = self.http.get(url).header("accept", "application/json");
         let builder = builder.header("authorization", auth_header.as_str());
@@ -438,6 +588,74 @@ impl O11yClient {
             path.push(&segment);
             path.push("traces");
             path.push("lookup");
+        }
+        let builder = self.http.post(url).header("accept", "application/json");
+        let builder = builder.header("authorization", auth_header.as_str());
+        let builder = builder
+            .header("content-type", "application/json")
+            .json(&request);
+        let response = self.send(builder, "application/json").await?;
+        let status = response.status().as_u16();
+        let bytes = bounded_body(response, 8 * 1024 * 1024).await?;
+        serde_json::from_slice(&bytes)
+            .map_err(|_| CallError::protocol_response(status, "invalid JSON response"))
+    }
+    /// Evaluate a saved rule with the same current delegated user credential, without changing background state. Disabled rules may be previewed; source authority is still required.
+    pub async fn preview_alert_rule_http(
+        &self,
+        auth_header: AuthHeader,
+        rule_id: AlertRuleId,
+        request: PreviewAlertRuleRequest,
+    ) -> Result<PreviewAlertRuleResponse, CallError<O11yError>> {
+        let mut url = self.base.clone();
+        {
+            let mut path = url.path_segments_mut().map_err(|_| {
+                CallError::<O11yError>::protocol("base URL cannot contain path segments")
+            })?;
+            path.pop_if_empty();
+            path.push("api");
+            path.push("alert-rules");
+            let segment = rule_id.to_string();
+            if matches!(segment.as_str(), "." | "..") {
+                return Err(CallError::<O11yError>::protocol("dot path segment"));
+            }
+            path.push(&segment);
+            path.push("preview");
+        }
+        let builder = self.http.post(url).header("accept", "application/json");
+        let builder = builder.header("authorization", auth_header.as_str());
+        let builder = builder
+            .header("content-type", "application/json")
+            .json(&request);
+        let response = self.send(builder, "application/json").await?;
+        let status = response.status().as_u16();
+        let bytes = bounded_body(response, 8 * 1024 * 1024).await?;
+        serde_json::from_slice(&bytes)
+            .map_err(|_| CallError::protocol_response(status, "invalid JSON response"))
+    }
+    /// Evaluate a complete bounded instant vector with the same delegated user credential. No installation fallback or persisted rule state is involved.
+    pub async fn query_metric_instant_http(
+        &self,
+        auth_header: AuthHeader,
+        sink_id: SinkId,
+        request: QueryMetricInstantRequest,
+    ) -> Result<QueryMetricInstantResponse, CallError<O11yError>> {
+        let mut url = self.base.clone();
+        {
+            let mut path = url.path_segments_mut().map_err(|_| {
+                CallError::<O11yError>::protocol("base URL cannot contain path segments")
+            })?;
+            path.pop_if_empty();
+            path.push("api");
+            path.push("sinks");
+            let segment = sink_id.to_string();
+            if matches!(segment.as_str(), "." | "..") {
+                return Err(CallError::<O11yError>::protocol("dot path segment"));
+            }
+            path.push(&segment);
+            path.push("metrics");
+            path.push("query");
+            path.push("instant");
         }
         let builder = self.http.post(url).header("accept", "application/json");
         let builder = builder.header("authorization", auth_header.as_str());
@@ -578,6 +796,38 @@ impl O11yClient {
             path.push("search");
         }
         let builder = self.http.post(url).header("accept", "application/json");
+        let builder = builder.header("authorization", auth_header.as_str());
+        let builder = builder
+            .header("content-type", "application/json")
+            .json(&request);
+        let response = self.send(builder, "application/json").await?;
+        let status = response.status().as_u16();
+        let bytes = bounded_body(response, 8 * 1024 * 1024).await?;
+        serde_json::from_slice(&bytes)
+            .map_err(|_| CallError::protocol_response(status, "invalid JSON response"))
+    }
+    /// Check current delegated source write authority before revision conflicts or idempotent retries. Saving resets evaluation and pending state.
+    pub async fn update_alert_rule_http(
+        &self,
+        auth_header: AuthHeader,
+        rule_id: AlertRuleId,
+        request: UpdateAlertRuleRequest,
+    ) -> Result<AlertRule, CallError<O11yError>> {
+        let mut url = self.base.clone();
+        {
+            let mut path = url.path_segments_mut().map_err(|_| {
+                CallError::<O11yError>::protocol("base URL cannot contain path segments")
+            })?;
+            path.pop_if_empty();
+            path.push("api");
+            path.push("alert-rules");
+            let segment = rule_id.to_string();
+            if matches!(segment.as_str(), "." | "..") {
+                return Err(CallError::<O11yError>::protocol("dot path segment"));
+            }
+            path.push(&segment);
+        }
+        let builder = self.http.patch(url).header("accept", "application/json");
         let builder = builder.header("authorization", auth_header.as_str());
         let builder = builder
             .header("content-type", "application/json")
@@ -736,6 +986,15 @@ impl O11yApi for O11yClient {
         .await?;
         Ok(response)
     }
+    async fn create_alert_rule(
+        &self,
+        auth_header: AuthHeader,
+        rule_id: AlertRuleId,
+        request: CreateAlertRuleRequest,
+    ) -> Result<AlertRule, CallError<O11yError>> {
+        let response = Self::create_alert_rule_http(self, auth_header, rule_id, request).await?;
+        Ok(response)
+    }
     async fn create_sink(
         &self,
         auth_header: AuthHeader,
@@ -743,6 +1002,15 @@ impl O11yApi for O11yClient {
         request: CreateSinkRequest,
     ) -> Result<Sink, CallError<O11yError>> {
         let response = Self::create_sink_http(self, auth_header, sink_id, request).await?;
+        Ok(response)
+    }
+    async fn delete_alert_rule(
+        &self,
+        auth_header: AuthHeader,
+        rule_id: AlertRuleId,
+        request: DeleteAlertRuleRequest,
+    ) -> Result<(), CallError<O11yError>> {
+        let response = Self::delete_alert_rule_http(self, auth_header, rule_id, request).await?;
         Ok(response)
     }
     async fn describe_metric(
@@ -782,6 +1050,22 @@ impl O11yApi for O11yClient {
         let response = Self::enable_traces_http(self, auth_header, sink_id, request).await?;
         Ok(response)
     }
+    async fn get_alert_rule(
+        &self,
+        auth_header: AuthHeader,
+        rule_id: AlertRuleId,
+    ) -> Result<AlertRule, CallError<O11yError>> {
+        let response = Self::get_alert_rule_http(self, auth_header, rule_id).await?;
+        Ok(response)
+    }
+    async fn get_alert_rule_evaluation(
+        &self,
+        auth_header: AuthHeader,
+        rule_id: AlertRuleId,
+    ) -> Result<AlertRuleEvaluationResponse, CallError<O11yError>> {
+        let response = Self::get_alert_rule_evaluation_http(self, auth_header, rule_id).await?;
+        Ok(response)
+    }
     async fn get_health(&self) -> Result<HealthResponse, CallError<O11yError>> {
         let response = Self::get_health_http(self).await?;
         Ok(response)
@@ -792,6 +1076,14 @@ impl O11yApi for O11yClient {
         sink_id: SinkId,
     ) -> Result<Sink, CallError<O11yError>> {
         let response = Self::get_sink_http(self, auth_header, sink_id).await?;
+        Ok(response)
+    }
+    async fn list_alert_rules(
+        &self,
+        auth_header: AuthHeader,
+        sink_id: SinkId,
+    ) -> Result<AlertRulesResponse, CallError<O11yError>> {
+        let response = Self::list_alert_rules_http(self, auth_header, sink_id).await?;
         Ok(response)
     }
     async fn list_log_resource_columns(
@@ -817,6 +1109,24 @@ impl O11yApi for O11yClient {
         request: LookupTraceRequest,
     ) -> Result<SearchTracesResponse, CallError<O11yError>> {
         let response = Self::lookup_trace_http(self, auth_header, sink_id, request).await?;
+        Ok(response)
+    }
+    async fn preview_alert_rule(
+        &self,
+        auth_header: AuthHeader,
+        rule_id: AlertRuleId,
+        request: PreviewAlertRuleRequest,
+    ) -> Result<PreviewAlertRuleResponse, CallError<O11yError>> {
+        let response = Self::preview_alert_rule_http(self, auth_header, rule_id, request).await?;
+        Ok(response)
+    }
+    async fn query_metric_instant(
+        &self,
+        auth_header: AuthHeader,
+        sink_id: SinkId,
+        request: QueryMetricInstantRequest,
+    ) -> Result<QueryMetricInstantResponse, CallError<O11yError>> {
+        let response = Self::query_metric_instant_http(self, auth_header, sink_id, request).await?;
         Ok(response)
     }
     async fn query_metric_range(
@@ -853,6 +1163,15 @@ impl O11yApi for O11yClient {
         request: SearchTracesRequest,
     ) -> Result<SearchTracesResponse, CallError<O11yError>> {
         let response = Self::search_traces_http(self, auth_header, sink_id, request).await?;
+        Ok(response)
+    }
+    async fn update_alert_rule(
+        &self,
+        auth_header: AuthHeader,
+        rule_id: AlertRuleId,
+        request: UpdateAlertRuleRequest,
+    ) -> Result<AlertRule, CallError<O11yError>> {
+        let response = Self::update_alert_rule_http(self, auth_header, rule_id, request).await?;
         Ok(response)
     }
     async fn update_sink(

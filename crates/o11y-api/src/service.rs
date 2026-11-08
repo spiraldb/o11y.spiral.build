@@ -16,6 +16,13 @@ pub trait O11yApi: Send + Sync + 'static {
         column_name: String,
         request: ConfigureLogResourceColumnRequest,
     ) -> Result<LogResourceColumnsResponse, CallError<O11yError>>;
+    /// Create an alert rule after checking current delegated visibility and metrics Table write authority. Rule storage never grants access to its source.
+    async fn create_alert_rule(
+        &self,
+        auth_header: AuthHeader,
+        rule_id: AlertRuleId,
+        request: CreateAlertRuleRequest,
+    ) -> Result<AlertRule, CallError<O11yError>>;
     /// Create the addressed sink and a stable logs Table using the delegated user's approved Project authority. A conflicting configuration never overwrites an existing sink.
     async fn create_sink(
         &self,
@@ -23,6 +30,13 @@ pub trait O11yApi: Send + Sync + 'static {
         sink_id: SinkId,
         request: CreateSinkRequest,
     ) -> Result<Sink, CallError<O11yError>>;
+    /// Tombstone the rule at its expected revision after checking current delegated source write authority. Customer telemetry remains owned by the customer.
+    async fn delete_alert_rule(
+        &self,
+        auth_header: AuthHeader,
+        rule_id: AlertRuleId,
+        request: DeleteAlertRuleRequest,
+    ) -> Result<(), CallError<O11yError>>;
     /// Resolve one metric definition with the current delegated user and complete bounded metadata from a single immutable Table version.
     async fn describe_metric(
         &self,
@@ -51,6 +65,18 @@ pub trait O11yApi: Send + Sync + 'static {
         sink_id: SinkId,
         request: EnableTracesRequest,
     ) -> Result<Sink, CallError<O11yError>>;
+    /// Derive the rule's sink from its global identity, then check current delegated source visibility.
+    async fn get_alert_rule(
+        &self,
+        auth_header: AuthHeader,
+        rule_id: AlertRuleId,
+    ) -> Result<AlertRule, CallError<O11yError>>;
+    /// Read the current bounded evaluation state after checking current delegated source visibility. Pending and firing conditions do not imply notification delivery.
+    async fn get_alert_rule_evaluation(
+        &self,
+        auth_header: AuthHeader,
+        rule_id: AlertRuleId,
+    ) -> Result<AlertRuleEvaluationResponse, CallError<O11yError>>;
     /// Report process liveness. This endpoint does not contact tenant resources.
     async fn get_health(&self) -> Result<HealthResponse, CallError<O11yError>>;
     /// Read a sink after checking the caller's current delegated access to its destination.
@@ -59,6 +85,12 @@ pub trait O11yApi: Send + Sync + 'static {
         auth_header: AuthHeader,
         sink_id: SinkId,
     ) -> Result<Sink, CallError<O11yError>>;
+    /// List bounded rule definitions after checking current delegated source visibility. Evaluation state is a separate resource read.
+    async fn list_alert_rules(
+        &self,
+        auth_header: AuthHeader,
+        sink_id: SinkId,
+    ) -> Result<AlertRulesResponse, CallError<O11yError>>;
     /// List the sink's configured resource-string columns after checking current delegated visibility and exact destination schema. Promotion definitions belong to retained app revisions, never arbitrary Arrow field metadata.
     async fn list_log_resource_columns(
         &self,
@@ -78,6 +110,20 @@ pub trait O11yApi: Send + Sync + 'static {
         sink_id: SinkId,
         request: LookupTraceRequest,
     ) -> Result<SearchTracesResponse, CallError<O11yError>>;
+    /// Evaluate a saved rule with the same current delegated user credential, without changing background state. Disabled rules may be previewed; source authority is still required.
+    async fn preview_alert_rule(
+        &self,
+        auth_header: AuthHeader,
+        rule_id: AlertRuleId,
+        request: PreviewAlertRuleRequest,
+    ) -> Result<PreviewAlertRuleResponse, CallError<O11yError>>;
+    /// Evaluate a complete bounded instant vector with the same delegated user credential. No installation fallback or persisted rule state is involved.
+    async fn query_metric_instant(
+        &self,
+        auth_header: AuthHeader,
+        sink_id: SinkId,
+        request: QueryMetricInstantRequest,
+    ) -> Result<QueryMetricInstantResponse, CallError<O11yError>>;
     /// Execute the pinned reference Prometheus evaluator against complete bounded data read with the same delegated user credential. Worker processes receive protobuf data and no credentials.
     async fn query_metric_range(
         &self,
@@ -106,6 +152,13 @@ pub trait O11yApi: Send + Sync + 'static {
         sink_id: SinkId,
         request: SearchTracesRequest,
     ) -> Result<SearchTracesResponse, CallError<O11yError>>;
+    /// Check current delegated source write authority before revision conflicts or idempotent retries. Saving resets evaluation and pending state.
+    async fn update_alert_rule(
+        &self,
+        auth_header: AuthHeader,
+        rule_id: AlertRuleId,
+        request: UpdateAlertRuleRequest,
+    ) -> Result<AlertRule, CallError<O11yError>>;
     /// Update name, producer allowlist and lifecycle after checking current delegated write authority to the existing destination.
     async fn update_sink(
         &self,

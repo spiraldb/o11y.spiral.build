@@ -10,6 +10,588 @@ use std::error::Error as StdError;
 use std::fmt::{self, Display, Formatter};
 use uuid::Uuid;
 
+/// AlertCondition contract value.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AlertCondition {
+    /// A known contract value.
+    Pending,
+    /// A known contract value.
+    Firing,
+    /// A known contract value.
+    Resolved,
+    /// A value introduced by a newer server.
+    Unknown(String),
+}
+impl Serialize for AlertCondition {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(match self {
+            Self::Pending => "pending",
+            Self::Firing => "firing",
+            Self::Resolved => "resolved",
+            Self::Unknown(value) => value,
+        })
+    }
+}
+impl<'de> Deserialize<'de> for AlertCondition {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(match String::deserialize(deserializer)?.as_str() {
+            "pending" => Self::Pending,
+            "firing" => Self::Firing,
+            "resolved" => Self::Resolved,
+            value => Self::Unknown(value.to_owned()),
+        })
+    }
+}
+impl<'de> DeserializeStrict<'de> for AlertCondition {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        enum __Known {
+            #[serde(rename = "pending")]
+            Pending,
+            #[serde(rename = "firing")]
+            Firing,
+            #[serde(rename = "resolved")]
+            Resolved,
+        }
+        Ok(match __Known::deserialize(deserializer)? {
+            __Known::Pending => Self::Pending,
+            __Known::Firing => Self::Firing,
+            __Known::Resolved => Self::Resolved,
+        })
+    }
+}
+
+/// AlertEvaluationFailure contract value.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AlertEvaluationFailure {
+    /// A known contract value.
+    Invalid,
+    /// A known contract value.
+    NotFound,
+    /// A known contract value.
+    Inactive,
+    /// A known contract value.
+    Unsupported,
+    /// A known contract value.
+    BudgetExceeded,
+    /// A known contract value.
+    DeadlineExceeded,
+    /// A known contract value.
+    Unavailable,
+    /// A known contract value.
+    Corrupt,
+    /// A value introduced by a newer server.
+    Unknown(String),
+}
+impl Serialize for AlertEvaluationFailure {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(match self {
+            Self::Invalid => "invalid",
+            Self::NotFound => "not_found",
+            Self::Inactive => "inactive",
+            Self::Unsupported => "unsupported",
+            Self::BudgetExceeded => "budget_exceeded",
+            Self::DeadlineExceeded => "deadline_exceeded",
+            Self::Unavailable => "unavailable",
+            Self::Corrupt => "corrupt",
+            Self::Unknown(value) => value,
+        })
+    }
+}
+impl<'de> Deserialize<'de> for AlertEvaluationFailure {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(match String::deserialize(deserializer)?.as_str() {
+            "invalid" => Self::Invalid,
+            "not_found" => Self::NotFound,
+            "inactive" => Self::Inactive,
+            "unsupported" => Self::Unsupported,
+            "budget_exceeded" => Self::BudgetExceeded,
+            "deadline_exceeded" => Self::DeadlineExceeded,
+            "unavailable" => Self::Unavailable,
+            "corrupt" => Self::Corrupt,
+            value => Self::Unknown(value.to_owned()),
+        })
+    }
+}
+impl<'de> DeserializeStrict<'de> for AlertEvaluationFailure {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        enum __Known {
+            #[serde(rename = "invalid")]
+            Invalid,
+            #[serde(rename = "not_found")]
+            NotFound,
+            #[serde(rename = "inactive")]
+            Inactive,
+            #[serde(rename = "unsupported")]
+            Unsupported,
+            #[serde(rename = "budget_exceeded")]
+            BudgetExceeded,
+            #[serde(rename = "deadline_exceeded")]
+            DeadlineExceeded,
+            #[serde(rename = "unavailable")]
+            Unavailable,
+            #[serde(rename = "corrupt")]
+            Corrupt,
+        }
+        Ok(match __Known::deserialize(deserializer)? {
+            __Known::Invalid => Self::Invalid,
+            __Known::NotFound => Self::NotFound,
+            __Known::Inactive => Self::Inactive,
+            __Known::Unsupported => Self::Unsupported,
+            __Known::BudgetExceeded => Self::BudgetExceeded,
+            __Known::DeadlineExceeded => Self::DeadlineExceeded,
+            __Known::Unavailable => Self::Unavailable,
+            __Known::Corrupt => Self::Corrupt,
+        })
+    }
+}
+
+/// AlertEvaluationHealth contract value.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AlertEvaluationHealth {
+    /// A known contract value.
+    Never,
+    /// A known contract value.
+    Ok,
+    /// A known contract value.
+    Error,
+    /// A value introduced by a newer server.
+    Unknown(String),
+}
+impl Serialize for AlertEvaluationHealth {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(match self {
+            Self::Never => "never",
+            Self::Ok => "ok",
+            Self::Error => "error",
+            Self::Unknown(value) => value,
+        })
+    }
+}
+impl<'de> Deserialize<'de> for AlertEvaluationHealth {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(match String::deserialize(deserializer)?.as_str() {
+            "never" => Self::Never,
+            "ok" => Self::Ok,
+            "error" => Self::Error,
+            value => Self::Unknown(value.to_owned()),
+        })
+    }
+}
+impl<'de> DeserializeStrict<'de> for AlertEvaluationHealth {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        enum __Known {
+            #[serde(rename = "never")]
+            Never,
+            #[serde(rename = "ok")]
+            Ok,
+            #[serde(rename = "error")]
+            Error,
+        }
+        Ok(match __Known::deserialize(deserializer)? {
+            __Known::Never => Self::Never,
+            __Known::Ok => Self::Ok,
+            __Known::Error => Self::Error,
+        })
+    }
+}
+
+/// Evaluation health is distinct from instance condition. Failures preserve previous instances and last successful source. Elapsed pending time across errors or missed slots is not proof of continuously observed telemetry. A never-evaluated rule has no fabricated success. Resolved history is bounded; active instances are never silently truncated.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AlertEvaluationState {
+    /// Contract field completedAtUnixMillis.
+    #[serde(rename = "completedAtUnixMillis")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub completed_at_unix_millis: Option<SafeLong>,
+    /// Contract field error.
+    #[serde(rename = "error")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<AlertEvaluationFailure>,
+    /// Contract field evaluationTimeUnixMillis.
+    #[serde(rename = "evaluationTimeUnixMillis")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evaluation_time_unix_millis: Option<SafeLong>,
+    /// Contract field health.
+    #[serde(rename = "health")]
+    pub health: AlertEvaluationHealth,
+    /// Contract field infos.
+    #[serde(rename = "infos")]
+    pub infos: Vec<String>,
+    /// Contract field instances.
+    #[serde(rename = "instances")]
+    pub instances: Vec<AlertInstance>,
+    /// Contract field lastSuccessTimeUnixMillis.
+    #[serde(rename = "lastSuccessTimeUnixMillis")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_success_time_unix_millis: Option<SafeLong>,
+    /// Contract field missedEvaluations.
+    #[serde(rename = "missedEvaluations")]
+    pub missed_evaluations: SafeUnsignedLong,
+    /// Contract field source.
+    #[serde(rename = "source")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<AlertSourceProvenance>,
+    /// Contract field warnings.
+    #[serde(rename = "warnings")]
+    pub warnings: Vec<String>,
+}
+impl<'de> DeserializeStrict<'de> for AlertEvaluationState {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "completedAtUnixMillis")]
+            #[serde(default)]
+            completed_at_unix_millis: Strict<Option<SafeLong>>,
+            #[serde(rename = "error")]
+            #[serde(default)]
+            error: Strict<Option<AlertEvaluationFailure>>,
+            #[serde(rename = "evaluationTimeUnixMillis")]
+            #[serde(default)]
+            evaluation_time_unix_millis: Strict<Option<SafeLong>>,
+            #[serde(rename = "health")]
+            health: Strict<AlertEvaluationHealth>,
+            #[serde(rename = "infos")]
+            infos: Strict<Vec<String>>,
+            #[serde(rename = "instances")]
+            instances: Strict<Vec<AlertInstance>>,
+            #[serde(rename = "lastSuccessTimeUnixMillis")]
+            #[serde(default)]
+            last_success_time_unix_millis: Strict<Option<SafeLong>>,
+            #[serde(rename = "missedEvaluations")]
+            missed_evaluations: Strict<SafeUnsignedLong>,
+            #[serde(rename = "source")]
+            #[serde(default)]
+            source: Strict<Option<AlertSourceProvenance>>,
+            #[serde(rename = "warnings")]
+            warnings: Strict<Vec<String>>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            completed_at_unix_millis: wire.completed_at_unix_millis.0,
+            error: wire.error.0,
+            evaluation_time_unix_millis: wire.evaluation_time_unix_millis.0,
+            health: wire.health.0,
+            infos: wire.infos.0,
+            instances: wire.instances.0,
+            last_success_time_unix_millis: wire.last_success_time_unix_millis.0,
+            missed_evaluations: wire.missed_evaluations.0,
+            source: wire.source.0,
+            warnings: wire.warnings.0,
+        })
+    }
+}
+
+/// AlertInstance contract value.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AlertInstance {
+    /// Contract field activeSinceUnixMillis.
+    #[serde(rename = "activeSinceUnixMillis")]
+    pub active_since_unix_millis: SafeLong,
+    /// Contract field condition.
+    #[serde(rename = "condition")]
+    pub condition: AlertCondition,
+    /// Contract field firingSinceUnixMillis.
+    #[serde(rename = "firingSinceUnixMillis")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub firing_since_unix_millis: Option<SafeLong>,
+    /// Contract field labels.
+    #[serde(rename = "labels")]
+    pub labels: BTreeMap<String, String>,
+    /// Contract field lastSeenUnixMillis.
+    #[serde(rename = "lastSeenUnixMillis")]
+    pub last_seen_unix_millis: SafeLong,
+    /// Contract field resolvedAtUnixMillis.
+    #[serde(rename = "resolvedAtUnixMillis")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolved_at_unix_millis: Option<SafeLong>,
+    /// Contract field value.
+    #[serde(rename = "value")]
+    pub value: String,
+}
+impl<'de> DeserializeStrict<'de> for AlertInstance {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "activeSinceUnixMillis")]
+            active_since_unix_millis: Strict<SafeLong>,
+            #[serde(rename = "condition")]
+            condition: Strict<AlertCondition>,
+            #[serde(rename = "firingSinceUnixMillis")]
+            #[serde(default)]
+            firing_since_unix_millis: Strict<Option<SafeLong>>,
+            #[serde(rename = "labels")]
+            labels: Strict<BTreeMap<String, String>>,
+            #[serde(rename = "lastSeenUnixMillis")]
+            last_seen_unix_millis: Strict<SafeLong>,
+            #[serde(rename = "resolvedAtUnixMillis")]
+            #[serde(default)]
+            resolved_at_unix_millis: Strict<Option<SafeLong>>,
+            #[serde(rename = "value")]
+            value: Strict<String>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            active_since_unix_millis: wire.active_since_unix_millis.0,
+            condition: wire.condition.0,
+            firing_since_unix_millis: wire.firing_since_unix_millis.0,
+            labels: wire.labels.0,
+            last_seen_unix_millis: wire.last_seen_unix_millis.0,
+            resolved_at_unix_millis: wire.resolved_at_unix_millis.0,
+            value: wire.value.0,
+        })
+    }
+}
+
+/// AlertRule contract value.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AlertRule {
+    /// Contract field id.
+    #[serde(rename = "id")]
+    pub id: AlertRuleId,
+    /// Contract field revision.
+    #[serde(rename = "revision")]
+    pub revision: AlertRuleRevision,
+    /// Contract field sinkId.
+    #[serde(rename = "sinkId")]
+    pub sink_id: SinkId,
+    /// Contract field spec.
+    #[serde(rename = "spec")]
+    pub spec: AlertRuleSpec,
+}
+impl<'de> DeserializeStrict<'de> for AlertRule {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "id")]
+            id: Strict<AlertRuleId>,
+            #[serde(rename = "revision")]
+            revision: Strict<AlertRuleRevision>,
+            #[serde(rename = "sinkId")]
+            sink_id: Strict<SinkId>,
+            #[serde(rename = "spec")]
+            spec: Strict<AlertRuleSpec>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            id: wire.id.0,
+            revision: wire.revision.0,
+            sink_id: wire.sink_id.0,
+            spec: wire.spec.0,
+        })
+    }
+}
+
+/// AlertRuleEvaluationResponse contract value.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AlertRuleEvaluationResponse {
+    /// Contract field evaluation.
+    #[serde(rename = "evaluation")]
+    pub evaluation: AlertEvaluationState,
+    /// Contract field isEvaluating.
+    #[serde(rename = "isEvaluating")]
+    pub is_evaluating: bool,
+    /// Contract field nextEvaluationTimeUnixMillis.
+    #[serde(rename = "nextEvaluationTimeUnixMillis")]
+    pub next_evaluation_time_unix_millis: SafeLong,
+    /// Contract field ruleRevision.
+    #[serde(rename = "ruleRevision")]
+    pub rule_revision: AlertRuleRevision,
+}
+impl<'de> DeserializeStrict<'de> for AlertRuleEvaluationResponse {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "evaluation")]
+            evaluation: Strict<AlertEvaluationState>,
+            #[serde(rename = "isEvaluating")]
+            is_evaluating: Strict<bool>,
+            #[serde(rename = "nextEvaluationTimeUnixMillis")]
+            next_evaluation_time_unix_millis: Strict<SafeLong>,
+            #[serde(rename = "ruleRevision")]
+            rule_revision: Strict<AlertRuleRevision>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            evaluation: wire.evaluation.0,
+            is_evaluating: wire.is_evaluating.0,
+            next_evaluation_time_unix_millis: wire.next_evaluation_time_unix_millis.0,
+            rule_revision: wire.rule_revision.0,
+        })
+    }
+}
+
+/// AlertRuleId contract value.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct AlertRuleId(pub Uuid);
+impl std::fmt::Display for AlertRuleId {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(formatter)
+    }
+}
+impl<'de> DeserializeStrict<'de> for AlertRuleId {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(Self(Strict::<Uuid>::deserialize(deserializer)?.0))
+    }
+}
+
+/// AlertRuleRevision contract value.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct AlertRuleRevision(pub SafeUnsignedLong);
+impl std::fmt::Display for AlertRuleRevision {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(formatter)
+    }
+}
+impl<'de> DeserializeStrict<'de> for AlertRuleRevision {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(Self(
+            Strict::<SafeUnsignedLong>::deserialize(deserializer)?.0,
+        ))
+    }
+}
+
+/// A single-metric official PromQL vector condition. Nonempty vectors activate one instance per complete label set, including zero-valued samples. Interval is 15 through 3600 seconds; for is 0 through 604800 seconds. Structural validation does not establish query support or a successful evaluation. Saving any edit starts fresh evaluation and pending state.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AlertRuleSpec {
+    /// Contract field forSeconds.
+    #[serde(rename = "forSeconds")]
+    pub for_seconds: u32,
+    /// Contract field intervalSeconds.
+    #[serde(rename = "intervalSeconds")]
+    pub interval_seconds: u32,
+    /// Contract field isEnabled.
+    #[serde(rename = "isEnabled")]
+    pub is_enabled: bool,
+    /// Contract field metricName.
+    #[serde(rename = "metricName")]
+    pub metric_name: String,
+    /// Contract field name.
+    #[serde(rename = "name")]
+    pub name: String,
+    /// Contract field query.
+    #[serde(rename = "query")]
+    pub query: String,
+    /// Contract field serviceName.
+    #[serde(rename = "serviceName")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service_name: Option<String>,
+}
+impl<'de> DeserializeStrict<'de> for AlertRuleSpec {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "forSeconds")]
+            for_seconds: Strict<u32>,
+            #[serde(rename = "intervalSeconds")]
+            interval_seconds: Strict<u32>,
+            #[serde(rename = "isEnabled")]
+            is_enabled: Strict<bool>,
+            #[serde(rename = "metricName")]
+            metric_name: Strict<String>,
+            #[serde(rename = "name")]
+            name: Strict<String>,
+            #[serde(rename = "query")]
+            query: Strict<String>,
+            #[serde(rename = "serviceName")]
+            #[serde(default)]
+            service_name: Strict<Option<String>>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            for_seconds: wire.for_seconds.0,
+            interval_seconds: wire.interval_seconds.0,
+            is_enabled: wire.is_enabled.0,
+            metric_name: wire.metric_name.0,
+            name: wire.name.0,
+            query: wire.query.0,
+            service_name: wire.service_name.0,
+        })
+    }
+}
+
+/// AlertRulesResponse contract value.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AlertRulesResponse {
+    /// Contract field rules.
+    #[serde(rename = "rules")]
+    pub rules: Vec<AlertRule>,
+}
+impl<'de> DeserializeStrict<'de> for AlertRulesResponse {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "rules")]
+            rules: Strict<Vec<AlertRule>>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            rules: wire.rules.0,
+        })
+    }
+}
+
+/// AlertSourceProvenance contract value.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AlertSourceProvenance {
+    /// Contract field engine.
+    #[serde(rename = "engine")]
+    pub engine: String,
+    /// Contract field mapping.
+    #[serde(rename = "mapping")]
+    pub mapping: String,
+    /// Contract field protocolVersion.
+    #[serde(rename = "protocolVersion")]
+    pub protocol_version: u32,
+    /// Contract field sinkRevision.
+    #[serde(rename = "sinkRevision")]
+    pub sink_revision: SinkRevision,
+    /// Contract field tableId.
+    #[serde(rename = "tableId")]
+    pub table_id: Uuid,
+    /// Contract field versionId.
+    #[serde(rename = "versionId")]
+    pub version_id: Uuid,
+}
+impl<'de> DeserializeStrict<'de> for AlertSourceProvenance {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "engine")]
+            engine: Strict<String>,
+            #[serde(rename = "mapping")]
+            mapping: Strict<String>,
+            #[serde(rename = "protocolVersion")]
+            protocol_version: Strict<u32>,
+            #[serde(rename = "sinkRevision")]
+            sink_revision: Strict<SinkRevision>,
+            #[serde(rename = "tableId")]
+            table_id: Strict<Uuid>,
+            #[serde(rename = "versionId")]
+            version_id: Strict<Uuid>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            engine: wire.engine.0,
+            mapping: wire.mapping.0,
+            protocol_version: wire.protocol_version.0,
+            sink_revision: wire.sink_revision.0,
+            table_id: wire.table_id.0,
+            version_id: wire.version_id.0,
+        })
+    }
+}
+
 /// Add one immutable resource-string mapping at the expected sink revision. The addressed native column must begin attr_ and have at most 64 ASCII characters; the exact nonempty attribute key has at most 1024 UTF8 bytes. A compatible existing nullable UTF8 column may be adopted for future writes. A matching retry returns current configuration without redefining it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ConfigureLogResourceColumnRequest {
@@ -34,6 +616,34 @@ impl<'de> DeserializeStrict<'de> for ConfigureLogResourceColumnRequest {
         Ok(Self {
             attribute_key: wire.attribute_key.0,
             expected_revision: wire.expected_revision.0,
+        })
+    }
+}
+
+/// Create the globally addressed rule in the identified sink. An exact retry can return the existing definition after current delegated write authorization.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CreateAlertRuleRequest {
+    /// Contract field sinkId.
+    #[serde(rename = "sinkId")]
+    pub sink_id: SinkId,
+    /// Contract field spec.
+    #[serde(rename = "spec")]
+    pub spec: AlertRuleSpec,
+}
+impl<'de> DeserializeStrict<'de> for CreateAlertRuleRequest {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "sinkId")]
+            sink_id: Strict<SinkId>,
+            #[serde(rename = "spec")]
+            spec: Strict<AlertRuleSpec>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            sink_id: wire.sink_id.0,
+            spec: wire.spec.0,
         })
     }
 }
@@ -68,6 +678,28 @@ impl<'de> DeserializeStrict<'de> for CreateSinkRequest {
             allowed_producer_ids: wire.allowed_producer_ids.0,
             name: wire.name.0,
             project_id: wire.project_id.0,
+        })
+    }
+}
+
+/// DeleteAlertRuleRequest contract value.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeleteAlertRuleRequest {
+    /// Contract field expectedRevision.
+    #[serde(rename = "expectedRevision")]
+    pub expected_revision: AlertRuleRevision,
+}
+impl<'de> DeserializeStrict<'de> for DeleteAlertRuleRequest {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "expectedRevision")]
+            expected_revision: Strict<AlertRuleRevision>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            expected_revision: wire.expected_revision.0,
         })
     }
 }
@@ -945,6 +1577,40 @@ impl<'de> DeserializeStrict<'de> for MetricFamily {
     }
 }
 
+/// One official binary64 sample. Decimal text preserves negative zero and nonfinite values without JSON number coercion. Vector presence, including a zero value, satisfies an alert condition.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MetricInstantSample {
+    /// Contract field labels.
+    #[serde(rename = "labels")]
+    pub labels: Vec<MetricLabel>,
+    /// Contract field timeUnixMillis.
+    #[serde(rename = "timeUnixMillis")]
+    pub time_unix_millis: SafeLong,
+    /// Contract field value.
+    #[serde(rename = "value")]
+    pub value: String,
+}
+impl<'de> DeserializeStrict<'de> for MetricInstantSample {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "labels")]
+            labels: Strict<Vec<MetricLabel>>,
+            #[serde(rename = "timeUnixMillis")]
+            time_unix_millis: Strict<SafeLong>,
+            #[serde(rename = "value")]
+            value: Strict<String>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            labels: wire.labels.0,
+            time_unix_millis: wire.time_unix_millis.0,
+            value: wire.value.0,
+        })
+    }
+}
+
 /// MetricLabel contract value.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MetricLabel {
@@ -1326,6 +1992,162 @@ impl<'de> DeserializeStrict<'de> for MetricsDestination {
         Ok(Self {
             binding: wire.binding.0,
             table_id: wire.table_id.0,
+        })
+    }
+}
+
+/// PreviewAlertRuleRequest contract value.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PreviewAlertRuleRequest {
+    /// Contract field timeUnixMillis.
+    #[serde(rename = "timeUnixMillis")]
+    pub time_unix_millis: SafeLong,
+}
+impl<'de> DeserializeStrict<'de> for PreviewAlertRuleRequest {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "timeUnixMillis")]
+            time_unix_millis: Strict<SafeLong>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            time_unix_millis: wire.time_unix_millis.0,
+        })
+    }
+}
+
+/// Evaluate the saved specification with current delegated user authority. This does not mutate background evaluation, pending state or notification delivery.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PreviewAlertRuleResponse {
+    /// Contract field result.
+    #[serde(rename = "result")]
+    pub result: QueryMetricInstantResponse,
+    /// Contract field ruleRevision.
+    #[serde(rename = "ruleRevision")]
+    pub rule_revision: AlertRuleRevision,
+}
+impl<'de> DeserializeStrict<'de> for PreviewAlertRuleResponse {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "result")]
+            result: Strict<QueryMetricInstantResponse>,
+            #[serde(rename = "ruleRevision")]
+            rule_revision: Strict<AlertRuleRevision>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            result: wire.result.0,
+            rule_revision: wire.rule_revision.0,
+        })
+    }
+}
+
+/// Evaluate an official PromQL instant vector at an explicit Unix millisecond timestamp over one raw OTLP metric universe. Every selector must select an official alias of that metric. Optional serviceName is an exact native input scope, separate from PromQL labels. Non-vector results and incomplete input fail explicitly.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QueryMetricInstantRequest {
+    /// Contract field metricName.
+    #[serde(rename = "metricName")]
+    pub metric_name: String,
+    /// Contract field query.
+    #[serde(rename = "query")]
+    pub query: String,
+    /// Contract field serviceName.
+    #[serde(rename = "serviceName")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service_name: Option<String>,
+    /// Contract field timeUnixMillis.
+    #[serde(rename = "timeUnixMillis")]
+    pub time_unix_millis: SafeLong,
+}
+impl<'de> DeserializeStrict<'de> for QueryMetricInstantRequest {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "metricName")]
+            metric_name: Strict<String>,
+            #[serde(rename = "query")]
+            query: Strict<String>,
+            #[serde(rename = "serviceName")]
+            #[serde(default)]
+            service_name: Strict<Option<String>>,
+            #[serde(rename = "timeUnixMillis")]
+            time_unix_millis: Strict<SafeLong>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            metric_name: wire.metric_name.0,
+            query: wire.query.0,
+            service_name: wire.service_name.0,
+            time_unix_millis: wire.time_unix_millis.0,
+        })
+    }
+}
+
+/// Complete bounded instant vector from one exact immutable source version. An empty vector is a successful absence, distinct from unsupported input, budget errors and failed reads.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QueryMetricInstantResponse {
+    /// Contract field engine.
+    #[serde(rename = "engine")]
+    pub engine: String,
+    /// Contract field infos.
+    #[serde(rename = "infos")]
+    pub infos: Vec<String>,
+    /// Contract field mapping.
+    #[serde(rename = "mapping")]
+    pub mapping: String,
+    /// Contract field protocolVersion.
+    #[serde(rename = "protocolVersion")]
+    pub protocol_version: u32,
+    /// Contract field tableId.
+    #[serde(rename = "tableId")]
+    pub table_id: Uuid,
+    /// Contract field vector.
+    #[serde(rename = "vector")]
+    pub vector: Vec<MetricInstantSample>,
+    /// Contract field versionId.
+    #[serde(rename = "versionId")]
+    pub version_id: Uuid,
+    /// Contract field warnings.
+    #[serde(rename = "warnings")]
+    pub warnings: Vec<String>,
+}
+impl<'de> DeserializeStrict<'de> for QueryMetricInstantResponse {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "engine")]
+            engine: Strict<String>,
+            #[serde(rename = "infos")]
+            infos: Strict<Vec<String>>,
+            #[serde(rename = "mapping")]
+            mapping: Strict<String>,
+            #[serde(rename = "protocolVersion")]
+            protocol_version: Strict<u32>,
+            #[serde(rename = "tableId")]
+            table_id: Strict<Uuid>,
+            #[serde(rename = "vector")]
+            vector: Strict<Vec<MetricInstantSample>>,
+            #[serde(rename = "versionId")]
+            version_id: Strict<Uuid>,
+            #[serde(rename = "warnings")]
+            warnings: Strict<Vec<String>>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            engine: wire.engine.0,
+            infos: wire.infos.0,
+            mapping: wire.mapping.0,
+            protocol_version: wire.protocol_version.0,
+            table_id: wire.table_id.0,
+            vector: wire.vector.0,
+            version_id: wire.version_id.0,
+            warnings: wire.warnings.0,
         })
     }
 }
@@ -2264,6 +3086,34 @@ impl<'de> DeserializeStrict<'de> for TraceTruncation {
         Ok(match __Known::deserialize(deserializer)? {
             __Known::Spans => Self::Spans,
             __Known::ResponseBytes => Self::ResponseBytes,
+        })
+    }
+}
+
+/// Replace the rule specification at the expected revision after current delegated write authorization. Every edit resets evaluation state and invalidates prior evaluation leases.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateAlertRuleRequest {
+    /// Contract field expectedRevision.
+    #[serde(rename = "expectedRevision")]
+    pub expected_revision: AlertRuleRevision,
+    /// Contract field spec.
+    #[serde(rename = "spec")]
+    pub spec: AlertRuleSpec,
+}
+impl<'de> DeserializeStrict<'de> for UpdateAlertRuleRequest {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "expectedRevision")]
+            expected_revision: Strict<AlertRuleRevision>,
+            #[serde(rename = "spec")]
+            spec: Strict<AlertRuleSpec>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            expected_revision: wire.expected_revision.0,
+            spec: wire.spec.0,
         })
     }
 }

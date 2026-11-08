@@ -7,7 +7,7 @@ use axum::{
     Router,
     extract::State,
     response::Response,
-    routing::{get, patch, post, put},
+    routing::{delete, get, patch, post, put},
 };
 use spiral_contract_axum::{
     Authorization, ContractPath, EmptyRequest, RequestError, StrictJson, json_response,
@@ -21,7 +21,15 @@ pub fn router<S: O11yApi + ?Sized>(service: Arc<S>) -> Router {
             "/api/sinks/{sink_id}/logs/columns/{column_name}",
             put(handle_configure_log_resource_column::<S>),
         )
+        .route(
+            "/api/alert-rules/{rule_id}",
+            put(handle_create_alert_rule::<S>),
+        )
         .route("/api/sinks/{sink_id}", put(handle_create_sink::<S>))
+        .route(
+            "/api/alert-rules/{rule_id}",
+            delete(handle_delete_alert_rule::<S>),
+        )
         .route(
             "/api/sinks/{sink_id}/metrics/definition",
             post(handle_describe_metric::<S>),
@@ -38,8 +46,20 @@ pub fn router<S: O11yApi + ?Sized>(service: Arc<S>) -> Router {
             "/api/sinks/{sink_id}/traces",
             put(handle_enable_traces::<S>),
         )
+        .route(
+            "/api/alert-rules/{rule_id}",
+            get(handle_get_alert_rule::<S>),
+        )
+        .route(
+            "/api/alert-rules/{rule_id}/evaluation",
+            get(handle_get_alert_rule_evaluation::<S>),
+        )
         .route("/api/health", get(handle_get_health::<S>))
         .route("/api/sinks/{sink_id}", get(handle_get_sink::<S>))
+        .route(
+            "/api/sinks/{sink_id}/alert-rules",
+            get(handle_list_alert_rules::<S>),
+        )
         .route(
             "/api/sinks/{sink_id}/logs/columns",
             get(handle_list_log_resource_columns::<S>),
@@ -48,6 +68,14 @@ pub fn router<S: O11yApi + ?Sized>(service: Arc<S>) -> Router {
         .route(
             "/api/sinks/{sink_id}/traces/lookup",
             post(handle_lookup_trace::<S>),
+        )
+        .route(
+            "/api/alert-rules/{rule_id}/preview",
+            post(handle_preview_alert_rule::<S>),
+        )
+        .route(
+            "/api/sinks/{sink_id}/metrics/query/instant",
+            post(handle_query_metric_instant::<S>),
         )
         .route(
             "/api/sinks/{sink_id}/metrics/query/range",
@@ -65,6 +93,10 @@ pub fn router<S: O11yApi + ?Sized>(service: Arc<S>) -> Router {
             "/api/sinks/{sink_id}/traces/search",
             post(handle_search_traces::<S>),
         )
+        .route(
+            "/api/alert-rules/{rule_id}",
+            patch(handle_update_alert_rule::<S>),
+        )
         .route("/api/sinks/{sink_id}", patch(handle_update_sink::<S>))
         .with_state(service)
 }
@@ -81,6 +113,18 @@ async fn handle_configure_log_resource_column<S: O11yApi + ?Sized>(
     Ok(json_response(result))
 }
 
+async fn handle_create_alert_rule<S: O11yApi + ?Sized>(
+    State(service): State<Arc<S>>,
+    Authorization(auth_header): Authorization,
+    ContractPath((rule_id,)): ContractPath<(AlertRuleId,)>,
+    StrictJson(request): StrictJson<CreateAlertRuleRequest>,
+) -> Result<Response, RequestError> {
+    let result = service
+        .create_alert_rule(auth_header, rule_id, request)
+        .await;
+    Ok(json_response(result))
+}
+
 async fn handle_create_sink<S: O11yApi + ?Sized>(
     State(service): State<Arc<S>>,
     Authorization(auth_header): Authorization,
@@ -88,6 +132,18 @@ async fn handle_create_sink<S: O11yApi + ?Sized>(
     StrictJson(request): StrictJson<CreateSinkRequest>,
 ) -> Result<Response, RequestError> {
     let result = service.create_sink(auth_header, sink_id, request).await;
+    Ok(json_response(result))
+}
+
+async fn handle_delete_alert_rule<S: O11yApi + ?Sized>(
+    State(service): State<Arc<S>>,
+    Authorization(auth_header): Authorization,
+    ContractPath((rule_id,)): ContractPath<(AlertRuleId,)>,
+    StrictJson(request): StrictJson<DeleteAlertRuleRequest>,
+) -> Result<Response, RequestError> {
+    let result = service
+        .delete_alert_rule(auth_header, rule_id, request)
+        .await;
     Ok(json_response(result))
 }
 
@@ -133,6 +189,28 @@ async fn handle_enable_traces<S: O11yApi + ?Sized>(
     Ok(json_response(result))
 }
 
+async fn handle_get_alert_rule<S: O11yApi + ?Sized>(
+    State(service): State<Arc<S>>,
+    Authorization(auth_header): Authorization,
+    ContractPath((rule_id,)): ContractPath<(AlertRuleId,)>,
+    _: EmptyRequest,
+) -> Result<Response, RequestError> {
+    let result = service.get_alert_rule(auth_header, rule_id).await;
+    Ok(json_response(result))
+}
+
+async fn handle_get_alert_rule_evaluation<S: O11yApi + ?Sized>(
+    State(service): State<Arc<S>>,
+    Authorization(auth_header): Authorization,
+    ContractPath((rule_id,)): ContractPath<(AlertRuleId,)>,
+    _: EmptyRequest,
+) -> Result<Response, RequestError> {
+    let result = service
+        .get_alert_rule_evaluation(auth_header, rule_id)
+        .await;
+    Ok(json_response(result))
+}
+
 async fn handle_get_health<S: O11yApi + ?Sized>(
     State(service): State<Arc<S>>,
     _: EmptyRequest,
@@ -148,6 +226,16 @@ async fn handle_get_sink<S: O11yApi + ?Sized>(
     _: EmptyRequest,
 ) -> Result<Response, RequestError> {
     let result = service.get_sink(auth_header, sink_id).await;
+    Ok(json_response(result))
+}
+
+async fn handle_list_alert_rules<S: O11yApi + ?Sized>(
+    State(service): State<Arc<S>>,
+    Authorization(auth_header): Authorization,
+    ContractPath((sink_id,)): ContractPath<(SinkId,)>,
+    _: EmptyRequest,
+) -> Result<Response, RequestError> {
+    let result = service.list_alert_rules(auth_header, sink_id).await;
     Ok(json_response(result))
 }
 
@@ -179,6 +267,30 @@ async fn handle_lookup_trace<S: O11yApi + ?Sized>(
     StrictJson(request): StrictJson<LookupTraceRequest>,
 ) -> Result<Response, RequestError> {
     let result = service.lookup_trace(auth_header, sink_id, request).await;
+    Ok(json_response(result))
+}
+
+async fn handle_preview_alert_rule<S: O11yApi + ?Sized>(
+    State(service): State<Arc<S>>,
+    Authorization(auth_header): Authorization,
+    ContractPath((rule_id,)): ContractPath<(AlertRuleId,)>,
+    StrictJson(request): StrictJson<PreviewAlertRuleRequest>,
+) -> Result<Response, RequestError> {
+    let result = service
+        .preview_alert_rule(auth_header, rule_id, request)
+        .await;
+    Ok(json_response(result))
+}
+
+async fn handle_query_metric_instant<S: O11yApi + ?Sized>(
+    State(service): State<Arc<S>>,
+    Authorization(auth_header): Authorization,
+    ContractPath((sink_id,)): ContractPath<(SinkId,)>,
+    StrictJson(request): StrictJson<QueryMetricInstantRequest>,
+) -> Result<Response, RequestError> {
+    let result = service
+        .query_metric_instant(auth_header, sink_id, request)
+        .await;
     Ok(json_response(result))
 }
 
@@ -223,6 +335,18 @@ async fn handle_search_traces<S: O11yApi + ?Sized>(
     StrictJson(request): StrictJson<SearchTracesRequest>,
 ) -> Result<Response, RequestError> {
     let result = service.search_traces(auth_header, sink_id, request).await;
+    Ok(json_response(result))
+}
+
+async fn handle_update_alert_rule<S: O11yApi + ?Sized>(
+    State(service): State<Arc<S>>,
+    Authorization(auth_header): Authorization,
+    ContractPath((rule_id,)): ContractPath<(AlertRuleId,)>,
+    StrictJson(request): StrictJson<UpdateAlertRuleRequest>,
+) -> Result<Response, RequestError> {
+    let result = service
+        .update_alert_rule(auth_header, rule_id, request)
+        .await;
     Ok(json_response(result))
 }
 

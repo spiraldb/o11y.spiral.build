@@ -322,6 +322,116 @@ types:
       definitions: list<MetricNameDescriptor>
       inspectedRows: uint32
       truncation: optional<MetricDiscoveryTruncation>
+  QueryMetricInstantRequest:
+    docs: Evaluate an official PromQL instant vector at an explicit Unix millisecond timestamp over one raw OTLP metric universe. Every selector must select an official alias of that metric. Optional serviceName is an exact native input scope, separate from PromQL labels. Non-vector results and incomplete input fail explicitly.
+    fields:
+      metricName: string
+      serviceName: optional<string>
+      query: string
+      timeUnixMillis: int64
+  MetricInstantSample:
+    docs: One official binary64 sample. Decimal text preserves negative zero and nonfinite values without JSON number coercion. Vector presence, including a zero value, satisfies an alert condition.
+    fields:
+      labels: list<MetricLabel>
+      timeUnixMillis: int64
+      value: string
+  QueryMetricInstantResponse:
+    docs: Complete bounded instant vector from one exact immutable source version. An empty vector is a successful absence, distinct from unsupported input, budget errors and failed reads.
+    fields:
+      tableId: uuid
+      versionId: uuid
+      protocolVersion: uint32
+      engine: string
+      mapping: string
+      vector: list<MetricInstantSample>
+      warnings: list<string>
+      infos: list<string>
+  AlertRuleId:
+    alias: uuid
+  AlertRuleRevision:
+    alias: uint64
+  AlertRuleSpec:
+    docs: A single-metric official PromQL vector condition. Nonempty vectors activate one instance per complete label set, including zero-valued samples. Interval is 15 through 3600 seconds; for is 0 through 604800 seconds. Structural validation does not establish query support or a successful evaluation. Saving any edit starts fresh evaluation and pending state.
+    fields:
+      name: string
+      metricName: string
+      serviceName: optional<string>
+      query: string
+      intervalSeconds: uint32
+      forSeconds: uint32
+      isEnabled: boolean
+  AlertRule:
+    fields:
+      id: AlertRuleId
+      revision: AlertRuleRevision
+      sinkId: SinkId
+      spec: AlertRuleSpec
+  CreateAlertRuleRequest:
+    docs: Create the globally addressed rule in the identified sink. An exact retry can return the existing definition after current delegated write authorization.
+    fields:
+      sinkId: SinkId
+      spec: AlertRuleSpec
+  UpdateAlertRuleRequest:
+    docs: Replace the rule specification at the expected revision after current delegated write authorization. Every edit resets evaluation state and invalidates prior evaluation leases.
+    fields:
+      expectedRevision: AlertRuleRevision
+      spec: AlertRuleSpec
+  DeleteAlertRuleRequest:
+    fields:
+      expectedRevision: AlertRuleRevision
+  AlertRulesResponse:
+    fields:
+      rules: list<AlertRule>
+  AlertCondition:
+    enum: [pending, firing, resolved]
+  AlertEvaluationHealth:
+    enum: [never, ok, error]
+  AlertEvaluationFailure:
+    enum: [invalid, not_found, inactive, unsupported, budget_exceeded, deadline_exceeded, unavailable, corrupt]
+  AlertSourceProvenance:
+    fields:
+      sinkRevision: SinkRevision
+      tableId: uuid
+      versionId: uuid
+      protocolVersion: uint32
+      engine: string
+      mapping: string
+  AlertInstance:
+    fields:
+      labels: map<string>
+      condition: AlertCondition
+      activeSinceUnixMillis: int64
+      firingSinceUnixMillis: optional<int64>
+      resolvedAtUnixMillis: optional<int64>
+      lastSeenUnixMillis: int64
+      value: string
+  AlertEvaluationState:
+    docs: Evaluation health is distinct from instance condition. Failures preserve previous instances and last successful source. Elapsed pending time across errors or missed slots is not proof of continuously observed telemetry. A never-evaluated rule has no fabricated success. Resolved history is bounded; active instances are never silently truncated.
+    fields:
+      evaluationTimeUnixMillis: optional<int64>
+      completedAtUnixMillis: optional<int64>
+      lastSuccessTimeUnixMillis: optional<int64>
+      missedEvaluations: uint64
+      health: AlertEvaluationHealth
+      error: optional<AlertEvaluationFailure>
+      source: optional<AlertSourceProvenance>
+      warnings: list<string>
+      infos: list<string>
+      instances: list<AlertInstance>
+  AlertRuleEvaluationResponse:
+    fields:
+      ruleRevision: AlertRuleRevision
+      nextEvaluationTimeUnixMillis: int64
+      isEvaluating: boolean
+      evaluation: AlertEvaluationState
+  PreviewAlertRuleRequest:
+    fields:
+      timeUnixMillis: int64
+  PreviewAlertRuleResponse:
+    docs: Evaluate the saved specification with current delegated user authority. This does not mutate background evaluation, pending state or notification delivery.
+    fields:
+      ruleRevision: AlertRuleRevision
+      result: QueryMetricInstantResponse
 errors:
   Unavailable:
     code: UNAVAILABLE
@@ -500,3 +610,78 @@ services:
         response: DiscoverMetricNamesResponse
         paginationExemption: Bounded exploration reports incomplete results explicitly; no global order, total or cursor pagination is implied.
         errors: [Unauthenticated, NotFound, InvalidArgument, Unavailable, DeadlineExceeded]
+      query_metric_instant:
+        docs: Evaluate a complete bounded instant vector with the same delegated user credential. No installation fallback or persisted rule state is involved.
+        method: POST
+        path: /api/sinks/{sink_id}/metrics/query/instant
+        pathParameters:
+          sink_id: SinkId
+        request: QueryMetricInstantRequest
+        response: QueryMetricInstantResponse
+        paginationExemption: Complete bounded mathematical results cannot be paginated or silently truncated.
+        errors: [Unauthenticated, NotFound, InvalidArgument, UnsupportedQuery, QueryBudgetExceeded, Unavailable, DeadlineExceeded]
+      create_alert_rule:
+        docs: Create an alert rule after checking current delegated visibility and metrics Table write authority. Rule storage never grants access to its source.
+        method: PUT
+        path: /api/alert-rules/{rule_id}
+        pathParameters:
+          rule_id: AlertRuleId
+        request: CreateAlertRuleRequest
+        response: AlertRule
+        paginationExemption: One structurally bounded rule definition.
+        errors: [Unauthenticated, NotFound, InvalidArgument, Conflict, Unavailable, DeadlineExceeded]
+      get_alert_rule:
+        docs: Derive the rule's sink from its global identity, then check current delegated source visibility.
+        method: GET
+        path: /api/alert-rules/{rule_id}
+        pathParameters:
+          rule_id: AlertRuleId
+        response: AlertRule
+        paginationExemption: One structurally bounded rule definition.
+        errors: [Unauthenticated, NotFound, Unavailable, DeadlineExceeded]
+      update_alert_rule:
+        docs: Check current delegated source write authority before revision conflicts or idempotent retries. Saving resets evaluation and pending state.
+        method: PATCH
+        path: /api/alert-rules/{rule_id}
+        pathParameters:
+          rule_id: AlertRuleId
+        request: UpdateAlertRuleRequest
+        response: AlertRule
+        paginationExemption: One structurally bounded rule definition.
+        errors: [Unauthenticated, NotFound, InvalidArgument, Conflict, Unavailable, DeadlineExceeded]
+      delete_alert_rule:
+        docs: Tombstone the rule at its expected revision after checking current delegated source write authority. Customer telemetry remains owned by the customer.
+        method: DELETE
+        path: /api/alert-rules/{rule_id}
+        pathParameters:
+          rule_id: AlertRuleId
+        request: DeleteAlertRuleRequest
+        errors: [Unauthenticated, NotFound, InvalidArgument, Conflict, Unavailable, DeadlineExceeded]
+      list_alert_rules:
+        docs: List bounded rule definitions after checking current delegated source visibility. Evaluation state is a separate resource read.
+        method: GET
+        path: /api/sinks/{sink_id}/alert-rules
+        pathParameters:
+          sink_id: SinkId
+        response: AlertRulesResponse
+        paginationExemption: At most one hundred active rule definitions per sink.
+        errors: [Unauthenticated, NotFound, Unavailable, DeadlineExceeded]
+      get_alert_rule_evaluation:
+        docs: Read the current bounded evaluation state after checking current delegated source visibility. Pending and firing conditions do not imply notification delivery.
+        method: GET
+        path: /api/alert-rules/{rule_id}/evaluation
+        pathParameters:
+          rule_id: AlertRuleId
+        response: AlertRuleEvaluationResponse
+        paginationExemption: One bounded evaluation with at most one thousand instances and two MiB persisted state.
+        errors: [Unauthenticated, NotFound, Unavailable, DeadlineExceeded]
+      preview_alert_rule:
+        docs: Evaluate a saved rule with the same current delegated user credential, without changing background state. Disabled rules may be previewed; source authority is still required.
+        method: POST
+        path: /api/alert-rules/{rule_id}/preview
+        pathParameters:
+          rule_id: AlertRuleId
+        request: PreviewAlertRuleRequest
+        response: PreviewAlertRuleResponse
+        paginationExemption: Complete bounded vector results cannot be paginated or silently truncated.
+        errors: [Unauthenticated, NotFound, InvalidArgument, UnsupportedQuery, QueryBudgetExceeded, Unavailable, DeadlineExceeded]
