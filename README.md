@@ -52,7 +52,9 @@ Table write authority, public schema changes and explicit conflict refresh. The 
 returns these native values and supports up to sixteen exact resource filters before result
 limits, including empty strings. Expandable values distinguish nulls from quoted strings and
 show each row's admitting revision beside the selected mapping revision. These source-level
-checks do not extend the earlier remote canonical-filter proofs to configured resource search.
+checks are complemented by the [configured resource data-path proof](docs/resource-runtime-qualification.md):
+seeded mappings pass stock Collector publication and independent installation reads/search.
+Positive delegated-human configuration and query remain unqualified.
 
 Writers [adapt to supported nullable column additions](docs/storage-adapter.md#appending-after-nullable-schema-additions)
 on the exact destination Table version, retaining existing native arrays and filling new
