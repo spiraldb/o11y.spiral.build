@@ -42,6 +42,8 @@ models/service/server/client and TypeScript bindings. Never hand-write duplicate
 manual JSON endpoint clients or UI-specific platform routes. OTLP and OAuth retain the wire
 shapes prescribed by their specifications. Shared internal interfaces are versioned and owned.
 
+Reuse the public Spiral TypeScript packages for supported platform and UI capabilities. Use `@spiraldb/react` theme/controls and appropriate resource or visualization components; use `@spiraldb/sdk` when platform access is needed. Keep the app-specific generated `@o11y/api` client for app-owned routes. Do not substitute private Studio packages, add unused SDK dependencies, or change the BFF authority model just to use SPA auth hooks. This reuse expectation was clarified by the user on 2026-11-07.
+
 Use public Spiral SDK/service contracts. Do not call private engine internals, invent privileged
 service identities, or make lower platform services call higher services through callbacks.
 New platform dependencies require their owning service's architectural review.

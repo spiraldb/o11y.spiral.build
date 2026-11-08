@@ -13,6 +13,8 @@ The accepted architecture is in [DESIGN.md](DESIGN.md); reusable platform owners
 
 This branch is the implementation foundation, not a completed observability service.
 It establishes Rust/TypeScript tooling, generated API bindings and a real health endpoint.
+The browser shell uses the public `@spiraldb/react` theme and controls, with the generated
+`@o11y/api` client for application-owned endpoints.
 Installation, sink management, ingestion and signal queries are delivered by the epic's tasks;
 their acceptance must be verified against real services before they are advertised as working.
 
