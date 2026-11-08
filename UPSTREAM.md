@@ -42,6 +42,28 @@ Older private-Enrichment APIs are not automatically the final public representat
 The app integration task [#14](https://github.com/spiraldb/o11y.spiral.build/issues/14) qualifies
 coverage, row identity, old snapshots and maintenance without rewriting raw telemetry.
 
+## Schema, backfill and policy boundaries
+
+At the pinned `effb33017e`, the public Rust SDK's
+[`Table::alter_schema`](https://github.com/spiraldb/spiraldb/blob/effb33017ee6039e2b0a69528200df81ec61e19d/lang/rust/spiral-sdk/src/table_edit.rs)
+and [column writers](https://github.com/spiraldb/spiraldb/blob/effb33017ee6039e2b0a69528200df81ec61e19d/lang/rust/spiral-sdk/src/column_write.rs)
+can create schema successors and attach or patch additional column data. Unwritten old
+fragments read null for nullable additions; new incoming batches must still match the exact
+destination dtype. Nullable schema evolution does not automatically adapt a fixed input batch.
+Backfill streams Arrow values and writes additional files; avoiding a raw-column rewrite does
+not mean zero I/O. Ordinary commits publish the successor, with conflicts qualified separately.
+
+Eligible added native scalar columns receive Arbor's default statistics policies. Native lists
+retain columnar types but do not automatically receive scalar pruning. No custom aggregate or
+private metadata reader is needed to obtain ordinary nullable column behavior.
+
+The pinned public scan options do not expose exact-version additional-Table aligned
+composition and its coverage/freshness states. The older Enrichment API is not a substitute
+for that representation decision. Table-owned maintenance policy read/set and Project defaults
+were audited on draft PR #9788 head `55adb02`; they are absent from this pin and cached develop
+`8a35cf7`. Do not call the pin's first-party Tasks maintenance path from this app. These source
+facts establish integration boundaries, not a deployed schema/backfill/policy qualification.
+
 ## Vortex extension boundaries
 
 The 2026-11-08 source audit uses Spiral `effb33017e` and Vortex `7d003295`, as pinned by
