@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use futures::future::BoxFuture;
 use o11y_model::{
-    CurrentSink, DomainError, InstallationScope, SinkId, SinkLifecycle, SinkReference,
+    CurrentSink, DomainError, InstallationScope, Signal, SinkId, SinkLifecycle, SinkReference,
     SinkRepository, SinkRevision, SinkSnapshot,
 };
 use serde::{Deserialize, Serialize};
@@ -29,7 +29,21 @@ pub struct NamedSink {
     pub name: String,
     pub logs_binding: Option<TableBinding>,
     pub traces_binding: Option<TableBinding>,
+    pub metrics_binding: Option<TableBinding>,
     pub sink: CurrentSink,
+}
+
+impl NamedSink {
+    /// Return the operational locator for a signal. The snapshot's expected Table ID and
+    /// current platform authorization must still be checked by the host.
+    pub fn binding(&self, signal: &Signal) -> Option<&TableBinding> {
+        match signal {
+            Signal::Logs => self.logs_binding.as_ref(),
+            Signal::Traces => self.traces_binding.as_ref(),
+            Signal::Metrics => self.metrics_binding.as_ref(),
+            _ => None,
+        }
+    }
 }
 
 /// Operational namespace locator. The snapshot's signal Table ID is the separate expected

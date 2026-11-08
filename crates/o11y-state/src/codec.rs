@@ -22,6 +22,8 @@ struct RevisionV1 {
     logs_binding: Option<TableBinding>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     traces_binding: Option<TableBinding>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    metrics_binding: Option<TableBinding>,
     lifecycle: LifecycleV1,
     destinations: Vec<DestinationV1>,
     producers: Vec<String>,
@@ -54,6 +56,7 @@ pub(crate) fn encode(value: &NamedSink) -> Result<Vec<u8>, DomainError> {
         name: value.name.clone(),
         logs_binding: value.logs_binding.clone(),
         traces_binding: value.traces_binding.clone(),
+        metrics_binding: value.metrics_binding.clone(),
         lifecycle: match value.sink.lifecycle {
             SinkLifecycle::Active => LifecycleV1::Active,
             SinkLifecycle::Suspended => LifecycleV1::Suspended,
@@ -96,6 +99,7 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<NamedSink, DomainError> {
         name: record.name,
         logs_binding: record.logs_binding,
         traces_binding: record.traces_binding,
+        metrics_binding: record.metrics_binding,
         sink: CurrentSink {
             lifecycle: match record.lifecycle {
                 LifecycleV1::Active => SinkLifecycle::Active,
@@ -146,6 +150,7 @@ pub(crate) fn validate(value: &NamedSink) -> Result<(), DomainError> {
     for (signal, binding) in [
         (Signal::Logs, &value.logs_binding),
         (Signal::Traces, &value.traces_binding),
+        (Signal::Metrics, &value.metrics_binding),
     ] {
         if let Some(binding) = binding {
             binding.validate()?;

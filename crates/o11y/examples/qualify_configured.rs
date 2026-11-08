@@ -266,6 +266,7 @@ async fn qualify() -> Result<(), &'static str> {
     };
     let named = NamedSink {
         traces_binding: None,
+        metrics_binding: None,
         name: format!("runtime-qualification-{}", fixture.run_id),
         logs_binding: Some(
             LogsBinding::new(fixture.resources.project_id.clone(), "main", TABLE_PATH)

@@ -6,9 +6,10 @@ use async_trait::async_trait;
 use o11y_api::O11yApi;
 use o11y_api::objects::{
     CreateSinkRequest, EditableSinkLifecycle, EnableMetricsRequest, EnableTracesRequest,
-    HealthResponse, HealthStatus, ListSinksRequest, LogOrder, LogRow, LogTruncation,
-    LogsBinding as WireLogsBinding, LookupTraceRequest, O11yError, SearchLogsRequest,
-    SearchLogsResponse, SearchMetricPointsRequest, SearchMetricPointsResponse, SearchTracesRequest,
+    Float64Bits, HealthResponse, HealthStatus, ListSinksRequest, LogOrder, LogRow, LogTruncation,
+    LogsBinding as WireLogsBinding, LookupTraceRequest, MetricFamily, MetricOrder, MetricPoint,
+    MetricTruncation, MetricsDestination, O11yError, SearchLogsRequest, SearchLogsResponse,
+    SearchMetricPointsRequest, SearchMetricPointsResponse, SearchTracesRequest,
     SearchTracesResponse, Sink, SinkId, SinkLifecycle as WireLifecycle, SinkPage, SpanRow,
     TraceDestination, TraceOrder, TraceTruncation, UpdateSinkRequest,
 };
@@ -19,9 +20,11 @@ use o11y_model::{
 };
 use o11y_state::{LogsBinding, NamedSink, PostgresSinkDatabase};
 use o11y_storage::{
-    LogSearchLimit, SearchLogsRequest as DomainSearchRequest,
-    SearchTracesRequest as DomainTraceRequest, SpiralLogsSearcher, SpiralTracesSearcher,
-    TraceSearchLimit, TraceSelection, logs_schema, traces_schema,
+    LogSearchLimit, MetricPointRow, MetricSearchLimit, MetricSelection,
+    SearchLogsRequest as DomainSearchRequest, SearchMetricsRequest as DomainMetricRequest,
+    SearchMetricsResult, SearchTracesRequest as DomainTraceRequest, SpiralLogsSearcher,
+    SpiralMetricsSearcher, SpiralTracesSearcher, TraceSearchLimit, TraceSelection, logs_schema,
+    metrics_schema, traces_schema,
 };
 use spiral::api::scandal::objects::ScandalError;
 use spiral::{Error as SdkError, PublishError, ScanOptions, Table};
@@ -37,6 +40,8 @@ const MAX_SEARCH_BYTES: usize = 4 * 1024 * 1024;
 const LOGS_SCHEMA_V1: Uuid = Uuid::from_u128(0x914b1e43_7696_4dbb_9b65_6137b10f753c);
 const TRACES_SCHEMA_V1: Uuid = Uuid::from_u128(0x5033820e_b9a8_41f6_a061_4ee5183b1782);
 const TRACES_PROCESSOR_V1: Uuid = Uuid::from_u128(0x72b875f0_0d89_4340_8f86_8675d8ebc39b);
+const METRICS_SCHEMA_V1: Uuid = Uuid::from_u128(0xad721eff_bf34_4ae2_9c0b_1d073219a0e9);
+const METRICS_PROCESSOR_V1: Uuid = Uuid::from_u128(0x9f20d645_588c_4fd7_81f9_d63a7cba2795);
 const LOGS_PROCESSOR_V1: Uuid = Uuid::from_u128(0xb9e49b41_3579_4f4c_a272_d580a9562e03);
 
 /// One configured backend. Database lookup is never authorization: every resource request
@@ -65,27 +70,22 @@ impl ControlPlane {
         &self,
         context: &DelegatedContext,
         named: NamedSink,
-    ) -> ControlResult<(NamedSink, Table)> {
+    ) -> ControlResult<(NamedSink, Vec<Table>)> {
         if named.sink.snapshot.installation
             != *context.require_installation().map_err(auth_error)?
         {
             return Err(not_found());
         }
-        let (binding, destination) = configuration(&named, Signal::Logs)?;
-        let table = self.visible_table(context, binding, destination).await?;
-        if named.traces_binding.is_some()
-            || named
-                .sink
-                .snapshot
-                .destinations
-                .iter()
-                .any(|d| d.signal == Signal::Traces)
-        {
-            let (binding, destination) = configuration(&named, Signal::Traces)?;
-            self.visible_table(context, binding, destination).await?;
+        // Logs remain mandatory; every configured signal must be visible under this same user.
+        configuration(&named, Signal::Logs)?;
+        let mut tables = Vec::with_capacity(named.sink.snapshot.destinations.len());
+        for destination in &named.sink.snapshot.destinations {
+            let (binding, destination) = configuration(&named, destination.signal.clone())?;
+            tables.push(self.visible_table(context, binding, destination).await?);
         }
-        Ok((named, table))
+        Ok((named, tables))
     }
+
     async fn visible_table(
         &self,
         context: &DelegatedContext,
@@ -114,23 +114,13 @@ impl ControlPlane {
     async fn authorize_write(
         &self,
         context: &DelegatedContext,
-        named: &NamedSink,
-        logs: &Table,
+        tables: &[Table],
     ) -> ControlResult<()> {
-        context
-            .authorize_configuration_write(
-                TableId(logs.identity().resource_id),
-                VersionId(logs.identity().version_id),
-            )
-            .await
-            .map_err(auth_error)?;
-        if named.traces_binding.is_some() {
-            let (binding, destination) = configuration(named, Signal::Traces)?;
-            let traces = self.visible_table(context, binding, destination).await?;
+        for table in tables {
             context
                 .authorize_configuration_write(
-                    TableId(traces.identity().resource_id),
-                    VersionId(traces.identity().version_id),
+                    TableId(table.identity().resource_id),
+                    VersionId(table.identity().version_id),
                 )
                 .await
                 .map_err(auth_error)?;
@@ -190,7 +180,7 @@ impl ControlPlane {
         &self,
         context: &DelegatedContext,
         id: SinkId,
-    ) -> ControlResult<(NamedSink, Table)> {
+    ) -> ControlResult<(NamedSink, Vec<Table>)> {
         let store = self
             .database
             .installation(context.require_installation().map_err(auth_error)?.clone());
@@ -209,7 +199,7 @@ impl ControlPlane {
             return Err(not_found());
         }
         let (named, table) = self.visible(context, named).await?;
-        self.authorize_write(context, &named, &table).await?;
+        self.authorize_write(context, &table).await?;
         let (binding, _) = configuration(&named, Signal::Logs)?;
         let mut old = named
             .sink
@@ -314,7 +304,7 @@ impl ControlPlane {
             _ => return Err(invalid()),
         };
         let (mut named, table) = self.load(&context, sink_id).await?;
-        self.authorize_write(&context, &named, &table).await?;
+        self.authorize_write(&context, &table).await?;
         if named.sink.snapshot.reference.revision != request.expected_revision {
             return Err(O11yError::Conflict {});
         }
@@ -355,6 +345,7 @@ impl ControlPlane {
             .await?;
         let named = NamedSink {
             traces_binding: None,
+            metrics_binding: None,
             name: request.name.clone(),
             logs_binding: Some(binding),
             sink: CurrentSink {
@@ -397,21 +388,23 @@ impl ControlPlane {
             Err(error) => Err(state_error(error)),
         }
     }
-    async fn enable_traces_inner(
+    async fn enable_signal_inner(
         &self,
         auth: AuthHeader,
         id: SinkId,
-        request: EnableTracesRequest,
+        expected_revision: SinkRevision,
+        signal: Signal,
     ) -> ControlResult<Sink> {
         let context = self.context(&auth).await?;
-        let (mut named, table) = self.load(&context, id.clone()).await?;
-        self.authorize_write(&context, &named, &table).await?;
-        if named.traces_binding.is_some() {
-            if named.sink.snapshot.reference.revision == request.expected_revision {
+        let (mut named, tables) = self.load(&context, id.clone()).await?;
+        self.authorize_write(&context, &tables).await?;
+        if named.binding(&signal).is_some() {
+            if named.sink.snapshot.reference.revision == expected_revision {
                 return to_wire(named);
             }
-            // Only the exact previous enable operation is an idempotent retry; later edits conflict.
-            if request.expected_revision.0.0.checked_add(1)
+            // An ambiguous enable retry is exact only if removing that single addition restores
+            // the complete previous configuration. Later edits or another enable must conflict.
+            if expected_revision.0.0.checked_add(1)
                 == Some(named.sink.snapshot.reference.revision.0.0)
             {
                 let previous = self
@@ -419,50 +412,94 @@ impl ControlPlane {
                     .directory()
                     .retained_named(SinkReference {
                         id,
-                        revision: request.expected_revision.clone(),
+                        revision: expected_revision.clone(),
                     })
                     .await
                     .map_err(state_error)?;
-                let mut without_traces = named.clone();
-                without_traces.traces_binding = None;
-                without_traces
+                let mut previous_candidate = named.clone();
+                *optional_binding_mut(&mut previous_candidate, &signal)? = None;
+                previous_candidate
                     .sink
                     .snapshot
                     .destinations
-                    .retain(|d| d.signal != Signal::Traces);
-                without_traces.sink.snapshot.reference.revision = request.expected_revision;
-                if without_traces == previous {
+                    .retain(|destination| destination.signal != signal);
+                previous_candidate.sink.snapshot.reference.revision = expected_revision;
+                if previous_candidate == previous {
                     return to_wire(named);
                 }
             }
             return Err(O11yError::Conflict {});
         }
-        if named.sink.snapshot.reference.revision != request.expected_revision {
+        if named.sink.snapshot.reference.revision != expected_revision {
             return Err(O11yError::Conflict {});
         }
+        let (suffix, empty, processing) = match signal {
+            Signal::Traces => (
+                "spans",
+                RecordBatch::new_empty(traces_schema()),
+                ProcessingRevision {
+                    schema: TRACES_SCHEMA_V1,
+                    processor: TRACES_PROCESSOR_V1,
+                },
+            ),
+            Signal::Metrics => (
+                "points",
+                RecordBatch::new_empty(metrics_schema()),
+                ProcessingRevision {
+                    schema: METRICS_SCHEMA_V1,
+                    processor: METRICS_PROCESSOR_V1,
+                },
+            ),
+            _ => return Err(invalid()),
+        };
         let (logs, _) = configuration(&named, Signal::Logs)?;
         let binding = LogsBinding::new(
             logs.project_id.clone(),
             logs.branch.clone(),
-            format!("o11y_{}_spans", id.0.simple()),
+            format!("o11y_{}_{suffix}", id.0.simple()),
         )
         .map_err(|_| invalid())?;
-        let spans = self
-            .provision(&context, &binding, RecordBatch::new_empty(traces_schema()))
-            .await?;
-        named.traces_binding = Some(binding);
+        let table = self.provision(&context, &binding, empty).await?;
+        *optional_binding_mut(&mut named, &signal)? = Some(binding);
         named.sink.snapshot.destinations.push(SignalDestination {
-            signal: Signal::Traces,
-            table_id: TableId(spans.identity().resource_id),
-            processing: ProcessingRevision {
-                schema: TRACES_SCHEMA_V1,
-                processor: TRACES_PROCESSOR_V1,
-            },
+            signal,
+            table_id: TableId(table.identity().resource_id),
+            processing,
         });
         let store = self
             .database
             .installation(context.require_installation().map_err(auth_error)?.clone());
         to_wire(store.replace(named).await.map_err(state_error)?)
+    }
+    async fn metric_points_inner(
+        &self,
+        auth: AuthHeader,
+        id: SinkId,
+        request: SearchMetricPointsRequest,
+    ) -> ControlResult<SearchMetricPointsResponse> {
+        let request = metric_request(request)?;
+        let context = self.context(&auth).await?;
+        let (named, _) = self.load(&context, id).await?;
+        let (binding, destination) = configuration(&named, Signal::Metrics)?;
+        let project = context
+            .client()
+            .map_err(auth_error)?
+            .project(&binding.project_id)
+            .map_err(|_| unavailable())?;
+        let searcher = SpiralMetricsSearcher::new(
+            project,
+            binding.branch.clone(),
+            binding.path.clone(),
+            context.require_installation().map_err(auth_error)?.clone(),
+            destination.table_id.clone(),
+        )
+        .map_err(domain_error)?;
+        metric_response(
+            searcher
+                .search(&named.sink.snapshot, request)
+                .await
+                .map_err(domain_error)?,
+        )
     }
     async fn traces_inner(
         &self,
@@ -631,22 +668,25 @@ impl ControlPlane {
 
 #[async_trait]
 impl O11yApi for ControlPlane {
-    // Replaced by configured metrics implementation before advertising metrics setup.
     async fn enable_metrics(
         &self,
-        _: AuthHeader,
-        _: SinkId,
-        _: EnableMetricsRequest,
+        auth: AuthHeader,
+        id: SinkId,
+        request: EnableMetricsRequest,
     ) -> ApiResult<Sink> {
-        Err(unavailable().into())
+        self.enable_signal_inner(auth, id, request.expected_revision, Signal::Metrics)
+            .await
+            .map_err(Into::into)
     }
     async fn search_metric_points(
         &self,
-        _: AuthHeader,
-        _: SinkId,
-        _: SearchMetricPointsRequest,
+        auth: AuthHeader,
+        id: SinkId,
+        request: SearchMetricPointsRequest,
     ) -> ApiResult<SearchMetricPointsResponse> {
-        Err(unavailable().into())
+        self.metric_points_inner(auth, id, request)
+            .await
+            .map_err(Into::into)
     }
     async fn enable_traces(
         &self,
@@ -654,7 +694,7 @@ impl O11yApi for ControlPlane {
         id: SinkId,
         request: EnableTracesRequest,
     ) -> ApiResult<Sink> {
-        self.enable_traces_inner(auth, id, request)
+        self.enable_signal_inner(auth, id, request.expected_revision, Signal::Traces)
             .await
             .map_err(Into::into)
     }
@@ -743,7 +783,7 @@ fn configuration(
         .snapshot
         .destinations
         .iter()
-        .any(|d| !matches!(d.signal, Signal::Logs | Signal::Traces))
+        .any(|d| !matches!(d.signal, Signal::Logs | Signal::Traces | Signal::Metrics))
     {
         return Err(not_found());
     }
@@ -754,15 +794,129 @@ fn configuration(
         .iter()
         .find(|d| d.signal == signal)
         .ok_or_else(not_found)?;
-    let binding = match signal {
-        Signal::Logs => &named.logs_binding,
-        Signal::Traces => &named.traces_binding,
-        _ => return Err(not_found()),
-    }
-    .as_ref()
-    .ok_or_else(not_found)?;
+    let binding = named.binding(&signal).ok_or_else(not_found)?;
     binding.validate().map_err(|_| not_found())?;
     Ok((binding, destination))
+}
+fn optional_binding_mut<'a>(
+    named: &'a mut NamedSink,
+    signal: &Signal,
+) -> ControlResult<&'a mut Option<LogsBinding>> {
+    match signal {
+        Signal::Traces => Ok(&mut named.traces_binding),
+        Signal::Metrics => Ok(&mut named.metrics_binding),
+        _ => Err(invalid()),
+    }
+}
+fn metric_request(request: SearchMetricPointsRequest) -> ControlResult<DomainMetricRequest> {
+    let selection = match (request.metric_name, request.series_key) {
+        (Some(name), None) => MetricSelection::Name(name),
+        (None, Some(key)) => {
+            if key.len() > 128 * 1024
+                || key.len() % 2 != 0
+                || !key
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+            {
+                return Err(invalid());
+            }
+            let bytes = key
+                .as_bytes()
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|pair| {
+                    // Both bytes are already checked lowercase ASCII hex.
+                    let nibble = |value: u8| {
+                        if value <= b'9' {
+                            value - b'0'
+                        } else {
+                            value - b'a' + 10
+                        }
+                    };
+                    nibble(pair[0]) * 16 + nibble(pair[1])
+                })
+                .collect();
+            MetricSelection::SeriesKey(bytes)
+        }
+        _ => return Err(invalid()),
+    };
+    let request = DomainMetricRequest {
+        selection,
+        start_time_unix_nanos: request.start_time_unix_nano.0,
+        end_time_unix_nanos: request.end_time_unix_nano.0,
+        service_name: request.service_name,
+        max_points: usize::try_from(request.limit.unwrap_or(200)).map_err(|_| invalid())?,
+        max_response_bytes: MAX_SEARCH_BYTES,
+        deadline: Instant::now() + Duration::from_secs(20),
+    };
+    request.validate().map_err(domain_error)?;
+    Ok(request)
+}
+fn metric_point(row: MetricPointRow) -> ControlResult<MetricPoint> {
+    Ok(MetricPoint {
+        metric_name: row.metric_name,
+        unit: row.unit,
+        description: row.description,
+        family: match row.family {
+            0 => MetricFamily::Gauge,
+            1 => MetricFamily::Sum,
+            2 => MetricFamily::Histogram,
+            3 => MetricFamily::ExponentialHistogram,
+            4 => MetricFamily::Summary,
+            _ => return Err(unavailable()),
+        },
+        aggregation_temporality: row.aggregation_temporality,
+        is_monotonic: row.is_monotonic,
+        start_time_unix_nano: row.start_time_unix_nano.into(),
+        time_unix_nano: row.time_unix_nano.into(),
+        ingested_at_unix_nano: row.ingested_at_unix_nano.into(),
+        service_name: row.service_name,
+        flags: row.flags,
+        value_int: row.value_int.map(Into::into),
+        value_double_bits: row
+            .value_double
+            .map(|value| Float64Bits(value.to_bits().into())),
+        count: row.count.map(Into::into),
+        sum_bits: row.sum.map(|value| Float64Bits(value.to_bits().into())),
+        min_bits: row.min.map(|value| Float64Bits(value.to_bits().into())),
+        max_bits: row.max.map(|value| Float64Bits(value.to_bits().into())),
+        series_key: hex_id(&row.series_key),
+    })
+}
+fn metric_response(result: SearchMetricsResult) -> ControlResult<SearchMetricPointsResponse> {
+    let mut response = SearchMetricPointsResponse {
+        table_id: result.table_id.0,
+        version_id: result.version_id.0,
+        order: MetricOrder::Stored,
+        points: Vec::new(),
+        truncation: result.truncation.map(|value| match value {
+            MetricSearchLimit::Points => MetricTruncation::Points,
+            MetricSearchLimit::ResponseBytes => MetricTruncation::ResponseBytes,
+        }),
+    };
+    let mut bytes = serde_json::to_vec(&response)
+        .map_err(|_| unavailable())?
+        .len();
+    for point in result.points {
+        let point = metric_point(point)?;
+        let cost = serde_json::to_vec(&point).map_err(|_| unavailable())?.len()
+            + usize::from(!response.points.is_empty());
+        if bytes + cost > MAX_SEARCH_BYTES - 256 {
+            response.truncation = Some(MetricTruncation::ResponseBytes);
+            break;
+        }
+        bytes += cost;
+        response.points.push(point);
+    }
+    if serde_json::to_vec(&response)
+        .map_err(|_| unavailable())?
+        .len()
+        > MAX_SEARCH_BYTES
+    {
+        return Err(unavailable());
+    }
+    Ok(response)
 }
 fn parse_trace_id(value: &str) -> ControlResult<[u8; 16]> {
     if value.len() != 32 || !value.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -792,8 +946,21 @@ fn to_wire(named: NamedSink) -> ControlResult<Sink> {
     } else {
         None
     };
+    let metrics = if named.metrics_binding.is_some() {
+        let (binding, destination) = configuration(&named, Signal::Metrics)?;
+        Some(MetricsDestination {
+            table_id: destination.table_id.0,
+            binding: WireLogsBinding {
+                project_id: binding.project_id.clone(),
+                branch: binding.branch.clone(),
+                path: binding.path.clone(),
+            },
+        })
+    } else {
+        None
+    };
     Ok(Sink {
-        metrics: None,
+        metrics,
         id: named.sink.snapshot.reference.id.clone(),
         name: named.name.clone(),
         revision: named.sink.snapshot.reference.revision.clone(),

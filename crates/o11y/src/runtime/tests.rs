@@ -127,6 +127,7 @@ fn routing_requires_exact_admitted_revision_and_retained_locator() {
     let snapshot = snapshot();
     let retained = NamedSink {
         traces_binding: None,
+        metrics_binding: None,
         name: "runtime".into(),
         sink: CurrentSink {
             snapshot: snapshot.clone(),
@@ -279,6 +280,7 @@ fn trace_routing_uses_the_retained_signal_binding_and_expected_table_identity() 
         processing: snapshot.destinations[0].processing.clone(),
     });
     let retained = NamedSink {
+        metrics_binding: None,
         name: "signals".into(),
         logs_binding: Some(LogsBinding::new("project", "main", "logs/retained").unwrap()),
         traces_binding: Some(LogsBinding::new("project", "main", "spans/retained").unwrap()),
@@ -301,6 +303,50 @@ fn trace_routing_uses_the_retained_signal_binding_and_expected_table_identity() 
     missing.traces_binding = None;
     assert!(matches!(
         checked_target(&snapshot, missing, Signal::Traces),
+        Err(PublishError::NotFound)
+    ));
+}
+
+#[test]
+fn metrics_routing_requires_exact_retained_revision_and_does_not_reload_current_locator() {
+    let mut snapshot = snapshot();
+    snapshot.reference.revision = SinkRevision(2.into());
+    let metric_table = TableId(Uuid::new_v4());
+    snapshot.destinations.push(SignalDestination {
+        signal: Signal::Metrics,
+        table_id: metric_table.clone(),
+        processing: snapshot.destinations[0].processing.clone(),
+    });
+    let retained = NamedSink {
+        name: "historical metrics".into(),
+        logs_binding: Some(LogsBinding::new("project", "main", "logs/old").unwrap()),
+        traces_binding: None,
+        metrics_binding: Some(LogsBinding::new("project", "main", "points/retained").unwrap()),
+        sink: CurrentSink {
+            snapshot: snapshot.clone(),
+            lifecycle: SinkLifecycle::Active,
+        },
+    };
+    let target = checked_target(&snapshot, retained.clone(), Signal::Metrics).unwrap();
+    assert_eq!(target.binding.path, "points/retained");
+    assert_eq!(target.table_id, metric_table);
+    let mut newer = retained.clone();
+    newer.sink.snapshot.reference.revision = SinkRevision(3.into());
+    newer.metrics_binding = Some(LogsBinding::new("project", "main", "points/current").unwrap());
+    assert!(matches!(
+        checked_target(&snapshot, newer, Signal::Metrics),
+        Err(PublishError::NotFound)
+    ));
+    let mut missing = retained.clone();
+    missing.metrics_binding = None;
+    assert!(matches!(
+        checked_target(&snapshot, missing, Signal::Metrics),
+        Err(PublishError::NotFound)
+    ));
+    let mut wrong = retained;
+    wrong.sink.snapshot.destinations[1].table_id = TableId(Uuid::new_v4());
+    assert!(matches!(
+        checked_target(&snapshot, wrong, Signal::Metrics),
         Err(PublishError::NotFound)
     ));
 }

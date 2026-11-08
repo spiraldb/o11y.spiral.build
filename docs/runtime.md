@@ -1,7 +1,7 @@
 # Configured local/proxy runtime
 
 `o11y::runtime::configured_router()` composes the real generated control-plane
-routes and synchronous OTLP logs/traces intake over HTTP/protobuf and standard gRPC. It returns None only when no configured
+routes and synchronous OTLP logs/traces/metrics intake over HTTP/protobuf and standard gRPC. It returns None only when no configured
 runtime variables are present; the caller can then serve the default health shell.
 Partial, invalid or unauthorized configuration returns an opaque startup error and
 must stop startup. It never converts such an error into an unconfigured shell.
@@ -74,7 +74,9 @@ limits use generated contract errors, not hand-written JSON. OTLP keeps its own
 16-request/30-second/1-MiB limits and protobuf failures. The HTTP and gRPC intake share one semaphore and full-request deadlines. Standard gRPC
 method paths derive routing from the verified exact-sink audience in Authorization.
 The listener/proxy must support HTTP/2 (h2c on local loopback or TLS/ALPN publicly);
-HTTP/protobuf uses `/sinks/{id}/v1/logs` and `/sinks/{id}/v1/traces`. Compression remains
+HTTP/protobuf uses `/sinks/{id}/v1/logs`, `/sinks/{id}/v1/traces` and
+`/sinks/{id}/v1/metrics`. The standard gRPC MetricsService is enabled with the
+logs/traces services through `all_signals_router`. Compression remains
 unsupported. The routers merge with one custom fallback.
 
 The listening server/reverse proxy must bound connections, raw header parsing,

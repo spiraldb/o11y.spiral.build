@@ -105,6 +105,7 @@ fn scope() -> InstallationScope {
 fn sink(scope: &InstallationScope) -> NamedSink {
     NamedSink {
         traces_binding: None,
+        metrics_binding: None,
         name: "production".into(),
         logs_binding: None,
         sink: CurrentSink {
@@ -682,7 +683,7 @@ async fn shared_database_scopes_page_locators_and_retained_codec_roundtrip() {
 }
 
 #[tokio::test]
-async fn trace_bindings_roundtrip_without_changing_historical_log_bindings() {
+async fn signal_bindings_roundtrip_without_changing_historical_locators() {
     let db = Database::start().await;
     let scope = scope();
     let store = db.store(&scope).await;
@@ -708,6 +709,40 @@ async fn trace_bindings_roundtrip_without_changing_historical_log_bindings() {
         .unwrap();
     assert_eq!(historical, original);
     assert!(historical.traces_binding.is_none());
+    let mut metrics = next.clone();
+    metrics.metrics_binding =
+        Some(LogsBinding::new("project_trace_state", "main", "points").unwrap());
+    let metrics = store.replace(metrics).await.unwrap();
+    assert_eq!(
+        restarted
+            .directory()
+            .retained_named(next.sink.snapshot.reference.clone())
+            .await
+            .unwrap(),
+        next
+    );
+    assert!(next.metrics_binding.is_none());
+    let latest = restarted
+        .installation(next.sink.snapshot.installation.clone())
+        .named(next.sink.snapshot.reference.id.clone())
+        .await
+        .unwrap();
+    assert_eq!(latest, metrics);
+    assert_eq!(latest.binding(&Signal::Metrics).unwrap().path, "points");
+    assert_eq!(
+        store.replace(next.clone()).await,
+        Err(DomainError::Conflict)
+    );
+    let mut without_metrics = metrics.clone();
+    without_metrics
+        .sink
+        .snapshot
+        .destinations
+        .retain(|destination| destination.signal != Signal::Metrics);
+    assert_eq!(
+        store.replace(without_metrics).await,
+        Err(DomainError::Invalid)
+    );
     let mut invalid = next;
     invalid
         .sink

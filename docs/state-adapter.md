@@ -30,19 +30,21 @@ requires its own current renewable installation authorization. Do not accept an
 untrusted scope merely because a caller supplied it. The adapter is not a replacement
 for platform permission or suspension checks.
 
-Construct `NamedSink { name, logs_binding, sink: CurrentSink { snapshot, lifecycle } }`
-with domain models. `logs_binding` is optional for historical configurations. A
-`LogsBinding { project_id, branch, path }` is an operational namespace locator,
-validated with the public SDK's Project ID, branch and resource-address types.
-The path cannot carry an `@ref` because branch is already explicit. The logs
-Table UUID in the snapshot remains the separate expected resource identity:
-resolve the locator through the authorized SDK and require that exact Table ID.
-A Project locator is not an authorization claim or a substitute for deriving the
-actual Table's ownership from SDK metadata. Do not fill a missing path with the
-Table UUID or silently route to a different Table if a namespace binding moves.
-A locator requires a logs destination; version 1 metadata without the optional
-field continues to decode as None. No committed migration was changed. `create` requires revision 1. `replace` takes the expected current reference,
-locks that sink row transactionally and assigns revision +1, returning the new value.
+Construct `NamedSink` with a name, optional logs/traces/metrics bindings, and the
+`CurrentSink` snapshot/lifecycle. `NamedSink::binding` selects an operational locator;
+it does not confer authority. `TableBinding { project_id, branch, path }` (also
+available through the `LogsBinding` compatibility alias) is validated with the
+public SDK's Project ID, branch and resource-address types. The path cannot carry
+an `@ref` because branch is already explicit. Each signal's Table UUID in the
+snapshot remains the separate expected identity: resolve the locator through the
+authorized SDK and require that exact ID. A Project locator is not an authorization
+claim or a substitute for deriving actual Table ownership from SDK metadata. Do not
+fill a missing path with the Table UUID or silently route to a different Table if
+a namespace binding moves. A locator requires its corresponding signal destination;
+v1 metadata without an optional field continues to decode as None. No committed
+migration was changed. `create` requires revision 1. `replace` takes the expected
+current reference, locks that sink row transactionally and assigns revision +1,
+returning the new value.
 Changing the name, destinations, processor, schema, producer allowlist or lifecycle
 uses the same CAS boundary. Concurrent writers return `Conflict`; reload and decide
 whether the intended update is still valid. `set_lifecycle` performs the same CAS.
@@ -56,7 +58,7 @@ bounded storage pages to build an authorized result. Concurrent changes are not 
 multi-page snapshot. The legacy `list` remains available for internal callers. `retained` returns
 an exact historical snapshot, including after deletion or uninstall. The trusted
 directory additionally offers `named(id)` and `retained_named(reference)`, retaining
-the name, lifecycle and logs locator from that exact revision. Dynamic intake
+the name, lifecycle and signal locators from that exact revision. Dynamic intake
 routing must use the admitted revision's retained locator and expected Table ID,
 not a second current-config read. These global reads are not browser authorization. Historical names
 and lifecycle are also preserved in the complete export.
@@ -84,9 +86,10 @@ replication, disaster recovery, throughput or latency.
 
 Relational keys bind each payload to its installation, sink and revision. An owned,
 strict, versioned persistence codec stores the remaining configuration as bytes;
-it is not endpoint JSON or arbitrary claim storage. The optional logs locator is validated on encode/decode and retained by export/import.
-Unknown fields/versions, signals,
-duplicate signals/producers, zero/overflow revisions and invalid names are rejected.
+it is not endpoint JSON or arbitrary claim storage. Optional logs, traces and
+metrics locators default to absent when reading old v1 records. They are validated on encode/decode and retained by export/import without
+editing committed migrations or changing earlier revision bytes.
+Unknown fields/versions, signals, duplicate signals/producers, zero/overflow revisions and invalid names are rejected.
 Reads verify payload identities against relational keys, failing closed on corruption.
 The app API must not give untrusted clients direct database access. Operators with
 SQL write privileges can corrupt state; backup/restore and access control remain

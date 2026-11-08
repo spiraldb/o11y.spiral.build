@@ -152,6 +152,7 @@ impl Fixture {
             let locator = format!("logs_{index}");
             let value = NamedSink {
                 traces_binding: None,
+                metrics_binding: None,
                 name: format!("sink-{index}"),
                 logs_binding: Some(LogsBinding::new(PROJECT, "main", locator.clone()).unwrap()),
                 sink: CurrentSink {
@@ -741,3 +742,6 @@ fn trace_lookup_ids_are_exact_nonzero_binary_ids() {
         ));
     }
 }
+
+#[path = "metrics_tests.rs"]
+mod metrics_tests;

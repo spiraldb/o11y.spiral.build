@@ -17,7 +17,7 @@ installation, actor and scope restrictions. No ambient, producer or background
 installation credential can replace it. A cached database row is not authorization.
 
 The database facade is installation-scoped. Before exposing a sink, the backend
-resolves its stored namespace binding with the delegated client, verifies the stable
+resolves every enabled namespace binding once with the delegated client, verifies the stable
 signal Table IDs, and performs an actual public `tables().get_version` read. The returned
 owning Project must match the locator. Native Table UUIDs are never passed as generic
 Authz resource IDs. Missing/denied resources, other installations, deleted/uninstalled
@@ -27,7 +27,9 @@ visible and editable. Table read failures that are transient abort the request w
 No hidden count, parent ID or partial successful page is exposed.
 
 Configuration writes additionally call `authorize_configuration_write` for the old
-existing destinations before comparing or changing its revision. That helper derives
+existing destinations before comparing or changing its revision. The same resolved
+Table vector is used for these checks; no separate routing lookup substitutes a
+different revision or identity. That helper derives
 the owning Project from the authorized exact Table read, then checks delegable
 `table:write` on that Project with the same credential. Permission changes can race
 subsequent operations; these are ordinary platform revocation semantics, not a
@@ -88,6 +90,40 @@ the initial UI/API projects identity, timing, service, operation, status and rel
 Duplicates and late/missing parents remain visible. This baseline does not establish
 an index, bounded physical scan bytes, newest-first order or trace completeness.
 
+## Enabling and selecting raw metric points
+
+The generated `enableMetrics` operation (`PUT /api/sinks/{sink_id}/metrics`) takes
+only the expected revision and uses the same checked enable/CAS path as traces.
+It creates or schema-checks `o11y_<sink-uuid-without-hyphens>_points` in the existing
+logs Project and branch, then records its stable Table ID, optional metrics locator
+and fixed app V1 processing identities. Logs, traces, allowlist and lifecycle remain
+in that same revision. Every read and mutation, including an idempotent retry,
+checks all enabled destinations with the same incoming delegated user client.
+An exact immediately preceding enable retry is recognized only if removing that
+one signal restores the complete previous configuration; later edits or another
+signal enable do not qualify. Historical locators remain attached to their exact
+retained revisions.
+
+`searchMetricPoints` selects exactly one nonempty metric name (at most 1,024 UTF-8
+bytes) or canonical lowercase even-length hexadecimal series key. The decoded key
+must have the canonical V1 prefix and be at most 64 KiB. It validates this XOR,
+service-name bounds, an inclusive-start/exclusive-end point-observation-time window,
+and point limit 1–1,000 (default 200) before platform query work. The native query
+uses the same delegated client, applies predicates before the N+1 bound, and has a
+20-second deadline. Final generated JSON is capped at 4 MiB after escaping and
+metadata, with explicit point/response-byte truncation and exact Table/version.
+Stored order and exhausted matching scan do not imply stream completeness or a
+physical scan-byte bound.
+
+The response contains raw point projections and canonical series keys. Signed
+integers use generated decimal int64 strings; floating values use `Float64Bits`,
+exact decimal uint64 bit patterns preserving NaN payloads, infinities and negative
+zero. Absence stays absent, including a missing numeric value on a point marked
+`NO_RECORDED_VALUE`; flags are retained without interpreting it as zero. Unknown
+persisted families fail closed. Histogram arrays, quantiles, exemplars and complete
+OTLP context remain in the canonical customer Table. No deduplication, accumulation,
+rate conversion, rollup or PromQL evaluation is provided by this raw-point route.
+
 ## Listing and search
 
 List page sizes are 1–100, default 50. SQL pages have at most 101 rows and use UUID
@@ -129,7 +165,9 @@ and HTTP clients talk to explicit loopback Authz/Apps/Catalog/Table fixtures. Te
 cover two delegated users, authorization before pagination, visible cursor behavior,
 hidden/missing equivalence, concurrent CAS, retained old configuration, old-destination
 write denial, idempotent existing creation parameters, cross-installation collisions,
-legacy bindings, validation and dependency/corruption failures without partial success.
+legacy bindings, metrics enable/CAS/retry/denial, exact numeric wire codecs, final
+JSON byte bounds, selector validation and dependency/corruption failures without
+partial success.
 These fixtures do not claim deployed delegated-user qualification, new-Table creation
 fault injection or live HTTP search execution. Those remain opt-in service/browser
 integration work; this change creates no cloud resources or deployments.
