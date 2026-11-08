@@ -5,6 +5,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use spiral_contract::error::{ErrorEnvelope, ServiceError};
 use spiral_contract::safelong::{SafeLong, SafeUnsignedLong};
 use spiral_contract::strict::{DeserializeStrict, Strict};
+use std::collections::BTreeMap;
 use std::error::Error as StdError;
 use std::fmt::{self, Display, Formatter};
 use uuid::Uuid;
@@ -508,7 +509,35 @@ impl<'de> DeserializeStrict<'de> for LogResourceColumnsResponse {
     }
 }
 
-/// LogRow contract value.
+/// Exact case-sensitive equality on a configured native resource-string column. Empty strings match present empty values; null values do not match. Column names are literal identifiers, not expressions.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LogResourceFilter {
+    /// Contract field columnName.
+    #[serde(rename = "columnName")]
+    pub column_name: String,
+    /// Contract field value.
+    #[serde(rename = "value")]
+    pub value: String,
+}
+impl<'de> DeserializeStrict<'de> for LogResourceFilter {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "columnName")]
+            column_name: Strict<String>,
+            #[serde(rename = "value")]
+            value: Strict<String>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            column_name: wire.column_name.0,
+            value: wire.value.0,
+        })
+    }
+}
+
+/// Stored native values at the response Table version. sinkRevision identifies the admitting configuration for this row; it can differ from the response's mapping revision. Resource values retain null and empty strings. Null is not a backfill-coverage or original-attribute provenance claim.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LogRow {
     /// Contract field bodyText.
@@ -527,6 +556,9 @@ pub struct LogRow {
     /// Contract field observedTimeUnixNano.
     #[serde(rename = "observedTimeUnixNano")]
     pub observed_time_unix_nano: SafeUnsignedLong,
+    /// Contract field resourceValues.
+    #[serde(rename = "resourceValues")]
+    pub resource_values: BTreeMap<String, Option<String>>,
     /// Contract field serviceName.
     #[serde(rename = "serviceName")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -537,6 +569,9 @@ pub struct LogRow {
     /// Contract field severityText.
     #[serde(rename = "severityText")]
     pub severity_text: String,
+    /// Contract field sinkRevision.
+    #[serde(rename = "sinkRevision")]
+    pub sink_revision: SinkRevision,
     /// Contract field spanId.
     #[serde(rename = "spanId")]
     pub span_id: String,
@@ -563,6 +598,8 @@ impl<'de> DeserializeStrict<'de> for LogRow {
             ingested_at_unix_nano: Strict<SafeUnsignedLong>,
             #[serde(rename = "observedTimeUnixNano")]
             observed_time_unix_nano: Strict<SafeUnsignedLong>,
+            #[serde(rename = "resourceValues")]
+            resource_values: Strict<BTreeMap<String, Option<String>>>,
             #[serde(rename = "serviceName")]
             #[serde(default)]
             service_name: Strict<Option<String>>,
@@ -570,6 +607,8 @@ impl<'de> DeserializeStrict<'de> for LogRow {
             severity_number: Strict<i32>,
             #[serde(rename = "severityText")]
             severity_text: Strict<String>,
+            #[serde(rename = "sinkRevision")]
+            sink_revision: Strict<SinkRevision>,
             #[serde(rename = "spanId")]
             span_id: Strict<String>,
             #[serde(rename = "timeUnixNano")]
@@ -584,9 +623,11 @@ impl<'de> DeserializeStrict<'de> for LogRow {
             flags: wire.flags.0,
             ingested_at_unix_nano: wire.ingested_at_unix_nano.0,
             observed_time_unix_nano: wire.observed_time_unix_nano.0,
+            resource_values: wire.resource_values.0,
             service_name: wire.service_name.0,
             severity_number: wire.severity_number.0,
             severity_text: wire.severity_text.0,
+            sink_revision: wire.sink_revision.0,
             span_id: wire.span_id.0,
             time_unix_nano: wire.time_unix_nano.0,
             trace_id: wire.trace_id.0,
@@ -1407,7 +1448,7 @@ impl<'de> DeserializeStrict<'de> for QueryMetricRangeResponse {
     }
 }
 
-/// Search an inclusive start and exclusive end window using event time when nonzero, otherwise observed time, otherwise app ingestion time. Records with all three times zero are outside time-window searches; original timestamp fields are preserved. Text matching is literal and case sensitive. Optional traceId and spanId are exact nonzero hexadecimal IDs of 16 and 8 bytes; spanId requires traceId. An omitted serviceName is unconstrained, while an explicit empty string matches the present empty service name. All filters precede result limits. Rows use stored order.
+/// Search an inclusive start and exclusive end window using event time when nonzero, otherwise observed time, otherwise app ingestion time. Records with all three times zero are outside time-window searches; original timestamp fields are preserved. Text matching is literal and case sensitive. Optional traceId and spanId are exact nonzero hexadecimal IDs of 16 and 8 bytes; spanId requires traceId. An omitted serviceName is unconstrained, while an explicit empty string matches the present empty service name. The optional resourceFilters list accepts at most sixteen distinct configured column names and exact values of at most 1024 UTF8 bytes each. All filters precede result limits. Rows use stored order.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SearchLogsRequest {
     /// Contract field bodyContains.
@@ -1425,6 +1466,10 @@ pub struct SearchLogsRequest {
     #[serde(rename = "minimumSeverity")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub minimum_severity: Option<i32>,
+    /// Contract field resourceFilters.
+    #[serde(rename = "resourceFilters")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resource_filters: Option<Vec<LogResourceFilter>>,
     /// Contract field serviceName.
     #[serde(rename = "serviceName")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1457,6 +1502,9 @@ impl<'de> DeserializeStrict<'de> for SearchLogsRequest {
             #[serde(rename = "minimumSeverity")]
             #[serde(default)]
             minimum_severity: Strict<Option<i32>>,
+            #[serde(rename = "resourceFilters")]
+            #[serde(default)]
+            resource_filters: Strict<Option<Vec<LogResourceFilter>>>,
             #[serde(rename = "serviceName")]
             #[serde(default)]
             service_name: Strict<Option<String>>,
@@ -1475,6 +1523,7 @@ impl<'de> DeserializeStrict<'de> for SearchLogsRequest {
             end_time_unix_nano: wire.end_time_unix_nano.0,
             limit: wire.limit.0,
             minimum_severity: wire.minimum_severity.0,
+            resource_filters: wire.resource_filters.0,
             service_name: wire.service_name.0,
             span_id: wire.span_id.0,
             start_time_unix_nano: wire.start_time_unix_nano.0,
@@ -1483,15 +1532,21 @@ impl<'de> DeserializeStrict<'de> for SearchLogsRequest {
     }
 }
 
-/// One exact immutable Table version. Truncation describes rows omitted by result bounds; no total count or newest-first order is implied.
+/// One exact immutable Table version and one retained sink mapping revision. Resource columns describe the configured native names returned in every row, not historical backfill coverage or the provenance of adopted existing values. Truncation describes rows omitted by result bounds; no total count or newest-first order is implied.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SearchLogsResponse {
     /// Contract field order.
     #[serde(rename = "order")]
     pub order: LogOrder,
+    /// Contract field resourceColumns.
+    #[serde(rename = "resourceColumns")]
+    pub resource_columns: Vec<LogResourceColumn>,
     /// Contract field rows.
     #[serde(rename = "rows")]
     pub rows: Vec<LogRow>,
+    /// Contract field sinkRevision.
+    #[serde(rename = "sinkRevision")]
+    pub sink_revision: SinkRevision,
     /// Contract field tableId.
     #[serde(rename = "tableId")]
     pub table_id: Uuid,
@@ -1510,8 +1565,12 @@ impl<'de> DeserializeStrict<'de> for SearchLogsResponse {
         struct __Wire {
             #[serde(rename = "order")]
             order: Strict<LogOrder>,
+            #[serde(rename = "resourceColumns")]
+            resource_columns: Strict<Vec<LogResourceColumn>>,
             #[serde(rename = "rows")]
             rows: Strict<Vec<LogRow>>,
+            #[serde(rename = "sinkRevision")]
+            sink_revision: Strict<SinkRevision>,
             #[serde(rename = "tableId")]
             table_id: Strict<Uuid>,
             #[serde(rename = "truncation")]
@@ -1523,7 +1582,9 @@ impl<'de> DeserializeStrict<'de> for SearchLogsResponse {
         let wire = __Wire::deserialize(deserializer)?;
         Ok(Self {
             order: wire.order.0,
+            resource_columns: wire.resource_columns.0,
             rows: wire.rows.0,
+            sink_revision: wire.sink_revision.0,
             table_id: wire.table_id.0,
             truncation: wire.truncation.0,
             version_id: wire.version_id.0,

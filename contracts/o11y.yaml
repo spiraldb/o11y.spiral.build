@@ -105,19 +105,28 @@ types:
       tableId: uuid
       versionId: uuid
       columns: list<LogResourceColumn>
+  LogResourceFilter:
+    docs: Exact case-sensitive equality on a configured native resource-string column. Empty strings match present empty values; null values do not match. Column names are literal identifiers, not expressions.
+    fields:
+      columnName: string
+      value: string
   SearchLogsRequest:
-    docs: Search an inclusive start and exclusive end window using event time when nonzero, otherwise observed time, otherwise app ingestion time. Records with all three times zero are outside time-window searches; original timestamp fields are preserved. Text matching is literal and case sensitive. Optional traceId and spanId are exact nonzero hexadecimal IDs of 16 and 8 bytes; spanId requires traceId. An omitted serviceName is unconstrained, while an explicit empty string matches the present empty service name. All filters precede result limits. Rows use stored order.
+    docs: Search an inclusive start and exclusive end window using event time when nonzero, otherwise observed time, otherwise app ingestion time. Records with all three times zero are outside time-window searches; original timestamp fields are preserved. Text matching is literal and case sensitive. Optional traceId and spanId are exact nonzero hexadecimal IDs of 16 and 8 bytes; spanId requires traceId. An omitted serviceName is unconstrained, while an explicit empty string matches the present empty service name. The optional resourceFilters list accepts at most sixteen distinct configured column names and exact values of at most 1024 UTF8 bytes each. All filters precede result limits. Rows use stored order.
     fields:
       startTimeUnixNano: uint64
       endTimeUnixNano: uint64
       serviceName: optional<string>
       minimumSeverity: optional<int32>
       bodyContains: optional<string>
+      resourceFilters: optional<list<LogResourceFilter>>
       traceId: optional<string>
       spanId: optional<string>
       limit: optional<int32>
   LogRow:
+    docs: Stored native values at the response Table version. sinkRevision identifies the admitting configuration for this row; it can differ from the response's mapping revision. Resource values retain null and empty strings. Null is not a backfill-coverage or original-attribute provenance claim.
     fields:
+      sinkRevision: SinkRevision
+      resourceValues: map<optional<string>>
       timeUnixNano: uint64
       observedTimeUnixNano: uint64
       ingestedAtUnixNano: uint64
@@ -134,8 +143,10 @@ types:
   LogTruncation:
     enum: [rows, response_bytes]
   SearchLogsResponse:
-    docs: One exact immutable Table version. Truncation describes rows omitted by result bounds; no total count or newest-first order is implied.
+    docs: One exact immutable Table version and one retained sink mapping revision. Resource columns describe the configured native names returned in every row, not historical backfill coverage or the provenance of adopted existing values. Truncation describes rows omitted by result bounds; no total count or newest-first order is implied.
     fields:
+      sinkRevision: SinkRevision
+      resourceColumns: list<LogResourceColumn>
       tableId: uuid
       versionId: uuid
       order: LogOrder

@@ -384,8 +384,27 @@
         "type": "object",
         "x-spiral-kind": "object"
       },
+      "o11y.LogResourceFilter": {
+        "additionalProperties": false,
+        "description": "Exact case-sensitive equality on a configured native resource-string column. Empty strings match present empty values; null values do not match. Column names are literal identifiers, not expressions.",
+        "properties": {
+          "columnName": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "columnName",
+          "value"
+        ],
+        "type": "object",
+        "x-spiral-kind": "object"
+      },
       "o11y.LogRow": {
         "additionalProperties": false,
+        "description": "Stored native values at the response Table version. sinkRevision identifies the admitting configuration for this row; it can differ from the response's mapping revision. Resource values retain null and empty strings. Null is not a backfill-coverage or original-attribute provenance claim.",
         "properties": {
           "bodyText": {
             "anyOf": [
@@ -438,6 +457,19 @@
             "x-spiral-safelong-output": "string",
             "x-spiral-wire-type": "uint64"
           },
+          "resourceValues": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "object"
+          },
           "serviceName": {
             "anyOf": [
               {
@@ -456,6 +488,9 @@
           },
           "severityText": {
             "type": "string"
+          },
+          "sinkRevision": {
+            "$ref": "#/components/schemas/o11y.SinkRevision"
           },
           "spanId": {
             "type": "string"
@@ -485,8 +520,10 @@
           "flags",
           "ingestedAtUnixNano",
           "observedTimeUnixNano",
+          "resourceValues",
           "severityNumber",
           "severityText",
+          "sinkRevision",
           "spanId",
           "timeUnixNano",
           "traceId"
@@ -1139,7 +1176,7 @@
       },
       "o11y.SearchLogsRequest": {
         "additionalProperties": false,
-        "description": "Search an inclusive start and exclusive end window using event time when nonzero, otherwise observed time, otherwise app ingestion time. Records with all three times zero are outside time-window searches; original timestamp fields are preserved. Text matching is literal and case sensitive. Optional traceId and spanId are exact nonzero hexadecimal IDs of 16 and 8 bytes; spanId requires traceId. An omitted serviceName is unconstrained, while an explicit empty string matches the present empty service name. All filters precede result limits. Rows use stored order.",
+        "description": "Search an inclusive start and exclusive end window using event time when nonzero, otherwise observed time, otherwise app ingestion time. Records with all three times zero are outside time-window searches; original timestamp fields are preserved. Text matching is literal and case sensitive. Optional traceId and spanId are exact nonzero hexadecimal IDs of 16 and 8 bytes; spanId requires traceId. An omitted serviceName is unconstrained, while an explicit empty string matches the present empty service name. The optional resourceFilters list accepts at most sixteen distinct configured column names and exact values of at most 1024 UTF8 bytes each. All filters precede result limits. Rows use stored order.",
         "properties": {
           "bodyContains": {
             "anyOf": [
@@ -1187,6 +1224,19 @@
                 "maximum": 2147483647,
                 "minimum": -2147483648,
                 "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "resourceFilters": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/o11y.LogResourceFilter"
+                },
+                "type": "array"
               },
               {
                 "type": "null"
@@ -1249,16 +1299,25 @@
       },
       "o11y.SearchLogsResponse": {
         "additionalProperties": false,
-        "description": "One exact immutable Table version. Truncation describes rows omitted by result bounds; no total count or newest-first order is implied.",
+        "description": "One exact immutable Table version and one retained sink mapping revision. Resource columns describe the configured native names returned in every row, not historical backfill coverage or the provenance of adopted existing values. Truncation describes rows omitted by result bounds; no total count or newest-first order is implied.",
         "properties": {
           "order": {
             "$ref": "#/components/schemas/o11y.LogOrder"
+          },
+          "resourceColumns": {
+            "items": {
+              "$ref": "#/components/schemas/o11y.LogResourceColumn"
+            },
+            "type": "array"
           },
           "rows": {
             "items": {
               "$ref": "#/components/schemas/o11y.LogRow"
             },
             "type": "array"
+          },
+          "sinkRevision": {
+            "$ref": "#/components/schemas/o11y.SinkRevision"
           },
           "tableId": {
             "format": "uuid",
@@ -1281,7 +1340,9 @@
         },
         "required": [
           "order",
+          "resourceColumns",
           "rows",
+          "sinkRevision",
           "tableId",
           "versionId"
         ],
