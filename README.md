@@ -15,8 +15,10 @@ This branch is the implementation foundation, not a completed observability serv
 It establishes Rust/TypeScript tooling, generated API bindings and a real health endpoint.
 It also provides lossless typed OTLP decoding and fixtures, shared authority/replay/publication
 contracts, a PostgreSQL sink repository, SDK-backed producer verification, and real stock
-Collector persistent-queue qualification. The authentication adapter requires a current
-installation/grant provider; browser login and application OTLP publication are not implemented.
+Collector persistent-queue qualification. It now includes bounded OTLP HTTP logs intake and a
+synchronous public SDK Table writer as composable libraries. Intake checks the live installation;
+the real write/publish operations enforce destination permissions. The default binary still exposes health only; runtime wiring, browser login and
+end-to-end application publication qualification remain in progress.
 The browser shell uses the public `@spiraldb/react` theme and controls, with the generated
 `@o11y/api` client for application-owned endpoints.
 Installation, sink management, ingestion and signal queries are delivered by the epic's tasks;
@@ -51,11 +53,16 @@ No GCP deployment is authorized before Monday, 2026-11-09, and renewed login.
 - [Standard Collector qualification](deploy/local/collector-qualification.md): stock OTLP
   receivers, persistent export queues, overflow backpressure and exact acknowledged-request
   replay after restart. No broker is required.
+- [Logs intake](docs/otlp-intake.md) and [Table writer](docs/storage-adapter.md): bounded
+  synchronous HTTP/protobuf logs publication, conventional retries and searchable native fields.
 - [Sink state](docs/state-adapter.md) and [producer authentication](docs/auth-adapter.md):
   immutable PostgreSQL revisions and public SDK credential verification with a mandatory
-  current installation/grant check.
+  current installation check and platform-enforced write authorization.
+- [Owned Spiral fixtures](docs/spiral-fixture.md): opt-in real-service provisioning, ownership
+  checks and cleanup limited to the run.
 - [Optional backend experiments](docs/local-integration.md): isolated PostgreSQL/JetStream,
   real restart/capacity checks and ownership-checked cleanup.
 
-These libraries and dependency checks do not yet implement authenticated OTLP acceptance,
-Spiral publication or an operational telemetry query service.
+These libraries and dependency checks do not yet form a configured running observability app;
+the writer has passed real installation-authenticated writes and independent SDK reads.
+Full Collector intake and an operational query UI still need integration.
