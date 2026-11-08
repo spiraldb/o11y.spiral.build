@@ -504,5 +504,14 @@
     "crates/o11y/examples/qualify_mixed_runtime.rs": "b774734b44b47ecf57727482b2a5ddb3ea4261adbc588d2d89abaabe765ea372",
     "crates/o11y/examples/support/runtime_fixture.rs": "bd0cfd384cc86f5dc7c7ab456d00255bb06f61c837160141747ab54e93275ea7",
     "crates/o11y/examples/support/runtime_host.rs": "8c341815a68005035fa4dee5e7a973f2737a7cc33fef3b510c5e24e9a37a02be"
+  },
+  "live_source_checkpoint": "23782d820cec7a7b663823b7326be0e72a686515",
+  "post_live_changes": [
+    "Persist nonsecret evidence before cleanup and identity mutations can fail; record cleanup tracking booleans.",
+    "Rename test-host fault boolean for clarity; no runtime product behavior change."
+  ],
+  "post_live_source_sha256": {
+    "scripts/qualify_mixed_runtime.py": "2a8f478c533fbe3fded7c27df9dda65849b6d288ec141a5b1a3d6a326bd390cd",
+    "crates/o11y/examples/support/runtime_host.rs": "59850d5eb3c10307e37f85da173177c63c2ebcb972c38db425a90aa608606938"
   }
 }
