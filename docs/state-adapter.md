@@ -112,3 +112,28 @@ PostgreSQL failover test. Tests use `NoTls` on ephemeral loopback ports only.
 Dependencies are development source-pinned to Spiral
 `effb33017ee6039e2b0a69528200df81ec61e19d`; this is not a standalone released package.
 No cloud deployment or external notification is part of this adapter qualification.
+
+## Trusted app-wide ingress routing
+
+A single app ingress authenticates producers from multiple customer installations.
+`PostgresSinkDirectory` implements read-only `SinkRepository` resolution by globally
+unique Sink ID so the authenticator can resolve the signed request's destination
+without creating one authentication service per Organization or verifying JWTs twice.
+Use a separate connected PostgreSQL client, preferably with SELECT-only privileges;
+reads can pipeline concurrently. This directory exposes no writes, exports or listing.
+All writes and browser-facing configuration reads remain on the installation-scoped
+`PostgresSinkStore` facade.
+
+`PostgresSinkDirectory::open` checks the exact committed migration versions and
+checksums but applies no migrations. Start it after the migration owner has upgraded
+the database. Missing/unreadable schema returns `Unavailable`; incomplete, modified or
+unknown migration versions return `Invalid`. Lookup cross-checks relational
+Organization, installation, Sink ID and revision against the decoded payload and
+fails closed on mismatches. A missing ID/revision returns `NotFound`.
+
+Directory lookup is routing, never authorization. The producer authenticator still
+verifies the exact signed audience, Workload identity, Organization/installation
+binding, current sink lifecycle/allowlist and mandatory current installation/grants
+permit. Browser handlers must never expose the global reader without current
+delegated user authority intersected with installation authority. No anonymous API,
+automatic tenant authorization or cross-installation write path is introduced.

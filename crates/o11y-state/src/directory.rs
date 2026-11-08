@@ -1,0 +1,79 @@
+use futures::future::BoxFuture;
+use o11y_model::{
+    ClientId, CurrentSink, DomainError, InstallationScope, OrgId, SinkId, SinkReference,
+    SinkRepository, SinkSnapshot,
+};
+use sha2::{Digest, Sha256};
+use tokio_postgres::{Client, Row};
+
+use crate::{MIGRATIONS, database_error, decode_row};
+
+/// Read-only, app-wide directory for trusted producer ingress and internal replay routing.
+///
+/// This directory is NOT authorization. A producer authenticator must independently verify
+/// the signed credential's installation, Organization, exact audience, allowed producer and
+/// current installation/grants. Browser reads require delegated user ∩ installation checks
+/// and the scoped store; never expose this directory as an anonymous API.
+///
+/// Owns a separate connected client and supports concurrent pipelined reads without a
+/// transaction mutex. Production should supply a database role with SELECT privileges only.
+/// No configuration writes, exports, tenant creation or migrations are available here.
+pub struct PostgresSinkDirectory {
+    client: Client,
+}
+
+impl PostgresSinkDirectory {
+    /// Check the exact committed migration versions/checksums without applying migrations.
+    /// Missing/unreadable schema returns Unavailable; an incomplete, changed or future
+    /// migration ledger returns Invalid. An installation-scoped store must migrate first.
+    pub async fn open(client: Client) -> Result<Self, DomainError> {
+        let rows = client
+            .query(
+                "SELECT version, checksum FROM o11y_state_migrations ORDER BY version",
+                &[],
+            )
+            .await
+            .map_err(database_error)?;
+        if rows.len() != MIGRATIONS.len() {
+            return Err(DomainError::Invalid);
+        }
+        for (row, (version, sql)) in rows.iter().zip(MIGRATIONS) {
+            if row.get::<_, i32>(0) != *version
+                || row.get::<_, Vec<u8>>(1) != Sha256::digest(sql.as_bytes()).as_slice()
+            {
+                return Err(DomainError::Invalid);
+            }
+        }
+        Ok(Self { client })
+    }
+}
+
+fn decode_directory_row(row: &Row, id: &SinkId) -> Result<CurrentSink, DomainError> {
+    let scope = InstallationScope {
+        organization_id: OrgId::from(row.get::<_, String>(3)),
+        installation_id: ClientId::from(row.get::<_, String>(4)),
+    };
+    // Relational sink/revision and tenant keys must agree with the retained payload.
+    Ok(decode_row(row, id, &scope)?.sink)
+}
+
+impl SinkRepository for PostgresSinkDirectory {
+    fn current(&self, sink: SinkId) -> BoxFuture<'_, Result<CurrentSink, DomainError>> {
+        Box::pin(async move {
+            let row = self.client.query_opt("SELECT r.revision,r.codec_version,r.payload,s.organization_id,s.installation_id FROM o11y_state_sinks s JOIN o11y_state_sink_revisions r ON r.sink_id=s.sink_id AND r.revision=s.current_revision WHERE s.sink_id=$1", &[&sink.0]).await.map_err(database_error)?.ok_or(DomainError::NotFound)?;
+            decode_directory_row(&row, &sink)
+        })
+    }
+
+    fn retained(
+        &self,
+        reference: SinkReference,
+    ) -> BoxFuture<'_, Result<SinkSnapshot, DomainError>> {
+        Box::pin(async move {
+            let revision =
+                i64::try_from(reference.revision.0.0).map_err(|_| DomainError::Invalid)?;
+            let row = self.client.query_opt("SELECT r.revision,r.codec_version,r.payload,s.organization_id,s.installation_id FROM o11y_state_sinks s JOIN o11y_state_sink_revisions r USING(sink_id) WHERE s.sink_id=$1 AND r.revision=$2", &[&reference.id.0,&revision]).await.map_err(database_error)?.ok_or(DomainError::NotFound)?;
+            Ok(decode_directory_row(&row, &reference.id)?.snapshot)
+        })
+    }
+}

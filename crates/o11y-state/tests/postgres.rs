@@ -3,7 +3,7 @@ use std::process::Command;
 use std::time::Duration;
 
 use o11y_model::*;
-use o11y_state::{NamedSink, PostgresSinkStore};
+use o11y_state::{NamedSink, PostgresSinkDirectory, PostgresSinkStore};
 use sha2::{Digest, Sha256};
 use tokio_postgres::{Client, NoTls};
 use uuid::Uuid;
@@ -399,4 +399,130 @@ async fn rejects_migration_gaps_and_unknown_future_versions() {
             Err(DomainError::Invalid)
         ));
     }
+}
+
+#[tokio::test]
+async fn trusted_ingress_directory_routes_installations_and_rejects_corrupt_bindings() {
+    let db = Database::start().await;
+    assert!(matches!(
+        PostgresSinkDirectory::open(db.client().await).await,
+        Err(DomainError::Unavailable)
+    ));
+    let first_scope = scope();
+    let second_scope = scope();
+    let first_store = db.store(&first_scope).await;
+    let second_store = db.store(&second_scope).await;
+    let first = sink(&first_scope);
+    let second = sink(&second_scope);
+    first_store.create(first.clone()).await.unwrap();
+    second_store.create(second.clone()).await.unwrap();
+    let mut changed = first.clone();
+    changed.name = "new revision".into();
+    let changed = first_store.replace(changed).await.unwrap();
+    let directory = PostgresSinkDirectory::open(db.client().await)
+        .await
+        .unwrap();
+    let first_id = first.sink.snapshot.reference.id.clone();
+    let second_id = second.sink.snapshot.reference.id.clone();
+    // One app-wide reader can pipeline requests for different installations.
+    let (first_result, second_result) = tokio::join!(
+        directory.current(first_id.clone()),
+        directory.current(second_id.clone())
+    );
+    assert_eq!(first_result.unwrap(), changed.sink);
+    assert_eq!(second_result.unwrap(), second.sink);
+    assert_eq!(
+        directory
+            .retained(first.sink.snapshot.reference.clone())
+            .await
+            .unwrap(),
+        first.sink.snapshot
+    );
+    assert_eq!(
+        directory
+            .retained(second.sink.snapshot.reference.clone())
+            .await
+            .unwrap(),
+        second.sink.snapshot
+    );
+    assert_eq!(
+        directory.current(SinkId(Uuid::new_v4())).await,
+        Err(DomainError::NotFound)
+    );
+    assert_eq!(
+        directory
+            .retained(SinkReference {
+                id: first_id.clone(),
+                revision: SinkRevision(99.into())
+            })
+            .await,
+        Err(DomainError::NotFound)
+    );
+    assert_eq!(
+        second_store.current(first_id.clone()).await,
+        Err(DomainError::NotFound)
+    );
+    let client = db.client().await;
+    for (organization, installation) in [
+        ("wrong_org", first_scope.installation_id.as_str()),
+        (first_scope.organization_id.as_str(), "wrong_installation"),
+    ] {
+        client.execute("UPDATE o11y_state_sinks SET organization_id=$2,installation_id=$3 WHERE sink_id=$1", &[&first_id.0,&organization,&installation]).await.unwrap();
+        assert_eq!(
+            directory.current(first_id.clone()).await,
+            Err(DomainError::Invalid)
+        );
+        assert_eq!(
+            directory
+                .retained(first.sink.snapshot.reference.clone())
+                .await,
+            Err(DomainError::Invalid)
+        );
+    }
+    client
+        .execute(
+            "UPDATE o11y_state_sinks SET organization_id=$2,installation_id=$3 WHERE sink_id=$1",
+            &[
+                &first_id.0,
+                &first_scope.organization_id.as_str(),
+                &first_scope.installation_id.as_str(),
+            ],
+        )
+        .await
+        .unwrap();
+    let payload: Vec<u8> = client
+        .query_one(
+            "SELECT payload FROM o11y_state_sink_revisions WHERE sink_id=$1 AND revision=2",
+            &[&first_id.0],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    let original: serde_json::Value = serde_json::from_slice(&payload).unwrap();
+    for (field, wrong) in [
+        ("sink", serde_json::Value::from(Uuid::new_v4().to_string())),
+        ("revision", serde_json::Value::from(99)),
+    ] {
+        let mut corrupt = original.clone();
+        corrupt[field] = wrong;
+        let corrupt = serde_json::to_vec(&corrupt).unwrap();
+        client
+            .execute(
+                "UPDATE o11y_state_sink_revisions SET payload=$2 WHERE sink_id=$1 AND revision=2",
+                &[&first_id.0, &corrupt],
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            directory.current(first_id.clone()).await,
+            Err(DomainError::Invalid)
+        );
+        assert_eq!(
+            directory
+                .retained(changed.sink.snapshot.reference.clone())
+                .await,
+            Err(DomainError::Invalid)
+        );
+    }
+    assert_eq!(directory.current(second_id).await.unwrap(), second.sink);
 }

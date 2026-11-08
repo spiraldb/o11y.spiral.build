@@ -4,6 +4,9 @@
 //! writes, and resolve Table ownership/grants through the public SDK before writing.
 //! All immutable revisions are retained indefinitely; lifecycle changes never delete Tables.
 mod codec;
+mod directory;
+
+pub use directory::PostgresSinkDirectory;
 
 use std::collections::BTreeMap;
 
@@ -31,6 +34,11 @@ pub struct PostgresSinkStore {
     scope: InstallationScope,
 }
 
+const MIGRATIONS: &[(i32, &str)] = &[
+    (1, include_str!("../migrations/001_sinks.sql")),
+    (2, include_str!("../migrations/002_installation_lookup.sql")),
+];
+
 fn database_error(error: tokio_postgres::Error) -> DomainError {
     if error.code().is_some_and(|code| code.code() == "23505") {
         DomainError::Conflict
@@ -48,13 +56,7 @@ impl PostgresSinkStore {
             .await
             .map_err(database_error)?;
         tx.batch_execute("SELECT pg_advisory_xact_lock(661146814531); CREATE TABLE IF NOT EXISTS o11y_state_migrations (version integer PRIMARY KEY, checksum bytea NOT NULL)").await.map_err(database_error)?;
-        let migrations = [
-            (1_i32, include_str!("../migrations/001_sinks.sql")),
-            (
-                2_i32,
-                include_str!("../migrations/002_installation_lookup.sql"),
-            ),
-        ];
+        let migrations = MIGRATIONS;
         let rows = tx
             .query(
                 "SELECT version, checksum FROM o11y_state_migrations ORDER BY version",
@@ -75,7 +77,7 @@ impl PostgresSinkStore {
                 return Err(DomainError::Invalid);
             }
         }
-        for (version, sql) in migrations {
+        for &(version, sql) in migrations {
             if !rows.iter().any(|r| r.get::<_, i32>(0) == version) {
                 tx.batch_execute(sql).await.map_err(database_error)?;
                 let checksum = Sha256::digest(sql.as_bytes()).to_vec();
