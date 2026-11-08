@@ -99,10 +99,13 @@ integration owners, and are not established by protocol unit tests.
 ## Compatibility fixtures and qualification
 
 `fixtures/otel/*.textproto` are independently authored official-spec messages, converted
-with Google's `protoc` 34.1 against OpenTelemetry protobuf **v1.9.0**, commit
+with Google's pinned `protoc` 36.2 against OpenTelemetry protobuf **v1.9.0**, commit
 `a8951735f7801e8adfaec5c0ace9262771cfec6e`. Checked-in `.pb` files are consumed directly
 by Rust tests. Regenerate using `sh fixtures/otel/generate.sh /path/to/official/proto`;
-the official schema checkout is required and no app decoder/encoder participates.
+set `PROTOC` or pass an optional second argument to select the compiler binary.
+The generator checks the exact compiler version and clean official schema revision
+before touching outputs, and stages all three encodes before replacing any `.pb`.
+No machine-specific compiler path is committed and no app decoder/encoder participates.
 
 Logs include nested map/array body, i64 endpoints, binary NUL/0xff, string NUL,
 positive/negative infinity, NaN, booleans, empty values, duplicate keys and correlated IDs.
