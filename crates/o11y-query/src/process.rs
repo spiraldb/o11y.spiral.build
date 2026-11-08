@@ -1,9 +1,10 @@
 use crate::{QueryError, Result};
+use o11y_admission::AdmissionPermit;
 use std::{path::PathBuf, process::Stdio, sync::Arc, time::Instant};
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWriteExt},
     process::Command,
-    sync::{OwnedSemaphorePermit, oneshot},
+    sync::oneshot,
 };
 
 async fn drain(reader: impl AsyncRead + Unpin, limit: usize) -> Result<Vec<u8>> {
@@ -25,7 +26,7 @@ pub(crate) async fn run(
     input: Vec<u8>,
     deadline: Instant,
     output_limit: usize,
-    permit: Arc<OwnedSemaphorePermit>,
+    permit: Arc<AdmissionPermit>,
 ) -> Result<Vec<u8>> {
     // A detached supervisor owns the child. Dropping this request closes cancellation, rather
     // than dropping a wait future and leaving a zombie. It kills AND reaps before terminating.
@@ -109,13 +110,14 @@ fn worker_error(bytes: &[u8]) -> QueryError {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use o11y_admission::{AdmissionGate, AdmissionKey, AdmissionLimits};
+    use o11y_model::ClientId;
     use std::{
         fs,
         os::unix::fs::PermissionsExt,
         sync::atomic::{AtomicU64, Ordering},
         time::Duration,
     };
-    use tokio::sync::Semaphore;
     static NEXT: AtomicU64 = AtomicU64::new(0);
     struct Fixture(PathBuf);
     impl Fixture {
@@ -140,8 +142,19 @@ mod tests {
             let _ = fs::remove_dir_all(&self.0);
         }
     }
-    async fn permit() -> Arc<OwnedSemaphorePermit> {
-        Arc::new(Arc::new(Semaphore::new(1)).acquire_owned().await.unwrap())
+    fn gate() -> AdmissionGate {
+        AdmissionGate::new(AdmissionLimits {
+            global: 1,
+            per_installation: 1,
+            per_sink: None,
+        })
+        .unwrap()
+    }
+    fn key() -> AdmissionKey {
+        AdmissionKey::new(ClientId::from("inst_child"), None).unwrap()
+    }
+    fn permit() -> Arc<AdmissionPermit> {
+        Arc::new(gate().try_acquire(key()).unwrap())
     }
     #[tokio::test]
     async fn stdin_closed_environment_cleared_and_unknown_errors_redacted() {
@@ -155,7 +168,7 @@ mod tests {
                 b"bounded".to_vec(),
                 Instant::now() + Duration::from_secs(2),
                 100,
-                permit().await
+                permit()
             )
             .await
             .unwrap(),
@@ -169,7 +182,7 @@ mod tests {
             vec![],
             Instant::now() + Duration::from_secs(2),
             100,
-            permit().await,
+            permit(),
         )
         .await
         .unwrap_err();
@@ -195,7 +208,7 @@ mod tests {
                     vec![],
                     Instant::now() + Duration::from_secs(2),
                     100,
-                    permit().await
+                    permit()
                 )
                 .await
                 .unwrap_err(),
@@ -217,7 +230,7 @@ mod tests {
                     vec![],
                     Instant::now() + Duration::from_secs(2),
                     100,
-                    permit().await
+                    permit()
                 )
                 .await
                 .unwrap_err(),
@@ -232,7 +245,7 @@ mod tests {
                 vec![0; 1024 * 1024],
                 Instant::now() + Duration::from_secs(2),
                 100,
-                permit().await
+                permit()
             )
             .await
             .unwrap_err(),
@@ -268,8 +281,8 @@ mod tests {
                 "import os,sys,time\nopen(sys.argv[1],'w').write(str(os.getpid()))\n{read}time.sleep(30)"
             ));
             let pid_path = fixture.0.join("pid");
-            let semaphore = Arc::new(Semaphore::new(1));
-            let permit = Arc::new(semaphore.clone().acquire_owned().await.unwrap());
+            let admission = gate();
+            let permit = Arc::new(admission.try_acquire(key()).unwrap());
             let deadline = Instant::now() + Duration::from_millis(if cancel { 2000 } else { 200 });
             let task = tokio::spawn(run(
                 fixture.executable(),
@@ -286,6 +299,10 @@ mod tests {
                 tokio::time::sleep(Duration::from_millis(5)).await;
             }
             assert!(pid_path.exists());
+            assert!(
+                admission.try_acquire(key()).is_err(),
+                "child keeps its scoped capacity"
+            );
             if cancel {
                 task.abort();
                 let _ = task.await;
@@ -296,10 +313,15 @@ mod tests {
                 );
             }
             gone(&pid_path).await;
-            let _permit = tokio::time::timeout(Duration::from_secs(1), semaphore.acquire())
-                .await
-                .unwrap()
-                .unwrap();
+            let mut released = false;
+            for _ in 0..100 {
+                if admission.try_acquire(key()).is_ok() {
+                    released = true;
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            assert!(released, "scoped capacity returns after child reaping");
         }
     }
 }

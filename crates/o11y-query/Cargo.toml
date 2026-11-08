@@ -9,6 +9,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+o11y-admission = { path = "../o11y-admission" }
 o11y-model = { path = "../o11y-model" }
 o11y-storage = { path = "../o11y-storage" }
 spiral-sdk = { path = "../../.upstream/spiraldb/lang/rust/spiral-sdk", default-features = false, features = [

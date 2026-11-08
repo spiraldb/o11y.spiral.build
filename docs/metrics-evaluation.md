@@ -42,7 +42,11 @@ bounded metadata scan for that raw name. It is not an indexed or unbounded metri
 
 ## Execution and limits
 
-One long-lived shared host admits two evaluations/definition reads at a time. Each request has
+One long-lived shared host admits at most two evaluations/definition reads globally and one
+per installation and sink. Clones share the same gate; changing the sink or user cannot bypass
+the installation cap. Saturation immediately returns `Unavailable`, without queueing or
+starting a worker. This host gate is separate from API admission and remains held through
+source reads and worker cancellation/reaping. Each request has
 a maximum 20-second host deadline, including admission, source reads and child work. Range
 execution asks the official planner for the source window, including lookback, offsets,
 subqueries and `@`; then it opens one immutable Table version with the same delegated SDK

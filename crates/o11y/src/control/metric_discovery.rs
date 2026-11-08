@@ -16,7 +16,7 @@ impl ControlPlane {
         request: DiscoverMetricNamesRequest,
     ) -> ControlResult<DiscoverMetricNamesResponse> {
         let request = discovery_request(request)?;
-        let (project, source) = self.metric_source(&auth, id).await?;
+        let (_context, project, source) = self.metric_source(&auth, id).await?;
         let discovery = SpiralMetricsDiscovery::new(
             project,
             source.branch,

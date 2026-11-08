@@ -8,6 +8,20 @@ this module introduces no alternate HTTP DTOs or hand-written endpoint JSON.
 The configured runtime supplies the whole-request 30-second deadline; signal scans
 also have a 20-second internal deadline. Health remains process liveness only.
 
+After fresh delegated authentication and installation checks, one shared process-local gate
+admits at most 32 API operations, 8 per installation and 4 per existing sink. Admission
+rejects immediately with the generated 503 `Unavailable` error; there is no waiting queue.
+Installation capacity covers all users and sinks in that installation. List/new-create work
+uses installation capacity only. Existing-resource operations attach the sink after all enabled
+Tables are visible; mutations also establish write authority first. Saturating a hidden sink
+therefore cannot replace its normal 404 with an availability response. The permit stays alive
+through SDK operations and response construction, including metric source resolution.
+
+These are concurrency limits for normalized work within one backend process. The outer HTTP
+bounds still protect authentication and body handling; a busy authentication dependency can
+consume that global capacity. They are not distributed quotas, usage meters, cardinality
+policies or a guarantee of fair scheduling between installations.
+
 ## Authority and visibility
 
 Every tenant operation authenticates the incoming delegated platform credential

@@ -73,8 +73,17 @@ Interactive routes use `DelegatedAuthenticator`, preserving the original incomin
 user credential and active installation intersection. API routes are bounded to
 32 concurrent requests with immediate canonical Unavailable errors, a 30-second
 deadline, 1 MiB body buffering and parsed header limits of 64 values/16 KiB. These
-limits use generated contract errors, not hand-written JSON. OTLP keeps its own
-16-request/30-second/1-MiB limits and protobuf failures. The HTTP and gRPC intake share one semaphore and full-request deadlines. Standard gRPC
+limits use generated contract errors, not hand-written JSON. After delegated authentication,
+API work additionally shares a process-local gate of 32 total / 8 per installation / 4 per
+visible sink; write authorization precedes sink admission. The metric worker host has its own
+2 total / 1 per installation / 1 per sink limit, held until child reaping. These reject
+immediately with `Unavailable`; they are not cluster-wide quotas or fairness guarantees.
+OTLP keeps its own
+16-request/30-second/1-MiB limits and protobuf failures. HTTP and gRPC intake share the
+pre-authentication semaphore and full-request deadlines, then a 16 total / 8 per installation /
+4 per sink gate after exact producer, installation and enabled-signal checks, before body
+buffering or protobuf decoding. These permits cover synchronous publication. Scope pressure
+returns retryable HTTP 503 / gRPC Unavailable; the pre-authentication HTTP overload remains 429. Standard gRPC
 method paths derive routing from the verified exact-sink audience in Authorization.
 The listener/proxy must support HTTP/2 (h2c on local loopback or TLS/ALPN publicly);
 HTTP/protobuf uses `/sinks/{id}/v1/logs`, `/sinks/{id}/v1/traces` and

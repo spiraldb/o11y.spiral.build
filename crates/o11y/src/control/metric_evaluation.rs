@@ -14,9 +14,10 @@ impl ControlPlane {
         &self,
         auth: &AuthHeader,
         id: SinkId,
-    ) -> ControlResult<(Project, QuerySource)> {
-        let context = self.context(auth).await?;
+    ) -> ControlResult<(AdmittedContext, Project, QuerySource)> {
+        let mut context = self.context(auth).await?;
         let (named, _) = self.load(&context, id).await?;
+        context.admit_sink(&named.sink.snapshot.reference.id)?;
         let (binding, destination) = configuration(&named, Signal::Metrics)?;
         let project = context
             .client()
@@ -33,7 +34,7 @@ impl ControlPlane {
             },
             snapshot: named.sink.snapshot,
         };
-        Ok((project, source))
+        Ok((context, project, source))
     }
     pub(super) async fn describe_metric_inner(
         &self,
@@ -42,7 +43,7 @@ impl ControlPlane {
         request: DescribeMetricRequest,
     ) -> ControlResult<MetricDefinitionResponse> {
         // Resolve authority before exposing operator feature configuration or metric metadata.
-        let (project, source) = self.metric_source(&auth, id).await?;
+        let (_context, project, source) = self.metric_source(&auth, id).await?;
         let host = self.query_host.as_ref().ok_or_else(unavailable)?;
         let result = host
             .describe_selection(
@@ -83,7 +84,7 @@ impl ControlPlane {
         id: SinkId,
         request: QueryMetricRangeRequest,
     ) -> ControlResult<QueryMetricRangeResponse> {
-        let (project, source) = self.metric_source(&auth, id).await?;
+        let (_context, project, source) = self.metric_source(&auth, id).await?;
         let host = self.query_host.as_ref().ok_or_else(unavailable)?;
         let result = host
             .execute_range(

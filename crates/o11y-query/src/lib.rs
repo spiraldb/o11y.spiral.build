@@ -10,6 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use o11y_admission::{AdmissionGate, AdmissionKey, AdmissionLimits, AdmissionPermit};
 use o11y_model::{SinkSnapshot, TableId, VersionId};
 use o11y_storage::{
     MetricsInputBinding, MetricsInputError, MetricsInputLimits, MetricsInputRequest,
@@ -17,7 +18,6 @@ use o11y_storage::{
 };
 use prost::Message;
 use spiral::Project;
-use tokio::sync::Semaphore;
 
 pub use protocol::{MatrixSeries, MatrixValue, MetricDescriptor, MetricFamily};
 
@@ -152,12 +152,13 @@ pub struct MetricDefinition {
     pub descriptor: MetricDescriptor,
 }
 
-/// Long-lived shared host; clones share the two-request bound through completion/reaping.
+/// Long-lived shared host; clones share two global requests, one per installation/sink.
+/// Admission is immediate and remains held through completion and child reaping.
 /// `env_clear` prevents ambient credential forwarding; the trusted executable is not OS-sandboxed.
 #[derive(Clone)]
 pub struct QueryHost {
     executable: Arc<PathBuf>,
-    permits: Arc<Semaphore>,
+    admission: AdmissionGate,
 }
 impl QueryHost {
     pub fn new(executable: PathBuf) -> Result<Self> {
@@ -166,7 +167,12 @@ impl QueryHost {
         }
         Ok(Self {
             executable: Arc::new(executable),
-            permits: Arc::new(Semaphore::new(2)),
+            admission: AdmissionGate::new(AdmissionLimits {
+                global: 2,
+                per_installation: 1,
+                per_sink: Some(1),
+            })
+            .map_err(|_| QueryError::Invalid)?,
         })
     }
 
@@ -204,7 +210,7 @@ impl QueryHost {
             service_name,
         } = selection;
         let deadline = deadline.min(Instant::now() + Duration::from_secs(20));
-        let permit = self.acquire(deadline).await?;
+        let permit = self.acquire(&source, deadline)?;
         let pinned = PinnedMetricsSource::open(
             project,
             &source.branch,
@@ -251,7 +257,7 @@ impl QueryHost {
         raw_metric_name: &str,
         input: Vec<u8>,
         deadline: Instant,
-        permit: Arc<tokio::sync::OwnedSemaphorePermit>,
+        permit: Arc<AdmissionPermit>,
     ) -> Result<MetricDescriptor> {
         if input.len() > MAX_INPUT {
             return Err(QueryError::BudgetExceeded);
@@ -277,16 +283,19 @@ impl QueryHost {
         Ok(descriptor)
     }
 
-    async fn acquire(&self, deadline: Instant) -> Result<Arc<tokio::sync::OwnedSemaphorePermit>> {
+    fn acquire(&self, source: &QuerySource, deadline: Instant) -> Result<Arc<AdmissionPermit>> {
         if deadline <= Instant::now() {
             return Err(QueryError::DeadlineExceeded);
         }
-        Ok(Arc::new(
-            tokio::time::timeout_at(deadline.into(), self.permits.clone().acquire_owned())
-                .await
-                .map_err(|_| QueryError::DeadlineExceeded)?
-                .map_err(|_| QueryError::Unavailable)?,
-        ))
+        let key = AdmissionKey::new(
+            source.binding.installation.installation_id.clone(),
+            Some(source.binding.sink_id.clone()),
+        )
+        .map_err(|_| QueryError::Invalid)?;
+        self.admission
+            .try_acquire(key)
+            .map(Arc::new)
+            .map_err(|_| QueryError::Unavailable)
     }
 
     pub async fn execute_range(
@@ -299,7 +308,7 @@ impl QueryHost {
         request.deadline = request
             .deadline
             .min(Instant::now() + Duration::from_secs(20));
-        let permit = self.acquire(request.deadline).await?;
+        let permit = self.acquire(&source, request.deadline)?;
         let plan_bytes = process::run(
             self.executable.clone(),
             request.args("plan"),
@@ -352,7 +361,7 @@ impl QueryHost {
         &self,
         request: &RangeQuery,
         input: Vec<u8>,
-        permit: Arc<tokio::sync::OwnedSemaphorePermit>,
+        permit: Arc<AdmissionPermit>,
     ) -> Result<protocol::ParsedMatrix> {
         if input.len() > MAX_INPUT {
             return Err(QueryError::BudgetExceeded);
@@ -404,6 +413,7 @@ fn input_error(error: MetricsInputError) -> QueryError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use o11y_model::ClientId;
     use o11y_telemetry::otlp::{
         collector::metrics::v1::ExportMetricsServiceRequest,
         metrics::v1::{
@@ -430,7 +440,11 @@ mod tests {
         ))
         .unwrap();
         let req = request();
-        let permit = Arc::new(host.permits.clone().acquire_owned().await.unwrap());
+        let permit = Arc::new(
+            host.admission
+                .try_acquire(AdmissionKey::new(ClientId::from("inst_real_worker"), None).unwrap())
+                .unwrap(),
+        );
         let bytes = process::run(
             host.executable.clone(),
             req.args("plan"),
@@ -599,5 +613,94 @@ mod service_selection_tests {
         }
         selection.service_name = Some("é".repeat(512));
         selection.validate().unwrap();
+    }
+}
+
+#[cfg(test)]
+mod admission_tests {
+    use super::*;
+    use o11y_model::{
+        ClientId, ContractVersion, InstallationScope, OrgId, ProcessingRevision, Signal,
+        SignalDestination, SinkId, SinkReference, SinkRevision,
+    };
+    use uuid::Uuid;
+
+    fn source(installation: &str, sink: u128) -> QuerySource {
+        let installation = InstallationScope {
+            organization_id: OrgId::from("org_query"),
+            installation_id: ClientId::from(installation),
+        };
+        let sink_id = SinkId(Uuid::from_u128(sink));
+        let table_id = TableId(Uuid::from_u128(sink + 100));
+        QuerySource {
+            branch: "main".into(),
+            path: "points".into(),
+            binding: MetricsInputBinding {
+                installation: installation.clone(),
+                sink_id: sink_id.clone(),
+                table_id: table_id.clone(),
+            },
+            snapshot: SinkSnapshot {
+                version: ContractVersion::V1,
+                reference: SinkReference {
+                    id: sink_id,
+                    revision: SinkRevision(1.into()),
+                },
+                installation,
+                destinations: vec![SignalDestination {
+                    signal: Signal::Metrics,
+                    table_id,
+                    processing: ProcessingRevision {
+                        schema: Uuid::from_u128(200),
+                        processor: Uuid::from_u128(201),
+                    },
+                }],
+                allowed_producer_ids: vec![],
+            },
+        }
+    }
+    #[test]
+    fn host_shares_immediate_capacity_by_installation_across_sinks_and_clones() {
+        let host = QueryHost::new(PathBuf::from("/unused-worker")).unwrap();
+        let clone = host.clone();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let first = host.acquire(&source("inst_one", 1), deadline).unwrap();
+        assert!(matches!(
+            clone.acquire(&source("inst_one", 2), deadline),
+            Err(QueryError::Unavailable)
+        ));
+        let second = clone.acquire(&source("inst_two", 3), deadline).unwrap();
+        assert!(matches!(
+            host.acquire(&source("inst_three", 4), deadline),
+            Err(QueryError::Unavailable)
+        ));
+        let supervisor = first.clone();
+        drop(first);
+        assert!(matches!(
+            host.acquire(&source("inst_three", 4), deadline),
+            Err(QueryError::Unavailable)
+        ));
+        drop(supervisor);
+        let third = host.acquire(&source("inst_three", 4), deadline).unwrap();
+        drop((second, third));
+        assert!(host.acquire(&source("inst_one", 2), deadline).is_ok());
+    }
+    #[test]
+    fn invalid_scope_or_expired_deadline_never_consumes_host_capacity() {
+        let host = QueryHost::new(PathBuf::from("/unused-worker")).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        for source in [source("", 1), source("inst_one", 0)] {
+            assert!(matches!(
+                host.acquire(&source, deadline),
+                Err(QueryError::Invalid)
+            ));
+        }
+        assert!(matches!(
+            host.acquire(&source("inst_one", 1), Instant::now()),
+            Err(QueryError::DeadlineExceeded)
+        ));
+        let first = host.acquire(&source("inst_one", 1), deadline).unwrap();
+        let second = host.acquire(&source("inst_two", 2), deadline).unwrap();
+        drop((first, second));
     }
 }

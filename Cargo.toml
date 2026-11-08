@@ -1,5 +1,6 @@
 [workspace]
 members = [
+  "crates/o11y-admission",
   "crates/o11y-api",
   "crates/o11y-auth",
   "crates/o11y-ingest",

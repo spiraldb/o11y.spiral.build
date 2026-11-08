@@ -1677,6 +1677,7 @@ dependencies = [
  "async-trait",
  "axum",
  "futures",
+ "o11y-admission",
  "o11y-api",
  "o11y-auth",
  "o11y-ingest",
@@ -1702,6 +1703,16 @@ dependencies = [
  "uuid",
  "vortex-array",
  "wiremock",
+]
+
+[[package]]
+name = "o11y-admission"
+version = "0.1.0-dev"
+dependencies = [
+ "o11y-model",
+ "parking_lot",
+ "thiserror",
+ "uuid",
 ]
 
 [[package]]
@@ -1748,6 +1759,7 @@ dependencies = [
  "base64 0.22.1",
  "futures",
  "http-body-util",
+ "o11y-admission",
  "o11y-auth",
  "o11y-model",
  "o11y-storage",
@@ -1786,6 +1798,7 @@ name = "o11y-query"
 version = "0.1.0-dev"
 dependencies = [
  "arrow-array",
+ "o11y-admission",
  "o11y-model",
  "o11y-storage",
  "o11y-telemetry",
