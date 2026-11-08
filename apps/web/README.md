@@ -55,7 +55,9 @@ server mutation. A sink creation retry retains its generated UUID while its requ
 fields remain unchanged.
 
 The workspace supports logs sinks, opt-in traces and metrics, name/producer/state edits and bounded
-committed log/span/raw-point search. Workloads and credentials are managed through Spiral under their existing
+committed log/span/raw-point search, native metric discovery and explicit evaluated metric
+ranges. The [metrics UI guide](../../docs/metrics-ui.md) describes official aliases, input
+scope, supported evaluation and chart limits. Workloads and credentials are managed through Spiral under their existing
 privileged setup flow. Collector instructions use stock `bearertokenauth` with a private
 file maintained by the public SDK Workload renewal helper; no browser or installation
 token enters the snippet. Mount its whole token directory and follow the

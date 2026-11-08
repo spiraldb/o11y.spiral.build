@@ -99,7 +99,8 @@ The narrow protocol behavior follows the [OTLP specification](https://openteleme
 | Body transport failure, auth dependency unavailable, publication unavailable or ambiguous | 503 | Retry |
 | Request deadline reached | 504 | Retry; outcome may be unknown |
 
-Retryable responses include `Retry-After: 1`. A deadline drops the local future;
+Retryable HTTP responses include `Retry-After: 1`. gRPC uses standard status codes without
+`Retry-After` or a `RetryInfo` detail. A deadline drops the local future;
 it cannot undo an external commit already in flight. A failure, lost response or
 client retry may duplicate records. There is no exactly-once guarantee or durable
 application buffer. Publisher implementations must classify ambiguous commits as

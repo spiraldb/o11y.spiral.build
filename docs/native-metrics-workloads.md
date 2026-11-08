@@ -31,9 +31,13 @@ per-query medians from the two orders, in milliseconds:
 The SDK lane exercises an additional execution path; it is not an isolated file-format
 comparison. Its fixture preparation uses the framework's local Arbor writer, so it qualifies
 public SDK reads rather than public ingestion, authorization, hosted ScanDAL or PromQL.
+That SDK lane uses the local embedded runtime and a C ABI Arrow array export/import bridge;
+it is not the remote public transport used by the hosted app. Its overhead cannot be
+attributed to HTTP, Arrow IPC or per-row protobuf decoding in the app.
 The fixture uses ingestion/time ordering, highly repeated contexts and one native Arbor
 fragment. Results differ by query and do not establish a universal speed advantage. The
-SDK path's array/grouping overhead warrants profiling before attributing it to file encoding.
+embedded SDK path's array/grouping overhead warrants profiling against the direct-Arbor lane
+with identical native fixture preparation before attributing it to file encoding.
 
 Default physical configurations also differ. Parquet uses Zstd and 4,096-row groups;
 Vortex uses the pinned default conversion. Fixture files occupy 21,588,707 bytes for
@@ -48,7 +52,8 @@ that diagnostic, but it does not prove production scan bytes, hard RSS or custom
 
 The benchmark was forward-ported onto current platform `8a35cf7` in PR #9831, preserving
 newer runner/ColdFusion/narrow-drain behavior. All 21 scale-1 answers and scoped validation
-passed on that forward port. Its source is `566a3cc`; the earlier scale-10 timings are not
-measurements of this newer source. Future layout/encoding/statistics changes need paired
+passed on that forward port. Its current head is `4535808`; the earlier scale-10 timings are not
+measurements of this newer source. Available ordinary core, website and scripts CI pass at
+that head; skipped jobs are not qualification. Future layout/encoding/statistics changes need paired
 same-host runs with explicit source/configuration/fixture identities and checked answers.
 No paid runner, benchmark label, cloud deployment or automatic publication was used.

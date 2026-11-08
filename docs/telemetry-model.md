@@ -122,7 +122,9 @@ collector interoperability, resource validation, storage durability or query cor
 
 Malformed protobuf is rejected. Structurally decodable but semantically invalid OTLP
 (e.g. ID length, histogram consistency, enum values, missing time/value) remains typed
-and lossless; admission validation and partial-success policy are not implemented.
+and lossless; admission validation and partial-success policy are not implemented in this
+decoder crate. [Intake](otlp-intake.md) and [storage projection](storage-adapter.md) supply
+their own supported validation and bounded publication behavior.
 HTTP/gRPC transports, JSON OTLP, compression, admission byte/cardinality/depth budgets,
 redaction, PromQL, rollups and storage are outside this crate. Prost's decode recursion
 limit applies before identity's own nesting limit. The selected dependency is pinned

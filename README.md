@@ -21,8 +21,8 @@ tenant operations fail closed. The separate web app needs a registered Applicati
 
 The browser uses released public `@spiraldb/sdk` BrowserAuth and `@spiraldb/react` components
 for sign-in, installation setup, Project selection, sink management, log/trace exploration and
-raw metric observations. The metrics chart uses the public ScatterPlot and loads only for an
-enabled metrics sink. App-owned requests use the generated `@o11y/api` client and the same delegated user credential.
+raw metric observations. The raw chart uses the public ScatterPlot; evaluated ranges use
+TimeSeriesView/Plot. Metrics views load only for an enabled metrics sink. App-owned requests use the generated `@o11y/api` client and the same delegated user credential.
 Interactive requests never use the broader background installation credential.
 
 Real-service checks cover stock Collector -> authenticated intake -> Table publication ->
