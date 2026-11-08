@@ -1,8 +1,11 @@
 //! Interactive evaluation retains the same delegated client through the pinned source read.
-use o11y_api::objects::{MetricLabel, MetricRangeSample, MetricRangeSeries};
+use o11y_api::objects::{
+    MetricInstantSample, MetricLabel, MetricRangeSample, MetricRangeSeries,
+    QueryMetricInstantRequest, QueryMetricInstantResponse,
+};
 use o11y_query::{
-    MetricFamily as QueryMetricFamily, MetricQuerySelection, QueryError, QuerySource, RangeQuery,
-    RangeResult,
+    InstantQuery, InstantResult, MetricFamily as QueryMetricFamily, MetricQuerySelection,
+    QueryError, QuerySource, RangeQuery, RangeResult,
 };
 use o11y_storage::MetricsInputBinding;
 use spiral::Project;
@@ -78,6 +81,30 @@ impl ControlPlane {
         wire_budget(&response)?;
         Ok(response)
     }
+    pub(super) async fn query_metric_instant_inner(
+        &self,
+        auth: AuthHeader,
+        id: SinkId,
+        request: QueryMetricInstantRequest,
+    ) -> ControlResult<QueryMetricInstantResponse> {
+        let (_context, project, source) = self.metric_source(&auth, id).await?;
+        let host = self.query_host.as_ref().ok_or_else(unavailable)?;
+        let result = host
+            .execute_instant(
+                project,
+                source,
+                InstantQuery {
+                    raw_metric_name: request.metric_name,
+                    service_name: request.service_name,
+                    query: request.query,
+                    time_ms: request.time_unix_millis.0,
+                    deadline: Instant::now() + Duration::from_secs(20),
+                },
+            )
+            .await
+            .map_err(query_error)?;
+        instant_response(result)
+    }
     pub(super) async fn query_metric_range_inner(
         &self,
         auth: AuthHeader,
@@ -106,7 +133,34 @@ impl ControlPlane {
     }
 }
 
-fn query_error(error: QueryError) -> O11yError {
+pub(super) fn instant_response(result: InstantResult) -> ControlResult<QueryMetricInstantResponse> {
+    let response = QueryMetricInstantResponse {
+        table_id: result.table_id.0,
+        version_id: result.version_id.0,
+        protocol_version: result.protocol_version,
+        engine: result.engine.into(),
+        mapping: result.mapping.into(),
+        vector: result
+            .vector
+            .into_iter()
+            .map(|sample| MetricInstantSample {
+                labels: sample
+                    .metric
+                    .into_iter()
+                    .map(|(name, value)| MetricLabel { name, value })
+                    .collect(),
+                time_unix_millis: sample.timestamp_ms.into(),
+                value: sample.value,
+            })
+            .collect(),
+        warnings: result.warnings,
+        infos: result.infos,
+    };
+    wire_budget(&response)?;
+    Ok(response)
+}
+
+pub(super) fn query_error(error: QueryError) -> O11yError {
     match error {
         QueryError::Invalid => invalid(),
         QueryError::NotFound => not_found(),
@@ -116,7 +170,7 @@ fn query_error(error: QueryError) -> O11yError {
         QueryError::Unavailable | QueryError::Corrupt => unavailable(),
     }
 }
-fn wire_budget(value: &impl serde::Serialize) -> ControlResult<()> {
+pub(super) fn wire_budget(value: &impl serde::Serialize) -> ControlResult<()> {
     if serde_json::to_vec(value).map_err(|_| unavailable())?.len() > MAX_SEARCH_BYTES {
         return Err(O11yError::QueryBudgetExceeded {});
     }

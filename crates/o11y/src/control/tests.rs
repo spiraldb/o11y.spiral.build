@@ -1224,3 +1224,6 @@ async fn log_deadline_covers_authentication_and_visibility_and_releases_scope_ca
 
 #[path = "log_columns_tests.rs"]
 mod log_columns_tests;
+
+#[path = "alert_rules_tests.rs"]
+mod alert_rules_tests;

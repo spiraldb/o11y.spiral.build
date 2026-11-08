@@ -38,6 +38,8 @@ query, fragment or trailing slash. An HTTP server may sit behind its TLS reverse
 proxy; the configured origin, not an untrusted Host header, defines sink audiences.
 Optional `O11Y_PROMETHEUS_WORKER` enables bounded reference metric evaluation with an
 absolute executable path; it has no default. See [evaluation configuration and semantics](metrics-evaluation.md).
+The separate `o11y rules-worker` process requires that setting and complete runtime configuration;
+it uses its own query host and renewable installation authority for [durable metric alerts](alert-rules.md).
 
 Changing any runtime setting requires restart. Merely setting an optional endpoint or
 input-rate policy without the required configuration fails closed.

@@ -1,10 +1,12 @@
 //! Explicit configured composition. No personal credentials or placeholder ingestion success.
 mod byte_rates;
+mod rules;
 
 use std::collections::HashMap;
 use std::env;
 use std::ffi::OsString;
 use std::fs::File;
+use std::future::Future;
 use std::io::Read as _;
 use std::net::IpAddr;
 #[cfg(unix)]
@@ -482,14 +484,31 @@ async fn configured_router_with_transport(
         .map_err(|_| RuntimeError::Deadline)?
         .map(Some)
 }
-async fn build(config: RuntimeConfig) -> Result<Router, RuntimeError> {
+/// Run durable alert evaluation with renewable installation authority. This requires the
+/// configured Application, database and pinned Prometheus worker; there is no health-only
+/// fallback and no discovery of a personal platform credential.
+pub async fn run_configured_rules_worker(
+    shutdown: impl Future<Output = ()> + Send,
+) -> Result<(), RuntimeError> {
+    let config =
+        RuntimeConfig::read(|name| env::var_os(name))?.ok_or(RuntimeError::Configuration)?;
+    let worker = config
+        .prometheus_worker
+        .as_ref()
+        .ok_or(RuntimeError::Configuration)?;
+    let host = QueryHost::new(worker.clone()).map_err(|_| RuntimeError::Configuration)?;
     let http = default_http_client().map_err(|_| RuntimeError::Platform)?;
-    build_with_http(config, http).await
+    let (database, clients) = timeout(DEADLINE, connect_runtime(&config, http))
+        .await
+        .map_err(|_| RuntimeError::Deadline)??;
+    rules::run(database.rule_directory(), clients, host, shutdown).await;
+    Ok(())
 }
-async fn build_with_http(
-    config: RuntimeConfig,
+
+async fn connect_runtime(
+    config: &RuntimeConfig,
     http: ClientWithMiddleware,
-) -> Result<Router, RuntimeError> {
+) -> Result<(PostgresSinkDatabase, Arc<InstallationClients>), RuntimeError> {
     let credentials = PrivateKeyCredentials::from_jwk(
         config.application_id.to_string(),
         &private_key(&config.key_file)?,
@@ -529,6 +548,27 @@ async fn build_with_http(
     let database = PostgresSinkDatabase::open(client)
         .await
         .map_err(|_| RuntimeError::Database)?;
+    let clients = Arc::new(InstallationClients {
+        application_id: config.application_id.clone(),
+        api: config.api.clone(),
+        auth: config.auth.clone(),
+        scandal: config.scandal.clone(),
+        http: http.clone(),
+        app_source,
+        clients: Mutex::new(HashMap::new()),
+    });
+    Ok((database, clients))
+}
+
+async fn build(config: RuntimeConfig) -> Result<Router, RuntimeError> {
+    let http = default_http_client().map_err(|_| RuntimeError::Platform)?;
+    build_with_http(config, http).await
+}
+async fn build_with_http(
+    config: RuntimeConfig,
+    http: ClientWithMiddleware,
+) -> Result<Router, RuntimeError> {
+    let (database, clients) = connect_runtime(&config, http.clone()).await?;
     let directory = database.directory();
     let delegated = DelegatedAuthenticator::new(
         config.application_id.clone(),
@@ -537,15 +577,6 @@ async fn build_with_http(
         Some(config.scandal.clone()),
     )
     .map_err(|_| RuntimeError::Configuration)?;
-    let clients = Arc::new(InstallationClients {
-        application_id: config.application_id,
-        api: config.api,
-        auth: config.auth.clone(),
-        scandal: config.scandal,
-        http: http.clone(),
-        app_source,
-        clients: Mutex::new(HashMap::new()),
-    });
     let producer = ProducerAuthenticator::new(
         &config.origin,
         AppTokenVerifier::new(http, &config.origin, config.auth),

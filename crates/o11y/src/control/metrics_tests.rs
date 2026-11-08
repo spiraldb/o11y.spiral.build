@@ -10,7 +10,7 @@ fn request() -> SearchMetricPointsRequest {
         limit: Some(10),
     }
 }
-async fn completed_metrics(fixture: &Fixture) -> NamedSink {
+pub(super) async fn completed_metrics(fixture: &Fixture) -> NamedSink {
     let mut named = fixture.named[1].clone();
     let target = fixture.named[2].sink.snapshot.destinations[0].clone();
     named.metrics_binding = fixture.named[2].logs_binding.clone();

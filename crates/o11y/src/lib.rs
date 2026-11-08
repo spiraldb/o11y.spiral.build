@@ -9,13 +9,16 @@ use async_trait::async_trait;
 use axum::Router;
 use o11y_api::O11yApi;
 use o11y_api::objects::{
-    ConfigureLogResourceColumnRequest, CreateSinkRequest, DescribeMetricRequest,
-    DiscoverMetricNamesRequest, DiscoverMetricNamesResponse, EnableMetricsRequest,
-    EnableTracesRequest, HealthResponse, HealthStatus, ListSinksRequest,
-    LogResourceColumnsResponse, LookupTraceRequest, MetricDefinitionResponse, O11yError,
-    QueryMetricRangeRequest, QueryMetricRangeResponse, SearchLogsRequest, SearchLogsResponse,
-    SearchMetricPointsRequest, SearchMetricPointsResponse, SearchTracesRequest,
-    SearchTracesResponse, Sink, SinkId, SinkPage, UpdateSinkRequest,
+    AlertRule, AlertRuleEvaluationResponse, AlertRuleId, AlertRulesResponse,
+    ConfigureLogResourceColumnRequest, CreateAlertRuleRequest, CreateSinkRequest,
+    DeleteAlertRuleRequest, DescribeMetricRequest, DiscoverMetricNamesRequest,
+    DiscoverMetricNamesResponse, EnableMetricsRequest, EnableTracesRequest, HealthResponse,
+    HealthStatus, ListSinksRequest, LogResourceColumnsResponse, LookupTraceRequest,
+    MetricDefinitionResponse, O11yError, PreviewAlertRuleRequest, PreviewAlertRuleResponse,
+    QueryMetricInstantRequest, QueryMetricInstantResponse, QueryMetricRangeRequest,
+    QueryMetricRangeResponse, SearchLogsRequest, SearchLogsResponse, SearchMetricPointsRequest,
+    SearchMetricPointsResponse, SearchTracesRequest, SearchTracesResponse, Sink, SinkId, SinkPage,
+    UpdateAlertRuleRequest, UpdateSinkRequest,
 };
 use o11y_api::server;
 use spiral_contract::auth::AuthHeader;
@@ -25,6 +28,67 @@ struct Application;
 
 #[async_trait]
 impl O11yApi for Application {
+    async fn create_alert_rule(
+        &self,
+        _: AuthHeader,
+        _: AlertRuleId,
+        _: CreateAlertRuleRequest,
+    ) -> Result<AlertRule, CallError<O11yError>> {
+        Err(O11yError::Unavailable {}.into())
+    }
+    async fn get_alert_rule(
+        &self,
+        _: AuthHeader,
+        _: AlertRuleId,
+    ) -> Result<AlertRule, CallError<O11yError>> {
+        Err(O11yError::Unavailable {}.into())
+    }
+    async fn update_alert_rule(
+        &self,
+        _: AuthHeader,
+        _: AlertRuleId,
+        _: UpdateAlertRuleRequest,
+    ) -> Result<AlertRule, CallError<O11yError>> {
+        Err(O11yError::Unavailable {}.into())
+    }
+    async fn delete_alert_rule(
+        &self,
+        _: AuthHeader,
+        _: AlertRuleId,
+        _: DeleteAlertRuleRequest,
+    ) -> Result<(), CallError<O11yError>> {
+        Err(O11yError::Unavailable {}.into())
+    }
+    async fn list_alert_rules(
+        &self,
+        _: AuthHeader,
+        _: SinkId,
+    ) -> Result<AlertRulesResponse, CallError<O11yError>> {
+        Err(O11yError::Unavailable {}.into())
+    }
+    async fn get_alert_rule_evaluation(
+        &self,
+        _: AuthHeader,
+        _: AlertRuleId,
+    ) -> Result<AlertRuleEvaluationResponse, CallError<O11yError>> {
+        Err(O11yError::Unavailable {}.into())
+    }
+    async fn preview_alert_rule(
+        &self,
+        _: AuthHeader,
+        _: AlertRuleId,
+        _: PreviewAlertRuleRequest,
+    ) -> Result<PreviewAlertRuleResponse, CallError<O11yError>> {
+        Err(O11yError::Unavailable {}.into())
+    }
+    async fn query_metric_instant(
+        &self,
+        _: AuthHeader,
+        _: SinkId,
+        _: QueryMetricInstantRequest,
+    ) -> Result<QueryMetricInstantResponse, CallError<O11yError>> {
+        Err(O11yError::Unavailable {}.into())
+    }
     async fn list_log_resource_columns(
         &self,
         _: AuthHeader,

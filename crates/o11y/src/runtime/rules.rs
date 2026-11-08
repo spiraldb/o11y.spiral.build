@@ -113,7 +113,7 @@ impl Evaluator for InstallationEvaluator {
                         path: binding.path.clone(),
                         binding: MetricsInputBinding {
                             installation: snapshot.installation.clone(),
-                            sink_id: snapshot.reference.id,
+                            sink_id: snapshot.reference.id.clone(),
                             table_id: destination.table_id.clone(),
                         },
                         snapshot: snapshot.clone(),

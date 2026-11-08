@@ -5,8 +5,13 @@ use tokio::net::TcpListener;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
-    if env::args_os().nth(1).is_some() {
-        return Err("no command-line modes are implemented; run o11y without arguments".into());
+    let mut arguments = env::args_os().skip(1);
+    if let Some(mode) = arguments.next() {
+        if mode != "rules-worker" || arguments.next().is_some() {
+            return Err("usage: o11y [rules-worker]".into());
+        }
+        o11y::runtime::run_configured_rules_worker(shutdown()).await?;
+        return Ok(());
     }
     let bind = env::var("O11Y_BIND").unwrap_or_else(|_| "127.0.0.1:8080".to_owned());
     let router = o11y::runtime::configured_router()

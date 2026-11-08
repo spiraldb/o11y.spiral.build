@@ -8,16 +8,19 @@ use async_trait::async_trait;
 use o11y_admission::{AdmissionGate, AdmissionKey, AdmissionLimits, AdmissionPermit};
 use o11y_api::O11yApi;
 use o11y_api::objects::{
-    ConfigureLogResourceColumnRequest, CreateSinkRequest, DescribeMetricRequest,
-    DiscoverMetricNamesRequest, DiscoverMetricNamesResponse, EditableSinkLifecycle,
-    EnableMetricsRequest, EnableTracesRequest, Float64Bits, HealthResponse, HealthStatus,
-    ListSinksRequest, LogOrder, LogResourceColumn, LogResourceColumnsResponse, LogRow,
-    LogTruncation, LogsBinding as WireLogsBinding, LookupTraceRequest, MetricDefinitionResponse,
-    MetricFamily, MetricOrder, MetricPoint, MetricTruncation, MetricsDestination, O11yError,
+    AlertRule, AlertRuleEvaluationResponse, AlertRuleId, AlertRulesResponse,
+    ConfigureLogResourceColumnRequest, CreateAlertRuleRequest, CreateSinkRequest,
+    DeleteAlertRuleRequest, DescribeMetricRequest, DiscoverMetricNamesRequest,
+    DiscoverMetricNamesResponse, EditableSinkLifecycle, EnableMetricsRequest, EnableTracesRequest,
+    Float64Bits, HealthResponse, HealthStatus, ListSinksRequest, LogOrder, LogResourceColumn,
+    LogResourceColumnsResponse, LogRow, LogTruncation, LogsBinding as WireLogsBinding,
+    LookupTraceRequest, MetricDefinitionResponse, MetricFamily, MetricOrder, MetricPoint,
+    MetricTruncation, MetricsDestination, O11yError, PreviewAlertRuleRequest,
+    PreviewAlertRuleResponse, QueryMetricInstantRequest, QueryMetricInstantResponse,
     QueryMetricRangeRequest, QueryMetricRangeResponse, SearchLogsRequest, SearchLogsResponse,
     SearchMetricPointsRequest, SearchMetricPointsResponse, SearchTracesRequest,
     SearchTracesResponse, Sink, SinkId, SinkLifecycle as WireLifecycle, SinkPage, SpanRow,
-    TraceDestination, TraceOrder, TraceTruncation, UpdateSinkRequest,
+    TraceDestination, TraceOrder, TraceTruncation, UpdateAlertRuleRequest, UpdateSinkRequest,
 };
 use o11y_auth::{DelegatedAuthError, DelegatedAuthenticator, DelegatedContext};
 use o11y_model::{
@@ -38,7 +41,7 @@ use spiral::api::scandal::objects::ScandalError;
 use spiral::{Error as SdkError, PublishError, ScanOptions, Table};
 use spiral_contract::auth::AuthHeader;
 use spiral_contract::call::CallError;
-use tokio::time::timeout_at;
+use tokio::time::{timeout, timeout_at};
 use uuid::Uuid;
 
 type ApiResult<T> = Result<T, CallError<O11yError>>;
@@ -749,6 +752,87 @@ impl ControlPlane {
 
 #[async_trait]
 impl O11yApi for ControlPlane {
+    async fn create_alert_rule(
+        &self,
+        auth: AuthHeader,
+        id: AlertRuleId,
+        request: CreateAlertRuleRequest,
+    ) -> Result<AlertRule, CallError<O11yError>> {
+        self.create_alert_rule_inner(auth, id, request)
+            .await
+            .map_err(Into::into)
+    }
+    async fn get_alert_rule(
+        &self,
+        auth: AuthHeader,
+        id: AlertRuleId,
+    ) -> Result<AlertRule, CallError<O11yError>> {
+        self.get_alert_rule_inner(auth, id)
+            .await
+            .map_err(Into::into)
+    }
+    async fn update_alert_rule(
+        &self,
+        auth: AuthHeader,
+        id: AlertRuleId,
+        request: UpdateAlertRuleRequest,
+    ) -> Result<AlertRule, CallError<O11yError>> {
+        self.update_alert_rule_inner(auth, id, request)
+            .await
+            .map_err(Into::into)
+    }
+    async fn delete_alert_rule(
+        &self,
+        auth: AuthHeader,
+        id: AlertRuleId,
+        request: DeleteAlertRuleRequest,
+    ) -> Result<(), CallError<O11yError>> {
+        self.delete_alert_rule_inner(auth, id, request)
+            .await
+            .map_err(Into::into)
+    }
+    async fn list_alert_rules(
+        &self,
+        auth: AuthHeader,
+        id: SinkId,
+    ) -> Result<AlertRulesResponse, CallError<O11yError>> {
+        self.list_alert_rules_inner(auth, id)
+            .await
+            .map_err(Into::into)
+    }
+    async fn get_alert_rule_evaluation(
+        &self,
+        auth: AuthHeader,
+        id: AlertRuleId,
+    ) -> Result<AlertRuleEvaluationResponse, CallError<O11yError>> {
+        self.get_alert_rule_evaluation_inner(auth, id)
+            .await
+            .map_err(Into::into)
+    }
+    async fn preview_alert_rule(
+        &self,
+        auth: AuthHeader,
+        id: AlertRuleId,
+        request: PreviewAlertRuleRequest,
+    ) -> Result<PreviewAlertRuleResponse, CallError<O11yError>> {
+        self.preview_alert_rule_inner(auth, id, request)
+            .await
+            .map_err(Into::into)
+    }
+    async fn query_metric_instant(
+        &self,
+        auth: AuthHeader,
+        id: SinkId,
+        request: QueryMetricInstantRequest,
+    ) -> Result<QueryMetricInstantResponse, CallError<O11yError>> {
+        timeout(
+            Duration::from_secs(25),
+            self.query_metric_instant_inner(auth, id, request),
+        )
+        .await
+        .map_err(|_| CallError::from(O11yError::DeadlineExceeded {}))?
+        .map_err(Into::into)
+    }
     async fn list_log_resource_columns(
         &self,
         auth: AuthHeader,
@@ -1262,3 +1346,5 @@ mod tests;
 mod metric_evaluation;
 
 mod metric_discovery;
+
+mod alert_rules;

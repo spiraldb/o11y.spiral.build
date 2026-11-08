@@ -9,8 +9,9 @@ OTLP retains its specified protocol types. The public SDK owns browser OAuth, wh
 server verifies and forwards the original delegated user credential. Background ingestion
 uses a separate renewable installation identity.
 
-The current runtime combines these roles in one process; it does not accept separate
-publisher/query/rules command-line modes. Local setup needs no GCP credentials and performs
+The HTTP runtime combines intake, publication and interactive queries. A separate
+`rules-worker` command runs bounded durable alert evaluation; see [metric alert rules](alert-rules.md).
+Local setup needs no GCP credentials and performs
 no GCP deployment. Browser sign-in/rendering and deployed production behavior require their
 own qualification.
 

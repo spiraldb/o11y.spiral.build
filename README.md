@@ -86,6 +86,11 @@ budgets fail explicitly. Raw all-family exploration remains available. Rollups, 
 compatibility, tail/pagination, production deployment and operational qualification remain under
 the epic's tasks. No capacity or production availability claim is made.
 
+[Metric alert rules](docs/alert-rules.md) add revisioned definitions, delegated instant previews,
+durable pending/firing/resolved state and a separate bounded installation-authorized worker.
+Errors preserve last-success state; edits deliberately reset it. Notification delivery, silences
+and recording writes remain open work. A firing condition does not imply a notification.
+
 The existing `apps/logs/`, `packages/otel_schema/` and `infra/` directories contain the historical
 Python/GCP prototype. Its scripts are not the new app's startup or deployment procedure.
 The reviewed prototype work is preserved separately on
@@ -95,7 +100,8 @@ The reviewed prototype work is preserved separately on
 
 Read [AGENTS.md](AGENTS.md) for task ownership and validation boundaries. Bootstrap and run
 commands are in [the development reference](docs/development.md). Configure the service using
-[the runtime guide](docs/runtime.md) and browser settings in [the web guide](apps/web/README.md).
+[the runtime guide](docs/runtime.md), [metric alert rules](docs/alert-rules.md) and browser settings
+in [the web guide](apps/web/README.md).
 
 Development may use a pinned local Spiral checkout through `.upstream/spiraldb`.
 This is an explicit source dependency, not a released SDK. Container builds need a matching
