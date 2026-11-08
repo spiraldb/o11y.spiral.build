@@ -1,0 +1,36 @@
+[package]
+name = "o11y-ingest"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+axum.workspace = true
+futures.workspace = true
+http-body-util = "0.1"
+o11y-auth = { path = "../o11y-auth" }
+o11y-model = { path = "../o11y-model" }
+o11y-telemetry = { path = "../o11y-telemetry" }
+prost = "0.14"
+thiserror.workspace = true
+tokio = { workspace = true, features = ["sync", "time"] }
+tonic-types = "0.14"
+tonic = { version = "0.14", default-features = false }
+uuid.workspace = true
+
+[dev-dependencies]
+aws-lc-rs = "1"
+base64 = "0.22"
+parking_lot = "0.12"
+reqwest.workspace = true
+serde_json.workspace = true
+spiral-sdk = { path = "../../.upstream/spiraldb/lang/rust/spiral-sdk", default-features = false, features = [
+  "app-token-verifier",
+  "ring",
+] }
+tower.workspace = true
+wiremock = "0.6"

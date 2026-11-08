@@ -1,0 +1,327 @@
+//! Bounded OTLP/HTTP logs intake. Success follows synchronous publication, never a queue handoff.
+
+use std::error::Error as _;
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::Router;
+use axum::body::{Body, to_bytes};
+use axum::extract::rejection::PathRejection;
+use axum::extract::{Path, Request, State};
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use axum::routing::post;
+use futures::future::BoxFuture;
+use http_body_util::LengthLimitError;
+use o11y_auth::{AdmissionError, AuthenticatedSink, InstallationAdmission, ProducerAuthenticator};
+use o11y_model::{Signal, SinkId, SinkRepository};
+use o11y_telemetry::Logs;
+use o11y_telemetry::otlp::collector::logs::v1::ExportLogsServiceResponse;
+use prost::Message;
+use tokio::sync::Semaphore;
+use tokio::time::timeout;
+use tonic::Code;
+use tonic_types::pb::Status;
+use uuid::Uuid;
+
+/// Publication failure without credential-bearing platform error text.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum PublishError {
+    #[error("invalid telemetry")]
+    Invalid,
+    #[error("resource not found or not authorized")]
+    NotFound,
+    #[error("publication temporarily unavailable")]
+    Unavailable,
+    #[error("publication outcome is unknown")]
+    Ambiguous,
+}
+
+/// A host supplies a real writer, bound to its resolved destination and current credentials.
+/// Return success only after all records are durably published. No partial success or detached
+/// work is supported. Cancellation or an error may leave an ambiguous external commit; clients
+/// can retry and duplicate records. Keep the checked snapshot and original bytes together.
+pub trait LogsPublisher: Send + Sync + 'static {
+    fn publish(
+        &self,
+        sink: AuthenticatedSink,
+        logs: Logs,
+    ) -> BoxFuture<'_, Result<(), PublishError>>;
+}
+
+/// Per-router bounds. Requests above the concurrency bound are rejected without waiting.
+#[derive(Clone, Copy, Debug)]
+pub struct IntakeLimits {
+    max_body_bytes: usize,
+    max_concurrent_requests: usize,
+    request_timeout: Duration,
+}
+
+#[derive(Clone, Copy, Debug, thiserror::Error)]
+#[error("intake limits must be positive and concurrency must fit a semaphore")]
+pub struct InvalidLimits;
+
+impl IntakeLimits {
+    pub fn new(
+        max_body_bytes: usize,
+        max_concurrent_requests: usize,
+        request_timeout: Duration,
+    ) -> Result<Self, InvalidLimits> {
+        if max_body_bytes == 0
+            || max_concurrent_requests == 0
+            || max_concurrent_requests > Semaphore::MAX_PERMITS
+            || request_timeout.is_zero()
+        {
+            return Err(InvalidLimits);
+        }
+        Ok(Self {
+            max_body_bytes,
+            max_concurrent_requests,
+            request_timeout,
+        })
+    }
+}
+impl Default for IntakeLimits {
+    fn default() -> Self {
+        Self {
+            max_body_bytes: 1024 * 1024,
+            max_concurrent_requests: 16,
+            request_timeout: Duration::from_secs(30),
+        }
+    }
+}
+
+struct Intake<R, I, P> {
+    authenticator: ProducerAuthenticator<R, I>,
+    publisher: P,
+    limits: IntakeLimits,
+    permits: Semaphore,
+}
+
+/// Compose only the logs OTLP route. No unauthenticated or no-op publisher is supplied.
+/// The host must separately bound connections/headers and configure TLS at its public origin.
+pub fn router<R, I, P>(
+    authenticator: ProducerAuthenticator<R, I>,
+    publisher: P,
+    limits: IntakeLimits,
+) -> Router
+where
+    R: SinkRepository + 'static,
+    I: InstallationAdmission + 'static,
+    P: LogsPublisher,
+{
+    let state = Arc::new(Intake {
+        authenticator,
+        publisher,
+        limits,
+        permits: Semaphore::new(limits.max_concurrent_requests),
+    });
+    Router::new()
+        .route("/sinks/{sink_id}/v1/logs", post(export::<R, I, P>))
+        .fallback(|| async {
+            failure(
+                StatusCode::NOT_FOUND,
+                "resource not found or not authorized",
+            )
+        })
+        .method_not_allowed_fallback(|| async {
+            failure(StatusCode::METHOD_NOT_ALLOWED, "method not supported")
+        })
+        .with_state(state)
+}
+
+async fn export<R, I, P>(
+    State(state): State<Arc<Intake<R, I, P>>>,
+    path: Result<Path<String>, PathRejection>,
+    request: Request,
+) -> Response
+where
+    R: SinkRepository + 'static,
+    I: InstallationAdmission + 'static,
+    P: LogsPublisher,
+{
+    let Ok(_permit) = state.permits.try_acquire() else {
+        return failure(
+            StatusCode::TOO_MANY_REQUESTS,
+            "intake temporarily overloaded",
+        );
+    };
+    match timeout(state.limits.request_timeout, process(&state, path, request)).await {
+        Ok(response) => response,
+        Err(_) => failure(
+            StatusCode::GATEWAY_TIMEOUT,
+            "request deadline exceeded; outcome may be unknown",
+        ),
+    }
+}
+
+async fn process<R, I, P>(
+    state: &Intake<R, I, P>,
+    path: Result<Path<String>, PathRejection>,
+    request: Request,
+) -> Response
+where
+    R: SinkRepository + 'static,
+    I: InstallationAdmission + 'static,
+    P: LogsPublisher,
+{
+    let Ok(Path(path)) = path else {
+        return failure(StatusCode::BAD_REQUEST, "invalid sink identifier");
+    };
+    let Ok(id) = Uuid::parse_str(&path) else {
+        return failure(StatusCode::BAD_REQUEST, "invalid sink identifier");
+    };
+    let headers = request.headers();
+    if !single_header(headers, header::CONTENT_TYPE, "application/x-protobuf") {
+        return failure(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "only application/x-protobuf is supported",
+        );
+    }
+    if headers.contains_key(header::CONTENT_ENCODING)
+        && !single_header(headers, header::CONTENT_ENCODING, "identity")
+    {
+        return failure(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "compressed requests are not supported",
+        );
+    }
+    let Some(token) = bearer(headers).map(str::to_owned) else {
+        return admission_failure(AdmissionError::Unauthorized);
+    };
+    let body = match to_bytes(request.into_body(), state.limits.max_body_bytes).await {
+        Ok(body) => body,
+        Err(error)
+            if error
+                .source()
+                .is_some_and(|source| source.is::<LengthLimitError>()) =>
+        {
+            return failure(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "request body exceeds intake limit",
+            );
+        }
+        Err(_) => {
+            return failure(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "request body could not be received",
+            );
+        }
+    };
+    let Ok(logs) = Logs::decode(body.to_vec()) else {
+        return failure(StatusCode::BAD_REQUEST, "invalid OTLP logs protobuf");
+    };
+    // Read the body first so authentication checks current authority immediately before dispatch.
+    // authenticate_sink resolves one immutable revision; never reload it for publication.
+    let sink = match state
+        .authenticator
+        .authenticate_sink(SinkId(id), &token)
+        .await
+    {
+        Ok(sink) => sink,
+        Err(error) => return admission_failure(error),
+    };
+    if !sink
+        .snapshot()
+        .destinations
+        .iter()
+        .any(|destination| destination.signal == Signal::Logs)
+    {
+        return admission_failure(AdmissionError::NotFound);
+    }
+    match state.publisher.publish(sink, logs).await {
+        Ok(()) => protobuf(
+            StatusCode::OK,
+            ExportLogsServiceResponse {
+                partial_success: None,
+            },
+        ),
+        Err(PublishError::Invalid) => failure(StatusCode::BAD_REQUEST, "invalid telemetry"),
+        Err(PublishError::NotFound) => admission_failure(AdmissionError::NotFound),
+        Err(PublishError::Unavailable | PublishError::Ambiguous) => failure(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "publication unavailable; outcome may be unknown",
+        ),
+    }
+}
+
+fn single_header(headers: &HeaderMap, name: header::HeaderName, expected: &str) -> bool {
+    let mut values = headers.get_all(name).iter();
+    values.next().is_some_and(|value| {
+        value
+            .to_str()
+            .is_ok_and(|value| value.eq_ignore_ascii_case(expected))
+    }) && values.next().is_none()
+}
+
+fn bearer(headers: &HeaderMap) -> Option<&str> {
+    let mut values = headers.get_all(header::AUTHORIZATION).iter();
+    let value = values.next()?.to_str().ok()?;
+    if values.next().is_some() {
+        return None;
+    }
+    let (scheme, token) = value.split_once(' ')?;
+    (scheme.eq_ignore_ascii_case("bearer")
+        && !token.is_empty()
+        && !token.bytes().any(|b| b.is_ascii_whitespace()))
+    .then_some(token)
+}
+
+fn admission_failure(error: AdmissionError) -> Response {
+    let status = StatusCode::from_u16(error.http_status()).expect("static admission status");
+    failure(status, &error.to_string())
+}
+
+fn failure(status: StatusCode, message: &str) -> Response {
+    let mut response = protobuf(
+        status,
+        Status {
+            code: match status {
+                StatusCode::BAD_REQUEST => Code::InvalidArgument,
+                StatusCode::UNAUTHORIZED => Code::Unauthenticated,
+                StatusCode::NOT_FOUND => Code::NotFound,
+                StatusCode::METHOD_NOT_ALLOWED | StatusCode::UNSUPPORTED_MEDIA_TYPE => {
+                    Code::Unimplemented
+                }
+                StatusCode::PAYLOAD_TOO_LARGE | StatusCode::TOO_MANY_REQUESTS => {
+                    Code::ResourceExhausted
+                }
+                StatusCode::GATEWAY_TIMEOUT => Code::DeadlineExceeded,
+                StatusCode::SERVICE_UNAVAILABLE => Code::Unavailable,
+                _ => Code::Internal,
+            } as i32,
+            message: message.to_owned(),
+            details: vec![],
+        },
+    );
+    if status == StatusCode::UNAUTHORIZED {
+        response.headers_mut().insert(
+            header::WWW_AUTHENTICATE,
+            "Bearer".parse().expect("static challenge"),
+        );
+    }
+    if matches!(
+        status,
+        StatusCode::TOO_MANY_REQUESTS
+            | StatusCode::SERVICE_UNAVAILABLE
+            | StatusCode::GATEWAY_TIMEOUT
+    ) {
+        response.headers_mut().insert(
+            header::RETRY_AFTER,
+            "1".parse().expect("static retry interval"),
+        );
+    }
+    response
+}
+
+fn protobuf(status: StatusCode, message: impl Message) -> Response {
+    (
+        status,
+        [(header::CONTENT_TYPE, "application/x-protobuf")],
+        Body::from(message.encode_to_vec()),
+    )
+        .into_response()
+}
+
+#[cfg(test)]
+mod tests;
