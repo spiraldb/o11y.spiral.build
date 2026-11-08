@@ -27,6 +27,10 @@ Interactive requests never use the broader background installation credential.
 
 Trace-ID lookup includes a [bounded waterfall](docs/trace-ui.md) alongside the stored-order
 span table, with exact timing details, retained duplicate rows and incomplete-parent states.
+Trace and span links open matching logs with exact IDs and a visible bounded time window.
+Log search and display use event time, then observed time, then ingestion time while keeping
+all original timestamps. [Mixed-publication qualification](docs/mixed-publication-qualification.md)
+records real retry, retained-queue restart, publication-failure and commit-response-loss checks.
 The [configured Linux proof](deploy/container/configured-linux.md) separately records actual
 stock Collector publication, credential renewal and backend restart through public SDK reads.
 

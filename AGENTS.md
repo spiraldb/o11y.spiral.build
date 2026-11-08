@@ -99,6 +99,11 @@ Preserve current authority during replay. Suspension pauses unpublishable backlo
 drop accepted data or bypass revoked permissions. Separate producer retries from consumer replay.
 Do not claim end-to-end exactly-once delivery.
 
+Log window filtering and display choose nonzero event time, then observed time, then app
+ingestion time. Keep all three original fields and mark the chosen source; never rewrite an
+unknown original timestamp. All-zero clocks remain outside time-window searches. See
+[log time and native predicates](docs/storage-adapter.md#native-log-search).
+
 Filter before limits/top-k/aggregation. Query limits, incompleteness, source frontiers and freshness
 are explicit. Missing/stale/unavailable enrichment is not automatically a negative match.
 Never average percentiles or blindly double-add retried delta metrics.

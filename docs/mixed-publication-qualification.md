@@ -97,6 +97,9 @@ the first controlled submissions and their replays. This separately qualifies SD
 acknowledgment loss; the earlier OTLP response-loss probe does not stand in for it.
 
 All three successful scenarios together published **290 rows** in separately owned fixtures.
+The publication-rejection scenario records library source `52eebfc` but has no qualifier-binary
+hash; the final Catalog-response-loss scenario records its binary and exact live-source hashes.
+That final checkpoint must not be presented as the exact helper version of earlier runs.
 The third scenario also completed the same public-404, local-resource and secret cleanup.
 
 ## Reproduction and ownership
