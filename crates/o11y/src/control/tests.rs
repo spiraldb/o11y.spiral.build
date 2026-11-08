@@ -1,0 +1,608 @@
+use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use o11y_api::{O11yClient, server};
+use o11y_model::{ClientId, InstallationScope, OrgId};
+use spiral::api::apps::objects::{InstallationStatus, InstallationSummary, UserInstallation};
+use spiral::api::authorization::objects::{
+    CallerUserIdentity, DelegatedUserInfo, PermissionBatch, PermissionBatchRequest,
+    PermissionDecision, VerifiedCaller, VerifiedCredentialInfo,
+};
+use spiral::api::catalog::objects::{
+    Branch, BranchEventId, BranchId, BranchName, CommitId, NamespacePath, NamespaceSegment,
+    ResolvePathRequest, ResolvePathResponse, ResourceDescriptor, ResourceId, ResourceKind,
+    ResourceServiceId, ResourceState,
+};
+use spiral::api::tables::objects::ReadVersionResponse;
+use tokio::net::TcpListener;
+use tokio::task::JoinHandle;
+use url::Url;
+use wiremock::{
+    Mock, MockServer, ResponseTemplate,
+    matchers::{body_json, header, method, path},
+};
+
+use super::database::Database;
+use super::*;
+
+const PROJECT: &str = "project_control";
+fn scope() -> InstallationScope {
+    InstallationScope {
+        organization_id: OrgId::from("org_control"),
+        installation_id: ClientId::from("inst_control"),
+    }
+}
+fn identity(token: &str) -> CallerUserIdentity {
+    CallerUserIdentity {
+        user_id: format!("user_{token}"),
+        organization_id: "org_control".into(),
+    }
+}
+fn auth(token: &str) -> AuthHeader {
+    AuthHeader::new(format!("Bearer {token}"))
+}
+fn error_status<T>(result: ApiResult<T>) -> u16 {
+    match result {
+        Err(CallError::Service(value)) => value.status(),
+        _ => panic!("expected generated service error"),
+    }
+}
+
+struct Fixture {
+    _database: Database,
+    platform: MockServer,
+    db: PostgresSinkDatabase,
+    client: O11yClient,
+    server: JoinHandle<()>,
+    named: Vec<NamedSink>,
+    versions: Vec<Uuid>,
+}
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        self.server.abort();
+    }
+}
+impl Fixture {
+    async fn new() -> Self {
+        let database = Database::start().await;
+        let db = PostgresSinkDatabase::open(database.client().await)
+            .await
+            .unwrap();
+        let platform = MockServer::start().await;
+        for token in ["delegate-a", "delegate-b"] {
+            Mock::given(method("PUT"))
+                .and(path("/api/authorization/credential/verify"))
+                .and(header("authorization", format!("Bearer {token}")))
+                .respond_with(
+                    ResponseTemplate::new(200).set_body_json(VerifiedCredentialInfo {
+                        browser_origins: vec![],
+                        caller: VerifiedCaller::User(identity(token)),
+                        delegation: Some(DelegatedUserInfo {
+                            actor: None,
+                            client_id: "client_control".into(),
+                            scopes: "catalog:read tables:read tables:write".into(),
+                            user: identity(token),
+                        }),
+                        expires_at: (SystemTime::now()
+                            .duration_since(UNIX_EPOCH)
+                            .unwrap()
+                            .as_secs()
+                            + 300)
+                            .into(),
+                        restricted: true,
+                    }),
+                )
+                .mount(&platform)
+                .await;
+            Mock::given(method("GET"))
+                .and(path("/api/apps/user/installation"))
+                .and(header("authorization", format!("Bearer {token}")))
+                .respond_with(ResponseTemplate::new(200).set_body_json(UserInstallation {
+                    configuration_url: None,
+                    installation: Some(InstallationSummary {
+                        api_url: platform.uri(),
+                        application_id: "client_control".into(),
+                        approved_all_projects: Some(false),
+                        approved_scopes: vec!["tables:read".into(), "tables:write".into()],
+                        id: "inst_control".into(),
+                        organization_id: "org_control".into(),
+                        requested_scopes: vec![],
+                        status: InstallationStatus::Active,
+                    }),
+                }))
+                .mount(&platform)
+                .await;
+            Mock::given(method("PUT"))
+                .and(path("/api/authorization/permissions/check"))
+                .and(header("authorization", format!("Bearer {token}")))
+                .and(body_json(PermissionBatchRequest {
+                    permission: "table:write".into(),
+                    resource_ids: vec![PROJECT.into()],
+                }))
+                .respond_with(ResponseTemplate::new(200).set_body_json(PermissionBatch {
+                    caller: VerifiedCaller::User(identity(token)),
+                    decisions: vec![PermissionDecision {
+                        allowed: token == "delegate-a",
+                    }],
+                }))
+                .mount(&platform)
+                .await;
+        }
+        let commit = CommitId(Uuid::now_v7());
+        Mock::given(method("GET"))
+            .and(path(format!(
+                "/api/catalog/projects/{PROJECT}/branches/by-name"
+            )))
+            .respond_with(ResponseTemplate::new(200).set_body_json(Branch {
+                branch_id: BranchId(Uuid::now_v7()),
+                created_at_micros: 1_i64.into(),
+                deleted_at_micros: None,
+                head_commit_id: commit,
+                last_branch_event_id: BranchEventId(Uuid::now_v7()),
+                name: BranchName("main".into()),
+            }))
+            .mount(&platform)
+            .await;
+        let mut named = Vec::new();
+        let mut versions = Vec::new();
+        for index in 1..=3_u128 {
+            let id = SinkId(Uuid::from_u128(index));
+            let table = TableId(Uuid::new_v4());
+            let version = Uuid::new_v4();
+            let locator = format!("logs_{index}");
+            let value = NamedSink {
+                name: format!("sink-{index}"),
+                logs_binding: Some(LogsBinding::new(PROJECT, "main", locator.clone()).unwrap()),
+                sink: CurrentSink {
+                    lifecycle: SinkLifecycle::Active,
+                    snapshot: SinkSnapshot {
+                        version: ContractVersion::V1,
+                        reference: SinkReference {
+                            id: id.clone(),
+                            revision: SinkRevision(1.into()),
+                        },
+                        installation: scope(),
+                        destinations: vec![SignalDestination {
+                            signal: Signal::Logs,
+                            table_id: table.clone(),
+                            processing: ProcessingRevision {
+                                schema: Uuid::new_v4(),
+                                processor: Uuid::new_v4(),
+                            },
+                        }],
+                        allowed_producer_ids: vec![],
+                    },
+                },
+            };
+            db.installation(scope())
+                .create(value.clone())
+                .await
+                .unwrap();
+            Mock::given(method("POST"))
+                .and(path(format!(
+                    "/api/catalog/projects/{PROJECT}/commits/{commit}/namespace/resolve"
+                )))
+                .and(body_json(ResolvePathRequest {
+                    path: NamespacePath(vec![NamespaceSegment(locator)]),
+                }))
+                .respond_with(
+                    ResponseTemplate::new(200).set_body_json(ResolvePathResponse {
+                        commit_id: commit,
+                        resource: Some(ResourceState {
+                            descriptor: ResourceDescriptor {
+                                kind: ResourceKind("table".into()),
+                                namespace_managed: false,
+                                namespace_root: None,
+                                resource_id: ResourceId(table.0),
+                                service: ResourceServiceId("arbor".into()),
+                            },
+                            version_id: VersionId(version),
+                        }),
+                    }),
+                )
+                .mount(&platform)
+                .await;
+            for token in ["delegate-a", "delegate-b"] {
+                let visible = if token == "delegate-a" {
+                    index != 1
+                } else {
+                    index != 2
+                };
+                let response = if visible {
+                    ResponseTemplate::new(200).set_body_json(ReadVersionResponse {
+                        parent_version_id: None,
+                        project_id: PROJECT.into(),
+                        root_uri: "s3://fixture/root".into(),
+                        seq_no: 1_u64.into(),
+                    })
+                } else {
+                    ResponseTemplate::new(404)
+                };
+                Mock::given(method("GET"))
+                    .and(path(format!("/api/tables/{table}/versions/{version}")))
+                    .and(header("authorization", format!("Bearer {token}")))
+                    .respond_with(response)
+                    .mount(&platform)
+                    .await;
+            }
+            named.push(value);
+            versions.push(version);
+        }
+        let authenticator = DelegatedAuthenticator::new(
+            ClientId::from("client_control"),
+            Url::parse(&platform.uri()).unwrap(),
+            Url::parse(&platform.uri()).unwrap(),
+            None,
+        )
+        .unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let backend = Arc::new(ControlPlane::new(authenticator, db.clone()));
+        let server = tokio::spawn(async move {
+            axum::serve(listener, server::router(backend))
+                .await
+                .unwrap()
+        });
+        Self {
+            _database: database,
+            platform,
+            db,
+            client: O11yClient::new(&format!("http://{address}")).unwrap(),
+            server,
+            named,
+            versions,
+        }
+    }
+}
+
+#[tokio::test]
+async fn generated_clients_filter_authority_before_pagination_and_conceal_hidden_resources() {
+    let fixture = Fixture::new().await;
+    let first = fixture
+        .client
+        .list_sinks(
+            auth("delegate-a"),
+            ListSinksRequest {
+                page_size: Some(1),
+                page_token: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        first.sinks.iter().map(|v| v.id.clone()).collect::<Vec<_>>(),
+        [fixture.named[1].sink.snapshot.reference.id.clone()]
+    );
+    assert_eq!(first.next_page_token, Some(first.sinks[0].id.to_string()));
+    let second = fixture
+        .client
+        .list_sinks(
+            auth("delegate-a"),
+            ListSinksRequest {
+                page_size: Some(1),
+                page_token: first.next_page_token,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        second.sinks[0].id,
+        fixture.named[2].sink.snapshot.reference.id
+    );
+    assert!(second.next_page_token.is_none());
+    let other = fixture
+        .client
+        .list_sinks(
+            auth("delegate-b"),
+            ListSinksRequest {
+                page_size: Some(100),
+                page_token: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        other
+            .sinks
+            .iter()
+            .map(|v| v.name.as_str())
+            .collect::<Vec<_>>(),
+        ["sink-1", "sink-3"]
+    );
+    assert_eq!(
+        error_status(
+            fixture
+                .client
+                .get_sink(
+                    auth("delegate-a"),
+                    fixture.named[0].sink.snapshot.reference.id.clone()
+                )
+                .await
+        ),
+        404
+    );
+    assert_eq!(
+        error_status(
+            fixture
+                .client
+                .get_sink(auth("delegate-a"), SinkId(Uuid::new_v4()))
+                .await
+        ),
+        404
+    );
+    assert_eq!(
+        error_status(
+            fixture
+                .client
+                .list_sinks(
+                    auth("delegate-a"),
+                    ListSinksRequest {
+                        page_size: Some(1),
+                        page_token: Some(fixture.named[0].sink.snapshot.reference.id.to_string())
+                    }
+                )
+                .await
+        ),
+        404
+    );
+    let requests = fixture.platform.received_requests().await.unwrap();
+    assert!(
+        requests
+            .iter()
+            .all(|request| request
+                .headers
+                .get("authorization")
+                .is_some_and(|header| matches!(
+                    header.to_str().unwrap(),
+                    "Bearer delegate-a" | "Bearer delegate-b"
+                )))
+    );
+}
+
+#[tokio::test]
+async fn updates_check_old_destination_then_cas_and_retain_old_configuration() {
+    let fixture = Fixture::new().await;
+    let original = fixture.named[1].clone();
+    let id = original.sink.snapshot.reference.id.clone();
+    let update = |name: &str| UpdateSinkRequest {
+        expected_revision: SinkRevision(1.into()),
+        name: name.into(),
+        allowed_producer_ids: vec!["work_collector".into()],
+        lifecycle: EditableSinkLifecycle::Suspended,
+    };
+    let (one, two) = tokio::join!(
+        fixture
+            .client
+            .update_sink(auth("delegate-a"), id.clone(), update("first")),
+        fixture
+            .client
+            .update_sink(auth("delegate-a"), id.clone(), update("second"))
+    );
+    assert_eq!(usize::from(one.is_ok()) + usize::from(two.is_ok()), 1);
+    assert_eq!(error_status(if one.is_err() { one } else { two }), 409);
+    let current = fixture
+        .db
+        .installation(scope())
+        .named(id.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        current.sink.snapshot.reference.revision,
+        SinkRevision(2.into())
+    );
+    assert_eq!(current.sink.lifecycle, SinkLifecycle::Suspended);
+    assert_eq!(current.logs_binding, original.logs_binding);
+    assert_eq!(
+        current.sink.snapshot.destinations,
+        original.sink.snapshot.destinations
+    );
+    assert_eq!(
+        fixture
+            .db
+            .directory()
+            .retained_named(original.sink.snapshot.reference.clone())
+            .await
+            .unwrap(),
+        original
+    );
+    let denied = fixture
+        .client
+        .update_sink(
+            auth("delegate-b"),
+            fixture.named[2].sink.snapshot.reference.id.clone(),
+            update("denied"),
+        )
+        .await;
+    assert_eq!(error_status(denied), 404);
+    assert_eq!(
+        fixture
+            .db
+            .installation(scope())
+            .named(fixture.named[2].sink.snapshot.reference.id.clone())
+            .await
+            .unwrap()
+            .sink
+            .snapshot
+            .reference
+            .revision,
+        SinkRevision(1.into())
+    );
+    fixture
+        .db
+        .installation(scope())
+        .set_lifecycle(current.sink.snapshot.reference, SinkLifecycle::Deleted)
+        .await
+        .unwrap();
+    assert_eq!(
+        error_status(fixture.client.get_sink(auth("delegate-a"), id).await),
+        404
+    );
+}
+
+#[tokio::test]
+async fn dependency_failure_never_returns_a_falsely_complete_page_or_mutates_state() {
+    let fixture = Fixture::new().await;
+    let table = fixture.named[2].sink.snapshot.destinations[0]
+        .table_id
+        .clone();
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "/api/tables/{table}/versions/{}",
+            fixture.versions[2]
+        )))
+        .and(header("authorization", "Bearer delegate-a"))
+        .respond_with(ResponseTemplate::new(503).set_body_string("private dependency diagnostic"))
+        .with_priority(1)
+        .mount(&fixture.platform)
+        .await;
+    assert_eq!(
+        error_status(
+            fixture
+                .client
+                .list_sinks(
+                    auth("delegate-a"),
+                    ListSinksRequest {
+                        page_size: Some(100),
+                        page_token: None
+                    }
+                )
+                .await
+        ),
+        503
+    );
+    let invalid = fixture
+        .client
+        .update_sink(
+            auth("delegate-a"),
+            fixture.named[1].sink.snapshot.reference.id.clone(),
+            UpdateSinkRequest {
+                expected_revision: SinkRevision(1.into()),
+                name: "new name".into(),
+                allowed_producer_ids: vec!["work_duplicate".into(), "work_duplicate".into()],
+                lifecycle: EditableSinkLifecycle::Active,
+            },
+        )
+        .await;
+    assert_eq!(error_status(invalid), 400);
+    assert_eq!(
+        fixture
+            .db
+            .installation(scope())
+            .named(fixture.named[1].sink.snapshot.reference.id.clone())
+            .await
+            .unwrap()
+            .sink
+            .snapshot
+            .reference
+            .revision,
+        SinkRevision(1.into())
+    );
+    let id = fixture.named[1].sink.snapshot.reference.id.clone();
+    fixture
+        ._database
+        .client()
+        .await
+        .execute(
+            "UPDATE o11y_state_sink_revisions SET payload=$2 WHERE sink_id=$1 AND revision=1",
+            &[&id.0, &b"invalid persisted configuration".to_vec()],
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        error_status(fixture.client.get_sink(auth("delegate-a"), id).await),
+        503
+    );
+}
+
+#[tokio::test]
+async fn creation_retries_compare_authorized_configuration_and_foreign_ids_stay_hidden() {
+    let fixture = Fixture::new().await;
+    let existing = &fixture.named[1];
+    let id = existing.sink.snapshot.reference.id.clone();
+    let request = CreateSinkRequest {
+        name: existing.name.clone(),
+        project_id: PROJECT.into(),
+        allowed_producer_ids: vec![],
+    };
+    let retry = fixture
+        .client
+        .create_sink(auth("delegate-a"), id.clone(), request.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        retry.logs_table_id,
+        existing.sink.snapshot.destinations[0].table_id.0
+    );
+    assert_eq!(retry.revision, SinkRevision(1.into()));
+    let mut changed = request.clone();
+    changed.name = "different creation parameters".into();
+    assert_eq!(
+        error_status(
+            fixture
+                .client
+                .create_sink(auth("delegate-a"), id, changed)
+                .await
+        ),
+        409
+    );
+    let mut foreign = fixture.named[2].clone();
+    foreign.sink.snapshot.reference.id = SinkId(Uuid::new_v4());
+    foreign.sink.snapshot.installation.installation_id = ClientId::from("inst_other");
+    fixture
+        .db
+        .installation(foreign.sink.snapshot.installation.clone())
+        .create(foreign.clone())
+        .await
+        .unwrap();
+    let before = fixture
+        .platform
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter(|r| r.url.path().contains("/api/catalog/"))
+        .count();
+    assert_eq!(
+        error_status(
+            fixture
+                .client
+                .create_sink(
+                    auth("delegate-a"),
+                    foreign.sink.snapshot.reference.id,
+                    request
+                )
+                .await
+        ),
+        404
+    );
+    let after = fixture
+        .platform
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter(|r| r.url.path().contains("/api/catalog/"))
+        .count();
+    assert_eq!(
+        before, after,
+        "foreign sink collision must not touch another Table"
+    );
+    let mut legacy = fixture.named[2].clone();
+    legacy.sink.snapshot.reference.id = SinkId(Uuid::new_v4());
+    legacy.logs_binding = None;
+    fixture
+        .db
+        .installation(scope())
+        .create(legacy.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        error_status(
+            fixture
+                .client
+                .get_sink(auth("delegate-a"), legacy.sink.snapshot.reference.id)
+                .await
+        ),
+        404
+    );
+}
