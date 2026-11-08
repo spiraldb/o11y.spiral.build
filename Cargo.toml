@@ -2,6 +2,7 @@
 members = [
   "crates/o11y-api",
   "crates/o11y-model",
+  "crates/o11y-state",
   "crates/o11y-telemetry",
   "crates/o11y",
 ]

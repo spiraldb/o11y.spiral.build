@@ -1,0 +1,19 @@
+[package]
+name = "o11y-state"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+futures.workspace = true
+o11y-model = { path = "../o11y-model" }
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.10"
+tokio = { workspace = true, features = ["sync", "time"] }
+tokio-postgres = { version = "0.7", features = ["with-uuid-1"] }
+uuid.workspace = true

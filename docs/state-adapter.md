@@ -1,0 +1,111 @@
+# PostgreSQL sink state
+
+`o11y-state` implements the internal `SinkRepository` against PostgreSQL. It stores
+named sink configurations and every immutable revision, with exact public SDK
+Organization/installation/Workload IDs, customer-owned Table IDs, all three signals,
+schema and processor UUIDs, and lifecycle. It stores no Project parent duplicates:
+the caller resolves a Table's owning Project through public authorized resource reads.
+It supplies no HTTP route, credential verifier, query authority, or publication ledger.
+
+## Authority and use
+
+Create a `PostgresSinkStore` with an authenticated PostgreSQL `Client` and the exact
+`InstallationScope`. The host owns the connection driver, TLS, connection renewal,
+credential handling, transport deadlines and request size/budget limits. Use separate
+clients/store instances when concurrency needs exceed one serialized connection.
+The adapter never logs database error details or exports connection credentials.
+
+A store's scope filters every read and write. A resource outside that scope returns
+`NotFound`, matching missing resources. Scope is a persistence isolation boundary,
+not proof of platform authority. Before human reads/mutations/exports/imports the host
+must verify current delegated user authority intersected with the installation, and
+verify all destination Table grants through supported public APIs. Background use
+requires its own current renewable installation authorization. Do not accept an
+untrusted scope merely because a caller supplied it. The adapter is not a replacement
+for platform permission or suspension checks.
+
+Construct `NamedSink { name, sink: CurrentSink { snapshot, lifecycle } }` with domain
+models. `create` requires revision 1. `replace` takes the expected current reference,
+locks that sink row transactionally and assigns revision +1, returning the new value.
+Changing the name, destinations, processor, schema, producer allowlist or lifecycle
+uses the same CAS boundary. Concurrent writers return `Conflict`; reload and decide
+whether the intended update is still valid. `set_lifecycle` performs the same CAS.
+`named`, `list` and `SinkRepository::current` return current state. `retained` returns
+an exact historical snapshot, including after deletion or uninstall. Historical names
+and lifecycle are also preserved in the complete export.
+
+`Suspended` represents a disabled sink. Lifecycle is configuration, not authorization;
+platform installation state is checked independently by the authentication host.
+Suspension, deletion and uninstall do not remove customer Tables, purge acknowledged
+backlog, delete history or extend old credentials' authority. The host decides allowed
+administrative lifecycle transitions; persistence does not infer them from a label.
+
+## Persistence and upgrades
+
+`open` runs committed SQL migrations in one transaction protected by a PostgreSQL
+transaction advisory lock. Applied versions must form the known contiguous prefix;
+SHA-256 checksums must match committed SQL. Unknown versions, gaps and changed
+checksums fail closed. New migrations upgrade existing databases; they are not just
+container initialization scripts. Run with schema privileges during upgrade and use
+an appropriate least-privilege runtime deployment arrangement afterward. The initial
+schema and upgrade index are under `crates/o11y-state/migrations/`.
+
+Writes use transactions with `synchronous_commit=on`. Deploy PostgreSQL with `fsync`
+and `full_page_writes` enabled, suitable persistent disks, backup/recovery and explicit
+replication/failover policy. These local tests do not qualify cloud durability,
+replication, disaster recovery, throughput or latency.
+
+Relational keys bind each payload to its installation, sink and revision. An owned,
+strict, versioned persistence codec stores the remaining configuration as bytes;
+it is not endpoint JSON or arbitrary claim storage. Unknown fields/versions, signals,
+duplicate signals/producers, zero/overflow revisions and invalid names are rejected.
+Reads verify payload identities against relational keys, failing closed on corruption.
+The app API must not give untrusted clients direct database access. Operators with
+SQL write privileges can corrupt state; backup/restore and access control remain
+operator responsibilities.
+
+Every revision is retained indefinitely in version 1. No GC exists. This intentionally
+avoids a PostgreSQL/JetStream race between snapshot lookup and durable acceptance.
+A later bounded retention policy must coordinate all backlog, acceptance, publication
+and recovery references atomically or establish an equivalent safe protocol. Never
+add an age-only cleanup job.
+
+## Export and import
+
+`export` returns an owned version 1 document containing every revision and current
+pointer in one statement's consistent database snapshot. It includes names, IDs,
+destinations, schema/processor UUIDs, producer IDs and lifecycle, with no bearer tokens,
+secret values or database connection details. Treat configuration identities and names
+as customer metadata even though this format contains no credential fields.
+
+`import` requires the same installation identity, validates every record before any
+write, rejects duplicate revisions, missing history, inconsistent current pointers,
+unknown versions and invalid values, then inserts the whole export transactionally.
+Existing IDs conflict; imports never overwrite a live sink. Import is backup/restore,
+not an implicit reauthorization or cross-installation cloning mechanism. The host must
+recheck current platform grants before activating an imported configuration. Version
+1 has no secret reference field or arbitrary JSON extension slot.
+
+## Local qualification
+
+With the pinned Spiral source prepared, run:
+
+```sh
+python3 scripts/setup-spiral.py --source /path/to/pinned/spiraldb
+cargo test -p o11y-state --test postgres
+cargo clippy -p o11y-state --all-targets -- -D warnings
+RUSTDOCFLAGS="-D warnings" cargo doc -p o11y-state --no-deps
+```
+
+The tests start bounded, uniquely named `postgres:17.6-alpine` Docker containers,
+migrate committed SQL, and remove only their own containers. They require real Docker
+and never silently skip or use a developer database. Tests cover two installations,
+all signal destinations, racing independent clients, rename/config revision retention,
+lifecycle, reopened stores, full export/import, duplicate/unknown import rejection,
+payload corruption, checksum corruption and an existing version 1 database upgraded
+to version 2. Reopening a client is process-state independence, not an OS-crash or
+PostgreSQL failover test. Tests use `NoTls` on ephemeral loopback ports only.
+
+Dependencies are development source-pinned to Spiral
+`effb33017ee6039e2b0a69528200df81ec61e19d`; this is not a standalone released package.
+No cloud deployment or external notification is part of this adapter qualification.

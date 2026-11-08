@@ -1,0 +1,346 @@
+//! Scoped PostgreSQL configuration storage. Persistence is never authorization.
+//!
+//! Callers must check current delegated user ∩ installation authority for human reads and
+//! writes, and resolve Table ownership/grants through the public SDK before writing.
+//! All immutable revisions are retained indefinitely; lifecycle changes never delete Tables.
+mod codec;
+
+use std::collections::BTreeMap;
+
+use futures::future::BoxFuture;
+use o11y_model::{
+    CurrentSink, DomainError, InstallationScope, SinkId, SinkLifecycle, SinkReference,
+    SinkRepository, SinkRevision, SinkSnapshot,
+};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use tokio::sync::Mutex;
+use tokio_postgres::{Client, Row, Transaction};
+
+/// Display name and lifecycle accompanying a retained immutable configuration revision.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NamedSink {
+    pub name: String,
+    pub sink: CurrentSink,
+}
+
+/// One installation-scoped store. Supply a TLS-configured connected PostgreSQL client in
+/// production; the adapter does not choose transport security or store connection secrets.
+pub struct PostgresSinkStore {
+    client: Mutex<Client>,
+    scope: InstallationScope,
+}
+
+fn database_error(error: tokio_postgres::Error) -> DomainError {
+    if error.code().is_some_and(|code| code.code() == "23505") {
+        DomainError::Conflict
+    } else {
+        DomainError::Unavailable
+    }
+}
+
+impl PostgresSinkStore {
+    /// Run checksum-verified committed migrations under a transaction advisory lock.
+    /// A database role must have schema privileges on first installation/upgrade.
+    pub async fn open(mut client: Client, scope: InstallationScope) -> Result<Self, DomainError> {
+        let tx = client.transaction().await.map_err(database_error)?;
+        tx.batch_execute("SET LOCAL synchronous_commit = on")
+            .await
+            .map_err(database_error)?;
+        tx.batch_execute("SELECT pg_advisory_xact_lock(661146814531); CREATE TABLE IF NOT EXISTS o11y_state_migrations (version integer PRIMARY KEY, checksum bytea NOT NULL)").await.map_err(database_error)?;
+        let migrations = [
+            (1_i32, include_str!("../migrations/001_sinks.sql")),
+            (
+                2_i32,
+                include_str!("../migrations/002_installation_lookup.sql"),
+            ),
+        ];
+        let rows = tx
+            .query(
+                "SELECT version, checksum FROM o11y_state_migrations ORDER BY version",
+                &[],
+            )
+            .await
+            .map_err(database_error)?;
+        for (index, row) in rows.iter().enumerate() {
+            let version: i32 = row.get(0);
+            if version != index as i32 + 1 {
+                return Err(DomainError::Invalid);
+            }
+            let Some((_, sql)) = migrations.iter().find(|(v, _)| *v == version) else {
+                return Err(DomainError::Invalid);
+            };
+            let checksum: Vec<u8> = row.get(1);
+            if checksum != Sha256::digest(sql.as_bytes()).as_slice() {
+                return Err(DomainError::Invalid);
+            }
+        }
+        for (version, sql) in migrations {
+            if !rows.iter().any(|r| r.get::<_, i32>(0) == version) {
+                tx.batch_execute(sql).await.map_err(database_error)?;
+                let checksum = Sha256::digest(sql.as_bytes()).to_vec();
+                tx.execute(
+                    "INSERT INTO o11y_state_migrations VALUES ($1,$2)",
+                    &[&version, &checksum],
+                )
+                .await
+                .map_err(database_error)?;
+            }
+        }
+        tx.commit().await.map_err(database_error)?;
+        Ok(Self {
+            client: Mutex::new(client),
+            scope,
+        })
+    }
+
+    fn require_scope(&self, value: &NamedSink) -> Result<(), DomainError> {
+        codec::validate(value)?;
+        if value.sink.snapshot.installation != self.scope {
+            return Err(DomainError::NotFound);
+        }
+        Ok(())
+    }
+
+    /// Create a globally unique sink at revision 1. Foreign-scope ID collisions are concealed.
+    pub async fn create(&self, value: NamedSink) -> Result<(), DomainError> {
+        self.require_scope(&value)?;
+        if value.sink.snapshot.reference.revision.0.0 != 1 {
+            return Err(DomainError::Invalid);
+        }
+        let mut client = self.client.lock().await;
+        let tx = client.transaction().await.map_err(database_error)?;
+        tx.batch_execute("SET LOCAL synchronous_commit = on")
+            .await
+            .map_err(database_error)?;
+        self.insert(&tx, &value).await?;
+        tx.commit().await.map_err(database_error)
+    }
+
+    async fn insert(&self, tx: &Transaction<'_>, value: &NamedSink) -> Result<(), DomainError> {
+        let reference = &value.sink.snapshot.reference;
+        let revision = reference.revision.0.0 as i64;
+        let inserted = tx
+            .execute(
+                "INSERT INTO o11y_state_sinks VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING",
+                &[
+                    &reference.id.0,
+                    &self.scope.organization_id.as_str(),
+                    &self.scope.installation_id.as_str(),
+                    &revision,
+                ],
+            )
+            .await
+            .map_err(database_error)?;
+        if inserted == 0 {
+            let existing = tx.query_opt("SELECT sink_id FROM o11y_state_sinks WHERE sink_id=$1 AND organization_id=$2 AND installation_id=$3", &[&reference.id.0,&self.scope.organization_id.as_str(),&self.scope.installation_id.as_str()]).await.map_err(database_error)?;
+            return Err(if existing.is_some() {
+                DomainError::Conflict
+            } else {
+                DomainError::NotFound
+            });
+        }
+        append(tx, value).await
+    }
+
+    /// Atomically replace configuration/name/lifecycle, retaining the prior revision.
+    /// The supplied reference names the expected current revision; this method assigns +1.
+    pub async fn replace(&self, mut value: NamedSink) -> Result<NamedSink, DomainError> {
+        self.require_scope(&value)?;
+        let reference = &value.sink.snapshot.reference;
+        let expected = reference.revision.0.0 as i64;
+        let next = expected.checked_add(1).ok_or(DomainError::Invalid)?;
+        let mut client = self.client.lock().await;
+        let tx = client.transaction().await.map_err(database_error)?;
+        tx.batch_execute("SET LOCAL synchronous_commit = on")
+            .await
+            .map_err(database_error)?;
+        let row = tx.query_opt("SELECT current_revision FROM o11y_state_sinks WHERE sink_id=$1 AND organization_id=$2 AND installation_id=$3 FOR UPDATE", &[&reference.id.0,&self.scope.organization_id.as_str(),&self.scope.installation_id.as_str()]).await.map_err(database_error)?.ok_or(DomainError::NotFound)?;
+        if row.get::<_, i64>(0) != expected {
+            return Err(DomainError::Conflict);
+        }
+        value.sink.snapshot.reference.revision = SinkRevision((next as u64).into());
+        append(&tx, &value).await?;
+        tx.execute(
+            "UPDATE o11y_state_sinks SET current_revision=$2 WHERE sink_id=$1",
+            &[&value.sink.snapshot.reference.id.0, &next],
+        )
+        .await
+        .map_err(database_error)?;
+        tx.commit().await.map_err(database_error)?;
+        Ok(value)
+    }
+
+    /// Disable with Suspended, or mark deletion/uninstall. No customer data or backlog is erased.
+    pub async fn set_lifecycle(
+        &self,
+        reference: SinkReference,
+        lifecycle: SinkLifecycle,
+    ) -> Result<NamedSink, DomainError> {
+        let mut value = self.named(reference.id.clone()).await?;
+        if value.sink.snapshot.reference != reference {
+            return Err(DomainError::Conflict);
+        }
+        value.sink.lifecycle = lifecycle;
+        self.replace(value).await
+    }
+
+    /// List current configurations in this installation, including inactive sinks.
+    pub async fn list(&self) -> Result<Vec<NamedSink>, DomainError> {
+        let client = self.client.lock().await;
+        let rows = client.query("SELECT s.sink_id,r.revision,r.codec_version,r.payload FROM o11y_state_sinks s JOIN o11y_state_sink_revisions r ON r.sink_id=s.sink_id AND r.revision=s.current_revision WHERE s.organization_id=$1 AND s.installation_id=$2 ORDER BY s.sink_id", &[&self.scope.organization_id.as_str(),&self.scope.installation_id.as_str()]).await.map_err(database_error)?;
+        rows.iter()
+            .map(|row| {
+                let id = SinkId(row.get(0));
+                let payload: Vec<u8> = row.get(3);
+                let value = codec::decode(&payload)?;
+                if row.get::<_, i32>(2) != 1
+                    || value.sink.snapshot.reference.id != id
+                    || value.sink.snapshot.installation != self.scope
+                    || value.sink.snapshot.reference.revision.0.0 != row.get::<_, i64>(1) as u64
+                {
+                    return Err(DomainError::Invalid);
+                }
+                Ok(value)
+            })
+            .collect()
+    }
+
+    /// Read the current named configuration within this installation.
+    pub async fn named(&self, id: SinkId) -> Result<NamedSink, DomainError> {
+        let client = self.client.lock().await;
+        let row = client.query_opt("SELECT r.revision,r.codec_version,r.payload FROM o11y_state_sinks s JOIN o11y_state_sink_revisions r ON r.sink_id=s.sink_id AND r.revision=s.current_revision WHERE s.sink_id=$1 AND s.organization_id=$2 AND s.installation_id=$3", &[&id.0,&self.scope.organization_id.as_str(),&self.scope.installation_id.as_str()]).await.map_err(database_error)?.ok_or(DomainError::NotFound)?;
+        decode_row(&row, &id, &self.scope)
+    }
+
+    /// Export every retained revision and current pointers in one consistent database snapshot.
+    pub async fn export(&self) -> Result<Vec<u8>, DomainError> {
+        let client = self.client.lock().await;
+        let rows = client.query("SELECT s.sink_id,s.current_revision,r.revision,r.codec_version,r.payload FROM o11y_state_sinks s JOIN o11y_state_sink_revisions r USING(sink_id) WHERE s.organization_id=$1 AND s.installation_id=$2 ORDER BY s.sink_id,r.revision", &[&self.scope.organization_id.as_str(),&self.scope.installation_id.as_str()]).await.map_err(database_error)?;
+        let mut revisions = Vec::new();
+        for row in rows {
+            let id = SinkId(row.get(0));
+            let revision_row = codec::decode(&row.get::<_, Vec<u8>>(4))?;
+            self.require_scope(&revision_row)?;
+            if row.get::<_, i32>(3) != 1
+                || revision_row.sink.snapshot.reference.id != id
+                || revision_row.sink.snapshot.reference.revision.0.0 != row.get::<_, i64>(2) as u64
+            {
+                return Err(DomainError::Invalid);
+            }
+            revisions.push(ExportRevision {
+                current: row.get::<_, i64>(1) as u64,
+                payload: codec::encode(&revision_row)?,
+            });
+        }
+        serde_json::to_vec(&Export {
+            version: 1,
+            revisions,
+        })
+        .map_err(|_| DomainError::Invalid)
+    }
+
+    /// Import a complete installation export atomically into unused sink IDs. No overwrite.
+    pub async fn import(&self, bytes: &[u8]) -> Result<(), DomainError> {
+        codec::require_version(bytes)?;
+        let export: Export = serde_json::from_slice(bytes).map_err(|_| DomainError::Invalid)?;
+        if export.version != 1 {
+            return Err(DomainError::Invalid);
+        }
+        let mut groups = BTreeMap::new();
+        for revision in export.revisions {
+            let value = codec::decode(&revision.payload)?;
+            self.require_scope(&value)?;
+            let group = groups
+                .entry(value.sink.snapshot.reference.id.0)
+                .or_insert_with(|| (revision.current, BTreeMap::new()));
+            if group.0 != revision.current
+                || group
+                    .1
+                    .insert(value.sink.snapshot.reference.revision.0.0, value)
+                    .is_some()
+            {
+                return Err(DomainError::Invalid);
+            }
+        }
+        for (current, revisions) in groups.values() {
+            if *current == 0
+                || revisions.len() as u64 != *current
+                || revisions.keys().copied().ne(1..=*current)
+            {
+                return Err(DomainError::Invalid);
+            }
+        }
+        let mut client = self.client.lock().await;
+        let tx = client.transaction().await.map_err(database_error)?;
+        tx.batch_execute("SET LOCAL synchronous_commit = on")
+            .await
+            .map_err(database_error)?;
+        for (_, (current, revisions)) in groups {
+            let value = revisions.get(&current).ok_or(DomainError::Invalid)?;
+            self.insert(&tx, value).await?;
+            for (revision, value) in revisions {
+                if revision != current {
+                    append(&tx, &value).await?;
+                }
+            }
+        }
+        tx.commit().await.map_err(database_error)
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Export {
+    version: u32,
+    revisions: Vec<ExportRevision>,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ExportRevision {
+    current: u64,
+    payload: Vec<u8>,
+}
+
+async fn append(tx: &Transaction<'_>, value: &NamedSink) -> Result<(), DomainError> {
+    let payload = codec::encode(value)?;
+    let reference = &value.sink.snapshot.reference;
+    let revision = reference.revision.0.0 as i64;
+    tx.execute(
+        "INSERT INTO o11y_state_sink_revisions VALUES ($1,$2,1,$3)",
+        &[&reference.id.0, &revision, &payload],
+    )
+    .await
+    .map_err(database_error)?;
+    Ok(())
+}
+fn decode_row(row: &Row, id: &SinkId, scope: &InstallationScope) -> Result<NamedSink, DomainError> {
+    if row.get::<_, i32>(1) != 1 {
+        return Err(DomainError::Invalid);
+    }
+    let value = codec::decode(&row.get::<_, Vec<u8>>(2))?;
+    if value.sink.snapshot.reference.id != *id
+        || value.sink.snapshot.installation != *scope
+        || value.sink.snapshot.reference.revision.0.0 != row.get::<_, i64>(0) as u64
+    {
+        return Err(DomainError::Invalid);
+    }
+    Ok(value)
+}
+impl SinkRepository for PostgresSinkStore {
+    fn current(&self, sink: SinkId) -> BoxFuture<'_, Result<CurrentSink, DomainError>> {
+        Box::pin(async move { Ok(self.named(sink).await?.sink) })
+    }
+    fn retained(
+        &self,
+        reference: SinkReference,
+    ) -> BoxFuture<'_, Result<SinkSnapshot, DomainError>> {
+        Box::pin(async move {
+            let revision =
+                i64::try_from(reference.revision.0.0).map_err(|_| DomainError::Invalid)?;
+            let client = self.client.lock().await;
+            let row = client.query_opt("SELECT r.revision,r.codec_version,r.payload FROM o11y_state_sinks s JOIN o11y_state_sink_revisions r USING(sink_id) WHERE s.sink_id=$1 AND s.organization_id=$2 AND s.installation_id=$3 AND r.revision=$4", &[&reference.id.0,&self.scope.organization_id.as_str(),&self.scope.installation_id.as_str(),&revision]).await.map_err(database_error)?.ok_or(DomainError::NotFound)?;
+            Ok(decode_row(&row, &reference.id, &self.scope)?.sink.snapshot)
+        })
+    }
+}
