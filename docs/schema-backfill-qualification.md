@@ -101,7 +101,7 @@ adds unique and complete expected-marker checks with a duplicate/missing regress
 fresh bounded execution below supplies the stronger result.
 
 
-## Corrected installed-service result
+## Marker-corrected installed-service result and retained-schema limit
 
 The fresh corrected source checkpoint `128fd1d109853da7fa16507c94f94e8121877fda` passed on
 2026-11-08 with frozen binary SHA-256
@@ -110,8 +110,9 @@ clean pinned SDK. This binary executed from its frozen copy, not a mutable targe
 
 The complete unique expected marker set and known protobuf/context equality passed at each
 read. All twenty canonical V1 Arrow columns stayed equal for retained real RowIDs. The
-six-row exact snapshot retained its old schema; the eight-row exact snapshot retained its
-nullable added field with all null values after later append/backfill versions existed.
+six-row exact snapshot retained its old schema. The eight-row snapshot check retained
+canonical values/markers and null observations, but did not explicitly compare its whole
+schema: a missing extra field could also produce the observed `None` values.
 
 | Observed version | Rows | Filled added values | Null added values |
 | --- | ---: | ---: | ---: |
@@ -139,3 +140,11 @@ dependencies changed. Normal saved SDK login renewal used only public
 `DeviceAuthBuilder.refresh_tokens(None)`; a temporary feature/helper and lock changes were
 restored before source freezing/provisioning. No browser sign-in or GCP operation occurred.
 The original frozen source/binary and the stronger corrected proof remain distinct.
+
+
+Independent review found that the marker-corrected source's eight-row historical read did
+not assert full schema equality. The six-row read already did. A separate source checkpoint
+now checks the eight-row schema explicitly, with a regression for a missing added field or
+changed nullability. Both existing runs retain their original source/hash and narrower
+coverage. A third fresh twelve-log execution is required for the full two-snapshot schema
+and value claim; the combined authorized fixture load remains below 500 rows.

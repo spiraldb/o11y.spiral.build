@@ -178,6 +178,7 @@ def run(args):
                 "partial backfill/null coverage mismatch",
                 "duplicate known marker observed",
                 "old exact snapshot changed",
+                "retained exact schema mismatch",
             }
             stage = result.stderr.strip().removeprefix("Schema/backfill qualification failed: ")
             evidence["failed_stage"] = stage if stage in stages else "qualifier_failed"
