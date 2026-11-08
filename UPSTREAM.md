@@ -134,3 +134,15 @@ or source-pin change. [Local baseline evidence](docs/native-metrics-workloads.md
 same-engine Vortex/Parquet files, public SDK/native reads and untimed direct-Arbor diagnostics.
 Results are workload-specific; SDK array/grouping overhead and default physical layout deserve
 measurement before custom codecs/statistics or broad Vortex speed/compression claims.
+
+## Exact schema reads
+
+[Task #9156](https://github.com/spiraldb/spiraldb/issues/9156) and
+[draft PR #9834](https://github.com/spiraldb/spiraldb/pull/9834) own the generic zero-limit
+schema fix in the current source pin `60ab1a75bc127431fae15b66634251327e83536c`.
+The SDK requests zero rows; a supporting runtime returns the validated schema before
+fragment enumeration/statistics, avoiding the schema-read 16,384-split ceiling. Existing
+exact-version resolution, authority and expression validation remain required. Cold metadata
+loading still grows with fragmentation. Updating the SDK alone does not accelerate an older
+host; runtime rollout remains a deployment gate. The earlier source links above retain the
+revision at which those capability audits were made. No GCP deployment is implied.

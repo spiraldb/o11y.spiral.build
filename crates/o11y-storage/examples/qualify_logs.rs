@@ -356,6 +356,7 @@ async fn qualify() -> Result<(), &'static str> {
         span_id: None,
         minimum_severity: Some(9),
         body_contains,
+        resource_filters: vec![],
         max_rows: 1,
         max_response_bytes: 128 * 1024,
         deadline: Instant::now() + Duration::from_secs(20),

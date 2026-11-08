@@ -91,8 +91,12 @@ RUSTDOCFLAGS="-D warnings" cargo doc -p o11y-storage --no-deps
 ```
 
 Development uses public SDK source pinned to
-`effb33017ee6039e2b0a69528200df81ec61e19d`. No cloud deployment or released-package
-qualification is established here.
+`60ab1a75bc127431fae15b66634251327e83536c`. Its schema read requests zero rows;
+a supporting execution host skips split enumeration and stored-statistics merging.
+Older hosts still perform that planning, and cold exact-version metadata loading still
+grows with fragmentation. [Platform PR #9834](https://github.com/spiraldb/spiraldb/pull/9834)
+contains the reviewed source fix. No runtime rollout, cloud deployment or released-package
+qualification is established here. Earlier service proofs retain their exact older source pins.
 
 ## Opt-in real service qualification
 
@@ -134,7 +138,8 @@ response fault injection or production qualification. It performs no GCP deploym
 
 ## Bounded delegated log search
 
-`SpiralLogsSearcher` reads the native V1 columns through public `Table::scan`.
+`SpiralLogsSearcher` reads the native V1 columns and configured resource-string columns
+through one public `Table::scan`.
 Construct it with a host-resolved Project/branch/path, installation and stable Table
 ID. The Project's client **must use the current delegated user's authority intersected
 with the installation**. The host establishes that authority and current grants before
@@ -159,6 +164,29 @@ bodies. Non-string or absent bodies have null `body_text` and do not match a bod
 Over-1024-byte filters, empty body filters, empty/reversed intervals and invalid budgets
 are rejected before I/O. Optional fixed-width binary trace/span IDs are nonzero; a span ID
 requires its trace ID. Their native equality predicates run before the same N+1 limit.
+
+`resource_filters` accepts at most sixteen distinct configured native column names and
+exact string values of at most 1,024 UTF-8 bytes. Empty and whitespace-only strings remain
+literal values; null does not match equality. Pass definitions from the same retained
+`NamedSink` as the snapshot using `with_resource_promotions`. Membership is checked only
+after the current delegated Table read and stable identity check, so an unknown name cannot
+disclose an inaccessible sink. Valid unknown names return 400 only for a visible resource.
+
+All configured native columns are projected, even when no resource filter is set. The scan's
+returned schema must contain each as nullable UTF8 before streaming; missing or incompatible
+columns return unavailable, including empty scans. There is no additional schema RPC and no
+unfiltered fallback. Native resource predicates precede N+1 like the canonical predicates.
+Prepared typed Arrow arrays stay borrowed per batch; row JSON strings are copied only after
+checked conservative byte accounting includes dynamic names, null markers and escaped values.
+The host also reserves the actual serialized definition metadata and checks the complete wire
+response against 4 MiB. The 128-row batch setting does not establish a byte-bounded scan or RSS.
+
+The response includes the retained configuration revision and its native-column definitions,
+plus the exact Table/version. Each row retains its original admitting `sinkRevision` and a
+`resourceValues` map containing every configured column, with explicit nulls. A row's revision
+can differ from the response revision. These are stored native values: null does not prove
+attribute absence or historical backfill coverage, and adopting a compatible existing column
+does not establish how its older values were produced.
 
 The adapter serializes public Vortex `col`, `lit`, `gt_eq`, `lt`, `eq` and `and`
 expressions with SDK `Expression::new`. Body filtering uses the public

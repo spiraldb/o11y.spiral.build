@@ -46,7 +46,11 @@ The sink's [resource string column editor](docs/log-resource-columns-ui.md) conf
 resource attributes as native nullable columns for future accepted log requests. Definitions
 live in retained immutable app revisions; missing/non-string values become null and originals
 remain retained. Existing data is not automatically backfilled. Configuration uses delegated
-Table write authority, public schema changes and explicit conflict refresh.
+Table write authority, public schema changes and explicit conflict refresh. The log explorer
+returns these native values and supports up to sixteen exact resource filters before result
+limits, including empty strings. Expandable values distinguish nulls from quoted strings and
+show each row's admitting revision beside the selected mapping revision. These source-level
+checks do not extend the earlier remote canonical-filter proofs to configured resource search.
 
 Writers [adapt to supported nullable column additions](docs/storage-adapter.md#appending-after-nullable-schema-additions)
 on the exact destination Table version, retaining existing native arrays and filling new

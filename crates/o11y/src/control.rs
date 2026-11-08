@@ -11,9 +11,9 @@ use o11y_api::objects::{
     ConfigureLogResourceColumnRequest, CreateSinkRequest, DescribeMetricRequest,
     DiscoverMetricNamesRequest, DiscoverMetricNamesResponse, EditableSinkLifecycle,
     EnableMetricsRequest, EnableTracesRequest, Float64Bits, HealthResponse, HealthStatus,
-    ListSinksRequest, LogOrder, LogResourceColumnsResponse, LogRow, LogTruncation,
-    LogsBinding as WireLogsBinding, LookupTraceRequest, MetricDefinitionResponse, MetricFamily,
-    MetricOrder, MetricPoint, MetricTruncation, MetricsDestination, O11yError,
+    ListSinksRequest, LogOrder, LogResourceColumn, LogResourceColumnsResponse, LogRow,
+    LogTruncation, LogsBinding as WireLogsBinding, LookupTraceRequest, MetricDefinitionResponse,
+    MetricFamily, MetricOrder, MetricPoint, MetricTruncation, MetricsDestination, O11yError,
     QueryMetricRangeRequest, QueryMetricRangeResponse, SearchLogsRequest, SearchLogsResponse,
     SearchMetricPointsRequest, SearchMetricPointsResponse, SearchTracesRequest,
     SearchTracesResponse, Sink, SinkId, SinkLifecycle as WireLifecycle, SinkPage, SpanRow,
@@ -28,7 +28,7 @@ use o11y_model::{
 use o11y_query::QueryHost;
 use o11y_state::{LogsBinding, NamedSink, PostgresSinkDatabase};
 use o11y_storage::{
-    LogSearchLimit, MetricPointRow, MetricSearchLimit, MetricSelection,
+    LogSearchLimit, MetricPointRow, MetricSearchLimit, MetricSelection, ResourceStringFilter,
     SearchLogsRequest as DomainSearchRequest, SearchMetricsRequest as DomainMetricRequest,
     SearchMetricsResult, SearchTracesRequest as DomainTraceRequest, SpiralLogsSearcher,
     SpiralMetricsSearcher, SpiralTracesSearcher, TraceSearchLimit, TraceSelection, logs_schema,
@@ -660,6 +660,25 @@ impl ControlPlane {
                 .map_err(auth_error)?
                 .project(&binding.project_id)
                 .map_err(|_| unavailable())?;
+            let resource_columns = named
+                .log_resource_columns
+                .iter()
+                .map(|column| LogResourceColumn {
+                    column_name: column.column_name.clone(),
+                    attribute_key: column.attribute_key.clone(),
+                })
+                .collect::<Vec<_>>();
+            // Definitions can contain sixteen escaped 1 KiB keys. Reserve their actual
+            // JSON size before the storage adapter copies bounded row values.
+            let mut request = request;
+            request.max_response_bytes = request
+                .max_response_bytes
+                .checked_sub(
+                    serde_json::to_vec(&resource_columns)
+                        .map_err(|_| unavailable())?
+                        .len(),
+                )
+                .ok_or_else(unavailable)?;
             let searcher = SpiralLogsSearcher::new(
                 project,
                 binding.branch.clone(),
@@ -667,12 +686,16 @@ impl ControlPlane {
                 context.require_installation().map_err(auth_error)?.clone(),
                 destination.table_id.clone(),
             )
+            .map_err(domain_error)?
+            .with_resource_promotions(named.log_resource_columns.clone())
             .map_err(domain_error)?;
             let result = searcher
                 .search(&named.sink.snapshot, request)
                 .await
                 .map_err(domain_error)?;
             let mut response = SearchLogsResponse {
+                sink_revision: named.sink.snapshot.reference.revision.clone(),
+                resource_columns,
                 table_id: result.table_id.0,
                 version_id: result.version_id.0,
                 order: LogOrder::Stored,
@@ -687,6 +710,8 @@ impl ControlPlane {
                 .len();
             for row in result.rows {
                 let row = LogRow {
+                    sink_revision: SinkRevision(row.sink_revision.into()),
+                    resource_values: row.resource_values,
                     time_unix_nano: row.time_unix_nanos.into(),
                     observed_time_unix_nano: row.observed_time_unix_nanos.into(),
                     ingested_at_unix_nano: row.ingested_at_unix_nanos.into(),
@@ -1041,6 +1066,15 @@ fn log_request(request: SearchLogsRequest) -> ControlResult<DomainSearchRequest>
         service_name: request.service_name,
         minimum_severity: request.minimum_severity,
         body_contains: request.body_contains,
+        resource_filters: request
+            .resource_filters
+            .unwrap_or_default()
+            .into_iter()
+            .map(|filter| ResourceStringFilter {
+                column_name: filter.column_name,
+                value: filter.value,
+            })
+            .collect(),
         trace_id,
         span_id,
         max_rows: usize::try_from(request.limit.unwrap_or(200)).map_err(|_| invalid())?,

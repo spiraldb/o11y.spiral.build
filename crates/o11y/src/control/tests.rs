@@ -1,6 +1,7 @@
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use o11y_api::objects::LogResourceFilter;
 use o11y_api::{O11yClient, server};
 use o11y_model::{ClientId, InstallationScope, OrgId};
 use spiral::api::apps::objects::{InstallationStatus, InstallationSummary, UserInstallation};
@@ -943,6 +944,7 @@ fn log_search() -> SearchLogsRequest {
         service_name: None,
         minimum_severity: None,
         body_contains: None,
+        resource_filters: None,
         trace_id: None,
         span_id: None,
         limit: Some(1),
@@ -1036,6 +1038,104 @@ async fn generated_log_correlation_rejects_invalid_ids_before_platform_access_an
             404
         );
     }
+}
+
+#[test]
+fn resource_filter_wire_values_preserve_empty_whitespace_and_literal_syntax() {
+    let mut request = log_search();
+    request.resource_filters = Some(vec![
+        LogResourceFilter {
+            column_name: "attr_environment".into(),
+            value: String::new(),
+        },
+        LogResourceFilter {
+            column_name: "attr_region".into(),
+            value: " 雪_%'\\\" ".into(),
+        },
+    ]);
+    let native = log_request(request.clone()).unwrap();
+    let wire = request.resource_filters.unwrap();
+    assert_eq!(native.resource_filters.len(), wire.len());
+    for (native, wire) in native.resource_filters.iter().zip(&wire) {
+        assert_eq!(native.column_name, wire.column_name);
+        assert_eq!(native.value, wire.value);
+    }
+    assert!(
+        log_request(log_search())
+            .unwrap()
+            .resource_filters
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn generated_resource_filters_validate_bounds_before_access_and_conceal_unknown_names() {
+    let fixture = Fixture::new().await;
+    let filter = |name: &str, value: &str| LogResourceFilter {
+        column_name: name.into(),
+        value: value.into(),
+    };
+    for filters in [
+        vec![filter("body_text", "prod")],
+        vec![filter("attr_environment", &"é".repeat(513))],
+        vec![
+            filter("attr_environment", "a"),
+            filter("attr_environment", "b"),
+        ],
+        (0..17)
+            .map(|index| filter(&format!("attr_key{index}"), "a"))
+            .collect(),
+    ] {
+        let mut request = log_search();
+        request.resource_filters = Some(filters);
+        assert_eq!(
+            error_status(
+                fixture
+                    .client
+                    .search_logs(
+                        auth("delegate-a"),
+                        fixture.named[0].sink.snapshot.reference.id.clone(),
+                        request,
+                    )
+                    .await
+            ),
+            400,
+        );
+    }
+    assert!(
+        fixture
+            .platform
+            .received_requests()
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    for (id, expected) in [
+        (fixture.named[0].sink.snapshot.reference.id.clone(), 404),
+        (SinkId(Uuid::new_v4()), 404),
+        (fixture.named[1].sink.snapshot.reference.id.clone(), 400),
+    ] {
+        let mut request = log_search();
+        request.resource_filters = Some(vec![filter("attr_unknown", "")]);
+        assert_eq!(
+            error_status(
+                fixture
+                    .client
+                    .search_logs(auth("delegate-a"), id, request)
+                    .await
+            ),
+            expected,
+        );
+    }
+    assert!(
+        !fixture
+            .platform
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .any(|request| request.url.path().ends_with("/scans/plan"))
+    );
 }
 
 #[tokio::test]

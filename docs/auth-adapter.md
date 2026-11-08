@@ -4,7 +4,7 @@
 The delegated request adapter is documented in [delegated-auth.md](delegated-auth.md).
 This page covers producer authentication. It uses
 public `spiral::auth::AppTokenVerifier` from pinned source
-`effb33017ee6039e2b0a69528200df81ec61e19d`, with default SDK features disabled
+`60ab1a75bc127431fae15b66634251327e83536c`, with default SDK features disabled
 and `app-token-verifier` plus `ring`. It loads no query engine or disk cache.
 The library requires an explicit SDK verifier and state providers. It performs
 no ambient credential discovery, queue append or storage write.

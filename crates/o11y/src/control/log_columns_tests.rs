@@ -686,3 +686,107 @@ async fn published_schema_then_state_cas_conflict_can_be_adopted_at_fresh_revisi
         vec![]
     );
 }
+
+#[tokio::test]
+async fn log_search_returns_retained_mapping_and_validates_selected_schema_without_an_extra_scan() {
+    let fixture = Fixture::new_with_remote_scandal().await;
+    schemas(&fixture, column_schema(), None).await;
+    let id = fixture.named[1].sink.snapshot.reference.id.clone();
+    let configured = fixture
+        .client
+        .configure_log_resource_column(
+            auth("delegate-a"),
+            id.clone(),
+            "attr_environment".into(),
+            request(1),
+        )
+        .await
+        .unwrap();
+    let before = fixture.platform.received_requests().await.unwrap().len();
+    let mut search = log_search();
+    search.resource_filters = Some(vec![LogResourceFilter {
+        column_name: "attr_environment".into(),
+        value: String::new(),
+    }]);
+    let result = fixture
+        .client
+        .search_logs(auth("delegate-a"), id, search)
+        .await
+        .unwrap();
+    assert_eq!(result.sink_revision, configured.sink_revision);
+    assert_eq!(result.resource_columns, configured.columns);
+    assert_eq!(result.table_id, configured.table_id);
+    assert_eq!(result.version_id, configured.version_id);
+    assert!(result.rows.is_empty() && result.truncation.is_none());
+    let requests = fixture.platform.received_requests().await.unwrap();
+    let plans: Vec<_> = requests[before..]
+        .iter()
+        .filter(|r| r.url.path() == "/scans/plan")
+        .collect();
+    assert_eq!(
+        plans.len(),
+        1,
+        "search uses its projected schema, not another schema scan"
+    );
+    let plan: PlanScanRequest = serde_json::from_slice(&plans[0].body).unwrap();
+    assert_eq!(plan.scan.limit.map(u64::from), Some(2));
+    assert!(
+        plan.scan
+            .columns
+            .unwrap()
+            .contains(&"attr_environment".into())
+    );
+}
+
+#[tokio::test]
+async fn log_search_refuses_missing_or_incompatible_configured_fields_even_without_rows() {
+    for schema in [logs_schema(), {
+        let mut fields = logs_schema().fields().to_vec();
+        fields.push(Arc::new(Field::new(
+            "attr_environment",
+            DataType::UInt64,
+            true,
+        )));
+        Arc::new(Schema::new(fields))
+    }] {
+        let fixture = Fixture::new_with_remote_scandal().await;
+        let mut named = fixture.named[1].clone();
+        let id = named.sink.snapshot.reference.id.clone();
+        named.log_resource_columns = vec![ResourceStringPromotion {
+            column_name: "attr_environment".into(),
+            attribute_key: request(1).attribute_key,
+        }];
+        named.sink.snapshot.destinations[0].processing.processor =
+            logs_processor_revision(&named.log_resource_columns).unwrap();
+        fixture
+            .db
+            .installation(scope())
+            .replace(named)
+            .await
+            .unwrap();
+        schemas(&fixture, schema, None).await;
+        let mut search = log_search();
+        search.resource_filters = Some(vec![LogResourceFilter {
+            column_name: "attr_environment".into(),
+            value: "prod".into(),
+        }]);
+        assert_eq!(
+            error_status(
+                fixture
+                    .client
+                    .search_logs(auth("delegate-a"), id, search)
+                    .await
+            ),
+            503
+        );
+        let requests = fixture.platform.received_requests().await.unwrap();
+        assert_eq!(
+            requests
+                .iter()
+                .filter(|r| r.url.path() == "/scans/plan")
+                .count(),
+            1
+        );
+        assert_eq!(writes(&requests), 0);
+    }
+}

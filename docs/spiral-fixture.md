@@ -96,7 +96,9 @@ then relies on the actual installation-authenticated Table write and Catalog
 publication for destination authorization before mutation and acknowledgement.
 The redundant generic preflight was removed without a Project-ID fallback or
 broader grant. Integrated Collector intake qualification remains a separate check.
-SDK source is pinned to `effb33017ee6039e2b0a69528200df81ec61e19d`.
+That installed-service run used SDK source `effb33017ee6039e2b0a69528200df81ec61e19d`.
+The current development pin is recorded in [spiral-source.json](../toolchains/spiral-source.json);
+advancing it does not extend this earlier service proof.
 No GCP deployment or external notification was performed.
 
 Guard tests are local and do not substitute for the installed-service run:

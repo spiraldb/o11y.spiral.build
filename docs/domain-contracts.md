@@ -7,7 +7,7 @@ retains its specified protobuf shape. The crate implements invariant checks and
 pure state transitions. It supplies no durable store, credential verifier, queue,
 Spiral publisher or working query service.
 
-The source dependency is Spiral `effb33017ee6039e2b0a69528200df81ec61e19d`.
+The source dependency is Spiral `60ab1a75bc127431fae15b66634251327e83536c`.
 The model consumes public SDK IDs and `SavedCommit` with default SDK features
 disabled. It neither loads a query engine nor initializes a desktop disk cache.
 Source dependency use is development evidence; released dependency packaging
