@@ -1,101 +1,23 @@
 //! Real isolated Docker PostgreSQL qualification; never uses a developer database.
-use std::process::Command;
-use std::time::Duration;
-
 use o11y_model::*;
 use o11y_state::{
     LogsBinding, NamedSink, PostgresSinkDatabase, PostgresSinkDirectory, PostgresSinkStore,
 };
 use sha2::{Digest, Sha256};
-use tokio_postgres::{Client, NoTls};
 use uuid::Uuid;
 
-struct Database {
-    container_id: String,
-    port: String,
-}
+#[path = "support/database.rs"]
+mod database;
+use database::Database;
+
 impl Database {
-    async fn start() -> Self {
-        let name = format!("o11y-state-test-{}", Uuid::new_v4());
-        let output = Command::new("docker")
-            .args([
-                "run",
-                "--detach",
-                "--rm",
-                "--name",
-                &name,
-                "--label",
-                "build.spiral.o11y.state-test=true",
-                "-e",
-                "POSTGRES_PASSWORD=local-only-test",
-                "-p",
-                "127.0.0.1::5432",
-                "postgres:17.6-alpine",
-            ])
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "Docker PostgreSQL must be available"
-        );
-        // Own the exact created object before any fallible port/readiness work.
-        let mut db = Self {
-            container_id: String::from_utf8_lossy(&output.stdout).trim().to_owned(),
-            port: String::new(),
-        };
-        let output = Command::new("docker")
-            .args(["port", &db.container_id, "5432/tcp"])
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "created PostgreSQL port lookup failed"
-        );
-        db.port = String::from_utf8(output.stdout)
-            .unwrap()
-            .trim()
-            .rsplit(':')
-            .next()
-            .unwrap()
-            .to_string();
-        for _ in 0..100 {
-            if let Ok((client, connection)) = tokio_postgres::connect(&db.dsn(), NoTls).await {
-                tokio::spawn(async move {
-                    let _ = connection.await;
-                });
-                drop(client);
-                return db;
-            }
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-        panic!("isolated PostgreSQL did not start");
-    }
-    fn dsn(&self) -> String {
-        format!(
-            "host=127.0.0.1 port={} user=postgres password=local-only-test dbname=postgres",
-            self.port
-        )
-    }
-    async fn client(&self) -> Client {
-        let (client, connection) = tokio_postgres::connect(&self.dsn(), NoTls).await.unwrap();
-        tokio::spawn(async move {
-            let _ = connection.await;
-        });
-        client
-    }
     async fn store(&self, scope: &InstallationScope) -> PostgresSinkStore {
         PostgresSinkStore::open(self.client().await, scope.clone())
             .await
             .unwrap()
     }
 }
-impl Drop for Database {
-    fn drop(&mut self) {
-        let _ = Command::new("docker")
-            .args(["rm", "--force", &self.container_id])
-            .output();
-    }
-}
+
 fn scope() -> InstallationScope {
     InstallationScope {
         organization_id: OrgId::from(Uuid::new_v4().to_string()),

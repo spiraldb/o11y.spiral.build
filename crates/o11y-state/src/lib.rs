@@ -6,6 +6,11 @@
 mod codec;
 mod directory;
 mod rules;
+mod session;
+
+#[cfg(test)]
+#[path = "../tests/support/database.rs"]
+mod test_database;
 
 pub use directory::PostgresSinkDirectory;
 pub use rules::{PostgresRuleDirectory, PostgresRuleStore, RuleClaim, RuleStatus};
@@ -19,6 +24,7 @@ use o11y_model::{
     SinkLifecycle, SinkReference, SinkRepository, SinkRevision, SinkSnapshot,
 };
 use serde::{Deserialize, Serialize};
+use session::{Policy, configure};
 use sha2::{Digest, Sha256};
 use spiral::ResourceAddress;
 use spiral::catalog_types::{ProjectBranchName, ProjectId};
@@ -93,6 +99,9 @@ impl TableBinding {
 /// Migrated database connection shared by cheap installation-scoped handles.
 /// The host owns its driver, TLS and lifetime. One connection serializes operations;
 /// use a database instance per connection when the deployment needs more concurrency.
+/// Session statement/lock limits are 20s/5s during migration and 1500ms/500ms afterward.
+/// These server limits let queued work recover when a caller drops a blocked query future;
+/// they do not replace the host's whole-operation deadline.
 #[derive(Clone)]
 pub struct PostgresSinkDatabase {
     client: Arc<Mutex<Client>>,
@@ -129,6 +138,7 @@ impl PostgresSinkDatabase {
     /// Run checksum-verified committed migrations under a transaction advisory lock.
     /// A database role must have schema privileges on first installation/upgrade.
     pub async fn open(mut client: Client) -> Result<Self, DomainError> {
+        configure(&client, Policy::Migration).await?;
         let tx = client.transaction().await.map_err(database_error)?;
         tx.batch_execute("SET LOCAL synchronous_commit = on")
             .await
@@ -176,6 +186,7 @@ impl PostgresSinkDatabase {
             }
         }
         tx.commit().await.map_err(database_error)?;
+        configure(&client, Policy::Operation).await?;
         Ok(Self {
             client: Arc::new(Mutex::new(client)),
         })
