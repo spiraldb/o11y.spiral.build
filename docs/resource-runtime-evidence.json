@@ -1,0 +1,191 @@
+{
+  "qualification": "configured native resource-column OTLP data path",
+  "attempts": [
+    {
+      "source_commit": "b043165673b3f6016298f3ad32aea9b524085c8d",
+      "scenario_passed": true,
+      "duration_seconds_excluding_build_cleanup": 30.117,
+      "fixture_manifest_local": "/var/folders/6d/l3_101n57t9g11cg3pl9q7n40000gn/T/o11y-spiral-fixture-_vz90880/manifest.json",
+      "execution_state_local": "/var/folders/6d/l3_101n57t9g11cg3pl9q7n40000gn/T/o11y-resource-runtime-1d_bu6ex",
+      "owned_cloud_ids": {
+        "project_id": "o11y-fixture-102572",
+        "application_id": "client_1AzvrMuLmSd4",
+        "installation_id": "inst_kbMEJhZ52V3W",
+        "workload_id": "work_L3zt2DFLNabp"
+      },
+      "proof": {
+        "all_canonical_and_known_proto_context": true,
+        "complete_unique_markers": true,
+        "current_version": "01a1bb4d-2e96-70c5-b7a5-6341fd4fcd94",
+        "exact_sparse_matches": {
+          "empty": 1,
+          "gold": 1,
+          "whitespace": 1
+        },
+        "human_oauth_qualified": false,
+        "ingested_max": 1794143758054601000,
+        "ingested_min": 1794143752178933000,
+        "ingestion_clock_lower_unix_nanos": 1794143750460101000,
+        "ingestion_clock_upper_unix_nanos": "1794143772357519000",
+        "old_version": "01a1bb4d-18e0-718f-979e-9a3f757f25b1",
+        "old_whole_schema_values_retained": true,
+        "processor_v2": "fe1aee8a-ae89-8a1d-8e0f-2938a5586c1c",
+        "published_rows": 138,
+        "retained_logs_binding": {
+          "branch": "main",
+          "path": "resource_logs",
+          "project_id": "o11y-fixture-102572"
+        },
+        "retained_pg_revisions": [
+          1,
+          2
+        ],
+        "seeded_config_only": true,
+        "table_id": "05d543a4-e6a9-4178-af2b-e05ec6e8edd7",
+        "v2_definition": {
+          "attribute_key": "customer.tier",
+          "column_name": "attr_customer"
+        }
+      }
+    }
+  ],
+  "artifact_manifest": {
+    "version": 1,
+    "kind": "o11y-resource-qualification-artifacts",
+    "source": {
+      "app_commit": "b043165673b3f6016298f3ad32aea9b524085c8d",
+      "app_dirty": false,
+      "spiral_commit": "60ab1a75bc127431fae15b66634251327e83536c",
+      "spiral_dirty": false,
+      "spiral_pin_sha256": "a6d1224ad51522723e91b36c9be58a1a4e4430712cd9049a0a7b82a7ed283b98",
+      "cargo_lock_sha256": "df8ef82d61a1c777f83a11fef4d18a9beda7e7aeba0088eabd2be5371fc64093",
+      "rust_toolchain_sha256": "b764f65d4a7adefacad6656b92b7397416d09551f02c96fd1fa18323e4075c82"
+    },
+    "build": {
+      "system": "Darwin",
+      "machine": "arm64",
+      "rustc_host": "aarch64-apple-darwin",
+      "rustc": "rustc 1.101.0-nightly (7189d39d9 2026-10-22)\nbinary: rustc\ncommit-hash: 7189d39d9ce936881b8132c6addeaf3e295cd455\ncommit-date: 2026-10-22\nhost: aarch64-apple-darwin\nrelease: 1.101.0-nightly\nLLVM version: 23.1.4",
+      "cargo": "cargo 1.101.0-nightly (15be64aa0 2026-10-20)",
+      "profile": "debug",
+      "commands": [
+        [
+          "cargo",
+          "build",
+          "--locked",
+          "--message-format=json",
+          "-p",
+          "o11y",
+          "--bin",
+          "o11y",
+          "--example",
+          "qualify_resource_runtime"
+        ],
+        [
+          "cargo",
+          "build",
+          "--locked",
+          "--message-format=json",
+          "-p",
+          "o11y-ingest",
+          "--example",
+          "renew_collector_token"
+        ]
+      ]
+    },
+    "artifacts": {
+      "o11y": {
+        "path": "o11y",
+        "size": 171145928,
+        "sha256": "659ecadf7b46f84b949cd8b46ed7cfd000fea93026a1edfd1806e4a77fc2b4ed"
+      },
+      "renew_collector_token": {
+        "path": "renew_collector_token",
+        "size": 28475736,
+        "sha256": "6f4052e114edd7b8c8858144271a199e553fcc87c4a1046003c760cabb26bcf0"
+      },
+      "qualify_resource_runtime": {
+        "path": "qualify_resource_runtime",
+        "size": 156890296,
+        "sha256": "c91e41d15df2aad61a255a6b3ac531c5185c2470ae1879e7b4fa19e096b62176"
+      }
+    }
+  },
+  "commands": [
+    "cargo -Z bindeps test -p o11y --example qualify_resource_runtime --locked",
+    "uv run scripts/qualify_resource_runtime.py --prepare --artifacts /private/tmp/o11y-resource-artifacts-b043165",
+    "uv run scripts/spiral_fixture.py doctor (initial401; no fixture)",
+    "./target/debug/examples/__sdk_refresh (public SDK normal saved-login refresh; succeeded)",
+    "uv run scripts/spiral_fixture.py doctor (verified existing user/Organization)",
+    "uv run scripts/qualify_resource_runtime.py --artifacts /private/tmp/o11y-resource-artifacts-b043165 --organization-id org_01J9KF4Y2CA6DFK9ZMBKG8S0Q4"
+  ],
+  "versions": {
+    "rust_data_path_sdk_source": "60ab1a75bc127431fae15b66634251327e83536c",
+    "fixture_python_sdk": {
+      "source_revision": "60ab1a75bc127431fae15b66634251327e83536c",
+      "loading": "generated public services imported directly from clean pinned source; no native engine import",
+      "installed_spiral_sdk_distribution": null,
+      "source_project_version": "dynamic; not resolved as an installed release"
+    },
+    "fixture_python_distribution_versions": {
+      "opentelemetry-api": "1.38.0",
+      "cryptography": "46.0.3"
+    },
+    "collector": "0.139.0",
+    "postgresql": "17.6",
+    "nginx": "1.29.3",
+    "docker_client": "29.8.2",
+    "docker_server": "29.8.2",
+    "docker_server_platform": "linux/arm64"
+  },
+  "pinned_images": {
+    "collector": "otel/opentelemetry-collector-contrib@sha256:faf125d656fa47cea568b2f3b4494efd2525083bc75c1e96038bc23f05cd68fd",
+    "postgres": "postgres@sha256:ef257d85f76e48da1c64832459b59fcaba1a4dac97bf5d7450c77753542eee94",
+    "proxy": "nginx@sha256:b3c656d55d7ad751196f21b7fd2e8d4da9cb430e32f646adcf92441b72f82b14"
+  },
+  "request_units": {
+    "published_logs": 138,
+    "attempted_decoded_records_in_valid_exports_and_duplicate_reject": 139,
+    "valid_collector_export_calls": 2,
+    "direct_duplicate_key_export_calls": 1,
+    "duplicate_key_http_status": 400,
+    "wrong_sink_negative_requests": 2,
+    "wrong_sink_status": 401,
+    "generated_interactive_negative_calls": 2,
+    "producer_interactive_status": 401,
+    "rejected_request_changed_published_version": false
+  },
+  "collector_profile": "stock0.139 HTTPprotobuf, synchronous exporter, no queue/batch/retry",
+  "cleanup": {
+    "harness_public_read_statuses": {
+      "project_id": 404,
+      "application_id": 404,
+      "installation_id": 404,
+      "workload_id": 404
+    },
+    "independent_public_read_statuses": {
+      "project_id": 404,
+      "application_id": 404,
+      "installation_id": 404,
+      "workload_id": 404
+    },
+    "manifest_resources_empty": true,
+    "private_material_absent": true,
+    "recorded_local_resources_empty": true,
+    "recorded_processes_not_live": true,
+    "independent_exact_owner_container_volume_network_labels_empty": true,
+    "owner_label": "build.spiral.o11y.configured-qualification=931bafb4c92943268791c37fb331aff1",
+    "project_removal": "lifecycle removal; physical GC not proven"
+  },
+  "limits": {
+    "configuration_control_api_qualified": false,
+    "delegated_query_api_qualified": false,
+    "human_oauth_qualified": false,
+    "hosted_schema_optimization_qualified": false,
+    "past_original_token_expiry_renewal_qualified": false,
+    "grpc_qualified_by_this_run": false,
+    "raw_file_rewrite_or_amplification_qualified": false,
+    "maintenance_enrichment_or_capacity_qualified": false,
+    "gcp_or_paid_runner_used": false
+  }
+}
