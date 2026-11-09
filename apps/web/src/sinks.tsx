@@ -14,11 +14,16 @@ import {
   Callout,
   Field,
   NativeSelect,
+  Select,
   Status,
   TextField,
 } from "@spiraldb/react/controls";
 import { ProjectPicker } from "@spiraldb/react/project-picker";
-import { useSpiralQueryScope } from "@spiraldb/react/spiral";
+import {
+  useInstallation,
+  useInstallationProjects,
+  useSpiralQueryScope,
+} from "@spiraldb/react/spiral";
 
 import type { BrowserRuntime } from "./auth.ts";
 import { errorMessage } from "./errors.ts";
@@ -429,14 +434,27 @@ function CreateSink({
     undefined,
   );
   const save = useSave();
+  const installation = useInstallation();
+  const summary = installation.data?.installation;
+  const installationId = summary?.status === "active" ? summary.id : undefined;
+  const projects = useInstallationProjects(installationId);
+  const projectsLoading =
+    installation.isPending ||
+    (installationId !== undefined && projects.isPending);
+  const selectedProjectId =
+    !installation.isError &&
+    !projects.isError &&
+    projects.data?.some((project) => project.id === projectId)
+      ? projectId
+      : undefined;
   const submit = (event: FormEvent) => {
     event.preventDefault();
+    if (!selectedProjectId || save.busy) return;
     setValidation(undefined);
     try {
-      if (!projectId) throw new Error("Choose an approved Project.");
       const request: Objects.O11yCreateSinkRequest = {
         name: sinkName(name),
-        projectId,
+        projectId: selectedProjectId,
         allowedProducerIds: producerIds(producers),
       };
       const fingerprint = JSON.stringify(request);
@@ -466,15 +484,25 @@ function CreateSink({
             required
           />
         </Field>
-        <ProjectPicker
-          value={projectId}
-          onValueChange={setProjectId}
-          appName="Observability"
-          openLinksInNewTab
-        />
+        {projectsLoading ? (
+          <Field label="Project">
+            <Select.Root disabled>
+              <Select.Trigger aria-busy="true" placeholder="Loading projects…" />
+            </Select.Root>
+          </Field>
+        ) : null}
+        {/* Keep the picker mounted so its shared query does not refetch after loading. */}
+        <div hidden={projectsLoading}>
+          <ProjectPicker
+            value={selectedProjectId}
+            onValueChange={setProjectId}
+            appName="Observability"
+            openLinksInNewTab
+          />
+        </div>
         <Field
-          label="Producer Workload IDs"
-          hint="Separate IDs with commas or spaces. Manage Workloads in Spiral; this app does not create credentials."
+          label="Producer Workload ID"
+          hint="Separate multiple IDs with commas or spaces. Manage credentials in Spiral Workloads."
         >
           <TextField
             mono
@@ -493,7 +521,12 @@ function CreateSink({
           </Callout>
         ) : null}
         <div className="inline-actions">
-          <Button type="submit" variant="primary" loading={save.busy}>
+          <Button
+            type="submit"
+            variant="primary"
+            loading={save.busy}
+            disabled={!selectedProjectId || !name.trim()}
+          >
             Create sink
           </Button>
           {onCancel ? <Button onClick={onCancel}>Cancel</Button> : null}
@@ -643,7 +676,10 @@ function SinkDetails({
                 required
               />
             </Field>
-            <Field label="Producer Workload IDs">
+            <Field
+              label="Producer Workload ID"
+              hint="Separate multiple IDs with commas or spaces."
+            >
               <TextField
                 mono
                 value={producers}

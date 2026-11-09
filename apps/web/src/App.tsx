@@ -90,8 +90,29 @@ export function App({
 
 export function DocumentationLink() {
   return (
-    <a className="documentation-link" href="/docs">
-      Documentation
+    <a
+      className="documentation-link"
+      href="/docs"
+      target="_blank"
+      rel="noopener noreferrer"
+      aria-label="Documentation (opens in a new tab)"
+      title="Opens in a new tab"
+    >
+      Documentation{" "}
+      <svg
+        aria-hidden="true"
+        focusable="false"
+        viewBox="0 0 16 16"
+        width="0.9em"
+        height="0.9em"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        <path d="M9.5 2.5h4v4m0-4L7.75 8.25M6.5 3.5h-4v10h10v-4" />
+      </svg>
     </a>
   );
 }
@@ -116,8 +137,6 @@ function ConnectedApp({
   const installation = useInstallation();
   const [actionError, setActionError] = useState<string>();
   const busy = auth.status === "restoring";
-  const organization =
-    installation.data?.installation?.organizationId ?? auth.organizationId;
   const identity = useMemo(
     () => user.data?.name ?? user.data?.email,
     [user.data],
@@ -133,7 +152,6 @@ function ConnectedApp({
           <Brand />
           {hasActiveInstallation ? (
             <div className="console-organization">
-              <span title={organization}>Organization {organization}</span>
               <Status tone="ok">Installed</Status>
             </div>
           ) : null}
@@ -231,10 +249,7 @@ function ConnectedApp({
           <>
             {!hasActiveInstallation ? (
               <div className="workspace-heading">
-                <div>
-                  <span className="eyebrow">Organization</span>
-                  <h1>{organization ?? "Loading Organization"}</h1>
-                </div>
+                <h1>Organization access</h1>
                 <Status tone="idle">
                   {installation.isPending
                     ? "Checking access"

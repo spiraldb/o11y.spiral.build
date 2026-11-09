@@ -240,6 +240,8 @@ describe("sink and logs workspace", () => {
     fireEvent.change(screen.getByLabelText("Sink name"), {
       target: { value: "Production paused" },
     });
+    expect(screen.getByLabelText<HTMLInputElement>("Producer Workload ID").value)
+      .toBe("work_producer");
     fireEvent.change(screen.getByLabelText("Intake state"), {
       target: { value: "suspended" },
     });
@@ -257,9 +259,15 @@ describe("sink and logs workspace", () => {
 
   it("preserves the creation ID across an unchanged retry and sends no credentials in the payload", async () => {
     const requests: { id: string; body: unknown }[] = [];
+    const projects = deferred<Response>();
+    let projectRequests = 0;
     let created = false;
     const f = fixture(signedIn, async (input, init) => {
       const path = new URL(String(input)).pathname;
+      if (path.endsWith("/projects/list")) {
+        projectRequests += 1;
+        return projects.promise;
+      }
       if (path === "/api/sinks/list")
         return Response.json({ sinks: created ? [sink] : [] });
       if (init?.method === "PUT" && path.startsWith("/api/sinks/")) {
@@ -285,13 +293,30 @@ describe("sink and logs workspace", () => {
     fireEvent.change(screen.getByLabelText("Sink name"), {
       target: { value: "Production" },
     });
-    const project = await screen.findByRole("combobox", { name: "Project" });
-    fireEvent.keyDown(project, { key: "ArrowDown" });
+    const projectField = () =>
+      screen.getByRole<HTMLButtonElement>("combobox", { name: "Project" });
+    const loadingProject = projectField();
+    const create = screen.getByRole<HTMLButtonElement>("button", {
+      name: "Create sink",
+    });
+    expect(loadingProject.disabled).toBe(true);
+    expect(loadingProject.textContent).toBe("Loading projects…");
+    expect(loadingProject.getAttribute("aria-busy")).toBe("true");
+    expect(create.disabled).toBe(true);
+    fireEvent.click(create);
+    expect(requests).toHaveLength(0);
+
+    projects.resolve(await platformResponse("https://api.example/projects/list"));
+    await waitFor(() => expect(projectField().disabled).toBe(false));
+    expect(create.disabled).toBe(true);
+    fireEvent.keyDown(projectField(), { key: "ArrowDown" });
     const option = await screen.findByRole("option", {
       name: /Production.*project_one/,
     });
     fireEvent.click(option);
-    fireEvent.change(screen.getByLabelText("Producer Workload IDs"), {
+    expect(create.disabled).toBe(false);
+    expect(projectRequests).toBe(1);
+    fireEvent.change(screen.getByLabelText("Producer Workload ID"), {
       target: { value: "work_one, work_two" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Create sink" }));

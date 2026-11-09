@@ -5,6 +5,22 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App.tsx";
 import { fixture, resetRuntimeFixtures, show, signedIn } from "./test-support.tsx";
 
+function expectDocumentationLinks() {
+  const links = screen.getAllByRole("link", {
+    name: "Documentation (opens in a new tab)",
+  });
+  expect(links).toHaveLength(2);
+  for (const link of links) {
+    expect(link.getAttribute("href")).toBe("/docs");
+    expect(link.getAttribute("target")).toBe("_blank");
+    expect(link.getAttribute("rel")?.split(" ")).toContain("noopener");
+    expect(link.getAttribute("title")).toBe("Opens in a new tab");
+    expect(link.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
+  }
+  expect(screen.getByRole("banner").contains(links[0])).toBe(true);
+  expect(screen.getByRole("contentinfo").contains(links[1])).toBe(true);
+}
+
 const auth = vi.hoisted(() => ({
   configuration: vi.fn(),
   createRuntime: vi.fn(),
@@ -74,16 +90,7 @@ describe("public documentation", () => {
 
   it("links to documentation when deployment configuration is missing", () => {
     render(<App />);
-    expect(
-      screen.getAllByRole("link", { name: "Documentation" })
-        .every((link) => link.getAttribute("href") === "/docs"),
-    ).toBe(true);
-    expect(
-      screen.getByRole("banner").querySelector('a[href="/docs"]'),
-    ).not.toBeNull();
-    expect(
-      screen.getByRole("contentinfo").querySelector('a[href="/docs"]'),
-    ).not.toBeNull();
+    expectDocumentationLinks();
   });
 
   it.each(["signed-out", "signed-in"] as const)("keeps documentation available while %s", (status) => {
@@ -91,11 +98,6 @@ describe("public documentation", () => {
       status === "signed-in" ? signedIn : { status: "signed-out" },
     );
     show(f.runtime);
-    expect(
-      screen.getByRole("banner").querySelector('a[href="/docs"]'),
-    ).not.toBeNull();
-    expect(
-      screen.getByRole("contentinfo").querySelector('a[href="/docs"]'),
-    ).not.toBeNull();
+    expectDocumentationLinks();
   });
 });
