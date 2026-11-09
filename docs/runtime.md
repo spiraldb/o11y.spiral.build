@@ -6,7 +6,8 @@ runtime variables are present; the caller can then serve the default health shel
 Partial, invalid or unauthorized configuration returns an opaque startup error and
 must stop startup. It never converts such an error into an unconfigured shell.
 
-Set all four required variables:
+Set the Application ID, public origin, database DSN and one source for the
+Application signing key.
 
 ```sh
 export O11Y_APP_CLIENT_ID=client_YOUR_APPLICATION
@@ -15,10 +16,11 @@ export O11Y_APP_JWK_FILE=/private/operator/application-private.jwk.json
 export O11Y_DATABASE_URL='host=127.0.0.1 port=5432 user=o11y dbname=o11y'
 ```
 
-Supply any database password within the DSN through the operator's private
-environment/secret configuration. Never commit real values or shell traces containing them.
-The JWK must be registered to this Application, readable only by its owner on Unix,
-and at most 64 KiB. The runtime reads it at startup and uses the public SDK
+Supply the database DSN through the operator's secret configuration. The signing key must
+be registered to this Application and at most 64 KiB. On Unix, the file must be readable
+only by its owner. To inject the JSON directly from a runtime secret store, set
+`O11Y_APP_JWK_JSON` in place of `O11Y_APP_JWK_FILE`. Setting both fails startup.
+The runtime reads the key at startup and uses the public SDK
 `PrivateKeyJwtProvider` with explicit credentials. It never looks for personal
 `SPIRAL_*` tokens, saved user logins, ambient workload credentials or static
 installation-token fallbacks. Startup verifies the authenticated app is the exact
@@ -43,6 +45,11 @@ it uses its own query host and renewable installation authority for [durable met
 
 Changing any runtime setting requires restart. Merely setting an optional endpoint or
 policy without the required configuration fails closed.
+
+`O11Y_DATABASE_MIGRATIONS` defaults to `apply`, which applies missing committed migrations
+under a database lock. Set it to `verify` for rolling deployments after the database has
+been initialized. Verification requires the complete migration ledger to match and makes
+no schema changes at startup. See the [Cloud Run deployment guide](../deploy/gcp/README.md).
 
 ## Input byte-rate policy
 

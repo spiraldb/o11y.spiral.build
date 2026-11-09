@@ -153,6 +153,19 @@ impl PostgresSinkDatabase {
         Self::open_connections(Connections::pool(manager, max_connections)?).await
     }
 
+    /// Open a bounded pool after verifying the complete migration ledger without changing it.
+    pub async fn open_migrated_pool(
+        manager: Manager,
+        max_connections: NonZeroUsize,
+    ) -> Result<Self, DomainError> {
+        let connections = Connections::pool(manager, max_connections)?;
+        {
+            let client = connections.checkout().await?;
+            directory::verify_migrations(&client).await?;
+        }
+        Ok(Self { connections })
+    }
+
     async fn open_connections(connections: Connections) -> Result<Self, DomainError> {
         let mut client = connections.checkout().await?;
         configure(&client, Policy::Migration).await?;

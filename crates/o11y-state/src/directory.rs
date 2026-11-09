@@ -30,23 +30,7 @@ impl PostgresSinkDirectory {
     /// migration ledger returns Invalid. An installation-scoped store must migrate first.
     pub async fn open(client: Client) -> Result<Self, DomainError> {
         configure(&client, Policy::Operation).await?;
-        let rows = client
-            .query(
-                "SELECT version, checksum FROM o11y_state_migrations ORDER BY version",
-                &[],
-            )
-            .await
-            .map_err(database_error)?;
-        if rows.len() != MIGRATIONS.len() {
-            return Err(DomainError::Invalid);
-        }
-        for (row, (version, sql)) in rows.iter().zip(MIGRATIONS) {
-            if row.get::<_, i32>(0) != *version
-                || row.get::<_, Vec<u8>>(1) != Sha256::digest(sql.as_bytes()).as_slice()
-            {
-                return Err(DomainError::Invalid);
-            }
-        }
+        verify_migrations(&client).await?;
         Ok(Self {
             connections: Connections::single(client),
         })
@@ -92,6 +76,27 @@ impl PostgresSinkDirectory {
             .ok_or(DomainError::NotFound)?;
         decode_directory_row(&row, &reference.id)
     }
+}
+
+pub(super) async fn verify_migrations(client: &Client) -> Result<(), DomainError> {
+    let rows = client
+        .query(
+            "SELECT version, checksum FROM o11y_state_migrations ORDER BY version",
+            &[],
+        )
+        .await
+        .map_err(database_error)?;
+    if rows.len() != MIGRATIONS.len() {
+        return Err(DomainError::Invalid);
+    }
+    for (row, (version, sql)) in rows.iter().zip(MIGRATIONS) {
+        if row.get::<_, i32>(0) != *version
+            || row.get::<_, Vec<u8>>(1) != Sha256::digest(sql.as_bytes()).as_slice()
+        {
+            return Err(DomainError::Invalid);
+        }
+    }
+    Ok(())
 }
 
 fn decode_directory_row(row: &Row, id: &SinkId) -> Result<NamedSink, DomainError> {

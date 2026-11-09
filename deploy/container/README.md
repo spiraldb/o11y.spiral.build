@@ -4,6 +4,9 @@ These images package the configured Rust backend and static public TypeScript UI
 the backend currently uses pinned Spiral source for the contract transport and SDK features
 used by the app.
 
+See the [Cloud Run deployment guide](../gcp/README.md) for the GCP service and
+automatic releases from `develop`.
+
 ## Prepare source and build
 
 Use an authenticated operator checkout of Spiral at the revision in
@@ -69,9 +72,9 @@ artifact identities and the remaining live Spiral qualification.
 
 The backend runs as UID/GID 65532 and listens on `0.0.0.0:8080`; its entrypoint is the Rust
 process. SIGTERM and SIGINT enter Axum graceful shutdown. Configure it with the variables in
-[the runtime reference](../../docs/runtime.md), delivered by the operator at runtime. Mount
-only the required Application JWK read-only with matching UID/private permissions. There are
-no default runtime credentials, personal login discovery, or build-time secret files.
+[the runtime reference](../../docs/runtime.md), delivered by the operator at runtime. Mount the
+Application JWK read-only with matching UID/private permissions, or inject it from the runtime
+secret store as `O11Y_APP_JWK_JSON`.
 
 ### Run the producer renewal executable
 

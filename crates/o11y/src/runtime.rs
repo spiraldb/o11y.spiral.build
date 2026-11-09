@@ -2,6 +2,7 @@
 mod byte_rates;
 mod rules;
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::env;
 use std::ffi::OsString;
@@ -59,14 +60,17 @@ use crate::control::ControlPlane;
 const DEADLINE: Duration = Duration::from_secs(30);
 const CACHE_CAPACITY: usize = 128;
 const API_BODY_LIMIT: usize = 1024 * 1024;
+const MAX_PRIVATE_KEY_BYTES: usize = 64 * 1024;
 const DEFAULT_DATABASE_POOL_SIZE: NonZeroUsize = NonZeroUsize::new(4).unwrap();
 const MAX_DATABASE_POOL_SIZE: usize = 16;
-const RUNTIME_KEYS: [&str; 10] = [
+const RUNTIME_KEYS: [&str; 12] = [
     "O11Y_APP_CLIENT_ID",
     "O11Y_PUBLIC_ORIGIN",
     "O11Y_APP_JWK_FILE",
+    "O11Y_APP_JWK_JSON",
     "O11Y_DATABASE_URL",
     "O11Y_DATABASE_POOL_SIZE",
+    "O11Y_DATABASE_MIGRATIONS",
     "O11Y_PLATFORM_API_URL",
     "O11Y_PLATFORM_AUTH_URL",
     "O11Y_SCANDAL_URL",
@@ -89,12 +93,32 @@ pub enum RuntimeError {
     Deadline,
 }
 
+enum ApplicationKey {
+    File(PathBuf),
+    Json(String),
+}
+
+impl ApplicationKey {
+    fn read(&self) -> Result<Cow<'_, str>, RuntimeError> {
+        match self {
+            Self::File(path) => private_key(path).map(Cow::Owned),
+            Self::Json(json) => Ok(Cow::Borrowed(json)),
+        }
+    }
+}
+
+enum MigrationMode {
+    Apply,
+    Verify,
+}
+
 struct RuntimeConfig {
     application_id: ClientId,
     origin: String,
-    key_file: PathBuf,
+    application_key: ApplicationKey,
     database: PostgresConfig,
     database_pool_size: NonZeroUsize,
+    database_migrations: MigrationMode,
     api: Url,
     auth: Url,
     scandal: Url,
@@ -140,6 +164,20 @@ impl RuntimeConfig {
         if parsed.scheme() != "https" || parsed.origin().ascii_serialization() != origin {
             return Err(RuntimeError::Configuration);
         }
+        let application_key = match (
+            values.contains_key("O11Y_APP_JWK_FILE"),
+            values.contains_key("O11Y_APP_JWK_JSON"),
+        ) {
+            (true, false) => ApplicationKey::File(PathBuf::from(required("O11Y_APP_JWK_FILE")?)),
+            (false, true) => {
+                let json = text("O11Y_APP_JWK_JSON")?;
+                if json.len() > MAX_PRIVATE_KEY_BYTES {
+                    return Err(RuntimeError::PrivateKey);
+                }
+                ApplicationKey::Json(json)
+            }
+            _ => return Err(RuntimeError::Configuration),
+        };
         let mut database = text("O11Y_DATABASE_URL")?
             .parse::<PostgresConfig>()
             .map_err(|_| RuntimeError::Configuration)?;
@@ -154,6 +192,12 @@ impl RuntimeConfig {
                 .filter(|size| size.get() <= MAX_DATABASE_POOL_SIZE)
                 .ok_or(RuntimeError::Configuration)?,
             None => DEFAULT_DATABASE_POOL_SIZE,
+        };
+        let database_migrations = match values.get("O11Y_DATABASE_MIGRATIONS") {
+            None => MigrationMode::Apply,
+            Some(value) if value == "apply" => MigrationMode::Apply,
+            Some(value) if value == "verify" => MigrationMode::Verify,
+            Some(_) => return Err(RuntimeError::Configuration),
         };
         let endpoint = |name, default| match values.get(name) {
             Some(value) => service_url(value.to_str().ok_or(RuntimeError::Configuration)?),
@@ -185,9 +229,10 @@ impl RuntimeConfig {
             prometheus_worker,
             intake_limits: byte_rates::intake_limits(values.get("O11Y_INTAKE_BYTE_RATE_LIMITS"))?,
             origin,
-            key_file: PathBuf::from(required("O11Y_APP_JWK_FILE")?),
+            application_key,
             database,
             database_pool_size,
+            database_migrations,
             api: endpoint("O11Y_PLATFORM_API_URL", "https://api.spiraldb.dev")?,
             auth: endpoint("O11Y_PLATFORM_AUTH_URL", "https://auth.spiraldb.com")?,
             scandal: endpoint("O11Y_SCANDAL_URL", "https://scandal.spiraldb.dev")?,
@@ -246,7 +291,7 @@ fn require_local_database(database: &PostgresConfig) -> Result<(), RuntimeError>
 fn private_key(path: &Path) -> Result<String, RuntimeError> {
     let file = File::open(path).map_err(|_| RuntimeError::PrivateKey)?;
     let metadata = file.metadata().map_err(|_| RuntimeError::PrivateKey)?;
-    if !metadata.is_file() || metadata.len() > 64 * 1024 {
+    if !metadata.is_file() || metadata.len() > MAX_PRIVATE_KEY_BYTES as u64 {
         return Err(RuntimeError::PrivateKey);
     }
     #[cfg(unix)]
@@ -256,10 +301,10 @@ fn private_key(path: &Path) -> Result<String, RuntimeError> {
         }
     }
     let mut text = String::new();
-    file.take(64 * 1024 + 1)
+    file.take((MAX_PRIVATE_KEY_BYTES + 1) as u64)
         .read_to_string(&mut text)
         .map_err(|_| RuntimeError::PrivateKey)?;
-    if text.len() > 64 * 1024 {
+    if text.len() > MAX_PRIVATE_KEY_BYTES {
         return Err(RuntimeError::PrivateKey);
     }
     Ok(text)
@@ -530,7 +575,7 @@ async fn connect_runtime(
 ) -> Result<(PostgresSinkDatabase, Arc<InstallationClients>), RuntimeError> {
     let credentials = PrivateKeyCredentials::from_jwk(
         config.application_id.to_string(),
-        &private_key(&config.key_file)?,
+        &config.application_key.read()?,
     )
     .map_err(|_| RuntimeError::PrivateKey)?;
     let app_source: TokenSource = CredentialChain::new(vec![
@@ -563,9 +608,15 @@ async fn connect_runtime(
             recycling_method: RecyclingMethod::Verified,
         },
     );
-    let database = PostgresSinkDatabase::open_pool(manager, config.database_pool_size)
-        .await
-        .map_err(|_| RuntimeError::Database)?;
+    let database = match config.database_migrations {
+        MigrationMode::Apply => {
+            PostgresSinkDatabase::open_pool(manager, config.database_pool_size).await
+        }
+        MigrationMode::Verify => {
+            PostgresSinkDatabase::open_migrated_pool(manager, config.database_pool_size).await
+        }
+    }
+    .map_err(|_| RuntimeError::Database)?;
     let clients = Arc::new(InstallationClients {
         application_id: config.application_id.clone(),
         api: config.api.clone(),

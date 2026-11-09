@@ -109,6 +109,25 @@ fn absent_partial_and_invalid_configuration_fail_closed() {
 }
 
 #[test]
+fn application_key_requires_one_explicit_bounded_source() {
+    let mut values = configured();
+    values.insert("O11Y_APP_JWK_JSON", "{}".into());
+    assert!(matches!(config(&values), Err(RuntimeError::Configuration)));
+    values.remove("O11Y_APP_JWK_FILE");
+    assert!(matches!(
+        config(&values).unwrap().unwrap().application_key,
+        ApplicationKey::Json(_)
+    ));
+    values.insert("O11Y_APP_JWK_JSON", "".into());
+    assert!(matches!(config(&values), Err(RuntimeError::Configuration)));
+    values.insert(
+        "O11Y_APP_JWK_JSON",
+        "x".repeat(MAX_PRIVATE_KEY_BYTES + 1).into(),
+    );
+    assert!(matches!(config(&values), Err(RuntimeError::PrivateKey)));
+}
+
+#[test]
 fn plaintext_database_requires_one_loopback_endpoint_or_unix_socket() {
     for dsn in [
         "host=database.example user=local",
@@ -509,11 +528,19 @@ fn key_file_permissions_are_checked_before_private_content_is_used() {
 struct ApplicationKeyFixture(PathBuf);
 
 #[cfg(unix)]
+fn fixture_application_jwk() -> String {
+    // Published upstream test fixture.
+    let source = include_str!(
+        "../../../../.upstream/spiraldb/lang/rust/spiral-auth/src/providers/testdata/rsa-private.jwk.json"
+    );
+    let mut key: serde_json::Value = serde_json::from_str(source).unwrap();
+    key["kid"] = "runtime-test-only".into();
+    serde_json::to_string(&key).unwrap()
+}
+
+#[cfg(unix)]
 impl ApplicationKeyFixture {
     fn create() -> Self {
-        // Published upstream test fixture, not an operator/user key.
-        let mut key: serde_json::Value = serde_json::from_str(include_str!("../../../../.upstream/spiraldb/lang/rust/spiral-auth/src/providers/testdata/rsa-private.jwk.json")).unwrap();
-        key["kid"] = "runtime-test-only".into();
         let path = env::temp_dir().join(format!("o11y-runtime-test-key-{}.json", Uuid::new_v4()));
         let mut file = OpenOptions::new()
             .write(true)
@@ -522,7 +549,7 @@ impl ApplicationKeyFixture {
             .open(&path)
             .unwrap();
         let fixture = Self(path);
-        file.write_all(serde_json::to_string(&key).unwrap().as_bytes())
+        file.write_all(fixture_application_jwk().as_bytes())
             .unwrap();
         fixture
     }
@@ -540,9 +567,9 @@ impl Drop for ApplicationKeyFixture {
 async fn configured_readiness_tracks_database_fault_without_platform_requests() {
     let pg = Database::start().await;
     let platform = MockServer::start().await;
-    let key = ApplicationKeyFixture::create();
     let mut values = configured();
-    values.insert("O11Y_APP_JWK_FILE", key.0.clone().into_os_string());
+    values.remove("O11Y_APP_JWK_FILE");
+    values.insert("O11Y_APP_JWK_JSON", fixture_application_jwk().into());
     values.insert("O11Y_DATABASE_URL", pg.dsn().into());
     for name in [
         "O11Y_PLATFORM_API_URL",
@@ -551,7 +578,7 @@ async fn configured_readiness_tracks_database_fault_without_platform_requests() 
     ] {
         values.insert(name, platform.uri().into());
     }
-    let config = config(&values).unwrap().unwrap();
+    let application_id = config(&values).unwrap().unwrap().application_id;
 
     // The loopback platform accepts this synthetic token for Application self only.
     // Its JWT payload has exp=4102444800 for the SDK's token lifetime parser.
@@ -573,7 +600,7 @@ async fn configured_readiness_tracks_database_fault_without_platform_requests() 
         .and(path("/api/apps/self"))
         .respond_with(
             ResponseTemplate::new(200).set_body_json(PlatformApplication {
-                id: config.application_id.to_string(),
+                id: application_id.to_string(),
                 organization_id: "org_runtime".into(),
                 project_id: "project_runtime".into(),
                 status: ApplicationStatus::Active,
@@ -597,8 +624,24 @@ async fn configured_readiness_tracks_database_fault_without_platform_requests() 
         .mount(&platform)
         .await;
 
-    let app = build(config).await.unwrap();
-    assert_eq!(platform.received_requests().await.unwrap().len(), 2);
+    values.insert("O11Y_DATABASE_MIGRATIONS", "verify".into());
+    assert!(matches!(
+        build(config(&values).unwrap().unwrap()).await,
+        Err(RuntimeError::Database)
+    ));
+    let client = pg.client().await;
+    let ledger: Option<String> = client
+        .query_one("SELECT to_regclass('o11y_state_migrations')::text", &[])
+        .await
+        .unwrap()
+        .get(0);
+    assert!(ledger.is_none());
+
+    values.remove("O11Y_DATABASE_MIGRATIONS");
+    drop(build(config(&values).unwrap().unwrap()).await.unwrap());
+    values.insert("O11Y_DATABASE_MIGRATIONS", "verify".into());
+    let app = build(config(&values).unwrap().unwrap()).await.unwrap();
+    assert_eq!(platform.received_requests().await.unwrap().len(), 6);
     let probe = |path| {
         app.clone()
             .oneshot(HttpRequest::get(path).body(Body::empty()).unwrap())
@@ -633,7 +676,7 @@ async fn configured_readiness_tracks_database_fault_without_platform_requests() 
     let ready_again = probe("/api/readiness").await.unwrap();
     assert_eq!(ready_again.status(), StatusCode::OK);
     assert_eq!(to_bytes(ready_again.into_body(), 32).await.unwrap(), "null");
-    assert_eq!(platform.received_requests().await.unwrap().len(), 2);
+    assert_eq!(platform.received_requests().await.unwrap().len(), 6);
 }
 
 #[cfg(unix)]
