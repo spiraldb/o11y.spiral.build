@@ -118,13 +118,20 @@ uses an ephemeral loopback port and the generated client against the generated
 server. The TypeScript suite explicitly limits discovery to application packages,
 excluding the linked upstream checkout.
 
-The foundation workflow is `.github/workflows/foundation.yml`. Its `web-and-scripts`
-job needs no private source credential. Its `rust-and-contracts` job checks out the
-pinned private development source separately and requires a read-only
+The foundation workflow is `.github/workflows/foundation.yml`. It runs on pull
+requests, pushes to `develop` and `feat/installed-observability`, and tag pushes.
+Open a draft PR for branch feedback or run the workflow manually for full checks.
+On a PR that changes only `apps/web/src/`, the Rust job skips backend setup and
+checks; the web, script, and other CI jobs still run. Pushes to `develop` run the
+full suite before qualifying a release.
+
+The `web-and-scripts` job needs no private source credential. When the Rust job
+runs its full checks, it checks out the pinned private source and requires a read-only
 `SPIRAL_SOURCE_READ_TOKEN` Actions secret with access to `spiraldb/spiraldb`.
 The ordinary repository token cannot read that repository. The Rust job fails
-explicitly when the credential is absent, including fork pull requests that do
-not receive repository secrets. Do not copy personal developer credentials into
-repository secrets. Release packaging in #9828 must remove this private source
-prerequisite for an independently buildable public fork. Local results do not imply
-the workflow has run or that this CI credential has been configured.
+explicitly when the full checks need the credential and it is absent, including
+fork pull requests that do not receive repository secrets. Do not copy personal
+developer credentials into repository secrets. Release packaging in #9828 must
+remove this private source prerequisite for an independently buildable public
+fork. Local results do not imply the workflow has run or that this CI credential
+has been configured.
