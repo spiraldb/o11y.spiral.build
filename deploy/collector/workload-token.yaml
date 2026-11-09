@@ -1,5 +1,6 @@
 # Mount the whole private token directory read-only at /var/run/o11y-token.
-# Start the renewal helper first: access.token must exist when Collector starts.
+# Start the renewal helper with --gcp or a private Workload JWK.
+# The helper must write access.token before the Collector starts.
 extensions:
   bearertokenauth/spiral:
     filename: /var/run/o11y-token/access.token

@@ -38,6 +38,7 @@ reqwest.workspace = true
 serde_json.workspace = true
 spiral-sdk = { path = "../../.upstream/spiraldb/lang/rust/spiral-sdk", default-features = false, features = [
   "app-token-verifier",
+  "gcp",
   "private-key-auth",
   "tables",
   "ring",

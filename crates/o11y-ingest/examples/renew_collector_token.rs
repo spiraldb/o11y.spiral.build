@@ -1,12 +1,14 @@
 //! Rotate a private token file for a stock Collector's bearertokenauth extension.
-//! See docs/collector-credentials.md. Only explicit Workload private-key credentials are used.
+//! See docs/collector-credentials.md for explicit Workload authentication with GCP or a private key.
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 use std::time::Duration;
 
-use spiral::auth::{PrivateKeyCredentials, PrivateKeyJwtProvider};
+use spiral::auth::{
+    GcpAuthProvider, PrivateKeyCredentials, PrivateKeyJwtProvider, TokenSource, token_endpoint,
+};
 use spiral::http::default_http_client;
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::time::{sleep, timeout};
@@ -58,7 +60,7 @@ fn refresh_delay(lifetime: Duration) -> Result<Duration, &'static str> {
     Ok((lifetime / 2).min(Duration::from_secs(300)))
 }
 
-async fn renew(provider: PrivateKeyJwtProvider, directory: &Path) -> Result<(), &'static str> {
+async fn renew(provider: TokenSource, directory: &Path) -> Result<(), &'static str> {
     loop {
         let mut next = None;
         for attempt in 0..ATTEMPTS {
@@ -91,13 +93,13 @@ async fn main() -> Result<(), &'static str> {
     let [
         auth_url,
         workload_id,
-        key_path,
+        credential,
         sink_audience,
         output_directory,
     ] = args.as_slice()
     else {
         return Err(
-            "usage: renew_collector_token AUTH_URL WORKLOAD_ID PRIVATE_JWK_PATH EXACT_HTTPS_SINK_AUDIENCE PRIVATE_TOKEN_DIRECTORY",
+            "usage: renew_collector_token AUTH_URL WORKLOAD_ID [--gcp | PRIVATE_JWK_PATH] EXACT_HTTPS_SINK_AUDIENCE PRIVATE_TOKEN_DIRECTORY",
         );
     };
     if !workload_id.starts_with("work_") {
@@ -122,12 +124,6 @@ async fn main() -> Result<(), &'static str> {
     }
     let directory = Path::new(output_directory);
     private_directory(directory)?;
-    let metadata =
-        fs::symlink_metadata(key_path).map_err(|_| "private Workload JWK unavailable")?;
-    if !metadata.is_file() || metadata.permissions().mode() & 0o077 != 0 {
-        return Err("Workload JWK must be a real private file (0600)");
-    }
-    let key = fs::read_to_string(key_path).map_err(|_| "private Workload JWK unavailable")?;
     let auth_url: reqwest::Url = auth_url.parse().map_err(|_| "invalid auth URL")?;
     if auth_url.scheme() != "https"
         || auth_url.host_str().is_none()
@@ -136,16 +132,27 @@ async fn main() -> Result<(), &'static str> {
     {
         return Err("auth URL must use HTTPS without embedded credentials");
     }
-    let provider = PrivateKeyJwtProvider::new(
-        default_http_client().map_err(|_| "HTTP setup failed")?,
-        &auth_url,
-    )
-    .map_err(|_| "credential provider setup failed")?
-    .with_credentials(
-        PrivateKeyCredentials::from_jwk(workload_id.clone(), &key)
-            .map_err(|_| "invalid Workload JWK")?,
-    )
-    .with_resource(sink_audience);
+    let client = default_http_client().map_err(|_| "HTTP setup failed")?;
+    let provider = if credential == "--gcp" {
+        let endpoint = token_endpoint(&auth_url).map_err(|_| "invalid auth token endpoint")?;
+        GcpAuthProvider::new(client, endpoint, workload_id.clone())
+            .with_resource(sink_audience)
+            .into()
+    } else {
+        let metadata =
+            fs::symlink_metadata(credential).map_err(|_| "private Workload JWK unavailable")?;
+        if !metadata.is_file() || metadata.permissions().mode() & 0o077 != 0 {
+            return Err("Workload JWK must be a real private file (0600)");
+        }
+        let key = fs::read_to_string(credential).map_err(|_| "private Workload JWK unavailable")?;
+        let credentials = PrivateKeyCredentials::from_jwk(workload_id.clone(), &key)
+            .map_err(|_| "invalid Workload JWK")?;
+        PrivateKeyJwtProvider::new(client, &auth_url)
+            .map_err(|_| "credential provider setup failed")?
+            .with_credentials(credentials)
+            .with_resource(sink_audience)
+            .into()
+    };
     let mut terminate =
         signal(SignalKind::terminate()).map_err(|_| "SIGTERM handler unavailable")?;
     tokio::select! {

@@ -6,7 +6,7 @@ and configure its permitted audience in Spiral. A producer credential cannot que
 Do not give the Collector an Application signing key, an installation writer credential,
 or a user's interactive token.
 
-## Configure the stock Collector
+## Configure the stock Collector with a Workload key
 
 Use OpenTelemetry Collector Contrib `v0.165.0`. Its `oauth2client` extension can sign an
 [RFC 7523 JWT bearer grant](https://www.rfc-editor.org/rfc/rfc7523#section-2.1) and obtain
@@ -35,38 +35,65 @@ The generated `expiry_buffer: 10s` lets the Collector reuse short-lived tokens u
 they are close to expiry. See the
 [Collector JWT grant implementation](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/v0.165.0/extension/oauth2clientauthextension/jwtbearergranttype.go).
 
-GCP-hosted Spiral clients use the same grant with a Google metadata ID token as their
-assertion. Spiral verifies the Workload's configured issuer and identity before issuing
-its own access token. The stock Collector's Google client authenticator can attach a
-Google ID token directly to a request. The Spiral sink requires the exchanged Spiral
-token, so direct Google ID token forwarding does not authenticate the producer.
-
 The generated configuration accepts OTLP HTTP and gRPC on loopback and forwards
 uncompressed OTLP HTTP to the app with TLS verification. Adjust the receiver network
 configuration if the application sending telemetry cannot reach those loopback
 listeners. Use the [persistent queue reference](../deploy/local/collector-qualification.md)
 when you need an exporter queue and restart tolerance.
 
-## Legacy token-file helper for Collector v0.139.0
+## Use Cloud Run service identity
 
-The stock contrib Collector 0.139.0 `oauth2client` extension accepts a client secret; its
-configuration does not expose RFC 7523 private-key JWT signing. The smallest supported bridge
-is the public Spiral SDK `PrivateKeyJwtProvider`, which obtains short-lived tokens for the
-exact sink resource, and stock `bearertokenauth` reading a private token file. See the pinned
-[OAuth extension configuration](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/v0.139.0/extension/oauth2clientauthextension/config.go)
-and [bearer extension implementation](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/v0.139.0/extension/bearertokenauthextension/bearertokenauth.go).
+Attach a trust policy to the producer Workload for issuer `https://accounts.google.com`.
+Match the `sub` claim to the numeric `uniqueId` of the Cloud Run service account. Leave the
+policy audience unset or set it to the Spiral token endpoint. Add the Workload to the exact
+sink's allowed producers and configure its permitted sink audience as above. See
+[Spiral's platform identity guide](https://docs.spiraldb.com/docs/services/workloads/platform-identity).
 
-### Run the helper
+```sh
+spiral workloads trust add "$WORKLOAD_ID" --gcp-service-account "$GCP_SERVICE_ACCOUNT_UNIQUE_ID"
+```
 
-The Unix helper is an opt-in example, built against the repository's pinned public SDK source.
-It uses only the explicit Workload ID and JWK file; it has no environment credential fallback.
-Provision the Workload and private key through Spiral's supported administration flow. This
-example does not create identities, modify grants, or store a private key in Collector config.
+Cloud Run containers in the same service use the same service account. Matching its
+`sub` trusts every deployment that uses that account. Use a dedicated source service account
+when the trust should cover only one source. A Collector listening on loopback limits network
+access to that Cloud Run instance, while the trust policy follows the service account.
+
+The stock Collector's `googleclientauth` extension can attach a Google ID token to an
+exporter request. The sink requires a Spiral access token. Run the helper below to get the
+Google ID token from [Cloud Run metadata](https://docs.cloud.google.com/run/docs/authenticating/service-to-service#use_the_metadata_server)
+and exchange it using the RFC 7523 JWT bearer grant. The Google token's audience is
+`https://auth.spiraldb.com/oauth/token` on hosted Spiral. The exchange's `resource` is the
+exact sink URL, such as `https://o11y.spiral.build/sinks/SINK_UUID`. The Collector reads the
+resulting short-lived Spiral access token from a watched file.
+
+## Run the token-file helper
+
+Build the Unix helper against the repository's pinned public SDK source. Choose GCP service
+identity explicitly with `--gcp`, or pass the path to a private Workload JWK. The helper uses
+the selected credential source and the given Workload ID without falling back to environment
+credentials. Both modes use stock `bearertokenauth` to read the renewed token file.
 
 ```sh
 # Prepare the pinned SDK source as described in the repository setup instructions.
 cargo build -p o11y-ingest --example renew_collector_token
 install -d -m 700 /PRIVATE/PATH/o11y-token
+./target/debug/examples/renew_collector_token \
+  https://auth.spiraldb.com \
+  "$WORKLOAD_ID" \
+  --gcp \
+  https://o11y.spiral.build/sinks/SINK_UUID \
+  /PRIVATE/PATH/o11y-token
+```
+
+### Use a private JWK with older Collectors
+
+The contrib Collector 0.139.0 `oauth2client` extension supports client secrets. Use the
+helper when supplying a private Workload JWK to that Collector. See the pinned
+[OAuth extension configuration](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/v0.139.0/extension/oauth2clientauthextension/config.go)
+and [bearer extension implementation](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/v0.139.0/extension/bearertokenauthextension/bearertokenauth.go).
+Provision the Workload and key through Spiral's Workload administration flow.
+
+```sh
 chmod 600 /PRIVATE/PATH/workload-private.jwk.json
 ./target/debug/examples/renew_collector_token \
   https://auth.spiraldb.com \
@@ -75,6 +102,8 @@ chmod 600 /PRIVATE/PATH/workload-private.jwk.json
   https://YOUR_O11Y_HOST/sinks/SINK_UUID \
   /PRIVATE/PATH/o11y-token
 ```
+
+### Renewal behavior
 
 Use the actual authorization service for your stack. The helper requires HTTPS for auth and
 sink audience URLs. Keep one helper per output directory. It publishes `access.token` using a
@@ -97,8 +126,12 @@ expires; the helper does not delete a credential while the Collector is using it
 Start the helper and wait for the first successful renewal before starting the Collector.
 Mount the **whole token directory** read-only at `/var/run/o11y-token`, not just `access.token`:
 an individual file bind mount pins the replaced inode. Give the Collector's runtime UID read
-access; the example's 0600 files normally require the helper and Collector to use the same UID.
-Mount only the token directory into the Collector; keep the private Workload JWK outside it.
+access. The example's 0700 directory and 0600 files normally require the helper and Collector
+to use the same UID. On Cloud Run, both containers can mount a
+[shared in-memory volume](https://docs.cloud.google.com/run/docs/configuring/services/in-memory-volume-mounts).
+Create a private subdirectory in that volume for the token. Keep any private Workload JWK
+outside the shared volume. For renewal between requests, the running helper needs CPU
+[allocated while the instance is idle](https://docs.cloud.google.com/run/docs/configuring/billing-settings).
 
 Use [the auth configuration example](../deploy/collector/workload-token.yaml) with
 `O11Y_SINK_ENDPOINT=https://YOUR_O11Y_HOST/sinks/SINK_UUID`. The standard OTLP HTTP exporter
@@ -146,8 +179,9 @@ Collector remained running past the original token's expiry while this helper pe
 three atomic replacements over 66 seconds. New non-empty HTTP and gRPC exports then published
 four spans, independently verified through native trace-ID predicates and official protobuf
 roundtrips. That probe could neither mint credentials nor replace the token file. The real
-proof uses the corrected half-life policy in `ddb2457`; it does not qualify an authorization
-service outage or guarantee uninterrupted renewal.
+proof uses the corrected half-life policy in `ddb2457` and covers private-key Workload
+authentication. Cloud Run service identity and recovery from authorization service outages
+require separate qualification.
 
 These qualification records describe the token-file flow. The historical proof used SDK
 source `effb33017ee6039e2b0a69528200df81ec61e19d`. See

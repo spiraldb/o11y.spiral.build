@@ -460,6 +460,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "cloud-detect"
+version = "3.0.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1da130d8952cc41e77da9d67eb4393b574471b645f1367359182c1ab0a458a46"
+dependencies = [
+ "async-trait",
+ "reqwest 0.12.28",
+ "serde",
+ "strum",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "cmake"
 version = "0.1.58"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1058,7 +1072,7 @@ dependencies = [
  "hmac",
  "http",
  "jiff",
- "reqwest",
+ "reqwest 0.13.5",
  "rustc_version",
  "rustls",
  "rustls-pki-types",
@@ -1117,7 +1131,7 @@ dependencies = [
  "pin-project",
  "prost",
  "prost-types",
- "reqwest",
+ "reqwest 0.13.5",
  "rustc_version",
  "serde",
  "serde_json",
@@ -1285,6 +1299,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "heck"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
+
+[[package]]
 name = "hermit-abi"
 version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1403,6 +1423,7 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tower-service",
+ "webpki-roots",
 ]
 
 [[package]]
@@ -2021,7 +2042,7 @@ dependencies = [
  "o11y-telemetry",
  "parking_lot",
  "prost",
- "reqwest",
+ "reqwest 0.13.5",
  "reqwest-middleware",
  "serde",
  "serde_json",
@@ -2055,7 +2076,7 @@ dependencies = [
  "async-trait",
  "axum",
  "futures",
- "reqwest",
+ "reqwest 0.13.5",
  "reqwest-middleware",
  "serde",
  "serde_json",
@@ -2072,7 +2093,7 @@ dependencies = [
  "base64 0.22.1",
  "futures",
  "o11y-model",
- "reqwest",
+ "reqwest 0.13.5",
  "serde_json",
  "spiral-sdk",
  "thiserror",
@@ -2099,7 +2120,7 @@ dependencies = [
  "o11y-telemetry",
  "parking_lot",
  "prost",
- "reqwest",
+ "reqwest 0.13.5",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -2150,7 +2171,7 @@ dependencies = [
  "o11y-storage",
  "o11y-telemetry",
  "prost",
- "reqwest",
+ "reqwest 0.13.5",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -2196,7 +2217,7 @@ dependencies = [
  "o11y-model",
  "o11y-telemetry",
  "prost",
- "reqwest",
+ "reqwest 0.13.5",
  "serde",
  "serde_json",
  "spiral-contract",
@@ -2723,6 +2744,44 @@ checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
 
 [[package]]
 name = "reqwest"
+version = "0.12.28"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "eddd3ca559203180a307f12d114c268abf583f59b03cb906fd0b3ff8646c1147"
+dependencies = [
+ "base64 0.22.1",
+ "bytes",
+ "futures-core",
+ "http",
+ "http-body",
+ "http-body-util",
+ "hyper",
+ "hyper-rustls",
+ "hyper-util",
+ "js-sys",
+ "log",
+ "percent-encoding",
+ "pin-project-lite",
+ "quinn",
+ "rustls",
+ "rustls-pki-types",
+ "serde",
+ "serde_json",
+ "serde_urlencoded",
+ "sync_wrapper",
+ "tokio",
+ "tokio-rustls",
+ "tower",
+ "tower-http",
+ "tower-service",
+ "url",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "webpki-roots",
+]
+
+[[package]]
+name = "reqwest"
 version = "0.13.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "16a1cfa75cc186dd73d5818e510e042e40927bccc9c236b061cea97e1eb08029"
@@ -2772,7 +2831,7 @@ dependencies = [
  "anyhow",
  "async-trait",
  "http",
- "reqwest",
+ "reqwest 0.13.5",
  "serde",
  "thiserror",
  "tower-service",
@@ -3201,9 +3260,10 @@ version = "0.0.0+dev"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
+ "cloud-detect",
  "futures",
  "parking_lot",
- "reqwest",
+ "reqwest 0.13.5",
  "reqwest-middleware",
  "rustls",
  "secrecy",
@@ -3233,7 +3293,7 @@ dependencies = [
  "opentelemetry 0.32.0",
  "rand 0.10.3",
  "regex",
- "reqwest",
+ "reqwest 0.13.5",
  "reqwest-middleware",
  "rustls",
  "serde",
@@ -3268,7 +3328,7 @@ dependencies = [
  "futures",
  "parking_lot",
  "prost",
- "reqwest",
+ "reqwest 0.13.5",
  "reqwest-middleware",
  "roaring",
  "serde",
@@ -3314,6 +3374,27 @@ name = "strsim"
 version = "0.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7da8b5736845d9f2fcb837ea5d9e2628564b3b043a70948a3f0b778838c5fb4f"
+
+[[package]]
+name = "strum"
+version = "0.27.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "af23d6f6c1a224baef9d3f61e287d2761385a5b88fdab4eb4c6f11aeb54c4bcf"
+dependencies = [
+ "strum_macros",
+]
+
+[[package]]
+name = "strum_macros"
+version = "0.27.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7695ce3845ea4b33927c055a39dc438a45b059f7c1b3d91d38d10355fb8cbca7"
+dependencies = [
+ "heck",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
 
 [[package]]
 name = "subtle"
@@ -3462,6 +3543,7 @@ dependencies = [
  "bytes",
  "libc",
  "mio",
+ "parking_lot",
  "pin-project-lite",
  "signal-hook-registry",
  "socket2",
@@ -4099,6 +4181,15 @@ name = "webpki-root-certs"
 version = "1.0.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e49d0e65abc00c142e8f9428da991da9f1a250c39be97459901eb12b9b49f62a"
+dependencies = [
+ "rustls-pki-types",
+]
+
+[[package]]
+name = "webpki-roots"
+version = "1.0.11"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f5f280bbb2b287bc8e7de7e3852945a0ff50d1bbcb5ed42b6c7a568c546df171"
 dependencies = [
  "rustls-pki-types",
 ]
