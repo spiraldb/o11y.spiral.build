@@ -12,8 +12,8 @@ use uuid::Uuid;
 
 use super::*;
 use crate::runtime::pubsub_message::fixture_message;
-use crate::runtime::pubsub_transport::PubSubPublisher;
 use crate::runtime::pubsub_transport::tests::Emulator;
+use crate::runtime::pubsub_transport::{LEASE_EXTENSION, PubSubPublisher};
 
 fn queued(sink: SinkId, revision: u64) -> QueuedLogs {
     QueuedLogs {
@@ -174,15 +174,17 @@ async fn pubsub_emulator_recovers_interrupted_and_failed_commits() {
         ),
     )
     .await
-    .unwrap();
+    .expect("worker did not receive the original batch and stop during publication");
     drop(subscriber);
 
     let subscriber = emulator_subscriber(&emulator).await;
     let finished = Notify::new();
     let mut failed = BTreeSet::new();
     let mut committed = BTreeSet::new();
-    timeout(
-        TEST_DEADLINE,
+    // Both the restart and the failed commit may need to wait for a lease to expire
+    // before the broker redelivers. Keep ordinary RPCs on the shorter test deadline.
+    let recovered = timeout(
+        2 * LEASE_EXTENSION + TEST_DEADLINE,
         run_consumer(
             &subscriber,
             &sink,
@@ -208,8 +210,14 @@ async fn pubsub_emulator_recovers_interrupted_and_failed_commits() {
             finished.notified(),
         ),
     )
-    .await
-    .unwrap();
+    .await;
+    assert!(
+        recovered.is_ok(),
+        "redelivery timed out after restart and injected failure: failed={}, committed={}, expected={}",
+        failed.len(),
+        committed.len(),
+        expected.len(),
+    );
     assert_eq!(failed, committed);
     assert_eq!(committed, expected.into_keys().collect());
     drop(subscriber);
@@ -235,7 +243,7 @@ async fn pubsub_emulator_recovers_interrupted_and_failed_commits() {
     assert_eq!(queued.envelope.operation_id, sentinel);
     delivery.ack.ack();
     assert!(
-        timeout(Duration::from_secs(35), stream.next())
+        timeout(LEASE_EXTENSION + Duration::from_secs(5), stream.next())
             .await
             .is_err()
     );

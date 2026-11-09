@@ -17,7 +17,7 @@ const PUBLISH_RETRY_LIMIT: Duration = Duration::from_secs(10);
 const PUBLISH_BATCH_BYTES: u32 = 1024 * 1024;
 // Leave room below Pub/Sub's 10 MB request limit for the protobuf framing.
 const MAX_MESSAGE_BYTES: usize = 9 * 1024 * 1024;
-const LEASE_EXTENSION: Duration = Duration::from_secs(30);
+pub(super) const LEASE_EXTENSION: Duration = Duration::from_secs(30);
 const MAX_LEASE: Duration = Duration::from_secs(5 * 60);
 
 /// Public-facing errors omit resource names, credentials, messages and broker response text.
