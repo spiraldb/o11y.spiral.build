@@ -53,6 +53,7 @@ class FakeCloud:
             "name": CONFIG.name,
             "uid": "approved-service",
             "etag": "1",
+            "generation": "1",
             "terminalCondition": {"state": "CONDITION_SUCCEEDED"},
             "trafficStatuses": [status(PREVIOUS), status(TAGGED)],
             "traffic": [v2_target(PREVIOUS), v2_target(TAGGED)],
@@ -98,6 +99,10 @@ class FakeCloud:
         self.version += 1
         self.data["etag"] = str(self.version)
 
+    def advance_generation(self):
+        self.advance_etag()
+        self.data["generation"] = str(int(self.data["generation"]) + 1)
+
     def add_proxy(self, **overrides):
         proxy = {"name": "cloud-sql", "image": PROXY, "args": ["--port=5432"], **overrides}
         self.data["template"]["containers"].append(proxy)
@@ -119,7 +124,7 @@ class FakeCloud:
     def stage(self, tag):
         self.staged.append(tag)
         self.staged_source_sha = SHA
-        self.advance_etag()
+        self.advance_generation()
         self.data["terminalCondition"]["state"] = release.SUCCEEDED
         self.data["latestReadyRevision"] = f"{CONFIG.name}/revisions/{CANDIDATE.revision}"
         self.data["template"]["clientVersion"] = "572.0.0"
@@ -132,9 +137,11 @@ class FakeCloud:
     def set_traffic(self, snapshot, traffic):
         assert snapshot["etag"] == self.data["etag"], "traffic must use the observed etag"
         self.updates.append(traffic)
-        self.advance_etag()
+        self.advance_generation()
         self.data["trafficStatuses"] = [status(route) for route in traffic]
         self.data["traffic"] = [v2_target(route) for route in traffic]
+        self.data["terminalCondition"]["state"] = release.SUCCEEDED
+        return self.service()
 
 
 class BackendReuseTest(unittest.TestCase):
@@ -463,6 +470,74 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(cloud.staged, [])
         self.assertEqual(cloud.updates, [])
 
+    def test_ambiguous_promotion_restores_exact_prior_traffic(self):
+        cloud = FakeCloud()
+        set_traffic = cloud.set_traffic
+        origins = []
+
+        def apply_then_lose_response(snapshot, traffic):
+            observed = set_traffic(snapshot, traffic)
+            if CANDIDATE in traffic:
+                raise release.ReleaseError("Cloud Run traffic reconciliation request failed")
+            return observed
+
+        with (
+            patch.object(cloud, "set_traffic", side_effect=apply_then_lose_response),
+            self.assertRaisesRegex(
+                release.ReleaseError,
+                "reconciliation request failed.*Restored the prior exact revision",
+            ),
+        ):
+            self.run_release(cloud, origins.append)
+        self.assertNotIn(ORIGIN, origins)
+        self.assertEqual(len(cloud.updates), 2)
+        self.assertEqual(release.routes(CONFIG, cloud.service()), tuple(sorted((PREVIOUS, TAGGED))))
+
+    def test_ambiguous_promotion_does_not_overwrite_a_competing_update(self):
+        competing = release.Route("o11y-c-cccccccc-000001", 100)
+        for change in ("routes", "later_scaling", "same_generation_template"):
+            with self.subTest(change=change):
+                cloud = FakeCloud()
+                set_traffic = cloud.set_traffic
+
+                def promote_then_change_service(
+                    snapshot,
+                    traffic,
+                    *,
+                    set_traffic=set_traffic,
+                    cloud=cloud,
+                    change=change,
+                ):
+                    set_traffic(snapshot, (competing,) if change == "routes" else traffic)
+                    if change == "later_scaling":
+                        cloud.data["scaling"] = {"minInstanceCount": 1}
+                        cloud.advance_generation()
+                    if change == "same_generation_template":
+                        cloud.data["template"]["timeout"] = "45s"
+                    raise release.ReleaseError("Cloud Run traffic reconciliation request failed")
+
+                with (
+                    patch.object(cloud, "set_traffic", side_effect=promote_then_change_service),
+                    self.assertRaisesRegex(release.ReleaseError, "traffic changed before rollback"),
+                ):
+                    self.run_release(cloud, lambda _origin: b"docs")
+                self.assertEqual(len(cloud.updates), 1)
+                self.assertEqual(release.routes(CONFIG, cloud.service()), cloud.updates[-1])
+
+    def test_promotion_failure_before_traffic_change_preserves_the_original_error(self):
+        cloud = FakeCloud()
+        error = release.ReleaseError("conditional Cloud Run traffic update failed")
+        with (
+            patch.object(cloud, "set_traffic", side_effect=error),
+            self.assertRaises(release.ReleaseError) as failure,
+        ):
+            self.run_release(cloud, lambda _origin: b"docs")
+        self.assertIs(failure.exception, error)
+        self.assertEqual(cloud.updates, [])
+        self.assertEqual(
+            release.serving(release.routes(CONFIG, cloud.service())), PREVIOUS.revision
+        )
+
     def test_failed_origin_smoke_restores_exact_prior_traffic(self):
         cloud = FakeCloud()
 
@@ -485,6 +560,23 @@ class ReleaseTest(unittest.TestCase):
 
         with self.assertRaisesRegex(release.ReleaseError, "traffic changed before rollback"):
             self.run_release(cloud, probe)
+        self.assertEqual(len(cloud.updates), 1)
+
+    def test_promotion_receipt_does_not_adopt_a_later_service_update(self):
+        cloud = FakeCloud()
+        set_traffic = cloud.set_traffic
+
+        def promote_then_change_scaling(snapshot, traffic):
+            observed = set_traffic(snapshot, traffic)
+            cloud.data["scaling"] = {"minInstanceCount": 1}
+            cloud.advance_generation()
+            return observed
+
+        with (
+            patch.object(cloud, "set_traffic", side_effect=promote_then_change_scaling),
+            self.assertRaisesRegex(release.ReleaseError, "traffic changed before rollback"),
+        ):
+            self.run_release(cloud, lambda origin: origin.encode())
         self.assertEqual(len(cloud.updates), 1)
 
     def test_wrong_existing_configuration_stops_before_mutation(self):
@@ -538,13 +630,15 @@ class ReleaseTest(unittest.TestCase):
         observed = {
             "uid": "fixture",
             "generation": "8",
+            "etag": "reconciled",
             "terminalCondition": {"state": release.SUCCEEDED},
         }
         with (
             patch.object(cloud, "admin_request", side_effect=[service, updated]) as admin,
             patch.object(cloud, "request", return_value=observed) as read,
         ):
-            cloud.set_traffic({"uid": "fixture", "generation": "7"}, (PREVIOUS,))
+            receipt = cloud.set_traffic({"uid": "fixture", "generation": "7"}, (PREVIOUS,))
+        self.assertEqual(receipt, observed)
         admin.assert_any_call(url, "Cloud Run traffic state read")
         admin.assert_called_with(
             url,
