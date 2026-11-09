@@ -1,8 +1,8 @@
 # Linux container builds
 
-These images package the configured Rust backend and static public TypeScript UI. They are
-local source-build artifacts while the generic Spiral contract tooling remains an unreleased
-source dependency. No image is pushed by these commands.
+These images package the configured Rust backend and static public TypeScript UI. Building
+the backend currently uses pinned Spiral source for the contract transport and SDK features
+used by the app.
 
 ## Prepare source and build
 
@@ -56,8 +56,13 @@ Base image **index digests** and package/source locks are pinned in the Dockerfi
 APT package indexes remain live, so this is a repeatable locked-source build, not a claim of
 bit-identical output or a vendored/offline build. Private source access is resolved before
 building; Cargo's public registry/Git dependencies and public npm packages still need network.
-Only linux/arm64 has been built locally; changing `--platform` requests a separate native or
-emulated build and needs its own qualification. No cross-architecture performance claim is made.
+The prior configured backend qualification used linux/arm64. The web image was built for
+linux/amd64 from app revision `c584ce4866f92262a015352c12d074a7628043ac`. It ran as
+UID/GID 101 on Orb, served the SPA at `/`, `/oauth/callback`, `/docs` and `/docs/`,
+served its JavaScript and CSS, returned 404 for an absent asset and exited successfully on
+SIGQUIT. The local image ID was
+`sha256:4d77d08605b4f69ff544bdc64326dbda770fda3a702b3230cae13fae2e9b8a6d`.
+Linux/amd64 backend qualification is still open.
 
 ## Runtime boundaries
 
