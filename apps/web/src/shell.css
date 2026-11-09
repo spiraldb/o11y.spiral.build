@@ -72,19 +72,10 @@
   color: var(--sp-ink);
   border-radius: var(--sp-radius);
 }
-.sidebar-home .wordmark-glyph {
-  display: none;
-}
-.sidebar-rule {
-  width: 1px;
-  height: 16px;
-  background: var(--sp-edge);
-}
-.sidebar-product {
-  color: var(--sp-ink-body);
-  font-size: 14px;
-  font-weight: 500;
-  white-space: nowrap;
+/* Centering the 16px lockup in the 56px row puts its baseline 1px below the page title's,
+   which shares this line across the column edge. */
+.sidebar-home .lockup {
+  translate: 0 -1px;
 }
 .sidebar-close {
   display: none;
@@ -387,8 +378,8 @@ button.sidebar-row:hover {
     padding: 0;
   }
   .console[data-sidebar="rail"] .sidebar-home .wordmark,
-  .console[data-sidebar="rail"] .sidebar-rule,
-  .console[data-sidebar="rail"] .sidebar-product {
+  .console[data-sidebar="rail"] .sidebar-home .lockup-rule,
+  .console[data-sidebar="rail"] .sidebar-home .lockup-product {
     display: none;
   }
   .console[data-sidebar="rail"] .sidebar-home .wordmark-glyph {
@@ -431,8 +422,8 @@ button.sidebar-row:hover {
     padding: 0;
   }
   .sidebar-home .wordmark,
-  .sidebar-rule,
-  .sidebar-product {
+  .sidebar-home .lockup-rule,
+  .sidebar-home .lockup-product {
     display: none;
   }
   .sidebar-home .wordmark-glyph {

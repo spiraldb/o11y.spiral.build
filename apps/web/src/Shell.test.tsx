@@ -58,6 +58,23 @@ it("keeps the viewer's theme choice for the next visit", async () => {
     .toBe("light");
 });
 
+it("lets a signed-out visitor pick the theme the console will open with", () => {
+  render(
+    <AppearanceTheme>
+      <BrowserRouter>
+        <App configurationError="Sign-in is not configured for this deployment." />
+      </BrowserRouter>
+    </AppearanceTheme>,
+  );
+  const themes = within(screen.getByRole("radiogroup", { name: "Theme" }));
+  fireEvent.click(themes.getByRole("radio", { name: "Light" }));
+  expect(themes.getByRole("radio", { name: "Light" }).getAttribute("aria-checked"))
+    .toBe("true");
+  expect(document.querySelector(".app-theme")?.getAttribute("data-appearance"))
+    .toBe("light");
+  expect(localStorage.getItem("o11y.appearance")).toBe("light");
+});
+
 it("collapses the sidebar with [ except while typing, and remembers it", async () => {
   const { container, unmount } = showConsole();
   await screen.findByRole("heading", { name: "Explore logs" });
