@@ -50,13 +50,9 @@ describe("browser-authenticated application", () => {
   it("uses SDK sign-in, waits during restore, and offers recovery after auth failure", async () => {
     const f = fixture({ status: "restoring" });
     show(f.runtime);
-    expect(
-      (
-        screen.getByRole("button", {
-          name: /Sign in with Spiral/,
-        }) as HTMLButtonElement
-      ).disabled,
-    ).toBe(true);
+    // A restoring session waits on a loading screen, not the signed-out splash.
+    expect(screen.getByText("Loading Spiral Observability…")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Sign in with Spiral/ })).toBeNull();
     act(() => f.emit({ status: "signed-out" }));
     fireEvent.click(
       screen.getByRole("button", { name: /Sign in with Spiral/ }),
