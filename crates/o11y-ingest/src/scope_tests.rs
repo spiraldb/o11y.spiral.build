@@ -48,6 +48,7 @@ impl InstallationAdmission for CurrentInstallation {
         Box::pin(async move {
             Ok(InstallationPermit {
                 scope: snapshot.installation.clone(),
+                approved: None,
                 expires_at_unix_nanos: (SystemTime::now()
                     .duration_since(UNIX_EPOCH)
                     .unwrap()

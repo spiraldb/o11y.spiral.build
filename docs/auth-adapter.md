@@ -40,14 +40,16 @@ operations use the installation's own credentials.
 
 This check gates producer admission on both intake paths. Synchronous intake
 acknowledges after Catalog publication. For the configured buffered logs sink,
-intake acknowledges after Pub/Sub accepts the batch.
+intake checks that the approved grant covers the destination Project and the
+`catalog:read`, `catalog:write`, `tables:read` and `tables:write` scopes before
+submitting the batch to Pub/Sub. Intake acknowledges after Pub/Sub accepts it.
 
-On replay, the writer loads the retained sink revision and checks the current
-sink lifecycle, installation binding and active installation again. The writer
-uses renewable installation authority for Table append, version registration
-and Catalog publication. Pub/Sub is acknowledged only after publication.
-Suspension stops new admission and publication. Accepted messages remain
-eligible for redelivery within the subscription's retention period.
+On replay, the writer checks the current sink lifecycle, installation binding
+and approved grant for the retained destination. Spiral checks authorization
+on the actual Table and Catalog operations under the installation credential.
+Pub/Sub is acknowledged only after publication. If the installation is
+suspended or its approved grant is narrowed, accepted messages remain eligible
+for redelivery within the subscription's retention period.
 
 The permit has a five-second immediate-use freshness window from completion of
 the installation check. It records recent admission, not a promise that credentials

@@ -20,6 +20,7 @@ use reqwest::{Request as OutboundRequest, Response as OutboundResponse};
 use reqwest_middleware::{
     ClientBuilder as HttpClientBuilder, Middleware, Next as HttpNext, Result as HttpResult,
 };
+use spiral::api::apps::objects::InstallationProjects;
 #[cfg(unix)]
 use spiral::api::apps::objects::{Application as PlatformApplication, ApplicationConfiguration};
 #[cfg(unix)]
@@ -455,6 +456,45 @@ async fn retained_resource_mapping_projects_old_snapshot_against_new_additive_sc
     assert_eq!(current_b.value(0), "current value");
     assert_eq!(observed.load(Ordering::SeqCst), 0);
     assert!(platform.received_requests().await.unwrap().is_empty());
+}
+
+#[test]
+fn buffered_logs_require_the_destination_and_every_publication_scope() {
+    let mut grant = InstallationGrant {
+        projects: InstallationProjects {
+            all: false,
+            project_ids: vec!["logs-project".into()],
+        },
+        scopes: [
+            "catalog:read",
+            "catalog:write",
+            "tables:read",
+            "tables:write",
+        ]
+        .map(String::from)
+        .to_vec(),
+    };
+    assert!(check_buffered_logs_grant(Some(&grant), "logs-project").is_ok());
+    assert!(matches!(
+        check_buffered_logs_grant(Some(&grant), "different-project"),
+        Err(PublishError::NotFound)
+    ));
+    assert!(matches!(
+        check_buffered_logs_grant(None, "logs-project"),
+        Err(PublishError::NotFound)
+    ));
+
+    grant.projects.all = true;
+    grant.projects.project_ids.clear();
+    assert!(check_buffered_logs_grant(Some(&grant), "different-project").is_ok());
+    for removed_scope in grant.scopes.clone() {
+        let mut narrowed = grant.clone();
+        narrowed.scopes.retain(|scope| *scope != removed_scope);
+        assert!(matches!(
+            check_buffered_logs_grant(Some(&narrowed), "logs-project"),
+            Err(PublishError::NotFound)
+        ));
+    }
 }
 
 #[test]
