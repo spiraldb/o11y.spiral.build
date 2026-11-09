@@ -864,6 +864,61 @@
       "type": "object",
       "x-spiral-kind": "object"
     },
+    "o11y.LogFacet": {
+      "additionalProperties": false,
+      "description": "The most frequent values, highest count first, with otherCount records holding values not listed. complete is false when the number of distinct values exceeded the tracking bound; listed counts remain exact for the records inspected, and otherCount includes the untracked values.",
+      "properties": {
+        "complete": {
+          "type": "boolean"
+        },
+        "otherCount": {
+          "format": "uint32",
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "values": {
+          "items": {
+            "$ref": "#/components/schemas/o11y.LogFacetValue"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "complete",
+        "otherCount",
+        "values"
+      ],
+      "type": "object",
+      "x-spiral-kind": "object"
+    },
+    "o11y.LogFacetValue": {
+      "additionalProperties": false,
+      "description": "An exact stored string value and its record count. A null value means the stored value was null.",
+      "properties": {
+        "count": {
+          "format": "uint32",
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "count"
+      ],
+      "type": "object",
+      "x-spiral-kind": "object"
+    },
     "o11y.LogOrder": {
       "enum": [
         "stored"
@@ -916,6 +971,23 @@
         "sinkRevision",
         "tableId",
         "versionId"
+      ],
+      "type": "object",
+      "x-spiral-kind": "object"
+    },
+    "o11y.LogResourceFacet": {
+      "additionalProperties": false,
+      "properties": {
+        "columnName": {
+          "type": "string"
+        },
+        "facet": {
+          "$ref": "#/components/schemas/o11y.LogFacet"
+        }
+      },
+      "required": [
+        "columnName",
+        "facet"
       ],
       "type": "object",
       "x-spiral-kind": "object"
@@ -1067,6 +1139,73 @@
       "type": "object",
       "x-spiral-kind": "object"
     },
+    "o11y.LogSeverityCounts": {
+      "additionalProperties": false,
+      "description": "Record counts by OpenTelemetry severity range. unspecified counts severity number 0 and values outside 1 to 24.",
+      "properties": {
+        "debug": {
+          "format": "uint32",
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "error": {
+          "format": "uint32",
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "fatal": {
+          "format": "uint32",
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "info": {
+          "format": "uint32",
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "trace": {
+          "format": "uint32",
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "unspecified": {
+          "format": "uint32",
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "warn": {
+          "format": "uint32",
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "debug",
+        "error",
+        "fatal",
+        "info",
+        "trace",
+        "unspecified",
+        "warn"
+      ],
+      "type": "object",
+      "x-spiral-kind": "object"
+    },
+    "o11y.LogSummaryTruncation": {
+      "enum": [
+        "rows_inspected",
+        "time"
+      ],
+      "type": "string",
+      "x-spiral-kind": "enum"
+    },
     "o11y.LogTruncation": {
       "enum": [
         "rows",
@@ -1074,6 +1213,37 @@
       ],
       "type": "string",
       "x-spiral-kind": "enum"
+    },
+    "o11y.LogVolumeBucket": {
+      "additionalProperties": false,
+      "description": "One equal-width bucket starting at startTimeUnixNano; the final bucket ends at the request's exclusive end.",
+      "properties": {
+        "counts": {
+          "$ref": "#/components/schemas/o11y.LogSeverityCounts"
+        },
+        "startTimeUnixNano": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9]+$",
+              "type": "string"
+            },
+            {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            }
+          ],
+          "x-spiral-safelong": "uint64",
+          "x-spiral-safelong-output": "string",
+          "x-spiral-wire-type": "uint64"
+        }
+      },
+      "required": [
+        "counts",
+        "startTimeUnixNano"
+      ],
+      "type": "object",
+      "x-spiral-kind": "object"
     },
     "o11y.LogsBinding": {
       "additionalProperties": false,
@@ -2577,6 +2747,209 @@
       "type": "object",
       "x-spiral-kind": "object"
     },
+    "o11y.SummarizeLogsRequest": {
+      "additionalProperties": false,
+      "description": "Count records matching the same window and filters as SearchLogsRequest, without a row limit. bucketCount equal-width buckets cover the window, from 1 to 240 (default 60); each record is counted in the bucket of the log time used for window filtering. Inspection is bounded; truncation reports a partial summary over the records inspected before a bound.",
+      "properties": {
+        "bodyContains": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "bucketCount": {
+          "anyOf": [
+            {
+              "format": "int32",
+              "maximum": 2147483647,
+              "minimum": -2147483648,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "endTimeUnixNano": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9]+$",
+              "type": "string"
+            },
+            {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            }
+          ],
+          "x-spiral-safelong": "uint64",
+          "x-spiral-safelong-output": "string",
+          "x-spiral-wire-type": "uint64"
+        },
+        "minimumSeverity": {
+          "anyOf": [
+            {
+              "format": "int32",
+              "maximum": 2147483647,
+              "minimum": -2147483648,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "resourceFilters": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/components/schemas/o11y.LogResourceFilter"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "serviceName": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "spanId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "startTimeUnixNano": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9]+$",
+              "type": "string"
+            },
+            {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            }
+          ],
+          "x-spiral-safelong": "uint64",
+          "x-spiral-safelong-output": "string",
+          "x-spiral-wire-type": "uint64"
+        },
+        "traceId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "endTimeUnixNano",
+        "startTimeUnixNano"
+      ],
+      "type": "object",
+      "x-spiral-kind": "object"
+    },
+    "o11y.SummarizeLogsResponse": {
+      "additionalProperties": false,
+      "description": "Counts over one exact immutable Table version. matchedRows counts records inspected that matched every filter. With truncation, every count covers only the records inspected before the bound, in stored order, and is not an estimate of the full window.",
+      "properties": {
+        "bucketWidthNanos": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9]+$",
+              "type": "string"
+            },
+            {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            }
+          ],
+          "x-spiral-safelong": "uint64",
+          "x-spiral-safelong-output": "string",
+          "x-spiral-wire-type": "uint64"
+        },
+        "buckets": {
+          "items": {
+            "$ref": "#/components/schemas/o11y.LogVolumeBucket"
+          },
+          "type": "array"
+        },
+        "matchedRows": {
+          "format": "uint32",
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "resourceFacets": {
+          "items": {
+            "$ref": "#/components/schemas/o11y.LogResourceFacet"
+          },
+          "type": "array"
+        },
+        "services": {
+          "$ref": "#/components/schemas/o11y.LogFacet"
+        },
+        "severities": {
+          "$ref": "#/components/schemas/o11y.LogSeverityCounts"
+        },
+        "sinkRevision": {
+          "$ref": "#/components/schemas/o11y.SinkRevision"
+        },
+        "tableId": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "truncation": {
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/o11y.LogSummaryTruncation"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "versionId": {
+          "format": "uuid",
+          "type": "string"
+        }
+      },
+      "required": [
+        "bucketWidthNanos",
+        "buckets",
+        "matchedRows",
+        "resourceFacets",
+        "services",
+        "severities",
+        "sinkRevision",
+        "tableId",
+        "versionId"
+      ],
+      "type": "object",
+      "x-spiral-kind": "object"
+    },
     "o11y.TraceDestination": {
       "additionalProperties": false,
       "description": "Stable spans Table and operational namespace binding; the binding is not an authorization claim.",
@@ -3250,6 +3623,32 @@
           "request": "SearchTracesRequest",
           "requestBody": "json",
           "response": "SearchTracesResponse",
+          "responseBody": "json"
+        },
+        {
+          "auth": "bearer",
+          "description": "Count a filtered window's records by time bucket and severity, with the most frequent service and configured resource-column values, from the sink's exact committed Table version using current delegated user authority.",
+          "error": "O11YError",
+          "errors": [
+            "O11Y:Unauthenticated",
+            "O11Y:NotFound",
+            "O11Y:InvalidArgument",
+            "O11Y:Unavailable",
+            "O11Y:DeadlineExceeded"
+          ],
+          "method": "POST",
+          "name": "summarize_logs",
+          "paginationExemption": "At most 240 buckets and ten listed values per facet; inspection bounds are reported as truncation.",
+          "path": "/api/sinks/{sink_id}/logs/summary",
+          "pathParameters": [
+            {
+              "name": "sink_id",
+              "type": "SinkId"
+            }
+          ],
+          "request": "SummarizeLogsRequest",
+          "requestBody": "json",
+          "response": "SummarizeLogsResponse",
           "responseBody": "json"
         },
         {

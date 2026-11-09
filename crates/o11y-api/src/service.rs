@@ -154,6 +154,13 @@ pub trait O11yApi: Send + Sync + 'static {
         sink_id: SinkId,
         request: SearchTracesRequest,
     ) -> Result<SearchTracesResponse, CallError<O11yError>>;
+    /// Count a filtered window's records by time bucket and severity, with the most frequent service and configured resource-column values, from the sink's exact committed Table version using current delegated user authority.
+    async fn summarize_logs(
+        &self,
+        auth_header: AuthHeader,
+        sink_id: SinkId,
+        request: SummarizeLogsRequest,
+    ) -> Result<SummarizeLogsResponse, CallError<O11yError>>;
     /// Check current delegated source write authority before revision conflicts or idempotent retries. Saving resets evaluation and pending state.
     async fn update_alert_rule(
         &self,
