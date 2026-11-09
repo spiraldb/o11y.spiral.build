@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 
 const source = "https://github.com/spiraldb/o11y.spiral.build";
-const branch = `${source}/blob/feat/installed-observability`;
+const branch = `${source}/blob/develop`;
 
 export function Documentation({ brand }: { brand: ReactNode }) {
   return (
@@ -102,9 +102,8 @@ export function Documentation({ brand }: { brand: ReactNode }) {
         <section id="collector">
           <h2>3. Connect a producer and send telemetry</h2>
           <p>
-            The Collector uses a dedicated Spiral Workload credential.
-            An administrator registers the Workload's public key in Spiral.
-            The Collector needs the private key in its secret mount.
+            The Collector signs in as a dedicated Spiral Workload. The copied
+            configuration below uses a Workload key.
           </p>
           <ol>
             <li>
@@ -152,6 +151,15 @@ export function Documentation({ brand }: { brand: ReactNode }) {
             extension obtains a fresh token when needed. The
             {" "}<a href={`${branch}/docs/collector-credentials.md`}>credential guide</a>
             {" "}covers key registration, token exchange and older Collectors.
+          </p>
+          <h3>Use Cloud Run service identity</h3>
+          <p>
+            For a keyless setup, configure the Workload to trust Google's OIDC
+            issuer and match the numeric ID of a dedicated Cloud Run service
+            account. The renewal helper exchanges a Google identity token for
+            a short-lived Spiral token scoped to the sink. The stock Collector
+            reads the renewed token from a shared file. Follow the
+            {" "}<a href={`${branch}/docs/collector-credentials.md#use-cloud-run-service-identity`}>Cloud Run setup guide</a>.
           </p>
           <p>
             Success means your emitted records appear in a search below. Check

@@ -486,10 +486,13 @@ kubectl create configmap spiral-collector-config \\
   return (
     <div className="collector-setup">
       <p className="collector-lede">
-        Your Collector signs in as a Spiral Workload with a private key. It can
-        send to this sink and cannot read any data. You create the Workload and
-        its key in Spiral; this app never sees the key. Your apps keep sending
-        OTLP to the Collector as they do today.
+        Your Collector signs in as a Spiral Workload with permission to send
+        telemetry to this sink. The configuration below uses a Workload key.
+        For Cloud Run, see{" "}
+        <a className="sp-link" href="/docs#collector" target="_blank" rel="noopener noreferrer">
+          keyless Collector setup
+        </a>
+        .
       </p>
       <ol className="setup-steps">
         <li>
@@ -615,7 +618,7 @@ kubectl create configmap spiral-collector-config \\
             and the{" "}
             <a
               className="sp-link"
-              href="https://github.com/spiraldb/o11y.spiral.build/blob/feat/installed-observability/docs/collector-credentials.md"
+              href="https://github.com/spiraldb/o11y.spiral.build/blob/develop/docs/collector-credentials.md"
               target="_blank"
               rel="noopener noreferrer"
             >
