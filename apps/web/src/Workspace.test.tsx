@@ -520,7 +520,7 @@ describe("Collector producer origin", () => {
         screen.getByRole("button", { name: "Copy Collector configuration" }),
       );
       await screen.findByText("Configuration copied.");
-      const config = document.querySelector(".collector-setup pre")!.textContent!;
+      const config = document.querySelector(".collector-setup pre.collector-config")!.textContent!;
       expect(writeText).toHaveBeenCalledExactlyOnceWith(config);
       const sinkUrl = `https://ingest.example/sinks/${sink.id}`;
       const tokenUrl = "https://auth.example/spiral/oauth/token";

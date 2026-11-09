@@ -35,6 +35,8 @@ import { TracesExplorer } from "./traces.tsx";
 import { LogsExplorer } from "./logs.tsx";
 import { AlertsExplorer } from "./alerts.tsx";
 import { LogResourceColumns } from "./log-resource-columns.tsx";
+import { SinkSettings } from "./sink-settings.tsx";
+import { producerIds, sinkName, useSave } from "./sink-save.ts";
 import type { LogCorrelationSelection } from "./log-correlation.ts";
 import "./workspace.css";
 
@@ -45,49 +47,7 @@ const MetricsExplorer = lazy(() =>
 );
 
 type Sink = Objects.O11ySink;
-
-export function producerIds(text: string): string[] {
-  const ids = [...new Set(text.split(/[\s,]+/).filter(Boolean))];
-  if (ids.length > 64) throw new Error("Choose at most 64 producer Workloads.");
-  if (ids.some((id) => !id.startsWith("work_") || id.length === 5))
-    throw new Error("Each producer ID must start with work_.");
-  return ids;
-}
-function sinkName(value: string): string {
-  const name = value.trim();
-  if (!name || new TextEncoder().encode(name).length > 256)
-    throw new Error("Use a name between 1 and 256 UTF-8 bytes.");
-  return name;
-}
-function useSave() {
-  const scope = useSpiralQueryScope();
-  const pending = useRef<AbortController | undefined>(undefined);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string>();
-  useEffect(() => () => pending.current?.abort(), []);
-  const run = async (
-    operation: (signal: AbortSignal) => Promise<Sink>,
-    success: (sink: Sink) => void,
-  ) => {
-    pending.current?.abort();
-    const controller = new AbortController();
-    pending.current = controller;
-    setBusy(true);
-    setError(undefined);
-    try {
-      const result = await scope.run(
-        () => operation(controller.signal),
-        controller.signal,
-      );
-      if (!controller.signal.aborted) success(result);
-    } catch (error) {
-      if (!controller.signal.aborted) setError(errorMessage(error));
-    } finally {
-      if (!controller.signal.aborted) setBusy(false);
-    }
-  };
-  return { busy, error, run };
-}
+export { producerIds } from "./sink-save.ts";
 
 export function SinkWorkspace({
   runtime,
@@ -240,6 +200,9 @@ export function SinkWorkspace({
           runtime={runtime}
           view={route.view}
           openCollector={state?.openCollector === true}
+          notEnabled={
+            Array.isArray(state?.notEnabled) ? state.notEnabled : undefined
+          }
           installationAccess={installationAccess}
           onSaved={saved}
           onReload={() => void selected.refetch()}
@@ -260,11 +223,11 @@ export function SinkWorkspace({
             {route.kind === "setup" ? (
               <CreateSink
                 runtime={runtime}
-                onSaved={(sink) => {
+                onSaved={(sink, notEnabled) => {
                   saved(sink);
                   navigate(sinkPath(sink.id, "Manage"), {
                     replace: true,
-                    state: { openCollector: true },
+                    state: { openCollector: true, notEnabled },
                   });
                 }}
                 onCancel={
@@ -306,6 +269,7 @@ function SelectedSink({
   runtime,
   view,
   openCollector,
+  notEnabled,
   installationAccess,
   onSaved,
   onReload,
@@ -314,6 +278,7 @@ function SelectedSink({
   runtime: BrowserRuntime;
   view: SinkView;
   openCollector: boolean;
+  notEnabled?: ("Traces" | "Metrics")[];
   installationAccess: ReactNode;
   onSaved: (sink: Sink) => void;
   onReload: () => void;
@@ -403,13 +368,13 @@ function SelectedSink({
       ) : null}
       {view === "Manage" ? (
         <div className="console-page sink-management">
-          <SinkDetails
-            key={sink.revision}
+          <SinkSettings
             sink={sink}
             runtime={runtime}
             onSaved={onSaved}
             onReload={onReload}
             openCollector={openCollector}
+            notEnabled={notEnabled}
           />
           <LogResourceColumns
             sink={sink}
@@ -456,22 +421,31 @@ function SignalSetup({
   );
 }
 
+const setupSteps = [
+  "Create the sink",
+  "Allow your Collector",
+  "Configure the Collector",
+  "Check that data arrives",
+] as const;
+
 function CreateSink({
   runtime,
   onSaved,
   onCancel,
 }: {
   runtime: BrowserRuntime;
-  onSaved: (sink: Sink) => void;
+  onSaved: (sink: Sink, notEnabled: ("Traces" | "Metrics")[]) => void;
   onCancel?: () => void;
 }) {
   const [name, setName] = useState("");
   const [projectId, setProjectId] = useState<string>();
   const [producers, setProducers] = useState("");
+  const [signals, setSignals] = useState({ Traces: false, Metrics: false });
   const [validation, setValidation] = useState<string>();
   const attempt = useRef<{ fingerprint: string; id: string } | undefined>(
     undefined,
   );
+  const notEnabled = useRef<("Traces" | "Metrics")[]>([]);
   const save = useSave();
   const installation = useInstallation();
   const summary = installation.data?.installation;
@@ -500,9 +474,34 @@ function CreateSink({
       if (attempt.current?.fingerprint !== fingerprint)
         attempt.current = { fingerprint, id: crypto.randomUUID() };
       const id = attempt.current.id;
+      const extra = (["Traces", "Metrics"] as const).filter(
+        (signal) => signals[signal],
+      );
       void save.run(
-        (signal) => runtime.api.createSink(id, request, { signal }),
-        onSaved,
+        async (signal) => {
+          let sink = await runtime.api.createSink(id, request, { signal });
+          // Signals are enabled after creation; a failure leaves the sink usable.
+          const failed: ("Traces" | "Metrics")[] = [];
+          for (const name of extra) {
+            try {
+              sink = await (name === "Traces"
+                ? runtime.api.enableTraces
+                : runtime.api.enableMetrics
+              ).call(
+                runtime.api,
+                sink.id,
+                { expectedRevision: sink.revision },
+                { signal },
+              );
+            } catch (error) {
+              if (signal.aborted) throw error;
+              failed.push(name);
+            }
+          }
+          notEnabled.current = failed;
+          return sink;
+        },
+        (sink) => onSaved(sink, notEnabled.current),
       );
     } catch (error) {
       setValidation(
@@ -511,10 +510,26 @@ function CreateSink({
     }
   };
   return (
-    <section className="panel" aria-labelledby="create-sink-heading">
-      <h2 id="create-sink-heading">Create a logs sink</h2>
-      <p>A sink writes to one stable Table in your chosen Project.</p>
-      <form className="stack-form" onSubmit={submit}>
+    <section className="setup-guide" aria-labelledby="create-sink-heading">
+      <div className="setup-guide-header">
+        <p className="setup-eyebrow">Send telemetry to Spiral</p>
+        <h2 id="create-sink-heading">Create a logs sink</h2>
+        <p>
+          A sink is one OTLP endpoint. It writes each signal to one stable
+          Table in your Project. You keep the data; this app reads it with your
+          permissions. You will need an OpenTelemetry Collector.
+        </p>
+      </div>
+      <ol className="setup-progress" aria-label="Setup steps">
+        {setupSteps.map((step, index) => (
+          <li key={step} aria-current={index === 0 ? "step" : undefined}>
+            <span aria-hidden="true">{index + 1}</span>
+            {step}
+          </li>
+        ))}
+      </ol>
+      <form className="setup-card" onSubmit={submit}>
+        <h3>Name the sink and choose where data lives</h3>
         <Field label="Sink name">
           <TextField
             value={name}
@@ -539,9 +554,52 @@ function CreateSink({
             openLinksInNewTab
           />
         </div>
+        <fieldset className="setup-signals">
+          <legend>Signals</legend>
+          <label>
+            <input type="checkbox" checked disabled />
+            <span>
+              <strong>Logs</strong> Always enabled.
+            </span>
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              checked={signals.Traces}
+              onChange={(event) =>
+                setSignals((previous) => ({
+                  ...previous,
+                  Traces: event.target.checked,
+                }))
+              }
+            />
+            <span>
+              <strong>Traces</strong> Spans, linked to logs by trace ID.
+            </span>
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              checked={signals.Metrics}
+              onChange={(event) =>
+                setSignals((previous) => ({
+                  ...previous,
+                  Metrics: event.target.checked,
+                }))
+              }
+            />
+            <span>
+              <strong>Metrics</strong> Raw points, queried with PromQL.
+            </span>
+          </label>
+          <p className="hint">
+            Each enabled signal adds one stable Table in the Project. You can
+            enable more later.
+          </p>
+        </fieldset>
         <Field
           label="Producer Workload ID"
-          hint="Separate multiple IDs with commas or spaces. Manage credentials in Spiral Workloads."
+          hint="The Spiral Workload that runs your Collector. Separate multiple IDs with commas or spaces. You can add producers later."
         >
           <TextField
             mono
@@ -550,10 +608,6 @@ function CreateSink({
             placeholder="work_…"
           />
         </Field>
-        <p className="hint">
-          You can leave producers empty and configure them later. No producer is
-          admitted until its Workload ID is allowed.
-        </p>
         {validation || save.error ? (
           <Callout tone="error" title="Could not create sink">
             {validation ?? save.error}
@@ -570,338 +624,12 @@ function CreateSink({
           </Button>
           {onCancel ? <Button onClick={onCancel}>Cancel</Button> : null}
         </div>
+        <p className="hint">
+          Next, this guide shows the Workload audience, key commands and a
+          Collector configuration filled in for this sink, then checks that
+          data arrives.
+        </p>
       </form>
     </section>
-  );
-}
-
-function SinkDetails({
-  sink,
-  runtime,
-  onSaved,
-  onReload,
-  openCollector,
-}: {
-  sink: Sink;
-  runtime: BrowserRuntime;
-  onSaved: (sink: Sink) => void;
-  onReload: () => void;
-  openCollector: boolean;
-}) {
-  const [showCollector, setShowCollector] = useState(openCollector);
-  const [name, setName] = useState(sink.name);
-  const [producers, setProducers] = useState(
-    sink.allowedProducerIds.join(", "),
-  );
-  const [lifecycle, setLifecycle] = useState(sink.lifecycle);
-  const [validation, setValidation] = useState<string>();
-  const save = useSave();
-  const enable = useSave();
-  const enableMetrics = useSave();
-  const editable =
-    sink.lifecycle === "active" || sink.lifecycle === "suspended";
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
-    setValidation(undefined);
-    try {
-      const request: Objects.O11yUpdateSinkRequest = {
-        expectedRevision: sink.revision,
-        name: sinkName(name),
-        allowedProducerIds: producerIds(producers),
-        lifecycle,
-      };
-      void save.run(
-        (signal) => runtime.api.updateSink(sink.id, request, { signal }),
-        onSaved,
-      );
-    } catch (error) {
-      setValidation(
-        error instanceof Error ? error.message : "Check the sink fields.",
-      );
-    }
-  };
-  return (
-    <section className="panel sink-details">
-      <h2>Sink management</h2>
-      <details
-        open={showCollector}
-        onToggle={(event) => setShowCollector(event.currentTarget.open)}
-      >
-        <summary>Collector setup</summary>
-        <CollectorSetup
-          sink={sink}
-          origin={runtime.config.o11yOrigin}
-          authUrl={runtime.config.authUrl}
-        />
-      </details>
-      <h3>Signal destinations</h3>
-      <p className="destination">
-        {sink.logsBinding.projectId} <span aria-hidden="true">/</span>{" "}
-        {sink.logsBinding.branch} <span aria-hidden="true">/</span>{" "}
-        {sink.logsBinding.path}
-      </p>
-      {sink.traces ? (
-        <p className="destination">Spans: {sink.traces.binding.path}</p>
-      ) : editable ? (
-        <div className="inline-actions">
-          <Button
-            loading={enable.busy}
-            onClick={() =>
-              void enable.run(
-                (signal) =>
-                  runtime.api.enableTraces(
-                    sink.id,
-                    { expectedRevision: sink.revision },
-                    { signal },
-                  ),
-                onSaved,
-              )
-            }
-          >
-            Enable traces
-          </Button>
-          <span className="hint">
-            Adds a stable spans Table in this Project.
-          </span>
-        </div>
-      ) : null}
-      {enable.error ? (
-        <Callout tone="error" title="Could not enable traces">
-          <p>{enable.error}</p>
-          <Button onClick={onReload}>Reload sink</Button>
-        </Callout>
-      ) : null}
-      {sink.metrics ? (
-        <p className="destination">
-          Metric points: {sink.metrics.binding.path}
-        </p>
-      ) : editable ? (
-        <div className="inline-actions">
-          <Button
-            loading={enableMetrics.busy}
-            onClick={() =>
-              void enableMetrics.run(
-                (signal) =>
-                  runtime.api.enableMetrics(
-                    sink.id,
-                    { expectedRevision: sink.revision },
-                    { signal },
-                  ),
-                onSaved,
-              )
-            }
-          >
-            Enable metrics
-          </Button>
-          <span className="hint">
-            Adds a stable raw-points Table in this Project.
-          </span>
-        </div>
-      ) : null}
-      {enableMetrics.error ? (
-        <Callout tone="error" title="Could not enable metrics">
-          <p>{enableMetrics.error}</p>
-          <Button onClick={onReload}>Reload sink</Button>
-        </Callout>
-      ) : null}
-      {editable ? (
-        <details>
-          <summary>Sink settings</summary>
-          <form className="stack-form" onSubmit={submit}>
-            <Field label="Sink name">
-              <TextField
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-                required
-              />
-            </Field>
-            <Field
-              label="Producer Workload ID"
-              hint="Separate multiple IDs with commas or spaces."
-            >
-              <TextField
-                mono
-                value={producers}
-                onChange={(event) => setProducers(event.target.value)}
-              />
-            </Field>
-            <Field label="Intake state">
-              <NativeSelect
-                value={lifecycle}
-                onChange={(event) => setLifecycle(event.target.value)}
-              >
-                <option value="active">Active</option>
-                <option value="suspended">Suspended</option>
-              </NativeSelect>
-            </Field>
-            <p className="hint">
-              Suspending stops new intake. Existing logs stay in the Project.
-            </p>
-            {validation || save.error ? (
-              <Callout tone="error" title="Could not update sink">
-                <p>{validation ?? save.error}</p>
-                {save.error ? (
-                  <Button onClick={onReload}>Reload sink</Button>
-                ) : null}
-              </Callout>
-            ) : null}
-            <Button type="submit" loading={save.busy}>
-              Save settings
-            </Button>
-          </form>
-        </details>
-      ) : null}
-    </section>
-  );
-}
-function CollectorSetup({
-  sink,
-  origin,
-  authUrl,
-}: {
-  sink: Sink;
-  origin: string;
-  authUrl: string;
-}) {
-  const [copyStatus, setCopyStatus] = useState<string>();
-  if (!origin.startsWith("https://")) {
-    return (
-      <Callout tone="info" title="Set a public ingest address">
-        <p>
-          This deployment needs its public HTTPS ingest address configured
-          before Collector setup is available. Sign-in and exploration can
-          continue over HTTP.
-        </p>
-      </Callout>
-    );
-  }
-  const sinkUrl = `${origin}/sinks/${sink.id}`;
-  const tokenUrl = `${authUrl}/oauth/token`;
-  const producer =
-    sink.allowedProducerIds.length === 1 ? sink.allowedProducerIds[0] : undefined;
-  const config = `extensions:
-  oauth2client/spiral:
-    token_url: ${JSON.stringify(tokenUrl)}
-    grant_type: urn:ietf:params:oauth:grant-type:jwt-bearer
-    client_id: ${JSON.stringify(producer ?? "${env:SPIRAL_WORKLOAD_ID}")}
-    client_certificate_key_file: /etc/otelcol/collector.pem
-    client_certificate_key_id: "\${env:SPIRAL_WORKLOAD_KEY_ID}"
-    audience: ${JSON.stringify(tokenUrl)}
-    expiry_buffer: 10s
-    endpoint_params:
-      resource: [${JSON.stringify(sinkUrl)}]
-receivers:
-  otlp:
-    protocols:
-      grpc:
-        endpoint: 127.0.0.1:4317
-      http:
-        endpoint: 127.0.0.1:4318
-exporters:
-  otlp_http/o11y:
-    endpoint: ${JSON.stringify(sinkUrl)}
-    compression: none
-    auth:
-      authenticator: oauth2client/spiral
-    sending_queue:
-      enabled: false
-service:
-  extensions: [oauth2client/spiral]
-  pipelines:
-    logs:
-      receivers: [otlp]
-      exporters: [otlp_http/o11y]
-${
-  sink.traces
-    ? `    traces:
-      receivers: [otlp]
-      exporters: [otlp_http/o11y]
-`
-    : ""
-}${
-    sink.metrics
-      ? `    metrics:
-      receivers: [otlp]
-      exporters: [otlp_http/o11y]
-`
-      : ""
-  }`;
-  return (
-    <div className="collector-setup">
-      <ol>
-        <li>
-          {producer ? (
-            <>Use the allowed producer Workload <code>{producer}</code>.</>
-          ) : (
-            <>
-              Choose a Workload and make sure its ID is allowed on this sink.
-              Set <code>SPIRAL_WORKLOAD_ID</code> to that ID in the Collector
-              environment.
-            </>
-          )}
-          {" "}Add <code>{sinkUrl}</code> to its audiences in Spiral.
-        </li>
-        <li>
-          Register an RSA public key on the Workload. Mount its private PEM
-          read-only at <code>/etc/otelcol/collector.pem</code> and set{" "}
-          <code>SPIRAL_WORKLOAD_KEY_ID</code> to the registered key ID.
-        </li>
-        <li>
-          Run OpenTelemetry Collector Contrib 0.165.0 with this configuration.
-          The Collector signs a JWT to obtain and refresh its Spiral token for
-          this sink.
-        </li>
-      </ol>
-      <pre tabIndex={0}>
-        <code>{config}</code>
-      </pre>
-      <div className="inline-actions">
-        <Button
-          onClick={() => {
-            void (async () => {
-              try {
-                await navigator.clipboard.writeText(config);
-                setCopyStatus("Configuration copied.");
-              } catch {
-                setCopyStatus(
-                  "Clipboard unavailable. Select and copy the configuration above.",
-                );
-              }
-            })();
-          }}
-        >
-          Copy Collector configuration
-        </Button>
-        <span role="status">{copyStatus}</span>
-      </div>
-      <p className="hint">
-        Keep your existing qualified retry and persistent-queue policy for
-        outage and restart tolerance. See the{" "}
-        <a
-          className="sp-link"
-          href="https://github.com/spiraldb/o11y.spiral.build/blob/feat/installed-observability/deploy/local/collector-qualification.md"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          Collector persistent-queue reference
-        </a>
-        .
-      </p>
-      <p className="hint">
-        Follow the{" "}
-        <a
-          className="sp-link"
-          href="https://github.com/spiraldb/o11y.spiral.build/blob/feat/installed-observability/docs/collector-credentials.md"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          Collector authentication guide
-        </a>{" "}
-        before starting the Collector. This sink accepts OTLP HTTP Protobuf logs
-        {sink.traces ? ", traces" : ""}
-        {sink.metrics ? " and metrics" : ""}; the Collector can receive SDK
-        traffic over HTTP or gRPC.
-      </p>
-    </div>
   );
 }

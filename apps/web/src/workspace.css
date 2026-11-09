@@ -210,16 +210,6 @@
   justify-content: flex-end;
   margin-bottom: 8px;
 }
-.sink-management .sink-details h2 {
-  margin-top: 0;
-}
-.sink-management .sink-details h3 {
-  font-size: var(--sp-text-small);
-  margin: 22px 0 8px;
-}
-.sink-management .sink-details .inline-actions {
-  margin-top: 8px;
-}
 @media (max-width: 520px) {
   .sink-context {
     gap: 4px 12px;

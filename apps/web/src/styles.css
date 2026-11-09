@@ -258,15 +258,6 @@ summary {
 summary:hover {
   color: var(--sp-ink);
 }
-.collector-setup {
-  margin-top: 16px;
-  font-size: var(--sp-text-small);
-}
-.collector-setup li {
-  margin-bottom: 12px;
-  line-height: 1.6;
-  overflow-wrap: anywhere;
-}
 pre {
   overflow: auto;
   background: var(--sp-surface);

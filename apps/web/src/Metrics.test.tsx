@@ -140,7 +140,7 @@ it("enables metrics at the current revision and adds its standard Collector pipe
   await waitFor(() =>
     expect(screen.queryByRole("button", { name: "Enable metrics" })).toBeNull(),
   );
-  expect(document.querySelector(".collector-setup pre")?.textContent).toContain(
+  expect(document.querySelector(".collector-setup pre.collector-config")?.textContent).toContain(
     "    metrics:",
   );
   await openSinkView("Metrics");
