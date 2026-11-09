@@ -87,8 +87,7 @@ key in PEM format. Mount that key read-only at `/etc/otelcol/collector.pem` and 
 `SPIRAL_WORKLOAD_KEY_ID` to the registered key ID. If the configuration references
 `SPIRAL_WORKLOAD_ID`, set it to the allowed Workload to use. The assertion's audience is
 Spiral's token endpoint, and the grant's `resource` is the exact sink URL. The
-[credential guide](../../docs/collector-credentials.md) covers this flow and the legacy
-`v0.139.0` token-file helper.
+[credential guide](../../docs/collector-credentials.md) covers key registration and renewal.
 
 The minimal forwarding configuration
 accepts SDK OTLP HTTP/gRPC at the stock Collector and sends uncompressed OTLP HTTP logs

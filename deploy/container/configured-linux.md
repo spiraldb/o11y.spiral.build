@@ -1,8 +1,10 @@
-# Configured Linux intake qualification
+# Historical configured Linux intake qualification
 
-`qualify_configured.py` is an opt-in owned-resource harness for the built Linux arm64 backend
-image. It creates one uniquely named Spiral Organization fixture, three stable customer Tables,
-a disposable committed-migration PostgreSQL database, and an owned stock Collector/TLS proxy.
+`qualify_configured.py` reproduces a historical proof with a pinned Linux arm64 backend image
+that packaged the token-file helper. For current deployments, follow the
+[stock Collector credential guide](../../docs/collector-credentials.md). The historical harness
+creates one uniquely named Spiral Organization fixture, three stable customer Tables, a disposable
+committed-migration PostgreSQL database, and an owned stock Collector/TLS proxy.
 It tests actual configured intake/publication, not the default health shell.
 
 The [durable evidence](configured-linux-evidence.json) records the exact backend image/source,

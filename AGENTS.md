@@ -46,7 +46,9 @@ Preserve these instructions in issue/PR handoffs:
   migrate to released dependencies before claiming a standalone release. Linux builds must not
   consume macOS native artifacts or assume a host symlink is in the build context.
 - The standard telemetry path is OTel SDKs -> stock Collector -> OTLP. The hosted smoke
-  test keeps synchronous publication before acknowledgment. Before sustained internal
+  test keeps synchronous publication before acknowledgment. Use stock `oauth2client`
+  with a mounted Workload RSA PEM for Collector credentials and keep token-file helpers
+  confined to historical qualification fixtures. Before sustained internal
   mirroring, qualify the one-canary logs pilot with one shared GCP Pub/Sub topic and pull
   subscription as specified in Epic #1. The pilot acknowledges OTLP after Pub/Sub acceptance
   and acknowledges Pub/Sub after Catalog publication. Keep the Spiral writer independent

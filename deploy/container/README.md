@@ -76,33 +76,12 @@ process. SIGTERM and SIGINT enter Axum graceful shutdown. Configure it with the 
 Application JWK read-only with matching UID/private permissions, or inject it from the runtime
 secret store as `O11Y_APP_JWK_JSON`.
 
-### Run the producer renewal executable
+### Configure the producer Collector
 
-The backend image also contains `/usr/local/bin/o11y-renew-collector-token`, built from the
-public SDK Workload renewal example with locked dependencies. The default entrypoint remains
-the backend. To run the helper as a separate process/container, explicitly override it:
-
-```sh
-# The host paths already exist: private token directory 0700 and producer JWK 0600.
-# Use the non-root operator UID owning those files; Collector must be able to read its token.
-docker run --rm --user "$(id -u):$(id -g)" \
-  --entrypoint /usr/local/bin/o11y-renew-collector-token \
-  --mount type=bind,src=/PRIVATE/PATH/workload-private.jwk.json,dst=/run/workload-private.jwk.json,readonly \
-  --mount type=bind,src=/PRIVATE/PATH/o11y-token,dst=/var/run/o11y-token \
-  o11y-backend:local \
-  https://auth.spiraldb.com work_YOUR_PRODUCER_WORKLOAD_ID \
-  /run/workload-private.jwk.json \
-  https://YOUR_APP_ORIGIN/sinks/SINK_UUID /var/run/o11y-token
-```
-
-Use only that producer Workload's private key, never an Application/installation or user
-credential. The helper's token directory mount is writable for atomic replacement. Mount
-that **whole directory** read-only into the stock Collector, and start the Collector only after
-the helper publishes `access.token`. Do not mount the JWK into the Collector. Helper and
-Collector permissions must allow reading the 0600 file; the commands do not create identities,
-change grants, or orchestrate the two services. The helper handles SIGTERM itself. See
-[renewal semantics and stock Collector config](../../docs/collector-credentials.md), including
-half-life refresh for short tokens, bounded retry, and permanent OTLP auth failures.
+Use stock OpenTelemetry Collector Contrib 0.165.0 with its JWT bearer authenticator.
+Mount the producer Workload's private RSA PEM on the Collector and give the Workload
+the exact sink audience. The Collector obtains and renews its own access token.
+See the [Collector credential guide](../../docs/collector-credentials.md).
 
 ### Run the credentialless Prometheus worker
 
@@ -369,7 +348,7 @@ resource or GCP operation was used. This mechanically qualifies current Linux ar
 unconfigured HTTP/static behavior. Configured Linux PostgreSQL/Spiral authorization/evaluation,
 browser OAuth and chart pixels remain separate, unqualified boundaries for this artifact run.
 
-### Configured Linux intake checkpoint
+### Historical configured Linux intake checkpoint
 
 The [opt-in configured harness and its exact scope](configured-linux.md) qualified backend
 image `sha256:8f11cec599be9889f04b592ee3b5c4896de9a3b598a21f636a296d5a8ff08c03` from

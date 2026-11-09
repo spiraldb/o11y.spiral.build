@@ -1,23 +1,34 @@
-# Mount the whole private token directory read-only at /var/run/o11y-token.
-# Start the renewal helper first: access.token must exist when Collector starts.
+# OpenTelemetry Collector Contrib 0.165.0.
+# Mount the registered Workload's private RSA PEM read-only at the path below.
 extensions:
-  bearertokenauth/spiral:
-    filename: /var/run/o11y-token/access.token
+  oauth2client/spiral:
+    token_url: "${env:SPIRAL_AUTH_TOKEN_URL}"
+    grant_type: urn:ietf:params:oauth:grant-type:jwt-bearer
+    client_id: "${env:SPIRAL_WORKLOAD_ID}"
+    client_certificate_key_file: /etc/otelcol/collector.pem
+    client_certificate_key_id: "${env:SPIRAL_WORKLOAD_KEY_ID}"
+    audience: "${env:SPIRAL_AUTH_TOKEN_URL}"
+    expiry_buffer: 10s
+    endpoint_params:
+      resource: ["${env:O11Y_SINK_ENDPOINT}"]
 receivers:
   otlp:
     protocols:
+      grpc:
+        endpoint: 127.0.0.1:4317
       http:
-        endpoint: 0.0.0.0:4318
+        endpoint: 127.0.0.1:4318
 exporters:
-  otlphttp/spiral:
-    endpoint: ${env:O11Y_SINK_ENDPOINT}
-    auth:
-      authenticator: bearertokenauth/spiral
+  otlp_http/o11y:
+    endpoint: "${env:O11Y_SINK_ENDPOINT}"
     compression: none
-    timeout: 15s
+    auth:
+      authenticator: oauth2client/spiral
+    sending_queue:
+      enabled: false
 service:
-  extensions: [bearertokenauth/spiral]
+  extensions: [oauth2client/spiral]
   pipelines:
     logs:
       receivers: [otlp]
-      exporters: [otlphttp/spiral]
+      exporters: [otlp_http/o11y]
