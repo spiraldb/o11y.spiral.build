@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import type { Objects } from "@o11y/api";
 import {
   Button,
   Callout,
   Field,
   NativeSelect,
+  Skeleton,
   TextField,
 } from "@spiraldb/react/controls";
 
@@ -16,6 +17,8 @@ import {
   type LogLines,
 } from "./log-table.tsx";
 import { LogFacets, LogVolume } from "./log-summary.tsx";
+import { QueryField, TimeRange, type QueryToken } from "./query-bar.tsx";
+import { PageActions } from "./shell.tsx";
 
 import type { BrowserRuntime } from "./auth.ts";
 import { errorMessage } from "./errors.ts";
@@ -45,6 +48,9 @@ export interface LogFilters {
   limit: string;
   resourceFilters?: Objects.O11yLogResourceFilter[];
 }
+/** Pause after typing before the edit runs as a search. */
+const TYPING_DELAY_MS = 400;
+
 export const initialFilters: LogFilters = {
   minutes: "60",
   service: undefined,
@@ -169,6 +175,7 @@ export function LogsExplorer({
   const [viewError, setViewError] = useState<string>();
   const importGeneration = useRef(0);
   const advancedFilters = useRef<HTMLDetailsElement>(null);
+  const formId = useId();
   const recordTrigger = useRef<HTMLButtonElement>(null);
   const recordHeading = useRef<HTMLHeadingElement>(null);
   const [selectedRecord, setSelectedRecord] = useState<{
@@ -186,6 +193,25 @@ export function LogsExplorer({
     Objects.O11yLogResourceColumn[]
   >([]);
   const [validation, setValidation] = useState<string>();
+  /** Delay before an edit runs as a new search; undefined when no edit is waiting. */
+  const [autoSearch, setAutoSearch] = useState<number>();
+  useEffect(() => {
+    if (autoSearch === undefined) return;
+    const timer = setTimeout(() => {
+      setAutoSearch(undefined);
+      try {
+        setSelection({
+          request: searchRequest(filters, Date.now(), timeWindow),
+          invocation: crypto.randomUUID(),
+        });
+      } catch (error) {
+        setValidation(
+          error instanceof Error ? error.message : "Check the search filters.",
+        );
+      }
+    }, autoSearch);
+    return () => clearTimeout(timer);
+  }, [filters, timeWindow, autoSearch]);
   const results = useScopedQuery(
     ["logs", sink.id, selection],
     (signal) => runtime.api.searchLogs(sink.id, selection!.request, { signal }),
@@ -203,20 +229,30 @@ export function LogsExplorer({
   };
   const changeResourceFilters = (
     resourceFilters: Objects.O11yLogResourceFilter[],
+    delay = TYPING_DELAY_MS,
   ) => {
     importGeneration.current++;
     setViewMessage(undefined);
     onCorrelationRetired?.();
+    // An edit retires the current read at once; the new search runs after the delay.
     setSelection(undefined);
+    setAutoSearch(delay);
     clearRecord();
     setValidation(undefined);
     setFilters((previous) => ({ ...previous, resourceFilters }));
   };
-  const change = (field: keyof LogFilters, value: string) => {
+  /** Choices apply at once; typed text applies after a short pause. */
+  const change = (
+    field: keyof LogFilters,
+    value: string,
+    delay = field === "minutes" || field === "severity" ? 0 : TYPING_DELAY_MS,
+  ) => {
     importGeneration.current++;
     setViewMessage(undefined);
     onCorrelationRetired?.();
+    // An edit retires the current read at once; the new search runs after the delay.
     setSelection(undefined);
+    setAutoSearch(delay);
     clearRecord();
     setValidation(undefined);
     if (field === "minutes") setTimeWindow(undefined);
@@ -230,6 +266,7 @@ export function LogsExplorer({
     setViewMessage(undefined);
     onCorrelationRetired?.();
     setSelection(undefined);
+    setAutoSearch(0);
     clearRecord();
     setValidation(undefined);
     setTimeWindow(undefined);
@@ -238,6 +275,7 @@ export function LogsExplorer({
   const submit = (event: FormEvent) => {
     event.preventDefault();
     importGeneration.current++;
+    setAutoSearch(undefined);
     setValidation(undefined);
     try {
       clearRecord();
@@ -275,6 +313,7 @@ export function LogsExplorer({
     const generation = ++importGeneration.current;
     onCorrelationRetired?.();
     setSelection(undefined);
+    setAutoSearch(undefined);
     clearRecord();
     setValidation(undefined);
     setViewError(undefined);
@@ -285,6 +324,7 @@ export function LogsExplorer({
       const json = await file.text();
       if (generation !== importGeneration.current) return;
       const draft = logViewDraft(importLogView(json, sink.id));
+      setAutoSearch(0);
       setFilters(draft.filters);
       if (advancedFilters.current && countAdvancedFilters(draft.filters))
         advancedFilters.current.open = true;
@@ -292,7 +332,7 @@ export function LogsExplorer({
       setWindowContext("import");
       setCorrelationNotes([]);
       setViewMessage(
-        "View imported. Review the filters, then Search logs to run it.",
+        "View imported.",
       );
     } catch (error) {
       if (generation === importGeneration.current)
@@ -319,7 +359,6 @@ export function LogsExplorer({
       : undefined;
   const inspectedRow =
     inspectedIndex === undefined ? undefined : data?.rows[inspectedIndex];
-  const advancedCount = countAdvancedFilters(filters);
   useEffect(() => {
     if (inspectedIndex !== undefined) recordHeading.current?.focus();
   }, [inspectedIndex, selectedRecord]);
@@ -354,6 +393,7 @@ export function LogsExplorer({
   /** Apply a facet or zoom immediately: a deliberate click is a new search. */
   const searchWith = (next: LogFilters, nextWindow: LogTimeWindow | undefined) => {
     importGeneration.current++;
+    setAutoSearch(undefined);
     setViewMessage(undefined);
     onCorrelationRetired?.();
     clearRecord();
@@ -391,7 +431,19 @@ export function LogsExplorer({
     recordTrigger.current = null;
     inspect(next);
   };
-  const filterCount = advancedCount;
+  const openFilters = () => {
+    if (advancedFilters.current) advancedFilters.current.open = true;
+  };
+  const tokens = filterTokens(filters, {
+    change: (field, value) => change(field, value, 0),
+    removeResourceFilter: (index) =>
+      changeResourceFilters(
+        (filters.resourceFilters ?? []).filter(
+          (_value, position) => position !== index,
+        ),
+        0,
+      ),
+  });
   return (
     <section
       className="signal-explorer log-explorer"
@@ -400,96 +452,54 @@ export function LogsExplorer({
       <h2 id="logs-heading" ref={heading} tabIndex={-1} className="sr-only">
         Explore logs
       </h2>
-      <form className="log-query" onSubmit={submit} noValidate>
-        <label className="log-query-text">
-          <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-            <circle cx="7" cy="7" r="4.5" />
-            <path d="M10.5 10.5L14 14" />
-          </svg>
-                    <input
+      <form id={formId} className="query-row" onSubmit={submit} noValidate>
+        <QueryField tokens={tokens} onEdit={openFilters}>
+          <input
             aria-label="Body contains"
+            aria-description="Literal, case-sensitive text"
             value={filters.body}
             onChange={(event) => change("body", event.target.value)}
-            placeholder="Search message text (literal, case-sensitive)"
-            aria-description="Literal, case-sensitive text"
+            placeholder="Search message text"
             spellCheck={false}
           />
-        </label>
-        <label className="log-query-field">
-          <span className="log-query-key" aria-hidden="true">service.name</span>
-                    <input
-            aria-label="Service name"
-            aria-description="Exact and case sensitive. Whitespace is preserved."
-            value={filters.service ?? ""}
-            onChange={(event) => change("service", event.target.value)}
-            placeholder={
-              filters.service === "" ? "Exact empty service name" : "All services"
-            }
-            spellCheck={false}
-          />
-          {filters.service === "" ? (
-            <button
-              type="button"
-              className="log-query-clear"
-              onClick={() => change("service", "")}
-            >
-              Use all services
-            </button>
-          ) : null}
-        </label>
-        <label className="log-query-field">
-          <span className="log-query-key" aria-hidden="true">severity ≥</span>
-                    <select
-            aria-label="Minimum severity"
-            value={filters.severity}
-            onChange={(event) => change("severity", event.target.value)}
-          >
-            <option value="0">Any</option>
-            <option value="1">Trace</option>
-            <option value="5">Debug</option>
-            <option value="9">Info</option>
-            <option value="13">Warn</option>
-            <option value="17">Error</option>
-            <option value="21">Fatal</option>
-          </select>
-        </label>
-        <label className="log-query-field">
-          <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-            <circle cx="8" cy="8" r="6" />
-            <path d="M8 4.5V8l2.5 1.5" />
-          </svg>
-                    <select
-            aria-label="Time window"
-            value={timeWindow ? "correlation" : filters.minutes}
-            onChange={(event) => change("minutes", event.target.value)}
-          >
-            {timeWindow ? (
-              <option value="correlation">
-                {windowContext === "import"
-                  ? "Imported fixed window"
-                  : windowContext === "zoom"
-                    ? "Zoomed range"
-                    : "From selected trace or span"}
-              </option>
-            ) : null}
-            <option value="15">Last 15 minutes</option>
-            <option value="60">Last hour</option>
-            <option value="360">Last 6 hours</option>
-            <option value="1440">Last 24 hours</option>
-          </select>
-        </label>
-        <Button type="submit" variant="primary" size="sm">
-          Search logs
-        </Button>
-        <details className="log-menu" ref={advancedFilters}>
+        </QueryField>
+        <details className="log-menu log-menu-end" ref={advancedFilters}>
           <summary>
-            Advanced filters
-            {filterCount ? (
-              <span className="log-filter-count">{filterCount} active</span>
-            ) : null}
+            <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+              <path d="M8 3.5v9M3.5 8h9" />
+            </svg>
+            Filter
           </summary>
           <div className="log-menu-panel">
             <div className="log-advanced-grid">
+              <Field
+                label="Service name"
+                hint="Exact and case sensitive. Whitespace is preserved."
+              >
+                <TextField
+                  mono
+                  value={filters.service ?? ""}
+                  onChange={(event) => change("service", event.target.value)}
+                  placeholder={
+                    filters.service === ""
+                      ? "Exact empty service name"
+                      : "All services"
+                  }
+                  spellCheck={false}
+                />
+              </Field>
+              <Field label="Minimum severity">
+                <NativeSelect
+                  value={filters.severity}
+                  onChange={(event) => change("severity", event.target.value)}
+                >
+                  {severityOptions.map(([value, label]) => (
+                    <option key={value} value={value}>
+                      {label}
+                    </option>
+                  ))}
+                </NativeSelect>
+              </Field>
               <Field
                 label="Log trace ID"
                 hint="Optional exact trace ID: 32 hexadecimal characters."
@@ -632,99 +642,100 @@ export function LogsExplorer({
             </fieldset>
           </div>
         </details>
-        <details className="log-menu log-menu-end">
-          <summary>Save or load view</summary>
-          <div className="log-menu-panel">
-            <p>
-              Save this sink and its search settings, without records or
-              credentials. Relative windows are reevaluated when you Search logs;
-              fixed windows keep their exact bounds.
-            </p>
-            <Button type="button" variant="ghost" onClick={exportView}>
-              Export view
-            </Button>
-            <Field
-              label="Import view"
-              hint="JSON, up to 128 KiB. Select the matching sink first. Import fills the form without searching."
+        <PageActions>
+          <details className="log-menu log-menu-end">
+            <summary>Save or load view</summary>
+            <div className="log-menu-panel">
+              <p>
+                Save this sink and its search settings, without records or
+                credentials. Relative windows are reevaluated on each search;
+                fixed windows keep their exact bounds.
+              </p>
+              <Button type="button" variant="ghost" onClick={exportView}>
+                Export view
+              </Button>
+              <Field
+                label="Import view"
+                hint="JSON, up to 128 KiB. Select the matching sink first. Import replaces the current search."
+              >
+                <TextField
+                  type="file"
+                  accept="application/json,.json"
+                  onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    event.target.value = "";
+                    if (file) void importView(file);
+                  }}
+                />
+              </Field>
+              {viewError ? (
+                <Callout tone="error" title="Could not load or save view">
+                  {viewError}
+                </Callout>
+              ) : null}
+              {viewMessage ? <p role="status">{viewMessage}</p> : null}
+            </div>
+          </details>
+          <TimeRange>
+            <select
+              aria-label="Time window"
+              value={timeWindow ? "correlation" : filters.minutes}
+              title={
+                timeWindow
+                  ? `Log time from ${windowBound(timeWindow.startTimeUnixNano)} to ${windowBound(timeWindow.endTimeUnixNano)}, end exclusive (${timeWindow.startTimeUnixNano}–${timeWindow.endTimeUnixNano} ns)`
+                  : undefined
+              }
+              onChange={(event) => change("minutes", event.target.value)}
             >
-              <TextField
-                type="file"
-                accept="application/json,.json"
-                onChange={(event) => {
-                  const file = event.target.files?.[0];
-                  event.target.value = "";
-                  if (file) void importView(file);
-                }}
-              />
-            </Field>
-            {viewError ? (
-              <Callout tone="error" title="Could not load or save view">
-                {viewError}
-              </Callout>
-            ) : null}
-            {viewMessage ? <p role="status">{viewMessage}</p> : null}
-          </div>
-        </details>
+              {timeWindow ? (
+                <option value="correlation">
+                  {compactLogWindow(timeWindow)}
+                </option>
+              ) : null}
+              <option value="15">Last 15 minutes</option>
+              <option value="60">Last hour</option>
+              <option value="360">Last 6 hours</option>
+              <option value="1440">Last 24 hours</option>
+            </select>
+          </TimeRange>
+          <Button type="submit" form={formId} variant="primary">
+            Search logs
+          </Button>
+        </PageActions>
       </form>
-      {validation || timeWindow || !selection ? (
+      {validation || (timeWindow && windowContext === "correlation") ? (
         <div className="log-notices">
           {validation ? (
             <Callout tone="error" title="Check search filters">
               {validation}
             </Callout>
           ) : null}
-          {timeWindow ? (
+          {timeWindow && windowContext === "correlation" ? (
             <div className="log-window-note">
-              <strong>
-                {windowContext === "import"
-                  ? "Imported time window"
-                  : windowContext === "zoom"
-                    ? "Zoomed time window"
-                    : "Correlation time window"}
-              </strong>
+              <strong>Correlation time window</strong>
               <span>
-                Log time from {windowBound(timeWindow.startTimeUnixNano)} to{" "}
-                {windowBound(timeWindow.endTimeUnixNano)} (exclusive).
-                {windowContext === "correlation"
-                  ? " One minute of padding is included where supported."
-                  : windowContext === "import"
-                    ? " These are the saved fixed bounds."
-                    : ""}
+                The selected trace or span&apos;s time, with one minute of
+                padding where supported.
+                {correlationNotes.map((note, index) => (
+                  <span key={index}> {note}</span>
+                ))}
               </span>
-              {correlationNotes.map((note, index) => (
-                <span key={index}>{note}</span>
-              ))}
-              <details>
-                <summary>Exact time bounds</summary>
-                <dl>
-                  <dt>Start nanoseconds</dt>
-                  <dd>{timeWindow.startTimeUnixNano}</dd>
-                  <dt>Exclusive end nanoseconds</dt>
-                  <dd>{timeWindow.endTimeUnixNano}</dd>
-                </dl>
-              </details>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={clearCorrelation}
-              >
-                {windowContext === "import"
-                  ? "Clear imported window and use presets"
-                  : windowContext === "zoom"
-                    ? "Clear zoom and use presets"
-                    : "Clear correlation and use presets"}
+              <Button type="button" variant="ghost" size="sm" onClick={clearCorrelation}>
+                Clear correlation and use presets
               </Button>
             </div>
           ) : null}
-          {!selection ? (
-            <p className="log-search-draft">
-              Filters changed. Search logs to apply them.
-            </p>
-          ) : null}
         </div>
       ) : null}
-      {selection ? (
+      {!selection && autoSearch !== undefined ? (
+        <section className="log-volume" aria-hidden="true">
+          <div className="log-volume-head">
+            <Skeleton width="8rem" />
+          </div>
+          <div className="log-volume-bars" />
+          <div className="log-volume-axis" />
+        </section>
+      ) : selection ? (
         <LogVolume
           summary={summaryData}
           window={selection.request}
@@ -740,6 +751,7 @@ export function LogsExplorer({
       <div className="log-workspace" data-inspecting={inspectedRow !== undefined}>
         <LogFacets
           summary={selection ? summaryData : undefined}
+          pending={selection ? summary.isPending : autoSearch !== undefined}
           resourceColumns={data?.resourceColumns ?? resourceColumns}
           service={filters.service}
           severity={filters.severity}
@@ -774,10 +786,10 @@ export function LogsExplorer({
             else if (event.key === "k") step(-1);
           }}
         >
-          {!selection ? null : results.isPending ? (
-            <p role="status" className="log-results-status">
-              Searching committed logs…
-            </p>
+          {!selection ? (
+            autoSearch !== undefined ? <LogResultsSkeleton /> : null
+          ) : results.isPending ? (
+            <LogResultsSkeleton />
           ) : results.isError ? (
             <Callout tone="error" title="Could not search logs">
               <p>{errorMessage(results.error)}</p>
@@ -1028,6 +1040,28 @@ function windowBound(unixNano: string): string {
     : timestamp(unixNano);
 }
 
+/** Placeholder rows while a search runs, shaped like the results table. */
+function LogResultsSkeleton() {
+  return (
+    <div className="log-skeleton" role="status">
+      <span className="sr-only">Searching committed logs…</span>
+      <div className="log-toolbar" aria-hidden="true">
+        <Skeleton width="9rem" />
+      </div>
+      {skeletonWidths.map((width, index) => (
+        <div key={index} className="log-skeleton-row" aria-hidden="true">
+          <Skeleton width="11rem" />
+          <Skeleton width="2.5rem" />
+          <Skeleton width="6rem" />
+          <Skeleton width={width} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+const skeletonWidths = ["72%", "54%", "81%", "63%", "47%", "76%", "58%", "69%", "51%", "79%", "61%", "44%"];
+
 function compactLogWindow(window: LogTimeWindow): string {
   const start = windowBound(window.startTimeUnixNano);
   const end = windowBound(window.endTimeUnixNano);
@@ -1038,6 +1072,79 @@ function compactLogWindow(window: LogTimeWindow): string {
     ? end.slice(11, precision)
     : end.slice(0, precision).replace("T", " ");
   return `${from} – ${to} UTC`;
+}
+
+const severityOptions: [string, string][] = [
+  ["0", "Any"],
+  ["1", "Trace"],
+  ["5", "Debug"],
+  ["9", "Info"],
+  ["13", "Warn"],
+  ["17", "Error"],
+  ["21", "Fatal"],
+];
+
+/** The active filters, shown as removable tokens in the query field. */
+function filterTokens(
+  filters: LogFilters,
+  edit: {
+    change: (field: keyof LogFilters, value: string) => void;
+    removeResourceFilter: (index: number) => void;
+  },
+): QueryToken[] {
+  const tokens: QueryToken[] = [];
+  if (filters.service !== undefined)
+    tokens.push({
+      id: "service",
+      name: "service.name",
+      operator: "=",
+      value: filters.service === "" ? '""' : filters.service,
+      clear: () => edit.change("service", ""),
+    });
+  if (filters.severity !== "0")
+    tokens.push({
+      id: "severity",
+      name: "severity",
+      operator: "≥",
+      value:
+        severityOptions.find(([value]) => value === filters.severity)?.[1] ??
+        filters.severity,
+      clear: () => edit.change("severity", "0"),
+    });
+  if (filters.traceId)
+    tokens.push({
+      id: "trace",
+      name: "trace_id",
+      operator: "=",
+      value: filters.traceId,
+      clear: () => edit.change("traceId", ""),
+    });
+  if (filters.spanId)
+    tokens.push({
+      id: "span",
+      name: "span_id",
+      operator: "=",
+      value: filters.spanId,
+      clear: () => edit.change("spanId", ""),
+    });
+  (filters.resourceFilters ?? []).forEach((filter, index) =>
+    tokens.push({
+      id: `resource-${index}`,
+      name: filter.columnName || "resource",
+      operator: "=",
+      value: JSON.stringify(filter.value),
+      clear: () => edit.removeResourceFilter(index),
+    }),
+  );
+  if (filters.limit !== initialFilters.limit)
+    tokens.push({
+      id: "limit",
+      name: "limit",
+      operator: "",
+      value: filters.limit,
+      clear: () => edit.change("limit", initialFilters.limit),
+    });
+  return tokens;
 }
 
 function countAdvancedFilters(filters: LogFilters): number {

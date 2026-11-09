@@ -22,6 +22,7 @@ import {
   openSinkView,
   signedIn,
   sink,
+  openSettingsSection,
 } from "./test-support.tsx";
 
 const metricsSink: Objects.O11ySink = {
@@ -146,8 +147,7 @@ async function base(input: RequestInfo | URL) {
   return platformResponse(input);
 }
 async function open() {
-  await screen.findByText("Metric alerts");
-  fireEvent.click(screen.getByText("Metric alerts"));
+  await openSettingsSection("Alerts");
   await screen.findByRole("button", { name: "New alert rule" });
 }
 async function select() {
@@ -179,12 +179,11 @@ afterEach(() => {
   onlineManager.setOnline(true);
 });
 
-it("uses explicit fresh rule/status/preview actions without closed-panel or focus/reconnect work", async () => {
+it("loads rules once with Settings and uses explicit status/preview actions without focus/reconnect work", async () => {
   const f = fixture(signedIn, base);
   show(f.runtime);
-  await openSinkView("Manage");
-  await screen.findByText("Metric alerts");
   expect(calls(f, "/alert-rules")).toHaveLength(0);
+  await openSinkView("Manage");
   await open();
   await select();
   expect(calls(f, "/evaluation")).toHaveLength(0);
@@ -425,7 +424,7 @@ it("clears pending status across sink changes and sign-out without leaking old s
     screen.queryByRole("table", { name: "Saved alert instances" }),
   ).toBeNull();
   await openSinkView("Manage");
-  fireEvent.click(screen.getByText("Metric alerts"));
+  await openSettingsSection("Alerts");
   await screen.findByText("No alert rules saved.");
   fireEvent.click(
     within(await openAccountMenu()).getByRole("menuitem", { name: "Sign out" }),
@@ -601,12 +600,14 @@ it("routes missing metrics to setup without sending alert or evaluator requests"
   });
   show(f.runtime);
   await openSinkView("Manage");
-  await screen.findByText("Metric alerts");
-  fireEvent.click(screen.getByText("Metric alerts"));
+  await openSettingsSection("Alerts");
   await screen.findByText("Enable metrics first");
   expect(calls(f, "/alert-rules")).toHaveLength(0);
   expect(calls(f, "/metrics/query/instant")).toHaveLength(0);
-  expect(screen.getByRole("button", { name: "Enable metrics" })).toBeTruthy();
+  await openSettingsSection("General");
+  expect(
+    await screen.findByRole("button", { name: "Enable metrics" }),
+  ).toBeTruthy();
 });
 
 it("shows a typed unsupported evaluation error instead of suggesting empty success or a connection failure", async () => {

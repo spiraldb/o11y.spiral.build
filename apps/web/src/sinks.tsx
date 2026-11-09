@@ -28,12 +28,15 @@ import {
 import type { BrowserRuntime } from "./auth.ts";
 import { errorMessage } from "./errors.ts";
 import { ExplorationVisibility, useScopedQuery } from "./queries.ts";
-import { sinkPath, useWorkspaceRoute, type SinkView } from "./routes.ts";
+import {
+  sinkPath,
+  useWorkspaceRoute,
+  type SettingsSection,
+  type SinkView,
+} from "./routes.ts";
 import { ConsoleShell, SinkSwitcher, type ConsoleAccount } from "./shell.tsx";
 import { TracesExplorer } from "./traces.tsx";
 import { LogsExplorer } from "./logs.tsx";
-import { AlertsExplorer } from "./alerts.tsx";
-import { LogResourceColumns } from "./log-resource-columns.tsx";
 import { SinkSettings } from "./sink-settings.tsx";
 import { producerIds, sinkName, useSave } from "./sink-save.ts";
 import type { LogCorrelationSelection } from "./log-correlation.ts";
@@ -149,47 +152,41 @@ export function SinkWorkspace({
         </Status>
       </>
     ) : null;
+  const newSink = () =>
+    navigate("/setup", {
+      state: { setupOpenedFromSink: route.kind === "sink" },
+    });
   const sinkSwitcher =
-    route.kind === "sink" ? (
-      <>
-        <SinkSwitcher
-          name={
-            currentSink?.name ??
-            (selected.isPending ? "Loading sink…" : "Selected sink unavailable")
-          }
-          detail={
-            currentSink
-              ? `${currentSink.logsBinding.projectId} / ${currentSink.logsBinding.branch}`
-              : undefined
-          }
-          value={hasActiveChoice ? (activeId ?? "") : ""}
-          onChange={(event) => {
-            const sinkId = event.currentTarget.value;
-            if (sinkId) navigate(sinkPath(sinkId, route.view));
-          }}
-        >
-          {!hasActiveChoice ? (
-            <option value="" disabled>
-              {selected.isPending ? "Loading sink…" : "Selected sink unavailable"}
-            </option>
-          ) : null}
-          {choices.map((sink) => (
-            <option key={sink.id} value={sink.id}>
-              {sink.id === currentSink?.id ? currentSink.name : sink.name}
-            </option>
-          ))}
-        </SinkSwitcher>
-        {list.hasNextPage ? (
-          <Button
-            size="sm"
-            variant="ghost"
-            loading={list.isFetchingNextPage}
-            onClick={() => void list.fetchNextPage()}
-          >
-            Load more sinks
-          </Button>
-        ) : null}
-      </>
+    route.kind === "sink" || (route.kind === "setup" && choices.length) ? (
+      <SinkSwitcher
+        name={
+          route.kind === "setup"
+            ? "New sink"
+            : (currentSink?.name ??
+              (selected.isPending ? "Loading sink…" : "Selected sink unavailable"))
+        }
+        detail={
+          route.kind === "sink" && currentSink
+            ? `${currentSink.logsBinding.projectId} / ${currentSink.logsBinding.branch}`
+            : undefined
+        }
+        sinks={choices.map((sink) => ({
+          id: sink.id,
+          name: sink.id === currentSink?.id ? currentSink.name : sink.name,
+          detail: `${sink.logsBinding.projectId} / ${sink.logsBinding.branch}`,
+        }))}
+        currentId={route.kind === "sink" && hasActiveChoice ? activeId : undefined}
+        onSelect={(sinkId) =>
+          navigate(
+            route.kind === "sink"
+              ? sinkPath(sinkId, route.view, route.section)
+              : sinkPath(sinkId, "Logs"),
+          )
+        }
+        onNewSink={newSink}
+        onLoadMore={list.hasNextPage ? () => void list.fetchNextPage() : undefined}
+        loadingMore={list.isFetchingNextPage}
+      />
     ) : null;
   const page = (children: ReactNode) => (
     <div className="console-page">{children}</div>
@@ -216,7 +213,7 @@ export function SinkWorkspace({
           sink={currentSink}
           runtime={runtime}
           view={route.view}
-          openCollector={state?.openCollector === true}
+          section={route.section ?? "general"}
           notEnabled={
             Array.isArray(state?.notEnabled) ? state.notEnabled : undefined
           }
@@ -242,9 +239,9 @@ export function SinkWorkspace({
                 runtime={runtime}
                 onSaved={(sink, notEnabled) => {
                   saved(sink);
-                  navigate(sinkPath(sink.id, "Manage"), {
+                  navigate(sinkPath(sink.id, "Manage", "collector"), {
                     replace: true,
-                    state: { openCollector: true, notEnabled },
+                    state: { notEnabled },
                   });
                 }}
                 onCancel={
@@ -285,7 +282,7 @@ function SelectedSink({
   sink,
   runtime,
   view,
-  openCollector,
+  section,
   notEnabled,
   installationAccess,
   onSaved,
@@ -294,7 +291,7 @@ function SelectedSink({
   sink: Sink;
   runtime: BrowserRuntime;
   view: SinkView;
-  openCollector: boolean;
+  section: SettingsSection;
   notEnabled?: ("Traces" | "Metrics")[];
   installationAccess: ReactNode;
   onSaved: (sink: Sink) => void;
@@ -316,9 +313,7 @@ function SelectedSink({
     selection: number;
   }>();
   const manage = (showCollector = false) => {
-    navigate(sinkPath(sink.id, "Manage"), {
-      state: { openCollector: showCollector },
-    });
+    navigate(sinkPath(sink.id, "Manage", showCollector ? "collector" : undefined));
   };
   const trace = sink.traces
     ? (traceId: string) => {
@@ -388,18 +383,12 @@ function SelectedSink({
           <SinkSettings
             sink={sink}
             runtime={runtime}
+            section={section}
+            notEnabled={notEnabled}
+            installationAccess={installationAccess}
             onSaved={onSaved}
             onReload={onReload}
-            openCollector={openCollector}
-            notEnabled={notEnabled}
           />
-          <LogResourceColumns
-            sink={sink}
-            runtime={runtime}
-            onRevisionSaved={onReload}
-          />
-          <AlertsExplorer sink={sink} runtime={runtime} />
-          {installationAccess}
         </div>
       ) : null}
     </>

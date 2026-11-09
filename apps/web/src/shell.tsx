@@ -1,12 +1,14 @@
 import {
+  createContext,
   useCallback,
+  useContext,
   useEffect,
   useState,
-  type ChangeEvent,
   type ReactNode,
 } from "react";
+import { createPortal } from "react-dom";
 import { Link, useLocation } from "react-router";
-import { Kbd, Menu } from "@spiraldb/react/controls";
+import { Menu } from "@spiraldb/react/controls";
 
 import {
   useAppearancePreference,
@@ -14,9 +16,23 @@ import {
 } from "./appearance.tsx";
 import { sinkPath, type SinkView } from "./routes.ts";
 import { Glyph, Lockup } from "./wordmark.tsx";
+import { ExplorationVisibility } from "./queries.ts";
 import "./shell.css";
 
 export type ConsolePage = SinkView | "Setup";
+
+const PageActionsSlot = createContext<HTMLElement | null>(null);
+
+/**
+ * Puts a page's own actions, such as an explorer's time range and Run button, in the console
+ * header. Outside the console, and in an explorer kept mounted while another is shown, they
+ * render where they are written.
+ */
+export function PageActions({ children }: { children: ReactNode }) {
+  const slot = useContext(PageActionsSlot);
+  const visible = useContext(ExplorationVisibility);
+  return slot && visible ? createPortal(children, slot) : <>{children}</>;
+}
 
 /** Who is signed in and the account actions the sidebar menu offers. */
 export interface ConsoleAccount {
@@ -32,8 +48,6 @@ const icons = {
   Manage:
     "M19.43 12.98c.04-.32.07-.64.07-.98s-.03-.66-.07-.98l2.11-1.65a.5.5 0 0 0 .12-.64l-2-3.46a.5.5 0 0 0-.61-.22l-2.49 1a7.3 7.3 0 0 0-1.69-.98l-.38-2.65A.49.49 0 0 0 14 2h-4a.49.49 0 0 0-.49.42l-.38 2.65c-.61.25-1.17.59-1.69.98l-2.49-1a.5.5 0 0 0-.61.22l-2 3.46a.5.5 0 0 0 .12.64l2.11 1.65c-.04.32-.07.65-.07.98s.03.66.07.98l-2.11 1.65a.5.5 0 0 0-.12.64l2 3.46c.12.22.39.3.61.22l2.49-1c.52.4 1.08.73 1.69.98l.38 2.65c.03.24.24.42.49.42h4c.25 0 .46-.18.49-.42l.38-2.65c.61-.25 1.17-.59 1.69-.98l2.49 1c.23.09.49 0 .61-.22l2-3.46a.5.5 0 0 0-.12-.64l-2.11-1.65zM12 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z",
   Setup: "M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z",
-  collapse: "M17.59 18 19 16.59 14.42 12 19 7.41 17.59 6l-6 6zM11 18l1.41-1.41L7.83 12l4.58-4.59L11 6l-6 6z",
-  expand: "M6.41 6 5 7.41 9.58 12 5 16.59 6.41 18l6-6zM13 6l-1.41 1.41L16.17 12l-4.58 4.59L13 18l6-6z",
   menu: "M3 18h18v-2H3v2zm0-5h18v-2H3v2zm0-7v2h18V6H3z",
   close: "M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z",
   updown: "M12 5.83 15.17 9l1.41-1.41L12 3 7.41 7.59 8.83 9 12 5.83zm0 12.34L8.83 15l-1.41 1.41L12 21l4.59-4.59L15.17 15 12 18.17z",
@@ -117,6 +131,7 @@ export function ConsoleShell({
 }) {
   const [collapsed, setCollapsed] = useState(storedCollapsed);
   const [drawer, setDrawer] = useState(false);
+  const [actionsSlot, setActionsSlot] = useState<HTMLElement | null>(null);
   const { pathname } = useLocation();
   const toggle = useCallback(() => {
     setCollapsed((previous) => {
@@ -191,42 +206,20 @@ export function ConsoleShell({
             <Icon name="close" small />
           </button>
         </div>
+        {sinkSwitcher ? <div className="sidebar-scope">{sinkSwitcher}</div> : null}
         <div className="sidebar-body">
           {view("Logs")}
           {view("Traces")}
           {view("Metrics")}
-          <p className="sidebar-label">
-            <span className="sidebar-text">Sink</span>
-          </p>
+          <span className="sidebar-gap" aria-hidden="true" />
           {view("Manage", "Settings")}
-          <Link
-            className="sidebar-row"
-            to="/setup"
-            state={{ setupOpenedFromSink: sinkId !== undefined }}
-            aria-current={current === "Setup" ? "page" : undefined}
-            title="New sink"
-          >
-            <Icon name="Setup" />
-            <span className="sidebar-text">New sink</span>
-          </Link>
           <span className="sidebar-grow" />
-          <button
-            type="button"
-            className="sidebar-row sidebar-toggle"
-            onClick={toggle}
-            title={`${toggleLabel} ([)`}
-          >
-            <Icon name={collapsed ? "expand" : "collapse"} />
-            <span className="sidebar-text">{toggleLabel}</span>
-            <Kbd className="sidebar-kbd" aria-hidden="true">
-              [
-            </Kbd>
-          </button>
         </div>
-        <div className="sidebar-foot">
-          {sinkSwitcher}
-          {account ? <AccountMenu account={account} /> : null}
-        </div>
+        {account ? (
+          <div className="sidebar-foot">
+            <AccountMenu account={account} />
+          </div>
+        ) : null}
       </nav>
       <button
         type="button"
@@ -247,46 +240,124 @@ export function ConsoleShell({
           >
             <Icon name="menu" />
           </button>
+          <button
+            type="button"
+            className="page-sidebar-toggle"
+            aria-label={toggleLabel}
+            aria-controls="console-sidebar"
+            aria-expanded={!collapsed}
+            title={`${toggleLabel} ([)`}
+            onClick={toggle}
+          >
+            <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+              <rect x="2" y="3" width="12" height="10" rx="1.5" />
+              <path d="M6 3v10" />
+            </svg>
+          </button>
           <h1 className="page-title">{title}</h1>
           {meta ? <div className="page-meta">{meta}</div> : null}
           <span className="page-grow" />
-          {actions}
+          <div className="page-actions" ref={setActionsSlot}>
+            {actions}
+          </div>
         </header>
-        <main className="console-content">{children}</main>
+        <main className="console-content">
+          <PageActionsSlot.Provider value={actionsSlot}>
+            {children}
+          </PageActionsSlot.Provider>
+        </main>
       </div>
     </div>
   );
 }
 
-/** The sink picker at the foot of the sidebar: a native select dressed as the current sink. */
+export interface SinkChoice {
+  id: string;
+  name: string;
+  /** The sink's Project and branch, shown beside its name. */
+  detail?: string;
+}
+
+/**
+ * The sink switcher at the top of the sidebar. Everything below it, from Logs to Settings,
+ * belongs to the chosen sink; the menu lists the sinks and ends with New sink.
+ */
 export function SinkSwitcher({
   name,
   detail,
-  children,
-  ...select
+  sinks,
+  currentId,
+  onSelect,
+  onNewSink,
+  onLoadMore,
+  loadingMore,
 }: {
   name: string;
   detail?: string;
-  children: ReactNode;
-  value: string;
-  onChange: (event: ChangeEvent<HTMLSelectElement>) => void;
+  sinks: SinkChoice[];
+  currentId?: string;
+  onSelect: (sinkId: string) => void;
+  onNewSink: () => void;
+  onLoadMore?: () => void;
+  loadingMore?: boolean;
 }) {
   return (
-    <div className="sink-switch" title={detail ? `${name} · ${detail}` : name}>
-      <span className="sink-switch-mark" aria-hidden="true">
-        {name.trim().charAt(0).toUpperCase() || "?"}
-      </span>
-      <span className="sink-switch-text" aria-hidden="true">
-        <span className="sink-switch-name">{name}</span>
-        {detail ? <span className="sink-switch-detail">{detail}</span> : null}
-      </span>
-      <span className="sink-switch-chevron" aria-hidden="true">
-        <Icon name="updown" small />
-      </span>
-      <select aria-label="Sink" {...select}>
-        {children}
-      </select>
-    </div>
+    <Menu.Root>
+      <Menu.Trigger asChild>
+        <button
+          type="button"
+          className="sink-switch"
+          aria-label={`Sink: ${name}`}
+          title={detail ? `${name} · ${detail}` : name}
+        >
+          <span className="sink-switch-mark" aria-hidden="true">
+            {name.trim().charAt(0).toUpperCase() || "?"}
+          </span>
+          <span className="sink-switch-text" aria-hidden="true">
+            <span className="sink-switch-name">{name}</span>
+            {detail ? <span className="sink-switch-detail">{detail}</span> : null}
+          </span>
+          <span className="sink-switch-chevron" aria-hidden="true">
+            <Icon name="updown" small />
+          </span>
+        </button>
+      </Menu.Trigger>
+      <Menu.Content side="bottom" align="start" className="sink-menu">
+        {sinks.length ? (
+          <>
+            <Menu.Label>Sinks</Menu.Label>
+            <Menu.RadioGroup value={currentId ?? ""} onValueChange={onSelect}>
+              {sinks.map((sink) => (
+                <Menu.RadioItem
+                  key={sink.id}
+                  value={sink.id}
+                  data-sink-id={sink.id}
+                  hint={sink.detail}
+                >
+                  {sink.name}
+                </Menu.RadioItem>
+              ))}
+            </Menu.RadioGroup>
+            {onLoadMore ? (
+              <Menu.Item
+                disabled={loadingMore}
+                onSelect={(event) => {
+                  // Keep the menu open so the next page appears in place.
+                  event.preventDefault();
+                  onLoadMore();
+                }}
+              >
+                {loadingMore ? "Loading sinks…" : "Load more sinks"}
+              </Menu.Item>
+            ) : null}
+            <Menu.Separator />
+          </>
+        ) : null}
+        <Menu.Item icon={<Icon name="Setup" small />} onSelect={onNewSink}>
+          New sink
+        </Menu.Item>
+      </Menu.Content>
+    </Menu.Root>
   );
 }
 

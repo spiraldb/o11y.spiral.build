@@ -2,14 +2,20 @@ name: Application foundation
 
 on:
   push:
-    branches-ignore:
-      - o11y-qualified-develop
+    branches:
+      - develop
+      - feat/installed-observability
     tags:
       - '**'
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('foundation-pr-{0}', github.event.pull_request.number) || format('foundation-run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   web-and-scripts:
@@ -42,10 +48,29 @@ jobs:
       CARGO_PROFILE_TEST_DEBUG: "0"
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && '2' || '1' }}
+          persist-credentials: false
+      - name: Detect changes confined to web source
+        if: github.event_name == 'pull_request'
+        id: diff
+        run: |
+          # Compare the tested merge commit with its base. Treat moves across
+          # the web boundary as a deletion plus an addition. Fall back to the
+          # full checks if the merge or diff is unavailable.
+          if git rev-parse --verify --quiet HEAD^2 >/dev/null &&
+            git diff --quiet --no-renames HEAD^1 HEAD -- . \
+              ':(top,exclude)apps/web/src/**' ':(top,exclude)apps/web/public/**' \
+              ':(top,exclude)apps/web/index.html'; then
+            printf 'ui_only=true\n' >> "$GITHUB_OUTPUT"
+            echo 'Rust and contract checks are skipped because the merge changes only web source or static assets.' >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Read pinned Spiral revision
+        if: steps.diff.outputs.ui_only != 'true'
         id: source
         run: python3 -c 'import json, os; print("revision=" + json.load(open("toolchains/spiral-source.json"))["revision"], file=open(os.environ["GITHUB_OUTPUT"], "a"))'
       - name: Require access to the private development source
+        if: steps.diff.outputs.ui_only != 'true'
         env:
           SPIRAL_SOURCE_READ_TOKEN: ${{ secrets.SPIRAL_SOURCE_READ_TOKEN }}
         run: |
@@ -54,37 +79,49 @@ jobs:
             exit 1
           fi
       - name: Check out private development source
+        if: steps.diff.outputs.ui_only != 'true'
         uses: actions/checkout@v4
         with:
           repository: spiraldb/spiraldb
           ref: ${{ steps.source.outputs.revision }}
           path: .upstream/spiraldb
           token: ${{ secrets.SPIRAL_SOURCE_READ_TOKEN }}
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@master
+        if: steps.diff.outputs.ui_only != 'true'
         with:
           toolchain: nightly-2026-10-23
           components: rustfmt, clippy
       - uses: actions/setup-node@v4
+        if: steps.diff.outputs.ui_only != 'true'
         with:
           node-version-file: .node-version
       - uses: astral-sh/setup-uv@v6
+        if: steps.diff.outputs.ui_only != 'true'
       - name: Check contract bindings
+        if: steps.diff.outputs.ui_only != 'true'
         run: python3 scripts/contracts.py --check
       - uses: actions/setup-go@v6
+        if: steps.diff.outputs.ui_only != 'true'
         with:
           go-version: '1.27.3'
           cache-dependency-path: adapters/prometheus/go.sum
       - name: Check Rust
+        if: steps.diff.outputs.ui_only != 'true'
         run: |
           cargo fmt --check
           cargo test --locked --workspace --all-targets
           cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Qualify the buffered logs worker against the Pub/Sub emulator
+        if: steps.diff.outputs.ui_only != 'true'
         run: deploy/local/pubsub-qualification.sh
       - name: Check Rust host against the real reference evaluator
+        if: steps.diff.outputs.ui_only != 'true'
         run: |
           (cd adapters/prometheus && go build -mod=readonly -o "$RUNNER_TEMP/o11y-prometheus" .)
-          O11Y_TEST_PROMETHEUS_WORKER="$RUNNER_TEMP/o11y-prometheus" cargo test --locked -p o11y-query real_worker -- --ignored
+          # Match the earlier workspace feature set so Cargo reuses the test binaries.
+          O11Y_TEST_PROMETHEUS_WORKER="$RUNNER_TEMP/o11y-prometheus" \
+            cargo test --locked --workspace --lib real_worker -- --ignored
 
   local-dependencies:
     runs-on: ubuntu-latest

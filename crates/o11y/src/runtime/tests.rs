@@ -528,15 +528,8 @@ fn key_file_permissions_are_checked_before_private_content_is_used() {
 struct ApplicationKeyFixture(PathBuf);
 
 #[cfg(unix)]
-fn fixture_application_jwk() -> String {
-    // Published upstream test fixture.
-    let source = include_str!(
-        "../../../../.upstream/spiraldb/lang/rust/spiral-auth/src/providers/testdata/rsa-private.jwk.json"
-    );
-    let mut key: serde_json::Value = serde_json::from_str(source).unwrap();
-    key["kid"] = "runtime-test-only".into();
-    serde_json::to_string(&key).unwrap()
-}
+// Generated with Node's crypto.generateKeyPairSync for these tests. Never registered with Spiral.
+const APPLICATION_TEST_JWK: &str = include_str!("testdata/application-test-only.jwk.json");
 
 #[cfg(unix)]
 impl ApplicationKeyFixture {
@@ -549,8 +542,7 @@ impl ApplicationKeyFixture {
             .open(&path)
             .unwrap();
         let fixture = Self(path);
-        file.write_all(fixture_application_jwk().as_bytes())
-            .unwrap();
+        file.write_all(APPLICATION_TEST_JWK.as_bytes()).unwrap();
         fixture
     }
 }
@@ -569,7 +561,7 @@ async fn configured_readiness_tracks_database_fault_without_platform_requests() 
     let platform = MockServer::start().await;
     let mut values = configured();
     values.remove("O11Y_APP_JWK_FILE");
-    values.insert("O11Y_APP_JWK_JSON", fixture_application_jwk().into());
+    values.insert("O11Y_APP_JWK_JSON", APPLICATION_TEST_JWK.into());
     values.insert("O11Y_DATABASE_URL", pg.dsn().into());
     for name in [
         "O11Y_PLATFORM_API_URL",

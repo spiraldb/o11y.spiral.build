@@ -1,58 +1,106 @@
-/* Settings page: sections with a description column beside their controls. */
-.sink-settings {
+/* Settings: a section list beside one sub-page, as in Studio's settings. */
+.settings-layout {
   display: grid;
-  gap: 0;
+  grid-template-columns: 184px minmax(0, 1fr);
+  align-items: start;
+  gap: 40px;
 }
-.settings-header {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 16px;
-  padding-bottom: 14px;
+.settings-nav {
+  position: sticky;
+  top: 0;
+  display: grid;
+  gap: 2px;
+}
+.settings-nav-sink {
+  display: grid;
+  justify-items: start;
+  gap: 4px;
+  margin-bottom: 8px;
+  padding: 0 10px 12px;
   border-bottom: 1px solid var(--sp-line);
 }
-.settings-header h2 {
-  margin: 0 0 4px;
-  color: var(--sp-ink-muted);
-  font-size: 12px;
-  font-weight: 500;
-}
-.settings-header p {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin: 0;
-}
-.settings-header strong {
+.settings-nav-sink strong {
+  max-width: 100%;
+  overflow: hidden;
   color: var(--sp-ink);
-  font-size: 18px;
+  font-size: var(--sp-text-small);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.settings-nav a {
+  padding: 6px 10px;
+  border-radius: var(--sp-radius);
+  color: var(--sp-ink-muted);
+  font-size: var(--sp-text-small);
+  text-decoration: none;
+}
+.settings-nav a:hover {
+  background: var(--sidebar-hover);
+  color: var(--sp-ink);
+}
+.settings-nav a[aria-current="page"] {
+  background: var(--sidebar-current);
+  color: var(--sp-ink);
   font-weight: 500;
 }
-.settings-header-links {
-  display: flex;
-  gap: 14px;
-  font-size: 12px;
+.settings-nav a:focus-visible {
+  outline: 2px solid var(--sp-accent-ink);
+  outline-offset: -2px;
 }
-.sink-settings > .sp-callout {
-  margin-top: 14px;
+.settings-content {
+  display: grid;
+  gap: 32px;
+  min-width: 0;
+  max-width: 760px;
+}
+.settings-page-header h2 {
+  margin: 0 0 6px;
+  color: var(--sp-ink);
+  font-size: 20px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+}
+.settings-page-header p {
+  max-width: 72ch;
+  margin: 0;
+  color: var(--sp-ink-muted);
+  font-size: var(--sp-text-small);
+  line-height: 1.5;
+}
+@media (max-width: 900px) {
+  .settings-layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 20px;
+  }
+  .settings-nav {
+    position: static;
+    display: flex;
+    flex-wrap: wrap;
+  }
+  .settings-nav-sink {
+    flex-basis: 100%;
+    grid-auto-flow: column;
+    align-items: center;
+    justify-content: start;
+    gap: 10px;
+  }
 }
 .settings-section {
   display: grid;
-  grid-template-columns: minmax(12rem, 16rem) minmax(0, 1fr);
-  gap: 24px;
-  padding: 20px 0;
-  border-bottom: 1px solid var(--sp-line);
+  gap: 12px;
 }
 .settings-section-intro h3 {
-  margin: 0 0 6px;
+  margin: 0 0 4px;
   color: var(--sp-ink);
-  font-size: 13px;
+  font-size: 15px;
   font-weight: 500;
 }
 .settings-section-intro p {
+  max-width: 72ch;
   margin: 0;
   color: var(--sp-ink-muted);
-  font-size: 12px;
+  font-size: var(--sp-text-small);
   line-height: 1.5;
 }
 .settings-section-body {
@@ -63,23 +111,51 @@
 .settings-section-body .hint {
   margin: 0;
 }
-.settings-table td,
-.settings-table th[scope="row"] {
-  padding-block: 6px;
-  vertical-align: middle;
+
+/* A bordered list of rows: what each row is on the left, its action or state on the right. */
+.settings-list {
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--sp-edge);
+  border-radius: var(--sp-radius);
+  background: var(--sp-surface-raised);
+  list-style: none;
 }
-.settings-table th[scope="row"] {
-  padding-inline: 10px;
-  border-bottom: 1px solid var(--sp-line);
-  color: var(--sp-ink);
-  font-size: 12px;
-  font-weight: 500;
-  text-align: left;
-}
-.settings-inline {
-  display: inline-flex;
+.settings-list-item {
+  display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px 16px;
+  padding: 12px 16px;
+}
+.settings-list-item + .settings-list-item {
+  border-top: 1px solid var(--sp-line-raised);
+}
+.settings-list-main {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+}
+.settings-list-main strong {
+  color: var(--sp-ink);
+  font-size: var(--sp-text-small);
+  font-weight: 500;
+}
+.settings-list-main span {
+  color: var(--sp-ink-muted);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.settings-list-main code {
+  color: var(--sp-ink-body);
+  font-family: var(--sp-font-mono);
+  font-size: 11px;
+}
+.settings-list-action {
+  flex: none;
+  font-size: 12px;
 }
 .settings-form {
   display: grid;
@@ -88,18 +164,7 @@
 }
 
 /* Collector setup: a numbered guide. */
-.settings-collector {
-  margin: 0;
-  padding: 16px 0 20px;
-  border-bottom: 1px solid var(--sp-line);
-}
-.settings-collector > summary {
-  color: var(--sp-ink);
-  font-size: 13px;
-  font-weight: 500;
-}
 .collector-setup {
-  margin-top: 8px;
   font-size: 12px;
 }
 .collector-lede {
@@ -358,32 +423,55 @@
   font-weight: 500;
 }
 
-@media (max-width: 900px) {
-  .settings-section {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 10px;
-  }
-  .settings-header {
-    flex-direction: column;
-    align-items: flex-start;
+@media (max-width: 640px) {
+  .settings-list-item {
+    flex-wrap: wrap;
   }
 }
 
-/* Collapsible management panels share the settings rhythm. */
-.sink-management > .panel {
-  margin: 0;
-  padding: 16px 0;
-  border: 0;
-  border-bottom: 1px solid var(--sp-line);
-  border-radius: 0;
-  background: none;
-  box-shadow: none;
+/* The settings layout is centred in the console, like a Studio document page. */
+.sink-management > .settings-layout {
+  max-width: 984px;
+  margin-inline: auto;
 }
-.sink-management > .panel > details {
+
+/* Resource columns and alerts reuse the settings section; keep their prose and forms readable. */
+.settings-section-body > p,
+.alert-panel > p {
+  max-width: 72ch;
+  margin: 0;
+  color: var(--sp-ink-muted);
+  font-size: var(--sp-text-small);
+  line-height: 1.5;
+}
+.settings-section-body .stack-form {
+  max-width: 32rem;
+}
+.settings-section-body > .sp-button {
+  justify-self: start;
+}
+.alert-panel {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.alert-panel p {
   margin: 0;
 }
-.sink-management > .panel > details > summary {
-  color: var(--sp-ink);
-  font-size: 13px;
+
+/* Application access sits at the end as a bordered row. */
+.settings-layout .settings-content > .installation-card {
+  margin: 0 auto;
+  padding: 16px;
+  border: 1px solid var(--sp-edge);
+  border-radius: var(--sp-radius);
+  background: var(--sp-surface-raised);
+}
+.settings-layout .settings-content > .installation-card h2 {
+  margin: 0 0 4px;
+  font-size: 14px;
   font-weight: 500;
+}
+.settings-layout .settings-content > .installation-card p {
+  font-size: var(--sp-text-small);
 }

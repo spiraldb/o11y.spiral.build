@@ -16,6 +16,7 @@ import { authMessage, errorMessage } from "./errors.ts";
 import { workspaceRoute } from "./routes.ts";
 import type { ConsoleAccount } from "./shell.tsx";
 import { SinkWorkspace } from "./sinks.tsx";
+import { LoadingScreen } from "./loading-screen.tsx";
 import { Splash, ThemeSwitch } from "./splash.tsx";
 import { Lockup } from "./wordmark.tsx";
 
@@ -161,6 +162,12 @@ function ConnectedApp({
       ) : null}
     </>
   );
+  // A saved session restores quietly: no splash or access page until its state is known.
+  if (
+    auth.status === "restoring" ||
+    (signedIn && installation.isPending && !callbackFailure && !actionError)
+  )
+    return <LoadingScreen />;
   if (hasActiveInstallation)
     return (
       <div className="application console-application">
@@ -218,15 +225,10 @@ function ConnectedApp({
           <div className="workspace-heading">
             <h1>Organization access</h1>
             <Status tone="idle">
-              {installation.isPending
-                ? "Checking access"
-                : (installation.data?.installation?.status ??
-                  "Installation needed")}
+              {installation.data?.installation?.status ?? "Installation needed"}
             </Status>
           </div>
-          {installation.isPending ? (
-            <p role="status">Checking your Application installation…</p>
-          ) : installation.isError ? (
+          {installation.isError ? (
             <Callout tone="error" title="Could not check installation">
               <p>{errorMessage(installation.error)}</p>
               <Button onClick={() => void installation.refetch()}>

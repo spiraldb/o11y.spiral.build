@@ -183,9 +183,6 @@ footer {
   font-size: 12px;
   overflow-wrap: anywhere;
 }
-details {
-  margin-top: 20px;
-}
 summary {
   cursor: pointer;
   color: var(--sp-ink-muted);

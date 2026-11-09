@@ -1,6 +1,8 @@
-import { useState, type FormEvent } from "react";
+import { useId, useRef, useState, type FormEvent } from "react";
 import type { Objects } from "@o11y/api";
-import { Button, Callout } from "@spiraldb/react/controls";
+import { Button, Callout, Field, TextField } from "@spiraldb/react/controls";
+import { QueryField, TimeRange, type QueryToken } from "./query-bar.tsx";
+import { PageActions } from "./shell.tsx";
 import type { BrowserRuntime } from "./auth.ts";
 import { errorMessage } from "./errors.ts";
 import { timestamp } from "./logs.tsx";
@@ -68,9 +70,8 @@ export function TracesExplorer({
   initialTraceId?: string;
   onLogsSelected?: (selection: LogCorrelationSelection) => void;
 }) {
-  const [mode, setMode] = useState<"id" | "window">(
-    initialTraceId ? "id" : "window",
-  );
+  const formId = useId();
+  const filterMenu = useRef<HTMLDetailsElement>(null);
   const [id, setId] = useState(initialTraceId ?? "");
   const [minutes, setMinutes] = useState("60");
   const [service, setService] = useState("");
@@ -99,12 +100,12 @@ export function TracesExplorer({
   );
   const openTrace = (value: string, rows: number) => {
     setId(value);
-    setMode("id");
     setLookup({
       request: { traceId: value, limit: rows },
       invocation: crypto.randomUUID(),
     });
   };
+  const findingTrace = id.trim() !== "";
   const submit = (event: FormEvent) => {
     event.preventDefault();
     setValidation(undefined);
@@ -112,7 +113,7 @@ export function TracesExplorer({
       const rows = Number(limit);
       if (!Number.isInteger(rows) || rows < 1 || rows > 1000)
         throw new Error("Choose a span limit from 1 to 1,000.");
-      if (mode === "id") {
+      if (findingTrace) {
         openTrace(traceId(id), rows);
         return;
       }
@@ -137,6 +138,26 @@ export function TracesExplorer({
       );
     }
   };
+  const openFilters = () => {
+    if (filterMenu.current) filterMenu.current.open = true;
+  };
+  const tokens: QueryToken[] = [];
+  if (service)
+    tokens.push({
+      id: "service",
+      name: "service.name",
+      operator: "=",
+      value: service,
+      clear: () => setService(""),
+    });
+  if (limit !== "200")
+    tokens.push({
+      id: "limit",
+      name: "limit",
+      operator: "",
+      value: limit,
+      clear: () => setLimit("200"),
+    });
   if (!sink.traces) return null;
   return (
     <section
@@ -146,83 +167,68 @@ export function TracesExplorer({
       <h2 id="traces-heading" className="sr-only">
         Explore traces
       </h2>
-      <form className="log-query" onSubmit={submit} noValidate>
-        <label className="log-query-field">
-          <span className="log-query-key" aria-hidden="true">
-            find
-          </span>
-          <select
-            aria-label="Trace search"
-            value={mode}
-            onChange={(event) => setMode(event.target.value as "id" | "window")}
-          >
-            <option value="window">Spans by service and time</option>
-            <option value="id">Trace by ID</option>
-          </select>
-        </label>
-        {mode === "id" ? (
-          <label className="log-query-text">
-            <span className="log-query-key" aria-hidden="true">
-              trace_id
-            </span>
-            <input
-              aria-label="Trace ID"
-              value={id}
-              onChange={(event) => setId(event.target.value)}
-              placeholder="32 hexadecimal characters"
-              spellCheck={false}
-            />
-          </label>
-        ) : (
-          <>
-            <label className="log-query-text">
-              <span className="log-query-key" aria-hidden="true">
-                service.name
-              </span>
-              <input
-                aria-label="Trace service name"
-                value={service}
-                onChange={(event) => setService(event.target.value)}
-                placeholder="All services"
-                spellCheck={false}
-              />
-            </label>
-            <label className="log-query-field">
-              <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-                <circle cx="8" cy="8" r="6" />
-                <path d="M8 4.5V8l2.5 1.5" />
-              </svg>
-              <select
-                aria-label="Trace time window"
-                value={minutes}
-                onChange={(event) => setMinutes(event.target.value)}
-              >
-                <option value="15">Last 15 minutes</option>
-                <option value="60">Last hour</option>
-                <option value="360">Last 6 hours</option>
-                <option value="1440">Last 24 hours</option>
-              </select>
-            </label>
-          </>
-        )}
-        <label className="log-query-field">
-          <span className="log-query-key" aria-hidden="true">
-            limit
-          </span>
+      <form id={formId} className="query-row" onSubmit={submit} noValidate>
+        <QueryField tokens={tokens} onEdit={openFilters}>
           <input
-            className="trace-limit"
-            aria-label="Span limit"
-            type="number"
-            min={1}
-            max={1000}
-            step={1}
-            value={limit}
-            onChange={(event) => setLimit(event.target.value)}
+            aria-label="Trace ID"
+            aria-description="Leave empty to search spans in the time range"
+            value={id}
+            onChange={(event) => setId(event.target.value)}
+            placeholder="Open a trace by ID (32 hexadecimal characters)"
+            spellCheck={false}
           />
-        </label>
-        <Button type="submit" variant="primary" size="sm">
-          {mode === "id" ? "Find trace" : "Search spans"}
-        </Button>
+        </QueryField>
+        <details className="log-menu log-menu-end" ref={filterMenu}>
+          <summary>
+            <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+              <path d="M8 3.5v9M3.5 8h9" />
+            </svg>
+            Filter
+          </summary>
+          <div className="log-menu-panel">
+            <div className="log-advanced-grid">
+              <Field
+                label="Trace service name"
+                hint="Exact and case sensitive. Applies to span searches."
+              >
+                <TextField
+                  mono
+                  value={service}
+                  onChange={(event) => setService(event.target.value)}
+                  placeholder="All services"
+                  spellCheck={false}
+                />
+              </Field>
+              <Field label="Span limit">
+                <TextField
+                  type="number"
+                  min={1}
+                  max={1000}
+                  step={1}
+                  value={limit}
+                  onChange={(event) => setLimit(event.target.value)}
+                />
+              </Field>
+            </div>
+          </div>
+        </details>
+        <PageActions>
+          <TimeRange>
+            <select
+              aria-label="Trace time window"
+              value={minutes}
+              onChange={(event) => setMinutes(event.target.value)}
+            >
+              <option value="15">Last 15 minutes</option>
+              <option value="60">Last hour</option>
+              <option value="360">Last 6 hours</option>
+              <option value="1440">Last 24 hours</option>
+            </select>
+          </TimeRange>
+          <Button type="submit" form={formId} variant="primary">
+            {findingTrace ? "Find trace" : "Search spans"}
+          </Button>
+        </PageActions>
       </form>
       {validation ? (
         <div className="log-notices">

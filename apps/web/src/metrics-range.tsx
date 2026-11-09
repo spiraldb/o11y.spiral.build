@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from "react";
+import { useMemo, useRef, useState, type FormEvent } from "react";
 import {
   O11yDeadlineExceededError,
   O11yInvalidArgumentError,
@@ -7,7 +7,8 @@ import {
   O11yUnsupportedQueryError,
   type Objects,
 } from "@o11y/api";
-import { Button, Callout } from "@spiraldb/react/controls";
+import { Button, Callout, Field, TextField } from "@spiraldb/react/controls";
+import { QueryField } from "./query-bar.tsx";
 import { TimeSeriesView, type TimeSeries } from "@spiraldb/react/charts";
 import type { BrowserRuntime } from "./auth.ts";
 import { errorMessage } from "./errors.ts";
@@ -183,6 +184,13 @@ export function MetricRangeExplorer({
     requestedName !== undefined,
     explicitQueryPolicy,
   );
+  const filterMenu = useRef<HTMLDetailsElement>(null);
+  const changeService = (value: string) => {
+    setService(value);
+    setRequestedName(undefined);
+    setRequestedService(undefined);
+    setValidation(undefined);
+  };
   const load = (event: FormEvent) => {
     event.preventDefault();
     setValidation(undefined);
@@ -212,13 +220,28 @@ export function MetricRangeExplorer({
       <h2 id="evaluated-metrics-heading" className="sr-only">
         Evaluate a metric range
       </h2>
-      <form className="log-query" onSubmit={load} noValidate>
-        <label className="log-query-text" title="Exact OTLP metric name.">
-          <span className="log-query-key" aria-hidden="true">
-            metric
-          </span>
+      <form className="query-row" onSubmit={load} noValidate>
+        <QueryField
+          tokens={
+            service
+              ? [
+                  {
+                    id: "service",
+                    name: "service.name",
+                    operator: "=",
+                    value: service,
+                    clear: () => changeService(""),
+                  },
+                ]
+              : []
+          }
+          onEdit={() => {
+            if (filterMenu.current) filterMenu.current.open = true;
+          }}
+        >
           <input
             aria-label="Raw metric name"
+            title="Exact OTLP metric name."
             value={name}
             onChange={(event) => {
               setName(event.target.value);
@@ -228,30 +251,31 @@ export function MetricRangeExplorer({
             placeholder="Exact OTLP metric name"
             spellCheck={false}
           />
-        </label>
-        <label
-          className="log-query-field"
-          title="Exact resource service.name before input limits; separate from PromQL label matching."
-        >
-          <span className="log-query-key" aria-hidden="true">
-            service.name
-          </span>
-          <input
-            aria-label="Evaluation resource service"
-            value={service}
-            placeholder="All services"
-            spellCheck={false}
-            onChange={(event) => {
-              setService(event.target.value);
-              setRequestedName(undefined);
-              setRequestedService(undefined);
-              setValidation(undefined);
-            }}
-          />
-        </label>
-        <Button type="submit" size="sm">
-          Load metric definition
-        </Button>
+        </QueryField>
+        <details className="log-menu log-menu-end" ref={filterMenu}>
+          <summary>
+            <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+              <path d="M8 3.5v9M3.5 8h9" />
+            </svg>
+            Filter
+          </summary>
+          <div className="log-menu-panel">
+            <Field
+              label="Service name"
+              hint="Exact resource service.name, applied before input limits and separate from PromQL label matching."
+            >
+              <TextField
+                mono
+                aria-label="Evaluation resource service"
+                value={service}
+                placeholder="All services"
+                spellCheck={false}
+                onChange={(event) => changeService(event.target.value)}
+              />
+            </Field>
+          </div>
+        </details>
+        <Button type="submit">Load metric definition</Button>
       </form>
       {validation ? (
         <div className="log-notices">
