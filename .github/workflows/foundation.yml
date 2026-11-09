@@ -172,7 +172,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
-      - name: Qualify live stock Collector token-file rotation
+      - name: Qualify stock Collector JWT bearer grant and renewal
         run: uv run --script scripts/collector_credential_qualification.py
 
   prometheus-worker:
@@ -317,6 +317,8 @@ jobs:
               --build-context "spiral-source=$spiral_context" \
               --label "org.opencontainers.image.revision=$O11Y_RELEASE_SHA" \
               -f deploy/container/backend.Dockerfile -t "$backend" .
+            docker run --rm --network none --entrypoint /bin/sh "$backend" \
+              -ec 'test ! -e /usr/local/bin/o11y-renew-collector-token'
           else
             printf 'Reusing serving backend %s.\n' "$backend"
           fi

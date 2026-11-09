@@ -74,13 +74,11 @@ backfills and aligned enrichment remain separate capabilities.
 Each sink starts with logs; enabling traces provisions a stable spans Table in the same
 Project. Trace-ID and service/time searches return bounded committed spans, including explicit
 limits and missing-parent relationships. Native predicates precede result limits; no indexed
-lookup latency or physical scan-cost guarantee is claimed. The app's Collector setup uses the
-stock JWT bearer grant to obtain and refresh a Workload token for its sink. For older Collectors,
-a public SDK Workload-token helper feeds the bearer-file extension. Both the synthetic
-file-rotation test and
-[a live short-token renewal/trace publication test](docs/traces-runtime-qualification.md) pass.
-The latter keeps a stock Collector running beyond the original credential's expiry and verifies
-new non-empty exports through independent SDK reads.
+lookup latency or physical scan-cost guarantee is claimed. The app's Collector setup uses
+stock Contrib 0.165.0 and its JWT bearer grant to obtain and renew a Workload token for
+the exact sink. The [historical trace publication proof](docs/traces-runtime-qualification.md)
+records renewal with the earlier token-file fixture and independent SDK reads of new exports
+after the original credential expired.
 
 Enabling metrics adds one stable points Table for all names, series and five OTLP point
 families. Native fields include exact numeric types, timestamps, identity and typed histogram
@@ -149,7 +147,7 @@ The hosted service uses the [Cloud Run release workflow](deploy/gcp/README.md).
   Its source-specific direct-writer proof is separate from configured promotions and physical
   raw-file preservation.
 - [Collector authentication](docs/collector-credentials.md) covers the stock JWT bearer grant
-  and legacy token-file renewal.
+  and renewal.
 - [Trace storage/search](docs/traces-storage.md): stable spans, typed protocol data and bounded
   native trace-ID or service/time predicates.
 - [Metrics storage](docs/storage-adapter.md#raw-metrics-points) and

@@ -1,4 +1,7 @@
-# Configured metrics runtime qualification
+# Historical configured metrics runtime qualification
+
+This checkpoint uses a legacy token-file fixture. For current deployments, use the
+[stock Collector credential guide](collector-credentials.md).
 
 `qualify_metrics_runtime` is an opt-in bounded test of the actual configured server,
 PostgreSQL sink directory, stock Collector and deployed public Spiral APIs. It

@@ -1,4 +1,7 @@
-# Configured traces runtime qualification
+# Historical configured traces runtime qualification
+
+This checkpoint uses a legacy token-file fixture. For current deployments, use the
+[stock Collector credential guide](collector-credentials.md).
 
 The opt-in `qualify_traces_runtime` example uses public SDK clients, one explicitly
 owned fixture from `scripts/spiral_fixture.py`, and a disposable local PostgreSQL
