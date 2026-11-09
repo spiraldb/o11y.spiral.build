@@ -507,7 +507,7 @@ function SearchTable({
 }) {
   const max = Math.max(0, ...spans.map((span) => nanos(span) ?? 0));
   return (
-    <table className="trace-table">
+    <table className="data-table">
       <caption className="sr-only">
         Matching spans in stored order; this view does not establish trace
         completeness.
@@ -670,7 +670,7 @@ function SpanTable({
   const ids = new Set(spans.map((span) => `${span.traceId}:${span.spanId}`));
   const max = Math.max(0, ...spans.map((span) => nanos(span) ?? 0));
   return (
-    <table className="trace-table trace-span-table">
+    <table className="data-table trace-span-table">
       <caption>
         Spans for the selected trace in stored order; this view does not
         establish trace completeness.
