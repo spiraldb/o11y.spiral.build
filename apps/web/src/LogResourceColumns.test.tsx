@@ -14,6 +14,7 @@ import {
   openSinkView,
   signedIn,
   sink,
+  openSettingsSection,
 } from "./test-support.tsx";
 
 const other = {
@@ -58,9 +59,7 @@ function writes(f: ReturnType<typeof fixture>) {
   );
 }
 async function open() {
-  await openSinkView("Manage");
-  await screen.findByText("Resource string columns");
-  fireEvent.click(screen.getByText("Resource string columns"));
+  await openSettingsSection("Resource columns");
 }
 function fill(name = "attr_team", key = " team ") {
   fireEvent.change(screen.getByLabelText("Log column name"), {
@@ -79,7 +78,7 @@ afterEach(() => {
   onlineManager.setOnline(true);
 });
 
-it("loads only when expanded, cancels on close and fetches afresh on reopen without focus/reconnect work", async () => {
+it("loads when Settings opens, cancels on leaving and fetches afresh on return without focus/reconnect work", async () => {
   const late = deferred<Response>();
   let signal: AbortSignal | undefined;
   let count = 0;
@@ -95,12 +94,11 @@ it("loads only when expanded, cancels on close and fetches afresh on reopen with
     return base(input);
   });
   show(f.runtime);
-  await openSinkView("Manage");
-  await screen.findByText("Resource string columns");
+  await openSinkView("Logs");
   expect(reads(f)).toHaveLength(0);
   await open();
   await waitFor(() => expect(signal).toBeDefined());
-  fireEvent.click(screen.getByText("Resource string columns"));
+  await openSinkView("Logs");
   await waitFor(() => expect(signal!.aborted).toBe(true));
   await act(async () => {
     late.resolve(
@@ -307,7 +305,7 @@ it.each([404, 503, 200])(
   },
 );
 
-it.each(["close", "sink", "session", "account"] as const)(
+it.each(["leave", "sink", "session", "account"] as const)(
   "cancels a pending configuration on %s and ignores late success",
   async (action) => {
     const late = deferred<Response>();
@@ -327,12 +325,11 @@ it.each(["close", "sink", "session", "account"] as const)(
     fill();
     add();
     await waitFor(() => expect(signal).toBeDefined());
-    if (action === "close")
-      fireEvent.click(screen.getByText("Resource string columns"));
+    if (action === "leave") await openSinkView("Logs");
     if (action === "sink") {
       await selectSink(other.id);
       await waitFor(() =>
-        expect(window.location.pathname).toBe(`/explore/${other.id}/manage`),
+        expect(window.location.pathname).toBe(`/explore/${other.id}/manage/columns`),
       );
     }
     if (action === "session") act(() => f.emit({ status: "signed-out" }));
@@ -359,7 +356,7 @@ it.each(["close", "sink", "session", "account"] as const)(
     });
     expect(screen.queryByText(/Configured attr_team for future/)).toBeNull();
     expect(writes(f)).toHaveLength(1);
-    if (action === "close") {
+    if (action === "leave") {
       await open();
       await screen.findByLabelText("Log column name");
       expect(screen.queryByText("attr_team")).toBeNull();

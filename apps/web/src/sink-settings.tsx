@@ -13,7 +13,9 @@ import {
 import type { BrowserRuntime } from "./auth.ts";
 import { errorMessage } from "./errors.ts";
 import { useScopedQuery } from "./queries.ts";
-import { sinkPath } from "./routes.ts";
+import { AlertsExplorer } from "./alerts.tsx";
+import { LogResourceColumns } from "./log-resource-columns.tsx";
+import { sinkPath, type SettingsSection as SettingsPageId } from "./routes.ts";
 import { producerIds, sinkName, useSave } from "./sink-save.ts";
 import "./sink-settings.css";
 
@@ -24,8 +26,8 @@ const COLLECTOR_IMAGE = "otel/opentelemetry-collector-contrib:0.165.0";
 const KEY_GUIDE =
   "https://docs.spiraldb.com/docs/services/workloads/private-keys";
 
-/** A titled settings section: the description sits beside its controls. */
-function SettingsSection({
+/** A titled settings section: its title and description sit above its controls. */
+export function SettingsSection({
   id,
   title,
   description,
@@ -79,79 +81,137 @@ export function CopyButton({
   );
 }
 
+const SECTIONS: {
+  id: SettingsPageId;
+  label: string;
+  title: string;
+  description: string;
+}[] = [
+  {
+    id: "general",
+    label: "General",
+    title: "General",
+    description: "Where each signal is stored, who may send to this sink, and whether it accepts data.",
+  },
+  {
+    id: "collector",
+    label: "Collector",
+    title: "Collector setup",
+    description: "Send telemetry to this sink from a stock OpenTelemetry Collector.",
+  },
+  {
+    id: "columns",
+    label: "Resource columns",
+    title: "Resource string columns",
+    description: "Add a native string column from an exact resource attribute key. This applies to future accepted requests; existing data is not backfilled.",
+  },
+  {
+    id: "alerts",
+    label: "Alerts",
+    title: "Metric alerts",
+    description: "Save a PromQL vector condition and inspect its evaluation state. Notifications are not available yet; no messages are sent.",
+  },
+];
+
+/**
+ * A sink's Settings: a section list beside one sub-page, each with its own address, as in
+ * Studio's settings. General holds the sink's destinations, producers and intake state.
+ */
 export function SinkSettings({
   sink,
   runtime,
+  section,
+  notEnabled,
+  installationAccess,
   onSaved,
   onReload,
-  openCollector,
-  notEnabled,
 }: {
   sink: Sink;
   runtime: BrowserRuntime;
+  section: SettingsPageId;
+  notEnabled?: Signal[];
+  installationAccess?: ReactNode;
   onSaved: (sink: Sink) => void;
   onReload: () => void;
-  openCollector: boolean;
-  notEnabled?: Signal[];
 }) {
-  const [showCollector, setShowCollector] = useState(
-    openCollector || sink.allowedProducerIds.length === 0,
-  );
   const editable =
     sink.lifecycle === "active" || sink.lifecycle === "suspended";
+  const current = SECTIONS.find((item) => item.id === section) ?? SECTIONS[0];
   return (
-    <div className="sink-settings">
-      <div className="settings-header">
-        <div>
-          <h2>Sink management</h2>
-          <p>
-            <strong>{sink.name}</strong>{" "}
-            <Status tone={sink.lifecycle === "active" ? "ok" : "warn"}>
-              {sink.lifecycle === "active"
-                ? "Accepting data"
-                : sink.lifecycle === "suspended"
-                  ? "Intake suspended"
-                  : sink.lifecycle}
-            </Status>
-          </p>
+    <div className="settings-layout">
+      <nav className="settings-nav" aria-label="Settings sections">
+        <div className="settings-nav-sink">
+          <strong>{sink.name}</strong>
+          <Status tone={sink.lifecycle === "active" ? "ok" : "warn"}>
+            {sink.lifecycle === "active"
+              ? "Accepting data"
+              : sink.lifecycle === "suspended"
+                ? "Intake suspended"
+                : sink.lifecycle}
+          </Status>
         </div>
+        {SECTIONS.map((item) => (
+          <Link
+            key={item.id}
+            to={sinkPath(sink.id, "Manage", item.id)}
+            aria-current={item.id === current.id ? "page" : undefined}
+          >
+            {item.label}
+          </Link>
+        ))}
+      </nav>
+      <div className="settings-content">
+        <header className="settings-page-header">
+          <h2>{current.title}</h2>
+          <p>{current.description}</p>
+        </header>
+        {notEnabled?.length ? (
+          <Callout tone="error" title="Some signals were not enabled">
+            The sink was created, but {notEnabled.join(" and ")} could not be
+            enabled. Enable {notEnabled.length === 1 ? "it" : "them"} under{" "}
+            <Link className="sp-link" to={sinkPath(sink.id, "Manage")}>
+              General
+            </Link>
+            .
+          </Callout>
+        ) : null}
+        {current.id === "general" ? (
+          <>
+            <Destinations
+              sink={sink}
+              runtime={runtime}
+              editable={editable}
+              onSaved={onSaved}
+              onReload={onReload}
+            />
+            {editable ? (
+              <GeneralSettings
+                key={sink.revision}
+                sink={sink}
+                runtime={runtime}
+                onSaved={onSaved}
+                onReload={onReload}
+              />
+            ) : null}
+            {installationAccess}
+          </>
+        ) : current.id === "collector" ? (
+          <CollectorSetup
+            sink={sink}
+            runtime={runtime}
+            origin={runtime.config.o11yOrigin}
+            authUrl={runtime.config.authUrl}
+          />
+        ) : current.id === "columns" ? (
+          <LogResourceColumns
+            sink={sink}
+            runtime={runtime}
+            onRevisionSaved={onReload}
+          />
+        ) : (
+          <AlertsExplorer sink={sink} runtime={runtime} />
+        )}
       </div>
-      {notEnabled?.length ? (
-        <Callout tone="error" title="Some signals were not enabled">
-          The sink was created, but {notEnabled.join(" and ")} could not be
-          enabled. Enable {notEnabled.length === 1 ? "it" : "them"} under
-          Destinations.
-        </Callout>
-      ) : null}
-      <details
-        className="settings-collector"
-        open={showCollector}
-        onToggle={(event) => setShowCollector(event.currentTarget.open)}
-      >
-        <summary>Collector setup</summary>
-        <CollectorSetup
-          sink={sink}
-          runtime={runtime}
-          origin={runtime.config.o11yOrigin}
-          authUrl={runtime.config.authUrl}
-        />
-      </details>
-      <Destinations
-        sink={sink}
-        runtime={runtime}
-        editable={editable}
-        onSaved={onSaved}
-        onReload={onReload}
-      />
-      {editable ? (
-        <GeneralSettings
-          key={sink.revision}
-          sink={sink}
-          runtime={runtime}
-          onSaved={onSaved}
-          onReload={onReload}
-        />
-      ) : null}
     </div>
   );
 }
@@ -178,51 +238,51 @@ function Destinations({
     note: string,
     action?: ReactNode,
   ) => (
-    <tr>
-      <th scope="row">{signal}</th>
-      <td className="trace-mono">
+    <li className="settings-list-item">
+      <div className="settings-list-main">
+        <strong>{signal}</strong>
         {path ? (
-          <>
-            {binding.projectId} / {path}
-          </>
+          <span>
+            <code>
+              {binding.projectId} / {path}
+            </code>{" "}
+            on branch <code>{binding.branch}</code>
+          </span>
         ) : (
-          <span className="muted">Not enabled</span>
+          <span>{note}</span>
         )}
-      </td>
-      <td className="trace-mono">{path ? binding.branch : ""}</td>
-      <td className="trace-service">{action ?? note}</td>
-    </tr>
+      </div>
+      <div className="settings-list-action">
+        {action ?? (path ? <span className="muted">{note}</span> : null)}
+      </div>
+    </li>
   );
   const enable = (
     signal: "Traces" | "Metrics",
     save: ReturnType<typeof useSave>,
-    note: string,
   ) =>
     editable ? (
-      <span className="settings-inline">
-        <Button
-          size="sm"
-          loading={save.busy}
-          onClick={() =>
-            void save.run(
-              (abort) =>
-                (signal === "Traces"
-                  ? runtime.api.enableTraces
-                  : runtime.api.enableMetrics
-                ).call(
-                  runtime.api,
-                  sink.id,
-                  { expectedRevision: sink.revision },
-                  { signal: abort },
-                ),
-              onSaved,
-            )
-          }
-        >
-          Enable {signal.toLowerCase()}
-        </Button>
-        <span>{note}</span>
-      </span>
+      <Button
+        size="sm"
+        loading={save.busy}
+        onClick={() =>
+          void save.run(
+            (abort) =>
+              (signal === "Traces"
+                ? runtime.api.enableTraces
+                : runtime.api.enableMetrics
+              ).call(
+                runtime.api,
+                sink.id,
+                { expectedRevision: sink.revision },
+                { signal: abort },
+              ),
+            onSaved,
+          )
+        }
+      >
+        Enable {signal.toLowerCase()}
+      </Button>
     ) : undefined;
   return (
     <SettingsSection
@@ -230,40 +290,29 @@ function Destinations({
       title="Destinations"
       description="One stable Table per signal in your Project. Table policies own compaction and retention."
     >
-      <table className="data-table settings-table">
-        <caption className="sr-only">Signal destinations</caption>
-        <thead>
-          <tr>
-            <th scope="col">Signal</th>
-            <th scope="col">Table</th>
-            <th scope="col">Branch</th>
-            <th scope="col">Notes</th>
-          </tr>
-        </thead>
-        <tbody>
-          {row("Logs", binding.path, "Always enabled")}
-          {row(
-            "Traces",
-            sink.traces?.binding.path,
-            "Spans, linked to logs by trace ID",
-            sink.traces
-              ? undefined
-              : enable("Traces", traces, "Adds a stable spans Table in this Project."),
-          )}
-          {row(
-            "Metrics",
-            sink.metrics?.binding.path,
-            "Raw points, queried with PromQL",
-            sink.metrics
-              ? undefined
-              : enable(
-                  "Metrics",
-                  metrics,
-                  "Adds a stable raw-points Table in this Project.",
-                ),
-          )}
-        </tbody>
-      </table>
+      <ul className="settings-list" aria-label="Signal destinations">
+        {row("Logs", binding.path, "Always enabled")}
+        {row(
+          "Traces",
+          sink.traces?.binding.path,
+          sink.traces
+            ? "Spans, linked to logs by trace ID"
+            : editable
+              ? "Not enabled. Adds a stable spans Table in this Project."
+              : "Not enabled",
+          sink.traces ? undefined : enable("Traces", traces),
+        )}
+        {row(
+          "Metrics",
+          sink.metrics?.binding.path,
+          sink.metrics
+            ? "Raw points, queried with PromQL"
+            : editable
+              ? "Not enabled. Adds a stable raw-points Table in this Project."
+              : "Not enabled",
+          sink.metrics ? undefined : enable("Metrics", metrics),
+        )}
+      </ul>
       {traces.error ? (
         <Callout tone="error" title="Could not enable traces">
           <p>{traces.error}</p>
@@ -504,12 +553,20 @@ kubectl create configmap spiral-collector-config \\
                   <code>{id}</code>
                 </span>
               ))}
-              . Change this in Sink settings below.
+              . Change this under{" "}
+              <Link className="sp-link" to={sinkPath(sink.id, "Manage")}>
+                General
+              </Link>
+              .
             </p>
           ) : (
             <p>
               No producer is allowed yet. Add the Workload ID that runs your
-              Collector in <a className="sp-link" href="#sink-settings">Sink settings</a>.
+              Collector under{" "}
+              <Link className="sp-link" to={sinkPath(sink.id, "Manage")}>
+                General
+              </Link>
+              .
             </p>
           )}
           <p>On that Workload in Spiral, add this sink's audience:</p>

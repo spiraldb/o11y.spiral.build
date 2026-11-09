@@ -8,18 +8,15 @@
 }
 .console {
   --sidebar-width: 240px;
-  --sidebar-current: var(--sp-surface-raised);
-  --sidebar-hover: color-mix(in srgb, var(--sp-surface-raised) 60%, transparent);
+  /* Ink tints rather than lighter surfaces, so the same rule reads in both themes. */
+  --sidebar-current: color-mix(in srgb, var(--sp-ink) 8%, transparent);
+  --sidebar-hover: color-mix(in srgb, var(--sp-ink) 4%, transparent);
   --page-gutter: 12px;
   display: grid;
   grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
   height: 100dvh;
   min-height: 0;
   background: var(--sp-surface);
-}
-.sp-theme[data-appearance="dark"] .console {
-  --sidebar-current: color-mix(in srgb, var(--sp-ink) 11%, transparent);
-  --sidebar-hover: color-mix(in srgb, var(--sp-ink) 6%, transparent);
 }
 .console-main {
   display: grid;
@@ -44,7 +41,7 @@
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  background: var(--sp-surface-shade);
+  background: var(--sp-surface);
   border-right: 1px solid var(--sp-line);
   overflow: hidden;
 }
@@ -130,24 +127,22 @@ button.sidebar-row:hover {
 .sidebar-row[aria-disabled="true"] .icon {
   color: var(--sp-ink-faint);
 }
-.sidebar-label {
-  margin: 14px 8px 4px;
-  color: var(--sp-ink-muted);
-  font-family: var(--sp-font-mono);
-  font-size: 11px;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+/* Separates the signal explorers from the sink's Settings. */
+.sidebar-gap {
+  height: 1px;
+  flex: none;
+  margin: 7px 8px;
+  background: var(--sp-line);
+}
+/* The sink switcher scopes everything below it. */
+.sidebar-scope {
+  flex: none;
+  padding: 0 8px 8px;
 }
 .sidebar-grow,
 .page-grow,
 .topbar-grow {
   flex: 1;
-}
-.sidebar-toggle {
-  color: var(--sp-ink-muted);
-}
-.sidebar-kbd {
-  margin-left: auto;
 }
 .sidebar-foot {
   display: flex;
@@ -160,34 +155,36 @@ button.sidebar-row:hover {
 .sidebar-home:focus-visible,
 .sidebar-row:focus-visible,
 .sidebar-account:focus-visible,
-.sink-switch:focus-within,
+.sink-switch:focus-visible,
 .page-menu:focus-visible,
+.page-sidebar-toggle:focus-visible,
 .sidebar-close:focus-visible {
   outline: 2px solid var(--sp-accent-ink);
   outline-offset: -2px;
 }
 
-/* The sink picker: a native select stretched over a two-line label. */
+/* The sink switcher: the current sink as a two-line button that opens the sink menu. */
 .sink-switch {
-  position: relative;
   display: flex;
   align-items: center;
   gap: 10px;
+  width: 100%;
   height: 44px;
   padding: 0 8px;
+  border: 1px solid var(--sp-edge);
   border-radius: var(--sp-radius);
+  background: var(--sp-surface-raised);
   color: var(--sp-ink);
-}
-.sink-switch:hover {
-  background: var(--sidebar-hover);
-}
-.sink-switch select {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  opacity: 0;
+  font: inherit;
+  text-align: left;
   cursor: pointer;
+}
+.sink-switch:hover,
+.sink-switch[data-state="open"] {
+  border-color: var(--sp-control-border);
+}
+.sink-menu {
+  min-width: 232px;
 }
 .sink-switch-mark,
 .sidebar-avatar {
@@ -286,6 +283,17 @@ button.sidebar-row:hover {
   letter-spacing: 0;
   line-height: 1;
 }
+.page-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  /* The header keeps its own text on one line; menus opened from here wrap normally. */
+  white-space: normal;
+}
+.page-actions:empty {
+  display: none;
+}
 .page-meta {
   display: flex;
   align-items: center;
@@ -299,6 +307,32 @@ button.sidebar-row:hover {
   overflow: hidden;
   text-overflow: ellipsis;
   font-family: var(--sp-font-mono);
+}
+/* Collapses the sidebar to icons. It leads the page header, where it stays put in both states. */
+.page-sidebar-toggle {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  margin-left: -6px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--sp-radius);
+  background: none;
+  color: var(--sp-ink-muted);
+  cursor: pointer;
+}
+.page-sidebar-toggle:hover {
+  background: var(--sidebar-hover);
+  color: var(--sp-ink);
+}
+.page-sidebar-toggle svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.25;
 }
 .page-menu,
 .sidebar-close {
@@ -362,7 +396,6 @@ button.sidebar-row:hover {
     --sidebar-width: 56px;
   }
   .console[data-sidebar="rail"] .sidebar-text,
-  .console[data-sidebar="rail"] .sidebar-kbd,
   .console[data-sidebar="rail"] .sink-switch-text,
   .console[data-sidebar="rail"] .sink-switch-chevron,
   .console[data-sidebar="rail"] .sidebar-account > .icon-sm {
@@ -391,22 +424,19 @@ button.sidebar-row:hover {
     justify-content: center;
     padding: 0;
   }
-  .console[data-sidebar="rail"] .sidebar-label {
-    height: 1px;
-    margin: 13px 8px 12px;
-    overflow: hidden;
-    background: var(--sp-line);
+  .console[data-sidebar="rail"] .sink-switch {
+    border-color: transparent;
+    background: none;
   }
 }
 @media (min-width: 768px) and (max-width: 1199px) {
   .console {
     --sidebar-width: 56px;
   }
-  .sidebar-toggle {
+  .page-sidebar-toggle {
     display: none;
   }
   .sidebar-text,
-  .sidebar-kbd,
   .sink-switch-text,
   .sink-switch-chevron,
   .sidebar-account > .icon-sm {
@@ -435,11 +465,9 @@ button.sidebar-row:hover {
     justify-content: center;
     padding: 0;
   }
-  .sidebar-label {
-    height: 1px;
-    margin: 13px 8px 12px;
-    overflow: hidden;
-    background: var(--sp-line);
+  .sink-switch {
+    border-color: transparent;
+    background: none;
   }
 }
 
@@ -473,7 +501,7 @@ button.sidebar-row:hover {
     border: 0;
     background: var(--sp-overlay);
   }
-  .sidebar-toggle {
+  .page-sidebar-toggle {
     display: none;
   }
   .sidebar-close,

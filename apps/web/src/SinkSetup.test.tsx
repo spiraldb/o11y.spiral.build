@@ -13,6 +13,7 @@ import {
   show,
   signedIn,
   sink,
+  openSettingsSection,
 } from "./test-support.tsx";
 
 afterEach(() => {
@@ -62,7 +63,7 @@ it("enables chosen signals after creation in revision order and reports a signal
   fireEvent.click(screen.getByLabelText(/^Metrics/));
   fireEvent.click(screen.getByRole("button", { name: "Create sink" }));
 
-  await screen.findByRole("heading", { name: "Sink management" });
+  await screen.findByRole("heading", { name: "Collector setup" });
   const id = current!.id;
   expect(bodies).toEqual([
     {
@@ -74,7 +75,8 @@ it("enables chosen signals after creation in revision order and reports a signal
   ]);
   expect(screen.getByText("Some signals were not enabled")).toBeTruthy();
   expect(screen.getByText(/Metrics could not be enabled/)).toBeTruthy();
-  const destinations = screen.getByRole("table", { name: "Signal destinations" });
+  await openSettingsSection("General");
+  const destinations = await screen.findByRole("list", { name: "Signal destinations" });
   expect(within(destinations).getByText(/spans/)).toBeTruthy();
   expect(within(destinations).getByRole("button", { name: "Enable metrics" })).toBeTruthy();
 });
@@ -103,7 +105,7 @@ it("checks for arriving data only when asked, with one-row reads over a bounded 
       .filter(([input]) => String(input).endsWith(suffix))
       .map(([, init]) => JSON.parse(String(init?.body)));
   show(f.runtime);
-  await openSinkView("Manage");
+  await openSettingsSection("Collector");
   const check = await screen.findByRole("button", { name: "Check for data" });
   const before = calls("/logs/search").length;
   expect(calls("/traces/search")).toHaveLength(0);

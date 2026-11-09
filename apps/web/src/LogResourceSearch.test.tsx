@@ -137,7 +137,7 @@ it("shows explicit native null/empty/whitespace values and separate exact record
 it("imports every v2 filter without query or loss, keeps definitions through edits and sends exact generated request values", async () => {
   const f = fixture(signedIn, base);
   show(f.runtime);
-  fireEvent.click(await screen.findByText("Advanced filters"));
+  fireEvent.click(await screen.findByText("Filter"));
   await screen.findByRole("button", { name: "Add resource filter" });
   await waitFor(() =>
     expect(
@@ -201,7 +201,7 @@ it("cancels a resource-filter query on value edits and never restores late rows 
     return base(input);
   });
   show(f.runtime);
-  fireEvent.click(await screen.findByText("Advanced filters"));
+  fireEvent.click(await screen.findByText("Filter"));
   await waitFor(() =>
     expect(
       (

@@ -1,12 +1,20 @@
-import { useMemo, useState, type FormEvent } from "react";
+import { useId, useMemo, useRef, useState, type FormEvent } from "react";
 import type { Objects } from "@o11y/api";
-import { Button, Callout } from "@spiraldb/react/controls";
+import {
+  Button,
+  Callout,
+  Field,
+  NativeSelect,
+  TextField,
+} from "@spiraldb/react/controls";
 import { ScatterPlot, type PlotSeries } from "@spiraldb/react/charts";
 import type { BrowserRuntime } from "./auth.ts";
 import { errorMessage } from "./errors.ts";
 import { timestamp } from "./logs.tsx";
 import { compactTime } from "./log-table.tsx";
 import "./metrics.css";
+import { QueryField, TimeRange, type QueryToken } from "./query-bar.tsx";
+import { PageActions } from "./shell.tsx";
 import { explicitQueryPolicy, useScopedQuery } from "./queries.ts";
 
 import { doubleText, plotValue } from "./metric-values.ts";
@@ -131,6 +139,8 @@ function RawMetricsExplorer({
 }) {
   const [name, setName] = useState(initialName);
   const [selectorMode, setSelectorMode] = useState<"name" | "series">("name");
+  const formId = useId();
+  const filterMenu = useRef<HTMLDetailsElement>(null);
   const [minutes, setMinutes] = useState(initialMinutes);
   const [service, setService] = useState(initialService);
   const [limit, setLimit] = useState("200");
@@ -184,6 +194,34 @@ function RawMetricsExplorer({
     ? selection
     : (seriesKeys[0] ?? "");
   const plot = useMemo(() => preparePlot(data?.points ?? [], key), [data, key]);
+  const openFilters = () => {
+    if (filterMenu.current) filterMenu.current.open = true;
+  };
+  const tokens: QueryToken[] = [];
+  if (selectorMode === "series")
+    tokens.push({
+      id: "selector",
+      name: "match",
+      operator: "",
+      value: "series key",
+      clear: () => edit(() => setSelectorMode("name")),
+    });
+  if (service)
+    tokens.push({
+      id: "service",
+      name: "service.name",
+      operator: "=",
+      value: service,
+      clear: () => edit(() => setService("")),
+    });
+  if (limit !== "200")
+    tokens.push({
+      id: "limit",
+      name: "limit",
+      operator: "",
+      value: limit,
+      clear: () => edit(() => setLimit("200")),
+    });
   if (!sink.metrics) return null;
   return (
     <section
@@ -193,96 +231,96 @@ function RawMetricsExplorer({
       <h2 id="metrics-heading" className="sr-only">
         Explore metric points
       </h2>
-      <form className="log-query" onSubmit={submit} noValidate>
-        <label className="log-query-field">
-          <span className="log-query-key" aria-hidden="true">
-            by
-          </span>
-          <select
-            aria-label="Metric selector"
-            value={selectorMode}
-            onChange={(event) =>
-              edit(() =>
-                setSelectorMode(event.target.value as "name" | "series"),
-              )
-            }
-          >
-            <option value="name">Exact metric name</option>
-            <option value="series">Exact series key</option>
-          </select>
-        </label>
-        <label
-          className="log-query-text"
-          title={
-            selectorMode === "series"
-              ? "Versioned canonical bytes in lowercase hex, up to 64 KiB decoded. Copy the full key from point details."
-              : "Exact and case sensitive."
-          }
-        >
-          <span className="log-query-key" aria-hidden="true">
-            {selectorMode === "name" ? "metric" : "series"}
-          </span>
+      <form id={formId} className="query-row" onSubmit={submit} noValidate>
+        <QueryField tokens={tokens} onEdit={openFilters}>
           <input
             aria-label={
               selectorMode === "name" ? "Exact metric name" : "Exact series key"
+            }
+            title={
+              selectorMode === "series"
+                ? "Versioned canonical bytes in lowercase hex, up to 64 KiB decoded. Copy the full key from point details."
+                : "Exact and case sensitive."
             }
             value={name}
             onChange={(event) => edit(() => setName(event.target.value))}
             placeholder={
               selectorMode === "name"
-                ? "http.server.request.duration"
-                : "Canonical lowercase hex key"
+                ? "Exact metric name, such as http.server.request.duration"
+                : "Canonical lowercase hex series key"
             }
             spellCheck={false}
           />
-        </label>
-        <label className="log-query-field">
-          <span className="log-query-key" aria-hidden="true">
-            service.name
-          </span>
-          <input
-            aria-label="Metric service name"
-            value={service}
-            onChange={(event) => edit(() => setService(event.target.value))}
-            placeholder="All services"
-            spellCheck={false}
-          />
-        </label>
-        <label className="log-query-field">
-          <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-            <circle cx="8" cy="8" r="6" />
-            <path d="M8 4.5V8l2.5 1.5" />
-          </svg>
-          <select
-            aria-label="Metric time window"
-            value={minutes}
-            onChange={(event) => edit(() => setMinutes(event.target.value))}
-          >
-            <option value="15">Last 15 minutes</option>
-            <option value="60">Last hour</option>
-            <option value="360">Last 6 hours</option>
-            <option value="1440">Last 24 hours</option>
-            <option value="10080">Last 7 days</option>
-          </select>
-        </label>
-        <label className="log-query-field">
-          <span className="log-query-key" aria-hidden="true">
-            limit
-          </span>
-          <input
-            className="trace-limit"
-            aria-label="Point limit"
-            type="number"
-            min={1}
-            max={1000}
-            step={1}
-            value={limit}
-            onChange={(event) => edit(() => setLimit(event.target.value))}
-          />
-        </label>
-        <Button type="submit" variant="primary" size="sm">
-          Search points
-        </Button>
+        </QueryField>
+        <details className="log-menu log-menu-end" ref={filterMenu}>
+          <summary>
+            <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+              <path d="M8 3.5v9M3.5 8h9" />
+            </svg>
+            Filter
+          </summary>
+          <div className="log-menu-panel">
+            <div className="log-advanced-grid">
+              <Field label="Match by">
+                <NativeSelect
+                  aria-label="Metric selector"
+                  value={selectorMode}
+                  onChange={(event) =>
+                    edit(() =>
+                      setSelectorMode(event.target.value as "name" | "series"),
+                    )
+                  }
+                >
+                  <option value="name">Exact metric name</option>
+                  <option value="series">Exact series key</option>
+                </NativeSelect>
+              </Field>
+              <Field
+                label="Service name"
+                hint="Exact and case sensitive. Whitespace is preserved."
+              >
+                <TextField
+                  mono
+                  aria-label="Metric service name"
+                  value={service}
+                  onChange={(event) =>
+                    edit(() => setService(event.target.value))
+                  }
+                  placeholder="All services"
+                  spellCheck={false}
+                />
+              </Field>
+              <Field label="Point limit">
+                <TextField
+                  type="number"
+                  min={1}
+                  max={1000}
+                  step={1}
+                  value={limit}
+                  onChange={(event) => edit(() => setLimit(event.target.value))}
+                />
+              </Field>
+            </div>
+          </div>
+        </details>
+        <PageActions>
+          <TimeRange>
+            <select
+              aria-label="Metric time window"
+              value={minutes}
+              onChange={(event) => edit(() => setMinutes(event.target.value))}
+            >
+              <option value="15">Last 15 minutes</option>
+              <option value="60">Last hour</option>
+              <option value="360">Last 6 hours</option>
+              <option value="1440">Last 24 hours</option>
+              <option value="10080">Last 7 days</option>
+            </select>
+          </TimeRange>
+          <Button type="submit" form={formId} variant="primary">
+            Search points
+          </Button>
+        </PageActions>
       </form>
       {validation ? (
         <div className="log-notices">

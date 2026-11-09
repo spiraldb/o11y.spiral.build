@@ -58,7 +58,7 @@ export function Documentation({ brand }: { brand: ReactNode }) {
           <p>
             Your Project choices follow both your permissions and the
             installation's approved access. Organization membership alone does
-            not grant Project access. In <strong>Manage</strong>, use
+            not grant Project access. In <strong>Settings</strong>, under <strong>General</strong>, use
             {" "}<strong>Configure access</strong> to review an active
             installation, then recheck access after changes.
           </p>
@@ -69,8 +69,8 @@ export function Documentation({ brand }: { brand: ReactNode }) {
           <ol>
             <li>
               With no sinks, the app opens <strong>Create a logs sink</strong>.
-              To add another sink, open <strong>Manage</strong> and select
-              {" "}<strong>New sink</strong>.
+              To add another sink, open the sink menu at the top of the
+              sidebar and select <strong>New sink</strong>.
             </li>
             <li>
               In <strong>Create a logs sink</strong>, enter a
@@ -85,14 +85,15 @@ export function Documentation({ brand }: { brand: ReactNode }) {
             <li>Select <strong>Create sink</strong>.</li>
           </ol>
           <p>
-            The app opens <strong>Manage</strong> for the new sink. Review its
+            The app opens the new sink's <strong>Settings</strong> at
+            {" "}<strong>Collector</strong>. Under <strong>General</strong>, review its
             Project, branch and logs Table path. Logs are enabled first.
             Select <strong>Enable traces</strong> or
             {" "}<strong>Enable metrics</strong> to add the corresponding Table
             in the same Project before sending those signals.
           </p>
           <p>
-            In <strong>Manage</strong>, open <strong>Sink settings</strong> to edit
+            In <strong>Settings</strong>, <strong>General</strong> lets you edit
             the name, allowed producers or <strong>Intake state</strong>, then select
             {" "}<strong>Save settings</strong>. Suspending intake stops new
             telemetry; it keeps the existing data in your Project.
@@ -108,7 +109,7 @@ export function Documentation({ brand }: { brand: ReactNode }) {
           </p>
           <ol>
             <li>
-              In <strong>Manage</strong>, open <strong>Collector setup</strong>.
+              In <strong>Settings</strong>, open <strong>Collector</strong>.
               In Spiral, configure the producer Workload for the exact HTTPS
               audience displayed there. Add its <code>work_</code> ID to the
               sink's <strong>Producer Workload ID</strong> field and save settings.
@@ -169,15 +170,17 @@ export function Documentation({ brand }: { brand: ReactNode }) {
           <h3>Logs</h3>
           <p>
             Select <strong>Logs</strong> and choose a <strong>Time window</strong>.
-            Optionally enter an exact <strong>Service name</strong> or literal,
-            case-sensitive <strong>Body contains</strong> text, then select
-            {" "}<strong>Search logs</strong>. Start with the service name you
-            just emitted and a window covering that request.
+            Type literal, case-sensitive message text in the search field, or
+            open <strong>Filter</strong> to set an exact <strong>Service
+            name</strong> or minimum severity, then select{" "}
+            <strong>Search logs</strong>. Start with the service name you just
+            emitted and a window covering that request. Active filters show as
+            tokens in the search field; remove one with its ×.
           </p>
           <p>
             Select a log message to open <strong>Record details</strong> with
             its original timestamps and identifiers. Open
-            {" "}<strong>Advanced filters</strong> to search by exact IDs,
+            {" "}<strong>Filter</strong> to search by exact IDs,
             filter resource columns or change the row limit. When traces are
             enabled, a record with a trace ID can open the matching trace.
             Results follow the stored order from one committed Table version.
