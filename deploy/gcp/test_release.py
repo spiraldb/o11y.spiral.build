@@ -174,6 +174,10 @@ class BackendReuseTest(unittest.TestCase):
                 self.assertEqual(self.reuse(image=image), "")
                 self.run.assert_not_called()
 
+    def test_reuses_backend_for_the_web_entry_page_and_public_assets(self):
+        changes = b"apps/web/index.html\0apps/web/public/icons/favicon.svg\0"
+        self.assertEqual(self.reuse(changes=changes, build_changes=changes), BACKEND)
+
     def test_falls_back_for_changes_outside_web_source_or_unknown_build_recipe(self):
         for options in (
             {"changes": b""},
@@ -183,6 +187,22 @@ class BackendReuseTest(unittest.TestCase):
         ):
             with self.subTest(options=options):
                 self.assertEqual(self.reuse(**options), "")
+                self.assertFalse(any("pull" in call.args[0] for call in self.run.call_args_list))
+
+    def test_falls_back_when_a_web_change_includes_a_file_outside_the_allowlist(self):
+        for path in (
+            b"apps/web/index.html.backup",
+            b"apps/web/publicity/asset.svg",
+            b"apps/web/package.json",
+            b"apps/web/vite.config.ts",
+            b"apps/sibling/src/index.html",
+            b"package-lock.json",
+            b"packages/api/index.ts",
+            b"contracts/o11y.yaml",
+            b"deploy/container/default.conf.template",
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(self.reuse(changes=b"apps/web/index.html\0" + path + b"\0"), "")
                 self.assertFalse(any("pull" in call.args[0] for call in self.run.call_args_list))
 
     def test_falls_back_for_invalid_image_provenance_or_unavailable_digest(self):

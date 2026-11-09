@@ -440,13 +440,15 @@ def revision_backend_image(revision: dict) -> str:
 
 
 def only_web_source_changed(before: str, after: str) -> bool:
+    # Report both paths when a file moves across the reuse boundary.
     changed = command(
         ["git", "diff", "--no-renames", "--name-only", "-z", before, after, "--"],
         10,
         "inspect release changes",
     )
     return bool(changed) and all(
-        path.startswith(b"apps/web/src/") for path in changed.removesuffix(b"\0").split(b"\0")
+        path == b"apps/web/index.html" or path.startswith((b"apps/web/src/", b"apps/web/public/"))
+        for path in changed.removesuffix(b"\0").split(b"\0")
     )
 
 

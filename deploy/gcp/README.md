@@ -121,10 +121,11 @@ against Git history.
 Leave the qualification branch managed by CI. If a run stops after qualification but before
 a deployment job queues, rerun that workflow to queue the latest qualified source.
 
-When all changed files are under `apps/web/src/`, the job can reuse the exact Linux/amd64
-backend digest from the revision serving 100% of traffic. It requires the reviewed backend
-build recipe and compares the pinned source with the build commit recorded in the image.
-If the serving image or its provenance cannot be verified, the job builds both images.
+When changes are limited to `apps/web/index.html` and files under `apps/web/src/` or
+`apps/web/public/`, the job can reuse the exact Linux/amd64 backend digest from the revision
+serving 100% of traffic. It requires the reviewed backend build recipe and compares the pinned
+source with the build commit recorded in the image. Changes outside those paths or an
+unverifiable serving image or provenance require both images to be built.
 
 The job always builds web and smoke-tests the pair before publishing. It rechecks any reused
 backend against the serving revision before staging the pair in a tagged revision with zero
