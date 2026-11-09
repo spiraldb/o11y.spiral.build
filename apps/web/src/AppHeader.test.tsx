@@ -9,8 +9,10 @@ afterEach(resetRuntimeFixtures);
 it("keeps Organization switching available without exposing the Organization ID in the header", async () => {
   const f = fixture(signedIn);
   show(f.runtime);
+  // With no sinks yet, the console opens sink setup.
+  await screen.findByRole("heading", { name: "Create a logs sink" });
   const header = within(screen.getByRole("banner"));
-  await header.findByText("Installed");
+  await header.findByText("Alex");
   expect(header.queryByText(/org_one/)).toBeNull();
   expect(header.queryByTitle("org_one")).toBeNull();
   fireEvent.click(header.getByRole("button", { name: "Change Organization" }));

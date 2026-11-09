@@ -29,12 +29,8 @@ import {
 import type { BrowserRuntime } from "./auth.ts";
 import { errorMessage } from "./errors.ts";
 import { ExplorationVisibility, useScopedQuery } from "./queries.ts";
-import {
-  sinkPath,
-  sinkViews,
-  useWorkspaceRoute,
-  type SinkView,
-} from "./routes.ts";
+import { sinkPath, useWorkspaceRoute, type SinkView } from "./routes.ts";
+import { ConsoleShell, Rail } from "./shell.tsx";
 import { TracesExplorer } from "./traces.tsx";
 import { LogsExplorer } from "./logs.tsx";
 import { AlertsExplorer } from "./alerts.tsx";
@@ -96,9 +92,13 @@ function useSave() {
 export function SinkWorkspace({
   runtime,
   installationAccess,
+  account,
+  notices,
 }: {
   runtime: BrowserRuntime;
   installationAccess: ReactNode;
+  account?: ReactNode;
+  notices?: ReactNode;
 }) {
   const scope = useSpiralQueryScope();
   const cache = useQueryClient();
@@ -160,120 +160,144 @@ export function SinkWorkspace({
     if (setupOpenedFromSink) navigate(-1);
     else navigate("/", { replace: true });
   };
-  return (
-    <div className="sink-console">
+  const topbar = (
+    <>
       {route.kind === "sink" ? (
-        <header className="sink-context">
-          <h1 className="sink-context-title">Telemetry workspace</h1>
-          <div className="sink-picker">
-            <Field label="Sink">
-              <NativeSelect
-                value={hasActiveChoice ? activeId : ""}
-                onChange={(event) => {
-                  const sinkId = event.currentTarget.value;
-                  if (sinkId) navigate(sinkPath(sinkId, route.view));
-                }}
-              >
-                {!hasActiveChoice ? (
-                  <option value="" disabled>
-                    {selected.isPending
-                      ? "Loading sink…"
-                      : "Selected sink unavailable"}
-                  </option>
-                ) : null}
-                {choices.map((sink) => (
-                  <option key={sink.id} value={sink.id}>
-                    {sink.id === currentSink?.id ? currentSink.name : sink.name}
-                  </option>
-                ))}
-              </NativeSelect>
-            </Field>
-          </div>
-          {currentSink ? (
-            <div className="sink-context-meta">
-              <p className="sink-project">
-                {currentSink.logsBinding.projectId} /{" "}
-                {currentSink.logsBinding.branch}
-              </p>
-              <Status tone={currentSink.lifecycle === "active" ? "ok" : "warn"}>
-                {currentSink.lifecycle}
-              </Status>
-            </div>
-          ) : null}
-          {list.hasNextPage ? (
-            <Button
-              size="sm"
-              variant="ghost"
-              loading={list.isFetchingNextPage}
-              onClick={() => void list.fetchNextPage()}
-            >
-              Load more sinks
-            </Button>
-          ) : null}
-        </header>
-      ) : null}
-      <div className="sink-content">
-        {showInstallationAccess ? installationAccess : null}
-        {route.kind !== "unknown" && list.isError ? (
-          <Callout tone="error" title="Could not load sinks">
-            <p>{errorMessage(list.error)}</p>
-            <Button onClick={() => void list.refetch()}>Retry sink list</Button>
-          </Callout>
-        ) : null}
-        {route.kind === "home" && list.isPending ? (
-          <p role="status">Loading sinks…</p>
-        ) : null}
-        {route.kind === "setup" ? (
-          <CreateSink
-            runtime={runtime}
-            onSaved={(sink) => {
-              saved(sink);
-              navigate(sinkPath(sink.id, "Manage"), {
-                replace: true,
-                state: { openCollector: true },
-              });
+        <label className="sink-switcher">
+          <span className="sr-only">Sink</span>
+          <NativeSelect
+            value={hasActiveChoice ? activeId : ""}
+            onChange={(event) => {
+              const sinkId = event.currentTarget.value;
+              if (sinkId) navigate(sinkPath(sinkId, route.view));
             }}
-            onCancel={
-              setupOpenedFromSink || sinks.length > 0 ? cancelSetup : undefined
-            }
-          />
-        ) : null}
-        {route.kind === "sink" && selected.isPending ? (
-          <p role="status">Loading sink…</p>
-        ) : null}
-        {route.kind === "sink" && selected.isError ? (
-          <Callout tone="error" title="Could not open sink">
-            <p>{errorMessage(selected.error)}</p>
-            <div className="inline-actions">
-              <Button onClick={() => void selected.refetch()}>Retry sink</Button>
-              <Button asChild>
-                <Link to="/">Back to workspace</Link>
-              </Button>
-            </div>
-          </Callout>
-        ) : null}
-        {route.kind === "sink" && currentSink ? (
-          <SelectedSink
-            key={currentSink.id}
-            sink={currentSink}
-            runtime={runtime}
-            view={route.view}
-            openCollector={state?.openCollector === true}
-            installationAccess={installationAccess}
-            onSaved={saved}
-            onReload={() => void selected.refetch()}
-          />
-        ) : null}
-        {route.kind === "unknown" ? (
-          <Callout tone="error" title="Page not found">
-            <p>Open the workspace to choose a sink.</p>
-            <Button asChild>
-              <Link to="/">Back to workspace</Link>
-            </Button>
-          </Callout>
-        ) : null}
-      </div>
-    </div>
+          >
+            {!hasActiveChoice ? (
+              <option value="" disabled>
+                {selected.isPending ? "Loading sink…" : "Selected sink unavailable"}
+              </option>
+            ) : null}
+            {choices.map((sink) => (
+              <option key={sink.id} value={sink.id}>
+                {sink.id === currentSink?.id ? currentSink.name : sink.name}
+              </option>
+            ))}
+          </NativeSelect>
+        </label>
+      ) : (
+        <span className="topbar-title">
+          {route.kind === "setup" ? "New sink" : "Observability"}
+        </span>
+      )}
+      {route.kind === "sink" && currentSink ? (
+        <div className="topbar-meta">
+          <Status tone={currentSink.lifecycle === "active" ? "ok" : "warn"}>
+            {currentSink.lifecycle === "active" ? "Intake active" : "Intake suspended"}
+          </Status>
+          <code title="Spiral Project / branch">
+            {currentSink.logsBinding.projectId} / {currentSink.logsBinding.branch}
+          </code>
+        </div>
+      ) : null}
+      {route.kind === "sink" && list.hasNextPage ? (
+        <Button
+          size="sm"
+          variant="ghost"
+          loading={list.isFetchingNextPage}
+          onClick={() => void list.fetchNextPage()}
+        >
+          Load more sinks
+        </Button>
+      ) : null}
+      <span className="topbar-grow" />
+      {account}
+    </>
+  );
+  const page = (children: ReactNode) => (
+    <div className="console-page">{children}</div>
+  );
+  return (
+    <ConsoleShell
+      rail={
+        <Rail
+          sinkId={route.kind === "sink" && currentSink ? currentSink.id : undefined}
+          current={
+            route.kind === "sink"
+              ? route.view
+              : route.kind === "setup"
+                ? "Setup"
+                : undefined
+          }
+        />
+      }
+      topbar={topbar}
+    >
+      {notices ? <div className="console-notices">{notices}</div> : null}
+      {route.kind === "sink" && currentSink ? (
+        <SelectedSink
+          key={currentSink.id}
+          sink={currentSink}
+          runtime={runtime}
+          view={route.view}
+          openCollector={state?.openCollector === true}
+          installationAccess={installationAccess}
+          onSaved={saved}
+          onReload={() => void selected.refetch()}
+        />
+      ) : (
+        page(
+          <>
+            {showInstallationAccess ? installationAccess : null}
+            {route.kind !== "unknown" && list.isError ? (
+              <Callout tone="error" title="Could not load sinks">
+                <p>{errorMessage(list.error)}</p>
+                <Button onClick={() => void list.refetch()}>Retry sink list</Button>
+              </Callout>
+            ) : null}
+            {route.kind === "home" && list.isPending ? (
+              <p role="status">Loading sinks…</p>
+            ) : null}
+            {route.kind === "setup" ? (
+              <CreateSink
+                runtime={runtime}
+                onSaved={(sink) => {
+                  saved(sink);
+                  navigate(sinkPath(sink.id, "Manage"), {
+                    replace: true,
+                    state: { openCollector: true },
+                  });
+                }}
+                onCancel={
+                  setupOpenedFromSink || sinks.length > 0 ? cancelSetup : undefined
+                }
+              />
+            ) : null}
+            {route.kind === "sink" && selected.isPending ? (
+              <p role="status">Loading sink…</p>
+            ) : null}
+            {route.kind === "sink" && selected.isError ? (
+              <Callout tone="error" title="Could not open sink">
+                <p>{errorMessage(selected.error)}</p>
+                <div className="inline-actions">
+                  <Button onClick={() => void selected.refetch()}>Retry sink</Button>
+                  <Button asChild>
+                    <Link to="/">Back to workspace</Link>
+                  </Button>
+                </div>
+              </Callout>
+            ) : null}
+            {route.kind === "unknown" ? (
+              <Callout tone="error" title="Page not found">
+                <p>Open the workspace to choose a sink.</p>
+                <Button asChild>
+                  <Link to="/">Back to workspace</Link>
+                </Button>
+              </Callout>
+            ) : null}
+          </>,
+        )
+      )}
+    </ConsoleShell>
   );
 }
 
@@ -329,23 +353,6 @@ function SelectedSink({
   };
   return (
     <>
-      <nav className="sink-views" aria-label="Sink workspace views">
-        {sinkViews.map((next) => (
-          <Button
-            key={next}
-            size="sm"
-            variant={view === next ? "secondary" : "ghost"}
-            asChild
-          >
-            <Link
-              to={sinkPath(sink.id, next)}
-              aria-current={view === next ? "page" : undefined}
-            >
-              {next}
-            </Link>
-          </Button>
-        ))}
-      </nav>
       {view === "Logs" || visited.has("Logs") ? (
         <ExplorationPanel isVisible={view === "Logs"}>
           <LogsExplorer
@@ -395,14 +402,7 @@ function SelectedSink({
         </ExplorationPanel>
       ) : null}
       {view === "Manage" ? (
-        <div className="sink-management">
-          <div className="sink-management-actions">
-            <Button size="sm" variant="secondary" asChild>
-              <Link to="/setup" state={{ setupOpenedFromSink: true }}>
-                New sink
-              </Link>
-            </Button>
-          </div>
+        <div className="console-page sink-management">
           <SinkDetails
             key={sink.revision}
             sink={sink}
