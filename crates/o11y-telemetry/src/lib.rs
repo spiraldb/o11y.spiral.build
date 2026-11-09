@@ -1,5 +1,6 @@
 //! Lossless OTLP intake and borrowed, typed projections. No aggregation or storage adapter.
 
+use bytes::Bytes;
 pub use opentelemetry_proto::tonic as otlp;
 use otlp::collector::{
     logs::v1::ExportLogsServiceRequest, metrics::v1::ExportMetricsServiceRequest,
@@ -15,18 +16,26 @@ use prost::Message;
 /// Immutable decoded request plus the original wire bytes, including unknown fields.
 /// Re-encoding a prost message alone does not preserve unknown fields.
 pub struct Request<T> {
-    raw: Vec<u8>,
+    raw: Bytes,
     message: T,
 }
 impl<T: Message + Default> Request<T> {
     /// Decode uncompressed protobuf. Admission byte/decompression limits belong to the caller.
     pub fn decode(raw: Vec<u8>) -> Result<Self, prost::DecodeError> {
-        let message = T::decode(raw.as_slice())?;
+        Self::decode_bytes(raw.into())
+    }
+    /// Decode an owned buffer while keeping its original bytes for archival or replay.
+    pub fn decode_bytes(raw: Bytes) -> Result<Self, prost::DecodeError> {
+        let message = T::decode(raw.clone())?;
         Ok(Self { raw, message })
     }
     /// Exact received bytes; use these for replay and archival.
     pub fn raw(&self) -> &[u8] {
         &self.raw
+    }
+    /// Transfer the original buffer into an accepted message.
+    pub fn into_raw(self) -> Bytes {
+        self.raw
     }
     /// Typed projection. Unknown future fields remain in `raw()`.
     pub fn message(&self) -> &T {

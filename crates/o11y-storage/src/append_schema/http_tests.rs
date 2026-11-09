@@ -30,7 +30,7 @@ use wiremock::{
 };
 
 use crate::{
-    SpiralLogsWriter, SpiralMetricsWriter, SpiralTracesWriter, StorageError, logs_schema,
+    LogWrite, SpiralLogsWriter, SpiralMetricsWriter, SpiralTracesWriter, StorageError, logs_schema,
     metrics_schema, resource_string_column, traces_schema,
 };
 
@@ -436,7 +436,7 @@ async fn temporary_schema_failure_exhausts_public_sdk_retry_without_writing() {
 }
 
 #[tokio::test]
-async fn configured_resource_promotion_uses_exact_schema_and_processor_before_publication() {
+async fn grouped_logs_with_configured_promotion_use_one_append_and_catalog_publication() {
     let definitions = vec![ResourceStringPromotion {
         column_name: "attr_service".into(),
         attribute_key: "service.name".into(),
@@ -457,7 +457,22 @@ async fn configured_resource_promotion_uses_exact_schema_and_processor_before_pu
     .with_resource_promotions(definitions.clone())
     .unwrap();
     let logs = Logs::decode(include_bytes!("../../../../fixtures/otel/logs.pb").to_vec()).unwrap();
-    writer.publish(&fixture.snapshot, &logs).await.unwrap();
+    writer
+        .publish_batch(
+            &fixture.snapshot,
+            &[
+                LogWrite {
+                    logs: &logs,
+                    accepted_at_unix_nanos: 41,
+                },
+                LogWrite {
+                    logs: &logs,
+                    accepted_at_unix_nanos: 42,
+                },
+            ],
+        )
+        .await
+        .unwrap();
     let requests = fixture.server.received_requests().await.unwrap();
     assert_eq!(
         requests

@@ -56,7 +56,7 @@ pub fn project_logs_for_schema(
 ) -> Result<RecordBatch, StorageError> {
     validate_promotion_processor(snapshot, values)?;
     let batch = project_logs(logs, snapshot, ingested_at_unix_nanos)?;
-    project_resource_columns(logs, batch, schema, values)
+    project_resource_columns([logs], batch, schema, values)
 }
 
 pub(crate) fn validate_promotion_processor(
@@ -96,8 +96,8 @@ fn selected<'a>(
         }))
 }
 
-pub(crate) fn project_resource_columns(
-    logs: &Logs,
+pub(crate) fn project_resource_columns<'a>(
+    logs: impl IntoIterator<Item = &'a Logs>,
     batch: RecordBatch,
     schema: &SchemaRef,
     values: &[ResourceStringPromotion],
@@ -110,49 +110,9 @@ pub(crate) fn project_resource_columns(
     // record order as project_logs. No owned row objects or protobuf scalar decoding loop.
     let mut groups = Vec::new();
     let mut column_bytes = vec![0usize; values.len()];
-    let mut bytes = values
-        .len()
-        .checked_mul(
-            batch
-                .num_rows()
-                .checked_add(1)
-                .and_then(|n| n.checked_mul(8))
-                .ok_or(StorageError::Invalid)?,
-        )
-        .ok_or(StorageError::Invalid)?;
     let mut rows = 0usize;
-    for group in &logs.message().resource_logs {
-        let count = group.scope_logs.iter().try_fold(0usize, |n, scope| {
-            n.checked_add(scope.log_records.len())
-                .ok_or(StorageError::Invalid)
-        })?;
-        if count == 0 {
-            continue;
-        }
-        rows = rows.checked_add(count).ok_or(StorageError::Invalid)?;
-        let mut strings = Vec::with_capacity(values.len());
-        for (index, value) in values.iter().enumerate() {
-            let string = selected(group.resource.as_ref(), &value.attribute_key)?;
-            let allocation = string
-                .map_or(0, str::len)
-                .checked_mul(count)
-                .and_then(|n| n.checked_add(count))
-                .ok_or(StorageError::Invalid)?;
-            bytes = bytes
-                .checked_add(allocation)
-                .filter(|n| *n <= MAX_PROMOTED_BYTES)
-                .ok_or(StorageError::Invalid)?;
-            column_bytes[index] = column_bytes[index]
-                .checked_add(
-                    string
-                        .map_or(0, str::len)
-                        .checked_mul(count)
-                        .ok_or(StorageError::Invalid)?,
-                )
-                .ok_or(StorageError::Invalid)?;
-            strings.push(string);
-        }
-        groups.push((count, strings));
+    for request in logs {
+        rows += collect_promotion_groups(request, values, &mut column_bytes, &mut groups)?;
     }
     if rows != batch.num_rows() {
         return Err(StorageError::Invalid);
@@ -161,9 +121,9 @@ pub(crate) fn project_resource_columns(
     let mut fields = batch.schema().fields().to_vec();
     for (index, value) in values.iter().enumerate() {
         let mut builder = StringBuilder::with_capacity(batch.num_rows(), column_bytes[index]);
-        for (count, strings) in &groups {
-            for _ in 0..*count {
-                builder.append_option(strings[index]);
+        for group in &groups {
+            for _ in 0..group.rows {
+                builder.append_option(group.strings[index]);
             }
         }
         let column: ArrayRef = Arc::new(builder.finish());
@@ -180,6 +140,48 @@ pub(crate) fn project_resource_columns(
     let promoted = RecordBatch::try_new(Arc::new(Schema::new(fields)), columns)
         .map_err(|_| StorageError::Unavailable)?;
     align_batch(promoted, Arc::clone(schema))
+}
+
+struct PromotionGroup<'a> {
+    rows: usize,
+    strings: Vec<Option<&'a str>>,
+}
+
+fn collect_promotion_groups<'a>(
+    logs: &'a Logs,
+    values: &[ResourceStringPromotion],
+    column_bytes: &mut [usize],
+    groups: &mut Vec<PromotionGroup<'a>>,
+) -> Result<usize, StorageError> {
+    // The preceding log projection bounds the sum of repeated Resource bytes. Each configured
+    // attribute key is unique, so the promoted strings can copy no more than those bytes in
+    // aggregate. Keep the existing per-request limit, which also charges Arrow buffer overhead.
+    let mut bytes = 8 * values.len();
+    let mut rows = 0;
+    for group in &logs.message().resource_logs {
+        let count: usize = group.scope_logs.iter().map(|s| s.log_records.len()).sum();
+        if count == 0 {
+            continue;
+        }
+        rows += count;
+        let mut strings = Vec::with_capacity(values.len());
+        for (index, value) in values.iter().enumerate() {
+            let string = selected(group.resource.as_ref(), &value.attribute_key)?;
+            let copied = string.map_or(0, str::len) * count;
+            // Eight bytes for the offset and one for validity conservatively cover each row.
+            bytes += copied + 9 * count;
+            if bytes > MAX_PROMOTED_BYTES {
+                return Err(StorageError::Invalid);
+            }
+            column_bytes[index] += copied;
+            strings.push(string);
+        }
+        groups.push(PromotionGroup {
+            rows: count,
+            strings,
+        });
+    }
+    Ok(rows)
 }
 
 #[cfg(test)]

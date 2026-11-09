@@ -1,7 +1,8 @@
 # Configured local/proxy runtime
 
 `o11y::runtime::configured_router()` composes the real generated control-plane
-routes and synchronous OTLP logs/traces/metrics intake over HTTP/protobuf and standard gRPC. It returns None only when no configured
+routes and OTLP logs, traces, and metrics intake over HTTP/protobuf and standard gRPC.
+The default intake publishes synchronously. It returns None only when no configured
 runtime variables are present; the caller can then serve the default health shell.
 Partial, invalid or unauthorized configuration returns an opaque startup error and
 must stop startup. It never converts such an error into an unconfigured shell.
@@ -50,6 +51,53 @@ policy without the required configuration fails closed.
 under a database lock. Set it to `verify` for rolling deployments after the database has
 been initialized. Verification requires the complete migration ledger to match and makes
 no schema changes at startup. See the [Cloud Run deployment guide](../deploy/gcp/README.md).
+
+## Buffered logs canary
+
+The deployed smoke uses synchronous Catalog publication. For the dedicated
+[US-East canary](https://github.com/spiraldb/o11y.spiral.build/issues/25), provision
+one Pub/Sub topic and attach its pull subscription before enabling the intake.
+Keep the dedicated active sink on its base logs schema for the pilot. Set the same
+`O11Y_PUBSUB_LOGS_SINK_ID` on both processes.
+
+| Process | Additional variable | Value |
+| --- | --- | --- |
+| `o11y` | `O11Y_PUBSUB_LOGS_TOPIC` | `projects/PROJECT/topics/TOPIC` |
+| `o11y logs-worker` | `O11Y_PUBSUB_LOGS_SUBSCRIPTION` | `projects/PROJECT/subscriptions/SUBSCRIPTION` |
+
+Both processes require the Application, database and platform settings above.
+On GCP, attach separate service identities. Grant the intake identity Pub/Sub
+Publisher on the topic and the worker identity Pub/Sub Subscriber on the
+subscription. The worker also needs the app database and renewable Spiral
+installation authority. Give it a continuously running process. Test the
+identities and subscription on synthetic data before enabling a service mirror.
+
+The intake accepts the canary's logs after Pub/Sub confirms the publish. The
+message retains the accepted sink revision, producer identity, timestamp and
+original protobuf. The revision identifies the destination, schema and
+processor. The worker collects compatible requests for up to two seconds,
+64 messages or 4 MiB of raw OTLP, subject to the writer's 10,000-row and
+16 MiB projected-data bounds. It checks current installation and sink authority
+and commits to the retained Table. It then acknowledges the messages. Traces,
+metrics and logs for other sinks use synchronous Catalog publication.
+
+Expect retries and occasional duplicates after ambiguous publication or lost
+acknowledgments. During a platform failure or suspension, uncommitted
+deliveries remain eligible for redelivery. Monitor the oldest unacknowledged
+message age against the subscription's retention limit. The worker logs
+aggregate committed rows, raw and projected bytes, and acceptance-to-commit
+age. Measure query visibility independently. To roll back a mirror, disable
+its Collector branch and drain the subscription before removing the worker.
+
+For local testing, set `O11Y_PUBSUB_EMULATOR_ENDPOINT` on each process to the
+official emulator's loopback HTTP URL including its port. The app uses
+anonymous credentials for that endpoint. Run the emulator tests with its
+URL in `O11Y_TEST_PUBSUB_EMULATOR`. The local qualification command starts the
+pinned emulator in Docker, runs the two fault tests, and stops its container.
+
+```sh
+deploy/local/pubsub-qualification.sh
+```
 
 ## Input byte-rate policy
 
@@ -144,7 +192,8 @@ OTLP keeps its own
 16-request/30-second/1-MiB limits and protobuf failures. HTTP and gRPC intake share the
 pre-authentication semaphore and full-request deadlines, then a 16 total / 8 per installation /
 4 per sink gate after exact producer, installation and enabled-signal checks, before body
-buffering or protobuf decoding. These permits cover synchronous publication. Scope pressure
+buffering or protobuf decoding. These permits cover the intake's durable acceptance step.
+Scope pressure
 returns retryable HTTP 503 / gRPC Unavailable; the pre-authentication HTTP overload remains 429. Standard gRPC
 method paths derive routing from the verified exact-sink audience in Authorization.
 The listener/proxy must support HTTP/2 (h2c on local loopback or TLS/ALPN publicly);

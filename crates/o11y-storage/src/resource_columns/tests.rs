@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use arrow_array::{Array, BinaryArray, StringArray};
+use arrow_array::{Array, BinaryArray, StringArray, UInt64Array};
 use arrow_schema::Schema;
 use o11y_model::{
     ClientId, ContractVersion, InstallationScope, OrgId, ProcessingRevision, SignalDestination,
@@ -15,6 +15,7 @@ use prost::Message;
 use uuid::Uuid;
 
 use super::*;
+use crate::{LogWrite, project_log_writes};
 fn definition(column: &str, key: &str) -> ResourceStringPromotion {
     ResourceStringPromotion {
         column_name: column.into(),
@@ -119,7 +120,7 @@ fn native_strings_preserve_context_order_empty_missing_and_nonstring_without_cha
     let snapshot = snapshot(&defs);
     let original = project_logs(&logs, &snapshot, 19).unwrap();
     let projected =
-        project_resource_columns(&logs, original.clone(), &schema(&defs), &defs).unwrap();
+        project_resource_columns([&logs], original.clone(), &schema(&defs), &defs).unwrap();
     for field in original.schema().fields() {
         assert!(Arc::ptr_eq(
             original.column_by_name(field.name()).unwrap(),
@@ -193,6 +194,73 @@ fn duplicate_selected_keys_are_invalid_but_unselected_data_is_retained() {
         assert!(project_logs_for_schema(&input, &snapshot(&[]), 1, &schema(&[]), &[]).is_ok());
     }
 }
+
+#[test]
+fn grouped_projection_preserves_acceptance_times_provenance_and_resource_order() {
+    let defs = [definition("attr_env", "env")];
+    let first = logs(vec![(
+        vec![attribute("env", Value::StringValue("prod".into()))],
+        2,
+    )]);
+    let empty = logs(vec![]);
+    let second = logs(vec![(
+        vec![attribute("env", Value::StringValue("dev".into()))],
+        1,
+    )]);
+    let writes = [
+        LogWrite {
+            logs: &first,
+            accepted_at_unix_nanos: 71,
+        },
+        LogWrite {
+            logs: &empty,
+            accepted_at_unix_nanos: 72,
+        },
+        LogWrite {
+            logs: &second,
+            accepted_at_unix_nanos: 73,
+        },
+    ];
+    let snapshot = snapshot(&defs);
+    let batch = project_log_writes(&writes, &snapshot).unwrap();
+    let batch =
+        project_resource_columns(writes.iter().map(|w| w.logs), batch, &schema(&defs), &defs)
+            .unwrap();
+    assert_eq!(batch.num_rows(), 3);
+    for (column, expected) in [
+        ("ingested_at_unix_nano", [71, 71, 73]),
+        ("time_unix_nano", [11; 3]),
+        ("observed_time_unix_nano", [0; 3]),
+        ("sink_revision", [snapshot.reference.revision.0.0; 3]),
+    ] {
+        let actual = batch
+            .column_by_name(column)
+            .unwrap()
+            .as_any()
+            .downcast_ref::<UInt64Array>()
+            .unwrap();
+        assert_eq!(actual.values().as_ref(), &expected, "{column}");
+    }
+    let processing = &snapshot.destinations[0].processing;
+    let sink_id = snapshot.reference.id.to_string();
+    let schema_revision = processing.schema.to_string();
+    let processor_revision = processing.processor.to_string();
+    for (column, expected) in [
+        ("sink_id", [sink_id.as_str(); 3]),
+        ("schema_revision", [schema_revision.as_str(); 3]),
+        ("processor_revision", [processor_revision.as_str(); 3]),
+        ("attr_env", ["prod", "prod", "dev"]),
+    ] {
+        let actual = batch
+            .column_by_name(column)
+            .unwrap()
+            .as_any()
+            .downcast_ref::<StringArray>()
+            .unwrap();
+        assert!(actual.iter().eq(expected.into_iter().map(Some)), "{column}");
+    }
+}
+
 #[test]
 fn malformed_configuration_and_incompatible_schema_fail_without_coercion() {
     let defs = [definition("attr_env", "env")];
