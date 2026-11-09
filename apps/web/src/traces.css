@@ -1,0 +1,217 @@
+.trace-explorer {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.trace-limit {
+  width: 4rem !important;
+}
+.trace-workspace {
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(0, 1fr);
+  min-height: 0;
+}
+.trace-workspace[data-split="true"] {
+  grid-template-columns: minmax(24rem, 36%) minmax(0, 1fr);
+}
+.trace-workspace[data-split="true"] .trace-pane + .trace-pane {
+  border-left: 1px solid var(--sp-line);
+}
+.trace-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.trace-pane-status,
+.trace-empty {
+  margin: 0;
+  padding: 12px;
+  color: var(--sp-ink-muted);
+}
+.trace-limit-note {
+  color: var(--log-warn, #f2994a);
+}
+.trace-lookup-head code {
+  overflow: hidden;
+  min-width: 6rem;
+  color: var(--sp-ink-body);
+  font-family: var(--sp-font-mono);
+  font-size: 11px;
+  text-overflow: ellipsis;
+}
+.trace-lookup-head .hint {
+  display: none;
+}
+.trace-lookup-body,
+.trace-table-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+/* Duration scatter. */
+.trace-scatter {
+  flex: none;
+  padding: 8px 12px 4px 56px;
+  border-bottom: 1px solid var(--sp-line);
+}
+.trace-scatter-plot {
+  position: relative;
+  height: 110px;
+  border-bottom: 1px solid var(--sp-edge);
+  border-left: 1px solid var(--sp-edge);
+}
+.trace-scatter-y {
+  position: absolute;
+  right: calc(100% + 6px);
+  color: var(--sp-ink-faint);
+  font-family: var(--sp-font-mono);
+  font-size: 10px;
+  white-space: nowrap;
+}
+.trace-point {
+  position: absolute;
+  width: 6px;
+  height: 6px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--sp-accent-ink);
+  opacity: 0.7;
+  transform: translate(-3px, 3px);
+  cursor: pointer;
+}
+.trace-point[data-error] {
+  background: #f26a6b;
+  opacity: 0.9;
+}
+.trace-point[data-selected] {
+  outline: 2px solid var(--sp-ink);
+  opacity: 1;
+}
+.trace-scatter-axis {
+  display: flex;
+  justify-content: space-between;
+  padding-top: 2px;
+  color: var(--sp-ink-faint);
+  font-size: 10px;
+}
+
+.trace-mono {
+  font-family: var(--sp-font-mono);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.trace-operation {
+  color: var(--sp-ink);
+  font-weight: 500;
+}
+.trace-service {
+  color: var(--sp-ink-muted);
+}
+.trace-duration {
+  display: grid;
+  gap: 2px;
+  min-width: 5rem;
+  font-family: var(--sp-font-mono);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.trace-duration i {
+  height: 3px;
+  border-radius: 1px;
+  background: var(--sp-accent-ink);
+  opacity: 0.6;
+}
+.trace-status[data-status="error"] {
+  color: #f26a6b;
+}
+.trace-relationship {
+  display: block;
+  font-size: 11px;
+}
+.trace-id-link {
+  display: block;
+  overflow: hidden;
+  max-width: 9rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--sp-accent-ink);
+  font-family: var(--sp-font-mono);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.trace-span-ids dd .trace-id-link {
+  max-width: none;
+}
+.trace-id-link:hover {
+  color: var(--sp-ink);
+  text-decoration: underline;
+}
+.trace-span-ids > summary {
+  color: var(--sp-ink-faint);
+  font-size: 11px;
+  cursor: pointer;
+}
+.trace-span-ids dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 2px 10px;
+  margin: 4px 0;
+  font-family: var(--sp-font-mono);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.trace-span-ids dt {
+  color: var(--sp-ink-muted);
+}
+.trace-span-ids dd {
+  margin: 0;
+}
+.trace-correlation {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+@media (max-width: 900px) {
+  .trace-workspace[data-split="true"] {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .trace-workspace[data-split="true"] .trace-pane + .trace-pane {
+    border-top: 1px solid var(--sp-line);
+    border-left: 0;
+  }
+}
+
+.trace-workspace[data-split="true"] .trace-status-column {
+  display: none;
+}
+.data-table tr[data-error] .trace-operation {
+  color: #f26a6b;
+}
+.trace-span-ids:not([open]) {
+  display: inline;
+  margin-left: 8px;
+}
+.trace-span-ids > summary {
+  display: inline;
+  list-style: none;
+}
+.trace-span-ids > summary::-webkit-details-marker {
+  display: none;
+}
+.trace-span-ids > summary:hover {
+  color: var(--sp-accent-ink);
+}

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { useLocation } from "react-router";
 import { QueryClient } from "@tanstack/react-query";
 import { Button, Callout, Status } from "@spiraldb/react/controls";
@@ -150,21 +150,58 @@ function ConnectedApp({
   const hasActiveInstallation =
     signedIn && !installation.isError &&
     installation.data?.installation?.status === "active";
-  return (
-    <div
-      className={
-        hasActiveInstallation ? "application console-application" : "application"
-      }
-    >
-      <header className="masthead">
-        <div className="console-brand-group">
-          <Brand />
-          {hasActiveInstallation ? (
-            <div className="console-organization">
-              <Status tone="ok">Installed</Status>
+  const changeOrganization = () => {
+    setActionError(undefined);
+    void auth
+      .signIn({ prompt: "consent", returnTo: "/" })
+      .catch(() => setActionError("Could not open Spiral sign-in. Try again."));
+  };
+  const signOut = () => {
+    setActionError(undefined);
+    void auth
+      .signOut()
+      .catch(() => setActionError("Could not finish signing out. Try again."));
+  };
+  const notices = (
+    <>
+      {callbackFailure && auth.status !== "error" ? (
+        <Callout tone="error" title="Spiral sign-in did not complete">
+          {authMessage(callbackFailure)}
+        </Callout>
+      ) : null}
+      {actionError ? (
+        <Callout tone="error" title="Account action failed">
+          {actionError}
+        </Callout>
+      ) : null}
+    </>
+  );
+  if (hasActiveInstallation)
+    return (
+      <div className="application console-application">
+        <InstallationAccess
+          runtime={runtime}
+          notices={callbackFailure || actionError ? notices : undefined}
+          account={
+            <div className="account-menu">
+              <span className="account-name" title={identity}>
+                {identity ?? "Signed in with Spiral"}
+              </span>
+              <Button size="sm" variant="ghost" onClick={changeOrganization}>
+                Change Organization
+              </Button>
+              <Button size="sm" variant="ghost" onClick={signOut}>
+                Sign out
+              </Button>
             </div>
-          ) : null}
-        </div>
+          }
+        />
+      </div>
+    );
+  return (
+    <div className="application">
+      <header className="masthead">
+        <Brand />
         <div className="account-actions">
           <DocumentationLink />
           {auth.status === "signed-in" ? (
@@ -172,35 +209,10 @@ function ConnectedApp({
               <span className="account-name">
                 {identity ?? "Signed in with Spiral"}
               </span>
-              <Button
-                size="sm"
-                onClick={() => {
-                  setActionError(undefined);
-                  void auth
-                    .signIn({ prompt: "consent", returnTo: "/" })
-                    .catch(() =>
-                      setActionError(
-                        "Could not open Spiral sign-in. Try again.",
-                      ),
-                    );
-                }}
-              >
+              <Button size="sm" onClick={changeOrganization}>
                 Change Organization
               </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={() => {
-                  setActionError(undefined);
-                  void auth
-                    .signOut()
-                    .catch(() =>
-                      setActionError(
-                        "Could not finish signing out. Try again.",
-                      ),
-                    );
-                }}
-              >
+              <Button size="sm" variant="ghost" onClick={signOut}>
                 Sign out
               </Button>
             </>
@@ -216,16 +228,7 @@ function ConnectedApp({
         </div>
       </header>
       <main className={auth.status === "signed-in" ? "workspace" : "welcome"}>
-        {callbackFailure && auth.status !== "error" ? (
-          <Callout tone="error" title="Spiral sign-in did not complete">
-            {authMessage(callbackFailure)}
-          </Callout>
-        ) : null}
-        {actionError ? (
-          <Callout tone="error" title="Account action failed">
-            {actionError}
-          </Callout>
-        ) : null}
+        {notices}
         {auth.status !== "signed-in" ? (
           <>
             <span className="eyebrow">
@@ -256,17 +259,15 @@ function ConnectedApp({
           </>
         ) : (
           <>
-            {!hasActiveInstallation ? (
-              <div className="workspace-heading">
-                <h1>Organization access</h1>
-                <Status tone="idle">
-                  {installation.isPending
-                    ? "Checking access"
-                    : (installation.data?.installation?.status ??
-                      "Installation needed")}
-                </Status>
-              </div>
-            ) : null}
+            <div className="workspace-heading">
+              <h1>Organization access</h1>
+              <Status tone="idle">
+                {installation.isPending
+                  ? "Checking access"
+                  : (installation.data?.installation?.status ??
+                    "Installation needed")}
+              </Status>
+            </div>
             {installation.isPending ? (
               <p role="status">Checking your Application installation…</p>
             ) : installation.isError ? (
@@ -282,12 +283,20 @@ function ConnectedApp({
           </>
         )}
       </main>
-      {hasActiveInstallation ? null : <Footer />}
+      <Footer />
     </div>
   );
 }
 
-function InstallationAccess({ runtime }: { runtime: BrowserRuntime }) {
+function InstallationAccess({
+  runtime,
+  account,
+  notices,
+}: {
+  runtime: BrowserRuntime;
+  account?: ReactNode;
+  notices?: ReactNode;
+}) {
   const installation = useInstallation();
   const scope = useSpiralQueryScope();
   const summary = installation.data?.installation;
@@ -341,6 +350,8 @@ function InstallationAccess({ runtime }: { runtime: BrowserRuntime }) {
       key={JSON.stringify(scope.key)}
       runtime={runtime}
       installationAccess={access}
+      account={account}
+      notices={notices}
     />
   ) : access;
 }

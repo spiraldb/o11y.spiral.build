@@ -26,6 +26,8 @@ export function useScopedQuery<T>(
     staleTime?: number;
     gcTime?: number;
   } = {},
+  /** Optional bounded polling; return false to stop. */
+  refetchInterval?: (data: T | undefined) => number | false,
 ) {
   const scope = useSpiralQueryScope();
   const isVisible = useContext(ExplorationVisibility);
@@ -36,6 +38,10 @@ export function useScopedQuery<T>(
     enabled: scope.enabled && enabled && isVisible,
     queryFn: ({ signal }) => scope.run(() => operation(signal), signal),
     ...policy,
+    ...(refetchInterval
+      ? { refetchInterval: (query: { state: { data: T | undefined } }) =>
+          refetchInterval(query.state.data) }
+      : {}),
   });
   useEffect(() => {
     if (!isVisible && result.fetchStatus !== "idle")

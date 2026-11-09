@@ -7,13 +7,7 @@ import {
   O11yUnsupportedQueryError,
   type Objects,
 } from "@o11y/api";
-import {
-  Button,
-  Callout,
-  Field,
-  NativeSelect,
-  TextField,
-} from "@spiraldb/react/controls";
+import { Button, Callout } from "@spiraldb/react/controls";
 import { TimeSeriesView, type TimeSeries } from "@spiraldb/react/charts";
 import type { BrowserRuntime } from "./auth.ts";
 import { errorMessage } from "./errors.ts";
@@ -211,14 +205,20 @@ export function MetricRangeExplorer({
     setRequestedName(next);
   };
   return (
-    <section className="signal-explorer panel" aria-labelledby="evaluated-metrics-heading">
-      <div className="section-heading">
-        <h2 id="evaluated-metrics-heading">Evaluate a metric range</h2>
-        <span className="hint">Prometheus float64 · milliseconds</span>
-      </div>
-      <form className="explorer-filters log-filters range-definition" onSubmit={load}>
-        <Field label="Raw metric name">
-          <TextField
+    <section
+      className="signal-explorer metrics-pane"
+      aria-labelledby="evaluated-metrics-heading"
+    >
+      <h2 id="evaluated-metrics-heading" className="sr-only">
+        Evaluate a metric range
+      </h2>
+      <form className="log-query" onSubmit={load} noValidate>
+        <label className="log-query-text" title="Exact OTLP metric name.">
+          <span className="log-query-key" aria-hidden="true">
+            metric
+          </span>
+          <input
+            aria-label="Raw metric name"
             value={name}
             onChange={(event) => {
               setName(event.target.value);
@@ -226,16 +226,21 @@ export function MetricRangeExplorer({
               setValidation(undefined);
             }}
             placeholder="Exact OTLP metric name"
-            required
+            spellCheck={false}
           />
-        </Field>
-        <Field
-          label="Evaluation resource service"
-          hint="Exact resource service.name before input limits; separate from PromQL label matching."
+        </label>
+        <label
+          className="log-query-field"
+          title="Exact resource service.name before input limits; separate from PromQL label matching."
         >
-          <TextField
+          <span className="log-query-key" aria-hidden="true">
+            service.name
+          </span>
+          <input
+            aria-label="Evaluation resource service"
             value={service}
-            placeholder="All resource services"
+            placeholder="All services"
+            spellCheck={false}
             onChange={(event) => {
               setService(event.target.value);
               setRequestedName(undefined);
@@ -243,38 +248,50 @@ export function MetricRangeExplorer({
               setValidation(undefined);
             }}
           />
-        </Field>
-        <Button type="submit">Load metric definition</Button>
+        </label>
+        <Button type="submit" size="sm">
+          Load metric definition
+        </Button>
       </form>
       {validation ? (
-        <Callout tone="error" title="Check metric name">
-          {validation}
-        </Callout>
+        <div className="log-notices">
+          <Callout tone="error" title="Check metric name">
+            {validation}
+          </Callout>
+        </div>
       ) : null}
       {!requestedName ? (
-        <p>
+        <p className="trace-empty">
           Load the exact raw name to choose an official exporter alias.
           Evaluation runs only when requested.
         </p>
       ) : definition.isPending || definition.isFetching ? (
-        <p role="status">Loading metric definition…</p>
+        <p className="trace-empty" role="status">
+          Loading metric definition…
+        </p>
       ) : definition.isError ? (
-        <Callout tone="error" title="Could not describe metric">
-          <p>{evaluatedError(definition.error)}</p>
-          <Button onClick={() => void definition.refetch()}>
-            Retry definition
-          </Button>
-        </Callout>
+        <div className="trace-pane-status">
+          <Callout tone="error" title="Could not describe metric">
+            <p>{evaluatedError(definition.error)}</p>
+            <Button onClick={() => void definition.refetch()}>
+              Retry definition
+            </Button>
+          </Callout>
+        </div>
       ) : definition.data?.metricName !== requestedName ? (
-        <Callout tone="error" title="Metric definition mismatch">
-          Reload the metric definition before evaluating.
-        </Callout>
+        <div className="trace-pane-status">
+          <Callout tone="error" title="Metric definition mismatch">
+            Reload the metric definition before evaluating.
+          </Callout>
+        </div>
       ) : !supported(definition.data) ? (
-        <Callout tone="error" title="Unsupported metric definition">
-          This view supports gauges, cumulative sums and classic cumulative
-          histograms with official aliases. Delta, exponential histograms and
-          summaries are unsupported.
-        </Callout>
+        <div className="trace-pane-status">
+          <Callout tone="error" title="Unsupported metric definition">
+            This view supports gauges, cumulative sums and classic cumulative
+            histograms with official aliases. Delta, exponential histograms and
+            summaries are unsupported.
+          </Callout>
+        </div>
       ) : (
         <RangeQuery
           key={`${sink.id}:${requestedName}:${requestedService ?? ""}:${definition.data.versionId}`}
@@ -355,10 +372,10 @@ function RangeQuery({
   };
   return (
     <div className="range-query">
-      <div className="explorer-filters">
-        <p>
-          <strong>{definition.metricName}</strong> · {definition.family} · unit{" "}
-          {definition.unit || "unspecified"}
+      <div className="metrics-definition">
+        <strong>{definition.metricName}</strong>
+        <span>
+          {definition.family} · unit {definition.unit || "unspecified"}
           {definition.aggregationTemporality
             ? ` · ${definition.aggregationTemporality}`
             : ""}
@@ -367,118 +384,144 @@ function RangeQuery({
               ? " · monotonic"
               : " · non-monotonic"
             : ""}
-        </p>
-        <p className="hint">
+        </span>
+        <span>
           Source resource service:{" "}
           {serviceName === undefined
             ? "All resource services"
             : JSON.stringify(serviceName)}
           . This selection applies before PromQL evaluation.
-        </p>
-        <details>
+        </span>
+        <span className="topbar-grow" />
+        <details className="log-menu log-menu-end">
           <summary>Definition snapshot and mapping</summary>
-          <Snapshot
-            tableId={definition.tableId}
-            versionId={definition.versionId}
-            engine={definition.engine}
-            mapping={definition.mapping}
-            protocolVersion={definition.protocolVersion}
-          />
-        </details>
-        <form className="stack-form" onSubmit={submit}>
-          <Field
-            label="Official metric alias"
-            hint="Returned by the official exporter mapping; choosing one resets the query."
-          >
-            <NativeSelect
-              value={alias}
-              onChange={(event) =>
-                edit(() => {
-                  setAlias(event.target.value);
-                  setQuery(aliasQuery(event.target.value));
-                })
-              }
-            >
-              {definition.aliases.map((name) => (
-                <option key={name} value={name}>
-                  {name}
-                </option>
-              ))}
-            </NativeSelect>
-          </Field>
-          <Field
-            label="PromQL query (advanced)"
-            hint="Every selector must use an official alias of this one raw metric."
-          >
-            <TextField
-              mono
-              value={query}
-              onChange={(event) => edit(() => setQuery(event.target.value))}
-              required
+          <div className="log-menu-panel metrics-snapshot">
+            <Snapshot
+              tableId={definition.tableId}
+              versionId={definition.versionId}
+              engine={definition.engine}
+              mapping={definition.mapping}
+              protocolVersion={definition.protocolVersion}
             />
-          </Field>
-          <div className="log-filters">
-            <Field label="Start milliseconds (inclusive)">
-              <TextField
-                mono
-                inputMode="numeric"
-                value={start}
-                onChange={(event) => edit(() => setStart(event.target.value))}
-                required
-              />
-            </Field>
-            <Field label="End milliseconds (inclusive)">
-              <TextField
-                mono
-                inputMode="numeric"
-                value={end}
-                onChange={(event) => edit(() => setEnd(event.target.value))}
-                required
-              />
-            </Field>
-            <Field label="Step milliseconds">
-              <TextField
-                mono
-                inputMode="numeric"
-                value={step}
-                onChange={(event) => edit(() => setStep(event.target.value))}
-                required
-              />
-            </Field>
           </div>
-          <p className="hint">
-            Nonnegative signed-decimal millisecond bounds, at most 7 days and
-            10,000 evaluation steps. The backend deadline is 20 seconds. Evaluated
-            values use Prometheus float64 precision and can round raw int64
-            values; inspect Raw points for exact OTLP values.
-          </p>
-          {validation ? (
-            <Callout tone="error" title="Check range query">
-              {validation}
-            </Callout>
-          ) : null}
-          <Button type="submit" variant="primary">
-            Run evaluated range
-          </Button>
-        </form>
+        </details>
       </div>
+      <form className="log-query metrics-builder" onSubmit={submit} noValidate>
+        <label
+          className="log-query-field"
+          title="Returned by the official exporter mapping; choosing one resets the query."
+        >
+          <span className="log-query-key" aria-hidden="true">
+            alias
+          </span>
+          <select
+            aria-label="Official metric alias"
+            value={alias}
+            onChange={(event) =>
+              edit(() => {
+                setAlias(event.target.value);
+                setQuery(aliasQuery(event.target.value));
+              })
+            }
+          >
+            {definition.aliases.map((name) => (
+              <option key={name} value={name}>
+                {name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label
+          className="log-query-text metrics-promql"
+          title="Every selector must use an official alias of this one raw metric."
+        >
+          <span className="log-query-key" aria-hidden="true">
+            PromQL
+          </span>
+          <input
+            aria-label="PromQL query (advanced)"
+            value={query}
+            onChange={(event) => edit(() => setQuery(event.target.value))}
+            spellCheck={false}
+          />
+        </label>
+        <label className="log-query-field">
+          <span className="log-query-key" aria-hidden="true">
+            start ms
+          </span>
+          <input
+            aria-label="Start milliseconds (inclusive)"
+            inputMode="numeric"
+            value={start}
+            onChange={(event) => edit(() => setStart(event.target.value))}
+          />
+        </label>
+        <label className="log-query-field">
+          <span className="log-query-key" aria-hidden="true">
+            end ms
+          </span>
+          <input
+            aria-label="End milliseconds (inclusive)"
+            inputMode="numeric"
+            value={end}
+            onChange={(event) => edit(() => setEnd(event.target.value))}
+          />
+        </label>
+        <label className="log-query-field">
+          <span className="log-query-key" aria-hidden="true">
+            step ms
+          </span>
+          <input
+            className="trace-limit"
+            aria-label="Step milliseconds"
+            inputMode="numeric"
+            value={step}
+            onChange={(event) => edit(() => setStep(event.target.value))}
+          />
+        </label>
+        <Button type="submit" variant="primary" size="sm">
+          Run evaluated range
+        </Button>
+        <details className="log-menu log-menu-end">
+          <summary>Bounds</summary>
+          <p className="log-menu-panel">
+            Nonnegative signed-decimal millisecond bounds, at most 7 days and
+            10,000 evaluation steps. The backend deadline is 20 seconds.
+            Evaluated values use Prometheus float64 precision and can round raw
+            int64 values; inspect Raw points for exact OTLP values.
+          </p>
+        </details>
+      </form>
+      {validation ? (
+        <div className="log-notices">
+          <Callout tone="error" title="Check range query">
+            {validation}
+          </Callout>
+        </div>
+      ) : null}
       <div
-        className="explorer-results"
+        className="metrics-results"
         role="region"
         aria-label="Evaluated range results"
         tabIndex={0}
       >
         {!request ? (
-          <p>Choose a range and run the query. There is no automatic refresh.</p>
+          <p className="trace-empty">
+            Choose a range and run the query. There is no automatic refresh.
+          </p>
         ) : results.isPending ? (
-          <p role="status">Evaluating metric range…</p>
+          <p className="trace-empty" role="status">
+            Evaluating metric range…
+          </p>
         ) : results.isError ? (
-          <Callout tone="error" title="Could not evaluate metric range">
-            <p>{evaluatedError(results.error)}</p>
-            <Button onClick={() => void results.refetch()}>
-              Retry evaluated range
-            </Button>
-          </Callout>
+          <div className="trace-pane-status">
+            <Callout tone="error" title="Could not evaluate metric range">
+              <p>{evaluatedError(results.error)}</p>
+              <Button onClick={() => void results.refetch()}>
+                Retry evaluated range
+              </Button>
+            </Callout>
+          </div>
         ) : results.data ? (
           <RangeResult data={results.data} request={request} />
         ) : null}
@@ -533,9 +576,11 @@ function RangeResult({
     ) / 1000;
   return (
     <>
-      <p role="status">
-        {data.series.length} evaluated series · {sampleCount} samples
-      </p>
+      <div className="log-toolbar">
+        <strong role="status">
+          {data.series.length} evaluated series · {sampleCount} samples
+        </strong>
+      </div>
       {data.warnings.length ? (
         <Callout title="Evaluation warnings">
           <ul>
@@ -560,7 +605,7 @@ function RangeResult({
         </p>
       ) : (
         <>
-          <p className="hint">
+          <p className="metrics-plot-note">
             {plot.plotted} plotted, {plot.omitted} omitted. Non-finite values
             and values outside safe chart coordinates (±9,007,199,254,740,991)
             remain in the table as gaps. {plot.gapBreaks} line breaks mark
@@ -570,7 +615,7 @@ function RangeResult({
           {plot.plotted ? (
             <TimeSeriesView
               title="Evaluated metric range"
-              style={{ height: 340 }}
+              style={{ height: 300 }}
               series={plot.lines}
               xDomain={[0, span || 0.001]}
               timeOrigin={BigInt(request.startTimeUnixMillis) * 1_000_000n}
@@ -598,7 +643,7 @@ function RangeResult({
           initiallyOpen={data.series.length === 1}
         />
       ))}
-      <details>
+      <details className="metrics-snapshot">
         <summary>Evaluation snapshot and engine</summary>
         <Snapshot {...data} />
       </details>
@@ -622,6 +667,7 @@ function SeriesSamples({
     end = Math.min(start + pageSize, series.samples.length);
   return (
     <details
+      className="metrics-series"
       open={open}
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
@@ -634,8 +680,8 @@ function SeriesSamples({
             Samples {series.samples.length ? start + 1 : 0}–{end} of{" "}
             {series.samples.length}
           </p>
-          <div className="log-table-scroll">
-            <table className="log-table">
+          <div>
+            <table className="data-table">
               <caption>
                 Evaluated float64 samples for series {index + 1}; exact
                 millisecond strings and returned IEEE-754 bits.

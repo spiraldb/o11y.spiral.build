@@ -1,6 +1,17 @@
 import { defineConfig } from "vite";
 
 export default defineConfig({
+  build: {
+    rolldownOptions: {
+      // @spiraldb/react/table reaches the SPQL renderer catalog, whose lazy
+      // 3D family imports the optional `three` peer. Bundlers resolve lazy
+      // imports at build time, and this app never draws SPQL pictures, so
+      // shim the absent peer's named imports instead of installing three.js.
+      // TODO(ngates): drop once @spiraldb/react/table/core is released
+      // (spiraldb/spiraldb#9872) and the log table imports it.
+      shimMissingExports: true,
+    },
+  },
   server: {
     port: 5183,
     strictPort: true,
