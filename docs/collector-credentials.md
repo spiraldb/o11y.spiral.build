@@ -123,7 +123,10 @@ expires; the helper does not delete a credential while the Collector is using it
 
 ### Configure the bearer token file
 
-Start the helper and wait for the first successful renewal before starting the Collector.
+For a dedicated Collector, start the helper and wait for the first successful renewal before
+starting the Collector. For a shared Collector, use the
+[non-blocking startup settings](../deploy/container/README.md#run-a-cloud-run-token-sidecar-with-the-stock-collector).
+
 Mount the **whole token directory** read-only at `/var/run/o11y-token`, not just `access.token`:
 an individual file bind mount pins the replaced inode. Give the Collector's runtime UID read
 access. The example's 0700 directory and 0600 files normally require the helper and Collector

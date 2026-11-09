@@ -118,7 +118,7 @@ docker buildx build --load --platform linux/amd64 --target collector-token \
 
 Mount a shared Cloud Run in-memory volume at `/var/run/o11y-credentials`, writable by UID
 `10001` in the helper. Set `SPIRAL_WORKLOAD_ID` and `O11Y_SINK_ENDPOINT` for the exact producer
-and sink. Override the helper container command with `/bin/sh -ec` and pass this script:
+and sink. Run the script below as the argument to `/bin/sh -ec` in the helper container.
 
 ```sh
 token_directory=/var/run/o11y-credentials/token
@@ -128,10 +128,23 @@ exec /usr/local/bin/o11y-renew-collector-token \
   "$O11Y_SINK_ENDPOINT" "$token_directory"
 ```
 
-Point the Collector's `bearertokenauth.filename` at
-`/var/run/o11y-credentials/token/access.token`. Set `wait_for_token_file: true` and
-`retry_on_failure: {enabled: true, interval: 1s}` so the Collector waits for the first
-successful renewal. See the [Workload trust and renewal instructions](../../docs/collector-credentials.md#use-cloud-run-service-identity).
+For a Collector shared with Datadog, configure `bearertokenauth` to load the file in the
+background. The Collector can then start while the extension waits for Spiral credentials.
+
+```yaml
+filename: /var/run/o11y-credentials/token/access.token
+wait_for_token_file: false
+retry_on_failure: {enabled: true, interval: 1s, max_retries: 90}
+```
+
+Early Spiral exports can fail before the first token loads. If startup retries run out,
+the extension logs an error, reports a permanent component error, and stops waiting for the
+file. The helper exits after five failed exchanges. Before sharing a production Collector
+with an optional mirror, qualify cold starts and recovery from prolonged Spiral auth outages
+while verifying Datadog continues to export. A dedicated Collector can set
+`wait_for_token_file: true` to make token availability a startup requirement.
+[Collector startup implementation](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/v0.163.0/extension/bearertokenauthextension/bearertokenauth.go#L114-L142)
+· [Workload trust and renewal instructions](../../docs/collector-credentials.md#use-cloud-run-service-identity).
 
 ### Run the credentialless Prometheus worker
 
