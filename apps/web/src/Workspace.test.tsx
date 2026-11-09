@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   deferred,
@@ -14,6 +14,8 @@ import {
   show,
   signedIn,
   sink,
+  openSettingsSection,
+  openSinkMenu,
 } from "./test-support.tsx";
 import { searchRequest, timestamp } from "./logs.tsx";
 import { producerIds } from "./sinks.tsx";
@@ -138,16 +140,21 @@ describe("sink and logs workspace", () => {
     });
     show(f.runtime);
     await screen.findByText("first sink record");
-    const picker = screen.getByRole("combobox", { name: "Sink" }) as HTMLSelectElement;
-    expect(picker.value).toBe(sink.id);
-    fireEvent.click(screen.getByRole("button", { name: "Load more sinks" }));
-    await screen.findByRole("option", { name: "Secondary" });
-    expect(picker.value).toBe(sink.id);
+    expect(screen.getByRole("button", { name: `Sink: ${sink.name}` })).toBeTruthy();
+    const menu = await openSinkMenu();
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Load more sinks" }));
+    await waitFor(() =>
+      expect(menu.querySelector(`[data-sink-id="${second.id}"]`)).not.toBeNull(),
+    );
+    expect(
+      menu.querySelector(`[data-sink-id="${sink.id}"]`)?.getAttribute("aria-checked"),
+    ).toBe("true");
     expect(screen.getByText("first sink record")).toBeTruthy();
     expect(pageRequests).toEqual([{ pageSize: 50 }, { pageSize: 50, pageToken: "next-page" }]);
+    fireEvent.keyDown(menu, { key: "Escape" });
     await selectSink(second.id);
     await screen.findByText("second sink record");
-    expect(picker.value).toBe(second.id);
+    expect(screen.getByRole("button", { name: "Sink: Secondary" })).toBeTruthy();
     expect(screen.getByText("project_two / dev")).toBeTruthy();
     expect(screen.getByText("Intake suspended")).toBeTruthy();
     expect(screen.queryByText("first sink record")).toBeNull();
@@ -280,7 +287,7 @@ describe("sink and logs workspace", () => {
     await screen.findByRole("heading", { name: "Explore logs" });
     act(() => f.emit({ status: "signed-out" }));
     expect(screen.queryByRole("heading", { name: "Explore logs" })).toBeNull();
-    expect(screen.queryByRole("combobox", { name: "Sink" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Sink: / })).toBeNull();
   });
 
   it("updates settings with the exact expected revision through the generated PATCH route", async () => {
@@ -306,7 +313,7 @@ describe("sink and logs workspace", () => {
       target: { value: "suspended" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
-    await screen.findByRole("option", { name: "Production paused" });
+    await screen.findByRole("button", { name: "Sink: Production paused" });
     expect(updates).toEqual([
       {
         expectedRevision: "1",
@@ -382,11 +389,10 @@ describe("sink and logs workspace", () => {
     fireEvent.click(screen.getByRole("button", { name: "Create sink" }));
     await screen.findByText("Could not create sink");
     fireEvent.click(screen.getByRole("button", { name: "Create sink" }));
-    await screen.findByRole("heading", { name: "Sink management" });
-    const setup = screen.getByText("Collector setup", { selector: "summary" });
-    expect(setup.closest("details")?.open).toBe(true);
-    expect((screen.getByRole("combobox", { name: "Sink" }) as HTMLSelectElement).value)
-      .toBe(requests[0].id);
+    await screen.findByRole("heading", { name: "Collector setup" });
+    expect(window.location.pathname).toBe(
+      `/explore/${requests[0].id}/manage/collector`,
+    );
     expect(screen.queryByRole("heading", { name: "Explore logs" })).toBeNull();
     expect(requests).toHaveLength(2);
     expect(requests[1].id).toBe(requests[0].id);
@@ -458,8 +464,7 @@ describe("Collector producer origin", () => {
     expect(window.location.protocol).toBe("http:");
     show(f.runtime);
     await screen.findByText("local HTTP exploration");
-    await openSinkView("Manage");
-    fireEvent.click(screen.getByText("Collector setup", { selector: "summary" }));
+    await openSettingsSection("Collector");
     await screen.findByText("Set a public ingest address");
     expect(
       screen.getByText(/This deployment needs its public HTTPS ingest address/),
@@ -512,10 +517,8 @@ describe("Collector producer origin", () => {
     });
     try {
       show(f.runtime);
-      await openSinkView("Manage");
-      fireEvent.click(
-        await screen.findByText("Collector setup", { selector: "summary" }),
-      );
+      await openSettingsSection("Collector");
+      await screen.findByRole("heading", { name: "Collector setup" });
       fireEvent.click(
         screen.getByRole("button", { name: "Copy Collector configuration" }),
       );

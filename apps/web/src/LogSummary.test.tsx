@@ -132,12 +132,16 @@ it("zooms into a bucket as a fixed window that presets can clear", async () => {
   const zoomed = f.bodies("/logs/search")[1];
   expect([zoomed.startTimeUnixNano, zoomed.endTimeUnixNano]).toEqual(["6000", "7000"]);
   expect(f.bodies("/logs/summary")[1].startTimeUnixNano).toBe("6000");
-  expect(screen.getByText("Zoomed time window")).toBeTruthy();
-  expect((screen.getByLabelText("Time window") as HTMLSelectElement).value).toBe(
-    "correlation",
+  const picker = screen.getByLabelText("Time window") as HTMLSelectElement;
+  expect(picker.value).toBe("correlation");
+  expect(picker.selectedOptions[0].textContent).toMatch(/ UTC$/);
+  expect(picker.title).toContain("(6000–7000 ns)");
+  fireEvent.change(picker, { target: { value: "60" } });
+  await waitFor(() => expect(f.bodies("/logs/search")).toHaveLength(3));
+  const preset = f.bodies("/logs/search")[2];
+  expect(BigInt(preset.endTimeUnixNano) - BigInt(preset.startTimeUnixNano)).toBe(
+    3_600_000_000_000n,
   );
-  fireEvent.click(screen.getByRole("button", { name: "Clear zoom and use presets" }));
-  expect(screen.queryByText("Zoomed time window")).toBeNull();
   expect((screen.getByLabelText("Time window") as HTMLSelectElement).value).toBe("60");
 });
 

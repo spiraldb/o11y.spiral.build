@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { BrowserRouter } from "react-router";
 import { Theme } from "@spiraldb/react/theme";
 import { type AuthState } from "@spiraldb/sdk";
@@ -189,6 +189,16 @@ export async function openSinkView(view: "Logs" | "Traces" | "Metrics" | "Manage
   if (link.getAttribute("aria-current") !== "page") fireEvent.click(link);
 }
 
+/** Open a sub-page of the selected sink's Settings by its section link. */
+export async function openSettingsSection(
+  label: "General" | "Collector" | "Resource columns" | "Alerts",
+) {
+  await openSinkView("Manage");
+  const nav = await screen.findByRole("navigation", { name: "Settings sections" });
+  const link = within(nav).getByRole("link", { name: label });
+  if (link.getAttribute("aria-current") !== "page") fireEvent.click(link);
+}
+
 /** Open the account menu at the foot of the sidebar. */
 export async function openAccountMenu() {
   const trigger = await screen.findByRole("button", {
@@ -198,7 +208,19 @@ export async function openAccountMenu() {
   return screen.findByRole("menu");
 }
 
+/** Open the sink menu at the top of the sidebar. */
+export async function openSinkMenu() {
+  const trigger = await screen.findByRole("button", { name: /^Sink: / });
+  fireEvent.keyDown(trigger, { key: "Enter" });
+  return screen.findByRole("menu");
+}
+
 export async function selectSink(id: string) {
-  const picker = await screen.findByRole("combobox", { name: "Sink" });
-  fireEvent.change(picker, { target: { value: id } });
+  const menu = await openSinkMenu();
+  const item = await waitFor(() => {
+    const found = menu.querySelector<HTMLElement>(`[data-sink-id="${id}"]`);
+    if (!found) throw new Error(`Sink ${id} is not in the sink menu.`);
+    return found;
+  });
+  fireEvent.click(item);
 }
