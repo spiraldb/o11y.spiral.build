@@ -256,7 +256,7 @@ class ReleaseTest(unittest.TestCase):
             {"name": CONFIG.name, "etag": "observed", "traffic": [PREVIOUS.wire()]},
         )
 
-    def test_staging_updates_only_both_images_in_one_no_traffic_revision(self):
+    def test_staging_updates_both_images_and_declares_ingress_without_traffic(self):
         cloud = release.CloudRun(CONFIG)
         with patch.object(release, "command") as run:
             cloud.stage("c-aaaaaaaa-000001")
@@ -276,6 +276,7 @@ class ReleaseTest(unittest.TestCase):
                 f"--image={BACKEND}",
                 "--container=web",
                 f"--image={WEB}",
+                "--port=8080",
             ],
             360,
             "no-traffic deployment",

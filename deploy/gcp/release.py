@@ -307,6 +307,7 @@ class CloudRun:
                 f"--image={config.backend_image}",
                 "--container=web",
                 f"--image={config.web_image}",
+                "--port=8080",
             ],
             360,
             "no-traffic deployment",
