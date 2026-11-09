@@ -231,18 +231,19 @@ jobs:
           export_environment_variables: false
       - name: Set up gcloud
         uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3
-      - name: Check whether the pinned commit needs rollout
+      - name: Check rollout and pull a reusable backend
         id: preflight
         env:
           CLOUDSDK_AUTH_ACCESS_TOKEN: ${{ steps.preflight-auth.outputs.access_token }}
+          GCP_ARTIFACT_REGISTRY: ${{ vars.GCP_ARTIFACT_REGISTRY }}
         run: python3 deploy/gcp/release.py preflight
       - name: Read pinned Spiral revision
-        if: steps.preflight.outputs.deploy == 'true'
+        if: steps.preflight.outputs.deploy == 'true' && steps.preflight.outputs.backend == ''
         id: source
         run: |
           python3 -c 'import json, os; print("revision=" + json.load(open("toolchains/spiral-source.json"))["revision"], file=open(os.environ["GITHUB_OUTPUT"], "a"))'
       - name: Check out private development source
-        if: steps.preflight.outputs.deploy == 'true'
+        if: steps.preflight.outputs.deploy == 'true' && steps.preflight.outputs.backend == ''
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: spiraldb/spiraldb
@@ -250,13 +251,14 @@ jobs:
           path: .upstream/spiraldb
           token: ${{ secrets.SPIRAL_SOURCE_READ_TOKEN }}
           persist-credentials: false
-      - name: Build and smoke-test both Linux images
+      - name: Prepare and smoke-test the Linux image pair
         if: steps.preflight.outputs.deploy == 'true'
         env:
           GCP_ARTIFACT_REGISTRY: ${{ vars.GCP_ARTIFACT_REGISTRY }}
           O11Y_PLATFORM_API_URL: ${{ vars.O11Y_PLATFORM_API_URL }}
           O11Y_PLATFORM_AUTH_URL: ${{ vars.O11Y_PLATFORM_AUTH_URL }}
           O11Y_PLATFORM_RESOURCE_URL: ${{ vars.O11Y_PLATFORM_RESOURCE_URL }}
+          O11Y_REUSED_BACKEND: ${{ steps.preflight.outputs.backend }}
         run: |
           if [[ ! "$GCP_ARTIFACT_REGISTRY" =~ ^[a-z0-9-]+-docker\.pkg\.dev/[a-z0-9-]+/[a-z0-9-]+$ ]]; then
             echo '::error::Set GCP_ARTIFACT_REGISTRY to LOCATION-docker.pkg.dev/PROJECT/REPOSITORY.'
@@ -269,14 +271,19 @@ jobs:
           : "${O11Y_PLATFORM_API_URL:?Set O11Y_PLATFORM_API_URL in the gcp environment}"
           : "${O11Y_PLATFORM_AUTH_URL:?Set O11Y_PLATFORM_AUTH_URL in the gcp environment}"
           : "${O11Y_PLATFORM_RESOURCE_URL:?Set O11Y_PLATFORM_RESOURCE_URL in the gcp environment}"
-          spiral_context="$RUNNER_TEMP/spiral-linux-source"
-          python3 deploy/container/prepare_spiral_context.py .upstream/spiraldb "$spiral_context"
-          backend="o11y-backend:$O11Y_RELEASE_SHA"
+          backend="$O11Y_REUSED_BACKEND"
+          if [[ -z "$backend" ]]; then
+            spiral_context="$RUNNER_TEMP/spiral-linux-source"
+            python3 deploy/container/prepare_spiral_context.py .upstream/spiraldb "$spiral_context"
+            backend="o11y-backend:$O11Y_RELEASE_SHA"
+            docker buildx build --load --platform linux/amd64 \
+              --build-context "spiral-source=$spiral_context" \
+              --label "org.opencontainers.image.revision=$O11Y_RELEASE_SHA" \
+              -f deploy/container/backend.Dockerfile -t "$backend" .
+          else
+            printf 'Reusing serving backend %s.\n' "$backend"
+          fi
           web="o11y-web:$O11Y_RELEASE_SHA"
-          docker buildx build --load --platform linux/amd64 \
-            --build-context "spiral-source=$spiral_context" \
-            --label "org.opencontainers.image.revision=$O11Y_RELEASE_SHA" \
-            -f deploy/container/backend.Dockerfile -t "$backend" .
           docker buildx build --load --platform linux/amd64 \
             --build-arg "VITE_SPIRAL_CLIENT_ID=$O11Y_APP_CLIENT_ID" \
             --build-arg "VITE_SPIRAL_API_URL=$O11Y_PLATFORM_API_URL" \
@@ -298,9 +305,14 @@ jobs:
         id: images
         env:
           GCP_ARTIFACT_REGISTRY: ${{ vars.GCP_ARTIFACT_REGISTRY }}
+          O11Y_REUSED_BACKEND: ${{ steps.preflight.outputs.backend }}
         run: |
           gcloud auth configure-docker "${GCP_ARTIFACT_REGISTRY%%/*}" --quiet
           for image in backend web; do
+            if [[ "$image" == backend && -n "$O11Y_REUSED_BACKEND" ]]; then
+              printf 'backend=%s\n' "$O11Y_REUSED_BACKEND" >> "$GITHUB_OUTPUT"
+              continue
+            fi
             repository="$GCP_ARTIFACT_REGISTRY/o11y-$image"
             tag="$repository:$O11Y_RELEASE_SHA"
             docker tag "o11y-$image:$O11Y_RELEASE_SHA" "$tag"
@@ -317,4 +329,5 @@ jobs:
         env:
           O11Y_BACKEND_IMAGE: ${{ steps.images.outputs.backend }}
           O11Y_WEB_IMAGE: ${{ steps.images.outputs.web }}
+          O11Y_REUSED_BACKEND_REVISION: ${{ steps.preflight.outputs.backend_revision }}
         run: python3 deploy/gcp/release.py
