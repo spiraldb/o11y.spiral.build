@@ -61,7 +61,7 @@ async function start() {
   }
   root.render(
     <StrictMode>
-      <Theme appearance="dark">
+      <Theme appearance="dark" density="compact">
         <App
           runtime={runtime}
           configurationError={configurationError}

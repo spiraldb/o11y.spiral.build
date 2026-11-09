@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
   type FormEvent,
+  type ReactNode,
 } from "react";
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { continuationToken, type Objects } from "@o11y/api";
@@ -21,12 +22,13 @@ import { useSpiralQueryScope } from "@spiraldb/react/spiral";
 
 import type { BrowserRuntime } from "./auth.ts";
 import { errorMessage } from "./errors.ts";
-import { useScopedQuery } from "./queries.ts";
+import { ExplorationVisibility, useScopedQuery } from "./queries.ts";
 import { TracesExplorer } from "./traces.tsx";
 import { LogsExplorer } from "./logs.tsx";
 import { AlertsExplorer } from "./alerts.tsx";
 import { LogResourceColumns } from "./log-resource-columns.tsx";
 import type { LogCorrelationSelection } from "./log-correlation.ts";
+import "./workspace.css";
 
 const MetricsExplorer = lazy(() =>
   import("./metrics.tsx").then((module) => ({
@@ -79,22 +81,18 @@ function useSave() {
   return { busy, error, run };
 }
 
-export function SinkWorkspace({ runtime }: { runtime: BrowserRuntime }) {
+export function SinkWorkspace({
+  runtime,
+  installationAccess,
+}: {
+  runtime: BrowserRuntime;
+  installationAccess: ReactNode;
+}) {
   const scope = useSpiralQueryScope();
   const cache = useQueryClient();
   const [selectedId, setSelectedId] = useState<string>();
   const [creating, setCreating] = useState(false);
-  // Retiring context keeps the invocation key so draft edits do not remount/fetch.
-  const [selectedLogs, setSelectedLogs] = useState<{
-    sinkId: string;
-    invocation: string;
-    context?: Omit<LogCorrelationSelection, "invocation">;
-  }>();
-  const [selectedTrace, setSelectedTrace] = useState<{
-    sinkId: string;
-    traceId: string;
-    selection: number;
-  }>();
+  const [startWithCollector, setStartWithCollector] = useState(false);
   const listKey = [...scope.key, "o11y", "sinks"];
   const list = useInfiniteQuery({
     queryKey: listKey,
@@ -135,7 +133,6 @@ export function SinkWorkspace({ runtime }: { runtime: BrowserRuntime }) {
           <Button
             size="sm"
             onClick={() => {
-              setSelectedLogs(undefined);
               setCreating(true);
             }}
           >
@@ -166,7 +163,7 @@ export function SinkWorkspace({ runtime }: { runtime: BrowserRuntime }) {
                       }
                       aria-pressed={activeId === sink.id && !showCreate}
                       onClick={() => {
-                        setSelectedLogs(undefined);
+                        setStartWithCollector(false);
                         setSelectedId(sink.id);
                         setCreating(false);
                       }}
@@ -190,10 +187,14 @@ export function SinkWorkspace({ runtime }: { runtime: BrowserRuntime }) {
         )}
       </aside>
       <div className="sink-content">
+        {showCreate || !selected.data || selected.isError ? installationAccess : null}
         {showCreate ? (
           <CreateSink
             runtime={runtime}
-            onSaved={saved}
+            onSaved={(sink) => {
+              setStartWithCollector(true);
+              saved(sink);
+            }}
             onCancel={sinks.length ? () => setCreating(false) : undefined}
           />
         ) : activeId ? (
@@ -211,92 +212,201 @@ export function SinkWorkspace({ runtime }: { runtime: BrowserRuntime }) {
               </Button>
             </Callout>
           ) : selected.data ? (
-            <>
-              <SinkDetails
-                key={`${selected.data.id}:${selected.data.revision}`}
-                sink={selected.data}
-                runtime={runtime}
-                onSaved={saved}
-                onReload={() => void selected.refetch()}
-              />
-              <LogResourceColumns
-                key={`log-columns:${selected.data.id}`}
-                sink={selected.data}
-                runtime={runtime}
-                onRevisionSaved={() => void selected.refetch()}
-              />
-              {selected.data.metrics ? (
-                <Suspense
-                  fallback={<p role="status">Loading metric explorer…</p>}
-                >
-                  <MetricsExplorer
-                    key={`metrics:${selected.data.id}`}
-                    sink={selected.data}
-                    runtime={runtime}
-                  />
-                </Suspense>
-              ) : null}
-              <AlertsExplorer
-                key={`alerts:${selected.data.id}`}
-                sink={selected.data}
-                runtime={runtime}
-              />
-              <LogsExplorer
-                key={`logs:${selected.data.id}:${selectedLogs?.sinkId === selected.data.id ? selectedLogs.invocation : ""}`}
-                initialCorrelation={
-                  selectedLogs?.sinkId === selected.data.id &&
-                  selectedLogs.context
-                    ? {
-                        ...selectedLogs.context,
-                        invocation: selectedLogs.invocation,
-                      }
-                    : undefined
-                }
-                onCorrelationRetired={() =>
-                  setSelectedLogs((previous) =>
-                    previous?.context
-                      ? {
-                          sinkId: previous.sinkId,
-                          invocation: previous.invocation,
-                        }
-                      : previous,
-                  )
-                }
-                sink={selected.data}
-                runtime={runtime}
-                onTraceSelected={
-                  selected.data.traces
-                    ? (traceId) =>
-                        setSelectedTrace((previous) => ({
-                          sinkId: selected.data!.id,
-                          traceId,
-                          selection: (previous?.selection ?? 0) + 1,
-                        }))
-                    : undefined
-                }
-              />
-              <TracesExplorer
-                onLogsSelected={({ invocation, ...context }) =>
-                  setSelectedLogs({
-                    sinkId: selected.data!.id,
-                    invocation,
-                    context,
-                  })
-                }
-                key={`${selected.data.id}:${selectedTrace?.sinkId === selected.data.id ? selectedTrace.selection : ""}`}
-                sink={selected.data}
-                runtime={runtime}
-                initialTraceId={
-                  selectedTrace?.sinkId === selected.data.id
-                    ? selectedTrace.traceId
-                    : undefined
-                }
-              />
-            </>
+            <SelectedSink
+              key={selected.data.id}
+              sink={selected.data}
+              runtime={runtime}
+              startWithCollector={startWithCollector}
+              installationAccess={installationAccess}
+              onSaved={saved}
+              onReload={() => void selected.refetch()}
+            />
           ) : null
         ) : null}
       </div>
     </div>
+  );
+}
+
+const sinkViews = ["Logs", "Traces", "Metrics", "Manage"] as const;
+type SinkView = (typeof sinkViews)[number];
+
+function SelectedSink({
+  sink,
+  runtime,
+  startWithCollector,
+  installationAccess,
+  onSaved,
+  onReload,
+}: {
+  sink: Sink;
+  runtime: BrowserRuntime;
+  startWithCollector: boolean;
+  installationAccess: ReactNode;
+  onSaved: (sink: Sink) => void;
+  onReload: () => void;
+}) {
+  const [view, setView] = useState<SinkView>(
+    startWithCollector ? "Manage" : "Logs",
+  );
+  const [visited, setVisited] = useState(() => new Set<SinkView>([view]));
+  const [openCollector, setOpenCollector] = useState(startWithCollector);
+  const [selectedLogs, setSelectedLogs] = useState<{
+    invocation: string;
+    context?: Omit<LogCorrelationSelection, "invocation">;
+  }>();
+  const [selectedTrace, setSelectedTrace] = useState<{
+    traceId: string;
+    selection: number;
+  }>();
+  const select = (next: SinkView) => {
+    setView(next);
+    setVisited((previous) =>
+      previous.has(next) ? previous : new Set([...previous, next]),
+    );
+  };
+  const manage = (showCollector = false) => {
+    setOpenCollector(showCollector);
+    select("Manage");
+  };
+  const trace = sink.traces
+    ? (traceId: string) => {
+        setSelectedTrace((previous) => ({
+          traceId,
+          selection: (previous?.selection ?? 0) + 1,
+        }));
+        select("Traces");
+      }
+    : undefined;
+  const logs = ({ invocation, ...context }: LogCorrelationSelection) => {
+    setSelectedLogs({ invocation, context });
+    select("Logs");
+  };
+  return (
+    <>
+      <header className="sink-context">
+        <div>
+          <h1>{sink.name}</h1>
+          <p className="sink-project">
+            {sink.logsBinding.projectId} <span aria-hidden="true">/</span>{" "}
+            {sink.logsBinding.branch}
+          </p>
+        </div>
+        <Status tone={sink.lifecycle === "active" ? "ok" : "warn"}>
+          {sink.lifecycle}
+        </Status>
+      </header>
+      <nav className="sink-views" aria-label="Sink workspace views">
+        {sinkViews.map((next) => (
+          <Button
+            key={next}
+            size="sm"
+            variant={view === next ? "secondary" : "ghost"}
+            aria-pressed={view === next}
+            onClick={() => (next === "Manage" ? manage() : select(next))}
+          >
+            {next}
+          </Button>
+        ))}
+      </nav>
+      {visited.has("Logs") ? (
+        <ExplorationPanel isVisible={view === "Logs"}>
+          <LogsExplorer
+            key={selectedLogs?.invocation ?? "initial"}
+            sink={sink}
+            runtime={runtime}
+            initialCorrelation={
+              selectedLogs?.context
+                ? { ...selectedLogs.context, invocation: selectedLogs.invocation }
+                : undefined
+            }
+            onCorrelationRetired={() =>
+              // Keep the key stable while the correlated draft is being edited.
+              setSelectedLogs((previous) =>
+                previous?.context ? { invocation: previous.invocation } : previous,
+              )
+            }
+            onTraceSelected={trace}
+            onManage={() => manage(true)}
+          />
+        </ExplorationPanel>
+      ) : null}
+      {visited.has("Traces") ? (
+        <ExplorationPanel isVisible={view === "Traces"}>
+          {sink.traces ? (
+            <TracesExplorer
+              key={selectedTrace?.selection ?? "initial"}
+              sink={sink}
+              runtime={runtime}
+              initialTraceId={selectedTrace?.traceId}
+              onLogsSelected={logs}
+            />
+          ) : (
+            <SignalSetup signal="Traces" onManage={() => manage()} />
+          )}
+        </ExplorationPanel>
+      ) : null}
+      {visited.has("Metrics") ? (
+        <ExplorationPanel isVisible={view === "Metrics"}>
+          {sink.metrics ? (
+            <Suspense fallback={<p role="status">Loading metric explorer…</p>}>
+              <MetricsExplorer sink={sink} runtime={runtime} />
+            </Suspense>
+          ) : (
+            <SignalSetup signal="Metrics" onManage={() => manage()} />
+          )}
+        </ExplorationPanel>
+      ) : null}
+      {view === "Manage" ? (
+        <div className="sink-management">
+          <SinkDetails
+            key={sink.revision}
+            sink={sink}
+            runtime={runtime}
+            onSaved={onSaved}
+            onReload={onReload}
+            openCollector={openCollector}
+          />
+          <LogResourceColumns
+            sink={sink}
+            runtime={runtime}
+            onRevisionSaved={onReload}
+          />
+          <AlertsExplorer sink={sink} runtime={runtime} />
+          {installationAccess}
+        </div>
+      ) : null}
+    </>
+  );
+}
+
+function ExplorationPanel({
+  isVisible,
+  children,
+}: {
+  isVisible: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <ExplorationVisibility.Provider value={isVisible}>
+      <div hidden={!isVisible} inert={!isVisible}>{children}</div>
+    </ExplorationVisibility.Provider>
+  );
+}
+
+function SignalSetup({
+  signal,
+  onManage,
+}: {
+  signal: "Traces" | "Metrics";
+  onManage: () => void;
+}) {
+  return (
+    <section className="panel">
+      <h2>{signal} are not enabled</h2>
+      <p>Enable {signal.toLowerCase()} in sink management to start collecting them.</p>
+      <Button onClick={onManage}>Manage sink</Button>
+    </section>
   );
 }
 
@@ -396,12 +506,15 @@ function SinkDetails({
   runtime,
   onSaved,
   onReload,
+  openCollector,
 }: {
   sink: Sink;
   runtime: BrowserRuntime;
   onSaved: (sink: Sink) => void;
   onReload: () => void;
+  openCollector: boolean;
 }) {
+  const [showCollector, setShowCollector] = useState(openCollector);
   const [name, setName] = useState(sink.name);
   const [producers, setProducers] = useState(
     sink.allowedProducerIds.join(", "),
@@ -435,12 +548,15 @@ function SinkDetails({
   };
   return (
     <section className="panel sink-details">
-      <div className="section-heading">
-        <h2>{sink.name}</h2>
-        <Status tone={sink.lifecycle === "active" ? "ok" : "warn"}>
-          {sink.lifecycle}
-        </Status>
-      </div>
+      <h2>Sink management</h2>
+      <details
+        open={showCollector}
+        onToggle={(event) => setShowCollector(event.currentTarget.open)}
+      >
+        <summary>Collector setup</summary>
+        <CollectorSetup sink={sink} origin={runtime.config.o11yOrigin} />
+      </details>
+      <h3>Signal destinations</h3>
       <p className="destination">
         {sink.logsBinding.projectId} <span aria-hidden="true">/</span>{" "}
         {sink.logsBinding.branch} <span aria-hidden="true">/</span>{" "}
@@ -510,10 +626,6 @@ function SinkDetails({
           <Button onClick={onReload}>Reload sink</Button>
         </Callout>
       ) : null}
-      <details>
-        <summary>Collector setup</summary>
-        <CollectorSetup sink={sink} origin={runtime.config.o11yOrigin} />
-      </details>
       {editable ? (
         <details>
           <summary>Sink settings</summary>

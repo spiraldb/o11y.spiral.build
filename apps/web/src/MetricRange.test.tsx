@@ -11,6 +11,7 @@ import {
   platformResponse,
   resetRuntimeFixtures,
   show,
+  openSinkView,
   signedIn,
   sink,
 } from "./test-support.tsx";
@@ -118,6 +119,7 @@ function isRange(input: RequestInfo | URL) {
 it("loads official aliases and executes only an explicit generated delegated range request", async () => {
   const f = fixture(signedIn, withSink);
   show(f.runtime);
+  await openSinkView("Metrics");
   await evaluatedMode();
   expect(f.request.mock.calls.some(([input]) => isRange(input))).toBe(false);
   await load();
@@ -219,6 +221,7 @@ it("distinguishes budget and unsupported contract errors sharing HTTP412", async
       : withSink(input),
   );
   show(f.runtime);
+  await openSinkView("Metrics");
   await evaluatedMode();
   await load();
   run();
@@ -237,6 +240,7 @@ it("distinguishes budget and unsupported contract errors sharing HTTP412", async
 it("does not retry or automatically rerun completed evaluations on focus/reconnect", async () => {
   const f = fixture(signedIn, withSink);
   show(f.runtime);
+  await openSinkView("Metrics");
   await evaluatedMode();
   await load();
   run();
@@ -265,6 +269,7 @@ it("clears and cancels an in-flight range on mode change without accepting a lat
     return withSink(input);
   });
   show(f.runtime);
+  await openSinkView("Metrics");
   await evaluatedMode();
   await load();
   run();
@@ -300,6 +305,7 @@ it("does not cross aliases when a previous raw-name definition resolves late", a
     return withSink(input);
   });
   show(f.runtime);
+  await openSinkView("Metrics");
   await evaluatedMode();
   fireEvent.change(screen.getByLabelText("Raw metric name"), {
     target: { value: "old" },
@@ -338,6 +344,7 @@ it("clears range results when the raw metric changes and retires in-flight reads
     return withSink(input);
   });
   show(f.runtime);
+  await openSinkView("Metrics");
   await evaluatedMode();
   await load();
   run();
@@ -371,6 +378,7 @@ it("shows successful empty evaluation separately from missing host configuration
       : withSink(input),
   );
   show(f.runtime);
+  await openSinkView("Metrics");
   await evaluatedMode();
   await load();
   run();
@@ -398,6 +406,7 @@ it("does not retry a failed range in the background", async () => {
       : withSink(input),
   );
   show(f.runtime);
+  await openSinkView("Metrics");
   await evaluatedMode();
   await load();
   run();
@@ -413,6 +422,7 @@ it("does not retry a failed range in the background", async () => {
 it("clears completed output and aliases immediately when the raw name is edited", async () => {
   const f = fixture(signedIn, withSink);
   show(f.runtime);
+  await openSinkView("Metrics");
   await evaluatedMode();
   await load();
   run();
@@ -438,6 +448,7 @@ it("paginates accessible samples without truncating the plotted or returned resu
       : withSink(input),
   );
   show(f.runtime);
+  await openSinkView("Metrics");
   await evaluatedMode();
   await load();
   run();
@@ -460,6 +471,7 @@ it("executes identical explicit inputs again after editing away and back", async
     return withSink(input);
   });
   show(f.runtime);
+  await openSinkView("Metrics");
   await evaluatedMode();
   await load();
   run();
@@ -491,6 +503,7 @@ it("loads and evaluates the same metric freshly after leaving and returning to e
     return withSink(input);
   });
   show(f.runtime);
+  await openSinkView("Metrics");
   await evaluatedMode();
   await load();
   run();
@@ -519,6 +532,7 @@ it("reloads a definition freshly for the same raw name after an intervening edit
     return withSink(input);
   });
   show(f.runtime);
+  await openSinkView("Metrics");
   await evaluatedMode();
   await load();
   expect(screen.getByRole("option", { name: "first_official" })).toBeTruthy();

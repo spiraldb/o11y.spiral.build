@@ -107,24 +107,24 @@ it("shows explicit native null/empty/whitespace values and separate exact record
   );
   show(f.runtime);
   await screen.findByText("null record");
-  const nullRow = screen.getByText("null record").closest("tr")!,
-    emptyRow = screen.getByText("empty record").closest("tr")!;
-  fireEvent.click(within(nullRow).getByText("Native resource values"));
-  fireEvent.click(within(emptyRow).getByText("Native resource values"));
-  expect(within(nullRow).getByText("null")).toBeTruthy();
-  expect(within(emptyRow).getByText('""')).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: /^Inspect log row 1:/ }));
+  const inspector = screen.getByRole("complementary", { name: "Record details" });
+  fireEvent.click(within(inspector).getByText("Native resource values"));
+  expect(within(inspector).getByText("null")).toBeTruthy();
   expect(
-    within(emptyRow).getByText(
+    within(inspector).getByText(/does not establish backfill coverage/),
+  ).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: /^Inspect log row 2:/ }));
+  expect(screen.getAllByRole("complementary", { name: "Record details" })).toHaveLength(1);
+  expect(within(inspector).getByText('""')).toBeTruthy();
+  expect(
+    within(inspector).getByText(
       (_text, element) =>
         element?.tagName === "CODE" && element.textContent === '" eu "',
     ),
   ).toBeTruthy();
-  expect(
-    within(nullRow).getByText(/does not establish backfill coverage/),
-  ).toBeTruthy();
-  fireEvent.click(within(emptyRow).getByText("Record details"));
-  expect(within(emptyRow).getByText("Record sink revision")).toBeTruthy();
-  expect(within(emptyRow).getByText("2")).toBeTruthy();
+  expect(within(inspector).getByText("Record sink revision")).toBeTruthy();
+  expect(within(inspector).getByText("2")).toBeTruthy();
   fireEvent.click(screen.getByText("Snapshot details"));
   expect(screen.getByText("9007199254740993")).toBeTruthy();
   expect(
@@ -137,6 +137,7 @@ it("shows explicit native null/empty/whitespace values and separate exact record
 it("imports every v2 filter without query or loss, keeps definitions through edits and sends exact generated request values", async () => {
   const f = fixture(signedIn, base);
   show(f.runtime);
+  fireEvent.click(await screen.findByText("Advanced filters"));
   await screen.findByRole("button", { name: "Add resource filter" });
   await waitFor(() =>
     expect(
@@ -200,6 +201,7 @@ it("cancels a resource-filter query on value edits and never restores late rows 
     return base(input);
   });
   show(f.runtime);
+  fireEvent.click(await screen.findByText("Advanced filters"));
   await waitFor(() =>
     expect(
       (

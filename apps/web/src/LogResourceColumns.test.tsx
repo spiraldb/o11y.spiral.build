@@ -10,6 +10,7 @@ import {
   platformResponse,
   resetRuntimeFixtures,
   show,
+  openSinkView,
   signedIn,
   sink,
 } from "./test-support.tsx";
@@ -56,6 +57,7 @@ function writes(f: ReturnType<typeof fixture>) {
   );
 }
 async function open() {
+  await openSinkView("Manage");
   await screen.findByText("Resource string columns");
   fireEvent.click(screen.getByText("Resource string columns"));
 }
@@ -92,6 +94,7 @@ it("loads only when expanded, cancels on close and fetches afresh on reopen with
     return base(input);
   });
   show(f.runtime);
+  await openSinkView("Manage");
   await screen.findByText("Resource string columns");
   expect(reads(f)).toHaveLength(0);
   await open();

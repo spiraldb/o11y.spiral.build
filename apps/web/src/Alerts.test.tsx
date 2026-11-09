@@ -17,6 +17,7 @@ import {
   platformResponse,
   resetRuntimeFixtures,
   show,
+  openSinkView,
   signedIn,
   sink,
 } from "./test-support.tsx";
@@ -179,6 +180,7 @@ afterEach(() => {
 it("uses explicit fresh rule/status/preview actions without closed-panel or focus/reconnect work", async () => {
   const f = fixture(signedIn, base);
   show(f.runtime);
+  await openSinkView("Manage");
   await screen.findByText("Metric alerts");
   expect(calls(f, "/alert-rules")).toHaveLength(0);
   await open();
@@ -236,6 +238,7 @@ it("previews an unsaved draft then retries creation with one ID and frozen exact
     return base(input);
   });
   show(f.runtime);
+  await openSinkView("Manage");
   await open();
   await screen.findByText("No alert rules saved.");
   fireEvent.click(screen.getByRole("button", { name: "New alert rule" }));
@@ -308,6 +311,7 @@ it("retains CAS revisions for save, disable and delete, requiring refresh after 
     return base(input);
   });
   show(f.runtime);
+  await openSinkView("Manage");
   await open();
   await select();
   fireEvent.change(screen.getByLabelText("Alert rule name"), {
@@ -361,6 +365,7 @@ it("retires late draft previews on edits and never treats denial as empty succes
     return base(input);
   });
   show(f.runtime);
+  await openSinkView("Manage");
   await open();
   await select();
   fireEvent.click(screen.getByRole("button", { name: "Preview draft query" }));
@@ -399,6 +404,7 @@ it("clears pending status across sink changes and sign-out without leaking old s
     return base(input);
   });
   show(f.runtime);
+  await openSinkView("Manage");
   await open();
   await select();
   fireEvent.click(
@@ -416,6 +422,7 @@ it("clears pending status across sink changes and sign-out without leaking old s
   expect(
     screen.queryByRole("table", { name: "Saved alert instances" }),
   ).toBeNull();
+  await openSinkView("Manage");
   fireEvent.click(screen.getByText("Metric alerts"));
   await screen.findByText("No alert rules saved.");
   fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
@@ -438,6 +445,7 @@ it("previews a disabled saved rule without changing its evaluation state", async
     return base(input);
   });
   show(f.runtime);
+  await openSinkView("Manage");
   await open();
   fireEvent.click(
     await screen.findByRole("button", { name: /Temperature alertDisabled/ }),
@@ -465,6 +473,7 @@ it("shows missing metrics and denied rule lists without an invented empty list",
     return base(input);
   });
   show(f.runtime);
+  await openSinkView("Manage");
   await open();
   await screen.findByText("Could not load alert rules");
   expect(screen.queryByText("No alert rules saved.")).toBeNull();
@@ -508,6 +517,7 @@ it("retires previously loaded conditions and provenance when a status refresh is
     return base(input);
   });
   show(f.runtime);
+  await openSinkView("Manage");
   await open();
   await select();
   fireEvent.click(
@@ -553,6 +563,7 @@ it("keeps never-evaluated state distinct from successful empty results and refus
     return base(input);
   });
   show(f.runtime);
+  await openSinkView("Manage");
   await open();
   await select();
   fireEvent.click(
@@ -585,6 +596,7 @@ it("routes missing metrics to setup without sending alert or evaluator requests"
     return base(input);
   });
   show(f.runtime);
+  await openSinkView("Manage");
   await screen.findByText("Metric alerts");
   fireEvent.click(screen.getByText("Metric alerts"));
   await screen.findByText("Enable metrics first");
@@ -608,6 +620,7 @@ it("shows a typed unsupported evaluation error instead of suggesting empty succe
     return base(input);
   });
   show(f.runtime);
+  await openSinkView("Manage");
   await open();
   await select();
   fireEvent.click(screen.getByRole("button", { name: "Preview draft query" }));
@@ -626,6 +639,7 @@ it("allows correcting a definitively rejected creation without treating it as an
     return base(input);
   });
   show(f.runtime);
+  await openSinkView("Manage");
   await open();
   await screen.findByText("No alert rules saved.");
   fireEvent.click(screen.getByRole("button", { name: "New alert rule" }));

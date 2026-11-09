@@ -13,6 +13,7 @@ import {
   platformResponse,
   resetRuntimeFixtures,
   show,
+  openSinkView,
   signedIn,
   sink,
 } from "./test-support.tsx";
@@ -130,14 +131,20 @@ it("enables metrics at the current revision and adds its standard Collector pipe
     return withSink(input, enabled ? metricsSink : sink);
   });
   show(f.runtime);
+  await openSinkView("Metrics");
+  await screen.findByRole("heading", { name: "Metrics are not enabled" });
+  fireEvent.click(screen.getByRole("button", { name: "Manage sink" }));
   fireEvent.click(
     await screen.findByRole("button", { name: "Enable metrics" }),
   );
-  await screen.findByRole("heading", { name: "Explore metric points" });
-  expect(screen.queryByRole("button", { name: "Enable metrics" })).toBeNull();
+  await waitFor(() =>
+    expect(screen.queryByRole("button", { name: "Enable metrics" })).toBeNull(),
+  );
   expect(document.querySelector(".collector-setup pre")?.textContent).toContain(
     "    metrics:",
   );
+  await openSinkView("Metrics");
+  await screen.findByRole("heading", { name: "Explore metric points" });
   expect(
     f.request.mock.calls.some(([input]) =>
       String(input).includes("/metrics/points/search"),
@@ -159,6 +166,7 @@ it("uses generated delegated requests and retains duplicates, exact raw values a
       : withSink(input),
   );
   show(f.runtime);
+  await openSinkView("Metrics");
   await search();
   await screen.findByText("5 points");
   expect(screen.getAllByText("9007199254740993").length).toBeGreaterThanOrEqual(
@@ -241,6 +249,7 @@ it("aborts a superseded metric query and does not display its late response", as
     return withSink(input);
   });
   show(f.runtime);
+  await openSinkView("Metrics");
   await search("old");
   await waitFor(() => expect(signal).toBeDefined());
   await search("current");
@@ -275,6 +284,7 @@ it("clears metric results on session changes and reports errors without stale da
       : withSink(input),
   );
   show(f.runtime);
+  await openSinkView("Metrics");
   await search();
   await screen.findAllByText("12345");
   fails = true;
@@ -298,6 +308,7 @@ it("aborts an in-flight metric read when the delegated session retires", async (
     return withSink(input);
   });
   show(f.runtime);
+  await openSinkView("Metrics");
   await search();
   await waitFor(() => expect(signal).toBeDefined());
   act(() => f.emit({ status: "signed-out" }));
@@ -325,6 +336,7 @@ it("selects exactly one canonical series key through the generated API", async (
     return withSink(input);
   });
   show(f.runtime);
+  await openSinkView("Metrics");
   await screen.findByLabelText("Metric selector");
   fireEvent.change(screen.getByLabelText("Metric selector"), {
     target: { value: "series" },
@@ -348,6 +360,7 @@ it("keeps plot selection within one exact series and retains omitted raw rows", 
       : withSink(input),
   );
   show(f.runtime);
+  await openSinkView("Metrics");
   await search();
   await screen.findByRole("img", {
     name: "Raw metric observations for selected series",

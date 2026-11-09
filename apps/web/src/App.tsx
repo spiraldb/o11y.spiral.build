@@ -122,10 +122,22 @@ function ConnectedApp({
     () => user.data?.name ?? user.data?.email,
     [user.data],
   );
+  const signedIn = auth.status === "signed-in";
+  const hasActiveInstallation =
+    signedIn && !installation.isError &&
+    installation.data?.installation?.status === "active";
   return (
-    <div className="application">
+    <div className={signedIn ? "application console-application" : "application"}>
       <header className="masthead">
-        <Brand />
+        <div className="console-brand-group">
+          <Brand />
+          {hasActiveInstallation ? (
+            <div className="console-organization">
+              <span title={organization}>Organization {organization}</span>
+              <Status tone="ok">Installed</Status>
+            </div>
+          ) : null}
+        </div>
         <div className="account-actions">
           <DocumentationLink />
           {auth.status === "signed-in" ? (
@@ -217,24 +229,20 @@ function ConnectedApp({
           </>
         ) : (
           <>
-            <div className="workspace-heading">
-              <div>
-                <span className="eyebrow">Organization</span>
-                <h1>{organization ?? "Loading Organization"}</h1>
+            {!hasActiveInstallation ? (
+              <div className="workspace-heading">
+                <div>
+                  <span className="eyebrow">Organization</span>
+                  <h1>{organization ?? "Loading Organization"}</h1>
+                </div>
+                <Status tone="idle">
+                  {installation.isPending
+                    ? "Checking access"
+                    : (installation.data?.installation?.status ??
+                      "Installation needed")}
+                </Status>
               </div>
-              <Status
-                tone={
-                  installation.data?.installation?.status === "active"
-                    ? "ok"
-                    : "idle"
-                }
-              >
-                {installation.isPending
-                  ? "Checking access"
-                  : (installation.data?.installation?.status ??
-                    "Installation needed")}
-              </Status>
-            </div>
+            ) : null}
             {installation.isPending ? (
               <p role="status">Checking your Application installation…</p>
             ) : installation.isError ? (
@@ -261,43 +269,54 @@ function InstallationAccess({ runtime }: { runtime: BrowserRuntime }) {
   const summary = installation.data?.installation;
   const link = installation.data?.configurationUrl;
   const active = summary?.status === "active";
-  return (
-    <>
-      <section className="installation-card" aria-label="Application access">
-        <div>
-          <h2>
-            {active
-              ? "Application access"
-              : summary?.status === "requested"
-                ? "Waiting for approval"
-                : summary?.status === "suspended"
-                  ? "Application suspended"
-                  : "Install Observability"}
-          </h2>
-          <p>
-            {active
-              ? "Project choices follow your permissions and the installation’s approved access."
-              : "An Organization owner must approve the installation and its Projects in Spiral."}
+  const access = (
+    <section
+      className={`installation-card${active ? " installation-active" : ""}`}
+      aria-label="Application access"
+    >
+      <div>
+        <h2>
+          {active
+            ? "Application access"
+            : summary?.status === "requested"
+              ? "Waiting for approval"
+              : summary?.status === "suspended"
+                ? "Application suspended"
+                : "Install Observability"}
+        </h2>
+        <p>
+          {active
+            ? "Project choices follow your permissions and the installation’s approved access."
+            : "An Organization owner must approve the installation and its Projects in Spiral."}
+        </p>
+        {!active && link ? (
+          <p className="installation-client-id">
+            In Spiral, choose <strong>Install application</strong> and enter
+            this client ID: <code>{runtime.config.clientId}</code>
           </p>
-        </div>
-        <div className="inline-actions">
-          {link ? (
-            <Button asChild>
-              <a href={link} target="_blank" rel="noopener noreferrer">
-                {active ? "Configure access" : "Open installation setup"}
-              </a>
-            </Button>
-          ) : (
-            <span>No installation setup link is available.</span>
-          )}
-          <Button variant="ghost" onClick={() => void installation.refetch()}>
-            Recheck access
+        ) : null}
+      </div>
+      <div className="inline-actions">
+        {link ? (
+          <Button asChild>
+            <a href={link} target="_blank" rel="noopener noreferrer">
+              {active ? "Configure access" : "Open installation setup"}
+            </a>
           </Button>
-        </div>
-      </section>
-      {active ? (
-        <SinkWorkspace key={JSON.stringify(scope.key)} runtime={runtime} />
-      ) : null}
-    </>
+        ) : (
+          <span>No installation setup link is available.</span>
+        )}
+        <Button variant="ghost" onClick={() => void installation.refetch()}>
+          Recheck access
+        </Button>
+      </div>
+    </section>
   );
+  return active ? (
+    <SinkWorkspace
+      key={JSON.stringify(scope.key)}
+      runtime={runtime}
+      installationAccess={access}
+    />
+  ) : access;
 }

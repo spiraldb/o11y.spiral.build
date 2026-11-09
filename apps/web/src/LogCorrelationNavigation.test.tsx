@@ -11,6 +11,7 @@ import {
   resetRuntimeFixtures,
   row,
   show,
+  openSinkView,
   signedIn,
   sink,
 } from "./test-support.tsx";
@@ -61,6 +62,7 @@ afterEach(() => {
   onlineManager.setOnline(true);
 });
 async function lookup() {
+  await openSinkView("Traces");
   await screen.findByLabelText("Trace search");
   fireEvent.change(screen.getByLabelText("Trace search"), {
     target: { value: "id" },
@@ -143,6 +145,7 @@ it("navigates across services with exact span-derived time and fresh repeated re
     screen.getByText(/Trace results were limited; this window/),
   ).toBeTruthy();
   const count = logCalls(f).length;
+  await openSinkView("Traces");
   fireEvent.click(screen.getByRole("button", { name: "Logs for trace" }));
   await waitFor(() => expect(logCalls(f)).toHaveLength(count + 1));
   const lookups = f.request.mock.calls.filter(([input]) =>
@@ -194,6 +197,7 @@ it("preserves exact whitespace and present-empty span service constraints with a
     }),
   );
   empty = true;
+  await openSinkView("Traces");
   fireEvent.click(screen.getByRole("button", { name: "Find trace" }));
   await screen.findByText("empty service span");
   const identifiers = screen.getByText("Span identifiers");
@@ -209,7 +213,7 @@ it("preserves exact whitespace and present-empty span service constraints with a
     }),
   );
   expect(
-    screen.getByText("Exact empty service name is selected."),
+    screen.getByPlaceholderText("Exact empty service name"),
   ).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Use all services" }));
   fireEvent.click(screen.getByRole("button", { name: "Search logs" }));
@@ -303,6 +307,8 @@ it("does not navigate unsupported MAX timestamps and forwards manually entered n
   const before = logCalls(f).length;
   fireEvent.click(screen.getByRole("button", { name: "Logs for trace" }));
   expect(logCalls(f)).toHaveLength(before);
+  await openSinkView("Logs");
+  fireEvent.click(screen.getByText("Advanced filters"));
   fireEvent.change(screen.getByLabelText("Log trace ID"), {
     target: { value: trace.toUpperCase() },
   });
@@ -448,6 +454,7 @@ it("preserves exact whitespace in trace window service requests", async () => {
         : base(input),
   );
   show(f.runtime);
+  await openSinkView("Traces");
   await screen.findByLabelText("Trace service name");
   fireEvent.change(screen.getByLabelText("Trace service name"), {
     target: { value: "   " },

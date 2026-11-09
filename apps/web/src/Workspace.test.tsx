@@ -10,6 +10,7 @@ import {
   resetRuntimeFixtures,
   row,
   show,
+  openSinkView,
   signedIn,
   sink,
 } from "./test-support.tsx";
@@ -46,6 +47,52 @@ describe("sink and logs workspace", () => {
       "Bearer delegated-user-token",
     );
     expect(JSON.parse(String(call[1]?.body)).limit).toBe(100);
+  });
+
+  it("retains a log snapshot and draft across views, and aborts hidden work", async () => {
+    const late = deferred<Response>();
+    let pending: AbortSignal | undefined;
+    const f = fixture(signedIn, async (input, init) => {
+      if (!String(input).endsWith("/logs/search")) return withSink(input);
+      const request = JSON.parse(String(init?.body));
+      if (request.bodyContains) {
+        pending = init?.signal ?? undefined;
+        return late.promise;
+      }
+      return Response.json(logResponse([row("retained log snapshot")]));
+    });
+    const logCalls = () => f.request.mock.calls.filter(([input]) =>
+      String(input).endsWith("/logs/search"),
+    );
+    show(f.runtime);
+    await screen.findByText("retained log snapshot");
+    await openSinkView("Manage");
+    expect(screen.queryByRole("heading", { name: "Explore logs" })).toBeNull();
+    await openSinkView("Logs");
+    expect(screen.getByRole("table", { name: /Rows use stored order/ })).toBeTruthy();
+    expect(logCalls()).toHaveLength(1);
+
+    fireEvent.change(screen.getByLabelText("Body contains"), {
+      target: { value: "draft filter" },
+    });
+    await openSinkView("Traces");
+    await openSinkView("Logs");
+    expect((screen.getByLabelText("Body contains") as HTMLInputElement).value)
+      .toBe("draft filter");
+    expect(logCalls()).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Search logs" }));
+    await waitFor(() => expect(pending).toBeDefined());
+    await openSinkView("Metrics");
+    await waitFor(() => expect(pending!.aborted).toBe(true));
+    await act(async () => {
+      late.resolve(Response.json(logResponse([row("late hidden result")])));
+      await late.promise;
+    });
+    expect(screen.queryByText("late hidden result")).toBeNull();
+    expect(logCalls()).toHaveLength(2);
+    expect(f.request.mock.calls.some(([input]) =>
+      /\/(?:traces|metrics)\/(?:search|lookup)/.test(String(input)),
+    )).toBe(false);
   });
 
   it("aborts an old search and never replaces the current results with a late response", async () => {
@@ -145,6 +192,7 @@ describe("sink and logs workspace", () => {
       return withSink(input);
     });
     show(f.runtime);
+    await openSinkView("Manage");
     await screen.findByText("Sink settings");
     fireEvent.click(screen.getByText("Sink settings"));
     fireEvent.change(screen.getByLabelText("Sink name"), {
@@ -207,7 +255,10 @@ describe("sink and logs workspace", () => {
     fireEvent.click(screen.getByRole("button", { name: "Create sink" }));
     await screen.findByText("Could not create sink");
     fireEvent.click(screen.getByRole("button", { name: "Create sink" }));
-    await screen.findByRole("heading", { name: "Explore logs" });
+    await screen.findByRole("heading", { name: "Sink management" });
+    const setup = screen.getByText("Collector setup", { selector: "summary" });
+    expect(setup.closest("details")?.open).toBe(true);
+    expect(screen.queryByRole("heading", { name: "Explore logs" })).toBeNull();
     expect(requests).toHaveLength(2);
     expect(requests[1].id).toBe(requests[0].id);
     expect(requests[0].body).toEqual({
@@ -278,6 +329,7 @@ describe("Collector producer origin", () => {
     expect(window.location.protocol).toBe("http:");
     show(f.runtime);
     await screen.findByText("local HTTP exploration");
+    await openSinkView("Manage");
     fireEvent.click(screen.getByText("Collector setup", { selector: "summary" }));
     await screen.findByText("Set a public ingest address");
     expect(
@@ -327,6 +379,7 @@ describe("Collector producer origin", () => {
     });
     try {
       show(f.runtime);
+      await openSinkView("Manage");
       fireEvent.click(
         await screen.findByText("Collector setup", { selector: "summary" }),
       );

@@ -17,6 +17,7 @@ import {
   resetRuntimeFixtures,
   row,
   show,
+  openSinkView,
   signedIn,
   sink,
 } from "./test-support.tsx";
@@ -70,7 +71,7 @@ it("opens a correlated trace through the generated delegated API and displays mi
   );
   show(f.runtime);
   await screen.findByText("correlated log");
-  fireEvent.click(screen.getByText("Record details"));
+  fireEvent.click(screen.getByRole("button", { name: /^Inspect log row 1:/ }));
   fireEvent.click(screen.getByRole("button", { name: `Open trace ${id}` }));
   await screen.findByText("POST /pay");
   const storedSpans = screen.getByRole("table", {
@@ -105,6 +106,7 @@ it("opens a correlated trace through the generated delegated API and displays mi
     ).toHaveLength(2),
   );
   // A repeated log click is a new navigation even after the explorer changed internally.
+  await openSinkView("Logs");
   fireEvent.click(screen.getByRole("button", { name: `Open trace ${id}` }));
   await waitFor(() =>
     expect(
@@ -133,6 +135,7 @@ it("opens a correlated trace through the generated delegated API and displays mi
 it("rejects invalid trace IDs without calling the API", async () => {
   const f = fixture(signedIn, (input) => withSink(input));
   show(f.runtime);
+  await openSinkView("Traces");
   await screen.findByLabelText("Trace search");
   fireEvent.change(screen.getByLabelText("Trace search"), {
     target: { value: "id" },
@@ -160,9 +163,16 @@ it("enables traces with the current sink revision and updates the explorer", asy
     return withSink(input, enabled);
   });
   show(f.runtime);
+  await openSinkView("Traces");
+  await screen.findByRole("heading", { name: "Traces are not enabled" });
+  fireEvent.click(screen.getByRole("button", { name: "Manage sink" }));
   await screen.findByRole("button", { name: "Enable traces" });
   expect(screen.queryByText("Explore traces")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Enable traces" }));
+  await waitFor(() =>
+    expect(screen.queryByRole("button", { name: "Enable traces" })).toBeNull(),
+  );
+  await openSinkView("Traces");
   await screen.findByRole("heading", { name: "Explore traces" });
   expect(screen.queryByRole("button", { name: "Enable traces" })).toBeNull();
 });
@@ -177,6 +187,7 @@ it("aborts trace requests and removes spans when the delegated session changes",
     return withSink(input);
   });
   show(f.runtime);
+  await openSinkView("Traces");
   await screen.findByRole("button", { name: "Search spans" });
   fireEvent.click(screen.getByRole("button", { name: "Search spans" }));
   await waitFor(() => expect(signal).toBeDefined());
@@ -209,6 +220,7 @@ it("shows unknown protocol status codes without labelling them unset", async () 
       : withSink(input),
   );
   show(f.runtime);
+  await openSinkView("Traces");
   await screen.findByRole("button", { name: "Search spans" });
   fireEvent.click(screen.getByRole("button", { name: "Search spans" }));
   await screen.findByText("Unknown (99)");
@@ -228,6 +240,7 @@ it("keeps window results table-only and waterfall paging does not request more d
       : withSink(input),
   );
   show(f.runtime);
+  await openSinkView("Traces");
   await screen.findByLabelText("Trace search");
   fireEvent.change(screen.getByLabelText("Trace search"), {
     target: { value: "id" },

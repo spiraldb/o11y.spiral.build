@@ -1,4 +1,4 @@
-import { render, cleanup } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { Theme } from "@spiraldb/react/theme";
 import { type AuthState } from "@spiraldb/sdk";
 import { vi } from "vitest";
@@ -158,4 +158,10 @@ export function deferred<T>() {
     resolve = done;
   });
   return { promise, resolve };
+}
+
+/** Navigate through the same accessible controls used by the workspace. */
+export async function openSinkView(view: "Logs" | "Traces" | "Metrics" | "Manage") {
+  const button = await screen.findByRole("button", { name: view });
+  if (button.getAttribute("aria-pressed") !== "true") fireEvent.click(button);
 }

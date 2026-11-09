@@ -12,6 +12,7 @@ import {
   platformResponse,
   resetRuntimeFixtures,
   show,
+  openSinkView,
   signedIn,
   sink,
 } from "./test-support.tsx";
@@ -90,6 +91,7 @@ it("discovers only on request and prepares raw/range forms without executing the
     isDiscovery(input) ? Response.json(discovery) : base(input),
   );
   show(f.runtime);
+  await openSinkView("Metrics");
   await open();
   expect(
     f.request.mock.calls.filter(([input]) => isDiscovery(input)),
@@ -146,6 +148,7 @@ it("shows incomplete discovery and fetches every explicit rerun without focus/re
       : base(input),
   );
   show(f.runtime);
+  await openSinkView("Metrics");
   await open();
   find();
   await screen.findByText("Incomplete metric discovery");
@@ -181,6 +184,7 @@ it("cancels old discovery on edits and session changes, and hides late responses
     return base(input);
   });
   show(f.runtime);
+  await openSinkView("Metrics");
   await open();
   find();
   await waitFor(() => expect(signals).toHaveLength(1));
@@ -234,6 +238,7 @@ it("keeps selected service and seven-day time context separate from PromQL label
     return base(input);
   });
   show(f.runtime);
+  await openSinkView("Metrics");
   await open();
   fireEvent.change(screen.getByLabelText("Discovery resource service"), {
     target: { value: " checkout " },
@@ -318,6 +323,7 @@ it("retires raw-point reads and results on edits and never reruns them on focus 
     return base(input);
   });
   show(f.runtime);
+  await openSinkView("Metrics");
   await screen.findByLabelText("Exact metric name");
   fireEvent.change(screen.getByLabelText("Exact metric name"), {
     target: { value: "requests" },

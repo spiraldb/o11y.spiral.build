@@ -81,7 +81,7 @@ it("imports relative filters without querying, preserves exact empty service, an
     (screen.getByLabelText("Time window") as HTMLSelectElement).value,
   ).toBe("15");
   expect(
-    screen.getByText("Exact empty service name is selected."),
+    screen.getByPlaceholderText("Exact empty service name"),
   ).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Search logs" }));
   await waitFor(() => expect(calls(f)).toHaveLength(count + 1));

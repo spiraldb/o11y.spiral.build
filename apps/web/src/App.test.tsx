@@ -17,6 +17,7 @@ import {
   fixture,
   installation,
   logResponse,
+  openSinkView,
   platformResponse,
   resetRuntimeFixtures,
   sink,
@@ -152,6 +153,10 @@ describe("browser-authenticated application", () => {
       </StrictMode>,
     );
     await screen.findByRole("heading", { name: "Explore logs" });
+    expect(screen.queryByRole("link", { name: "Configure access" })).toBeNull();
+    await openSinkView("Manage");
+    expect(screen.getByRole("link", { name: "Configure access" }).getAttribute("href"))
+      .toBe(installation.configurationUrl);
     await screen.findByText("No logs matched");
   });
 

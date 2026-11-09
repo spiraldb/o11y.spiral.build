@@ -45,7 +45,9 @@ export function Documentation({ brand }: { brand: ReactNode }) {
               If you see <strong>Install Observability</strong>, select
               {" "}<strong>Open installation setup</strong>. Review the app and
               Projects in Spiral, then approve the installation or request an
-              owner's approval.
+              owner's approval. If Studio opens the application list, choose
+              {" "}<strong>Install application</strong> and enter the client ID
+              shown on the Observability setup screen.
             </li>
             <li>
               Return to the app and select <strong>Recheck access</strong>.
@@ -56,8 +58,9 @@ export function Documentation({ brand }: { brand: ReactNode }) {
           <p>
             Your Project choices follow both your permissions and the
             installation's approved access. Organization membership alone does
-            not grant Project access. Use <strong>Configure access</strong> to
-            review an active installation, then recheck access after changes.
+            not grant Project access. In <strong>Manage</strong>, use
+            {" "}<strong>Configure access</strong> to review an active
+            installation, then recheck access after changes.
           </p>
         </section>
 
@@ -77,14 +80,15 @@ export function Documentation({ brand }: { brand: ReactNode }) {
             <li>Select <strong>Create sink</strong>.</li>
           </ol>
           <p>
-            The selected sink shows its Project, branch and logs Table path.
-            Logs are enabled first. Select <strong>Enable traces</strong> or
+            The app opens <strong>Manage</strong> for the new sink. Review its
+            Project, branch and logs Table path. Logs are enabled first.
+            Select <strong>Enable traces</strong> or
             {" "}<strong>Enable metrics</strong> to add the corresponding Table
             in the same Project before sending those signals.
           </p>
           <p>
-            Use <strong>Sink settings</strong> to edit the name, allowed
-            producers or <strong>Intake state</strong>, then select
+            In <strong>Manage</strong>, open <strong>Sink settings</strong> to edit
+            the name, allowed producers or <strong>Intake state</strong>, then select
             {" "}<strong>Save settings</strong>. Suspending intake stops new
             telemetry; it keeps the existing data in your Project.
           </p>
@@ -100,8 +104,8 @@ export function Documentation({ brand }: { brand: ReactNode }) {
           </p>
           <ol>
             <li>
-              Open <strong>Collector setup</strong> on the selected sink. In
-              Spiral, configure the producer Workload for the exact HTTPS
+              In <strong>Manage</strong>, open <strong>Collector setup</strong>.
+              In Spiral, configure the producer Workload for the exact HTTPS
               audience displayed there. Add its <code>work_</code> ID to the
               sink's <strong>Producer Workload IDs</strong> and save settings.
             </li>
@@ -159,27 +163,29 @@ export function Documentation({ brand }: { brand: ReactNode }) {
           <h2>4. Explore your data</h2>
           <h3>Logs</h3>
           <p>
-            Choose a <strong>Time window</strong>, optionally enter an exact
-            {" "}<strong>Service name</strong> or literal, case-sensitive
-            {" "}<strong>Body contains</strong> text, then select
+            Select <strong>Logs</strong> and choose a <strong>Time window</strong>.
+            Optionally enter an exact <strong>Service name</strong> or literal,
+            case-sensitive <strong>Body contains</strong> text, then select
             {" "}<strong>Search logs</strong>. Start with the service name you
             just emitted and a window covering that request.
           </p>
           <p>
-            Expand <strong>Record details</strong> for identifiers and original
-            timestamps. When traces are enabled, a record with a trace ID can
-            open the matching trace. Results come from one committed Table
-            version in stored order; they are not a live tail or necessarily
-            newest first. A limit message means some matching rows may be omitted.
+            Select a log message to open <strong>Record details</strong> with
+            its original timestamps and identifiers. Open
+            {" "}<strong>Advanced filters</strong> to search by exact IDs,
+            filter resource columns or change the row limit. When traces are
+            enabled, a record with a trace ID can open the matching trace.
+            Results follow the stored order from one committed Table version.
+            A limit message means more rows may match.
           </p>
           <h3>Traces</h3>
           <p>
-            Under <strong>Explore traces</strong>, choose
+            Select <strong>Traces</strong>, then choose
             {" "}<strong>Service and time</strong> and select
             {" "}<strong>Search spans</strong>, or choose <strong>Trace ID</strong>,
             paste a nonzero 32-character hexadecimal ID and select
             {" "}<strong>Find trace</strong>. Inspect the waterfall and span
-            details; trace and span actions can open matching logs.
+            details. Trace and span actions can open matching logs.
           </p>
           <p>
             Sampling, late spans and result limits can leave missing parents.
@@ -187,7 +193,8 @@ export function Documentation({ brand }: { brand: ReactNode }) {
           </p>
           <h3>Metrics</h3>
           <p>
-            Select <strong>Find metric names</strong> to discover observed names
+            In <strong>Metrics</strong>, select <strong>Find metric names</strong>
+            to discover observed names
             within the chosen time and optional resource-service filters. Choose
             a result to fill the explorer, or enter a known exact metric name.
             Discovery reports limits; it is not a complete catalog of every name.

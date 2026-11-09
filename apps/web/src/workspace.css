@@ -1,0 +1,128 @@
+.console-brand-group,
+.console-organization {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  min-width: 0;
+}
+.console-organization {
+  color: var(--sp-ink-muted);
+  font-size: var(--sp-text-caption);
+}
+.console-organization > span:first-child {
+  max-width: min(26vw, 25rem);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.installation-card .installation-client-id {
+  margin-top: 8px;
+  overflow-wrap: anywhere;
+}
+.console-application .masthead {
+  padding: 14px clamp(16px, 2.6vw, 40px);
+  gap: 12px;
+}
+.console-application .workspace {
+  width: 100%;
+  max-width: none;
+  padding: 14px clamp(16px, 2.6vw, 40px) 32px;
+}
+.console-application .workspace-heading {
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.console-application .workspace-heading h1 {
+  font-size: 20px;
+  margin: 2px 0;
+}
+.console-application .installation-active {
+  background: transparent;
+  border-width: 0 0 1px;
+  border-radius: 0;
+  gap: 12px;
+  margin-bottom: 20px;
+  padding: 0 0 12px;
+}
+.console-application .installation-active h2 {
+  margin: 0;
+}
+.console-application .installation-active p {
+  font-size: var(--sp-text-small);
+}
+.console-application .sink-workspace {
+  grid-template-columns: minmax(170px, 216px) minmax(0, 1fr);
+  gap: clamp(12px, 2vw, 24px);
+}
+.console-application .sink-sidebar {
+  background: transparent;
+  border-width: 0 1px 0 0;
+  border-radius: 0;
+  padding: 0 12px 0 0;
+  margin-bottom: 0;
+}
+.console-application .sink-sidebar h2 {
+  font-size: 14px;
+}
+.console-application .sink-sidebar .section-heading {
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.console-application .sink-list {
+  margin: 8px 0;
+}
+.sink-context {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+.console-application .sink-context h1 {
+  margin: 0 0 2px;
+  font-size: clamp(19px, 2.4vw, 24px);
+  overflow-wrap: anywhere;
+}
+.sink-project {
+  margin: 0;
+  color: var(--sp-ink-muted);
+  font-size: var(--sp-text-small);
+  overflow-wrap: anywhere;
+}
+.sink-views {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-bottom: 6px;
+  margin-bottom: 10px;
+  border-bottom: 1px solid var(--sp-line);
+}
+.sink-management .sink-details h2 {
+  margin-top: 0;
+}
+.sink-management .sink-details h3 {
+  font-size: var(--sp-text-small);
+  margin: 22px 0 8px;
+}
+.sink-management .sink-details .inline-actions {
+  margin-top: 8px;
+}
+@media (max-width: 760px) {
+  .console-application .sink-workspace {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .console-application .sink-sidebar {
+    border-width: 0 0 1px;
+    padding: 0 0 8px;
+  }
+  .console-application .sink-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .console-application .sink-list li {
+    margin-top: 0;
+  }
+}
