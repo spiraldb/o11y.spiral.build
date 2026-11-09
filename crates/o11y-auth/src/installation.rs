@@ -54,6 +54,7 @@ impl SpiralInstallationAdmission {
             .ok_or(AdmissionError::Unavailable)?;
         Ok(InstallationPermit {
             scope: snapshot.installation.clone(),
+            approved: installation.approved,
             expires_at_unix_nanos,
         })
     }

@@ -50,7 +50,7 @@ use o11y_storage::{
 use o11y_telemetry::{Logs, Metrics, Traces};
 use parking_lot::Mutex;
 use reqwest_middleware::ClientWithMiddleware;
-use spiral::api::apps::objects::ApplicationStatus;
+use spiral::api::apps::objects::{ApplicationStatus, InstallationGrant};
 use spiral::auth::{
     AppTokenVerifier, CredentialChain, PrivateKeyCredentials, PrivateKeyJwtProvider, TokenSource,
 };
@@ -461,14 +461,18 @@ impl DynamicPublisher {
         {
             return Err(PublishError::NotFound);
         }
-        self.clients
-            .admission
-            .current(&snapshot)
-            .await
-            .map_err(|error| match error {
-                AdmissionError::NotFound | AdmissionError::Unauthorized => PublishError::NotFound,
-                _ => PublishError::Unavailable,
-            })?;
+        let permit =
+            self.clients
+                .admission
+                .current(&snapshot)
+                .await
+                .map_err(|error| match error {
+                    AdmissionError::NotFound | AdmissionError::Unauthorized => {
+                        PublishError::NotFound
+                    }
+                    _ => PublishError::Unavailable,
+                })?;
+        check_buffered_logs_grant(permit.approved.as_ref(), &target.binding.project_id)?;
         let project = self.project(&snapshot, &target)?;
         let writes: Vec<_> = batch
             .iter()
@@ -507,6 +511,33 @@ fn logs_writer(
     .map_err(publish_error)
 }
 
+// The writer resolves the Catalog binding and Table schema, appends a Table
+// version, and publishes the new Catalog head.
+const BUFFERED_LOGS_SCOPES: [&str; 4] = [
+    "catalog:read",
+    "catalog:write",
+    "tables:read",
+    "tables:write",
+];
+
+fn check_buffered_logs_grant(
+    approved: Option<&InstallationGrant>,
+    project_id: &str,
+) -> Result<(), PublishError> {
+    let Some(grant) = approved else {
+        return Err(PublishError::NotFound);
+    };
+    let allows_project =
+        grant.projects.all || grant.projects.project_ids.iter().any(|id| id == project_id);
+    let allows_publication = BUFFERED_LOGS_SCOPES
+        .iter()
+        .all(|&required| grant.scopes.iter().any(|scope| scope == required));
+    if !allows_project || !allows_publication {
+        return Err(PublishError::NotFound);
+    }
+    Ok(())
+}
+
 struct BufferedLogs {
     sink_id: SinkId,
     publisher: PubSubPublisher,
@@ -539,6 +570,7 @@ impl LogsPublisher for LogsIntake {
                 .await
                 .map_err(directory_error)?;
             let target = checked_target(snapshot, retained, Signal::Logs)?;
+            check_buffered_logs_grant(sink.approved_grant(), &target.binding.project_id)?;
             // Start the pilot with a dedicated base-schema sink. Reject before broker
             // acceptance so an unsupported processor cannot leave an undrainable batch.
             if !target.log_resource_columns.is_empty() {

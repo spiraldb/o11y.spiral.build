@@ -182,6 +182,7 @@ impl Fixture {
         };
         let installation = Installation(Arc::new(Mutex::new(Ok(InstallationPermit {
             scope,
+            approved: None,
             expires_at_unix_nanos: expires * 1_000_000_000,
         }))));
         let verifier = AppTokenVerifier::new(
