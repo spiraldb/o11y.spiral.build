@@ -24,6 +24,7 @@ export function resetRuntimeFixtures() {
   cleanup();
   created.splice(0).forEach((runtime) => runtime.auth.dispose());
   sessionStorage.clear();
+  localStorage.clear();
   window.history.replaceState(null, "", "/");
   vi.restoreAllMocks();
 }

@@ -88,7 +88,9 @@ export function createRuntime(
       "tables:read",
       "tables:write",
     ],
-    storage: "session",
+    // Keep the rotating refresh token across tabs and browser restarts. The SDK shares sign-in
+    // and sign-out between tabs and serializes refresh rotation; access tokens stay in memory.
+    storage: "local",
     fetch,
   });
   const token = async () => {
