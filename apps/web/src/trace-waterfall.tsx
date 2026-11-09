@@ -1,6 +1,6 @@
 import { useId, useMemo, useState } from "react";
 import type { Objects } from "@o11y/api";
-import { Button, Callout } from "@spiraldb/react/controls";
+import { Button } from "@spiraldb/react/controls";
 import {
   prepareTraceWaterfall,
   type WaterfallRow,
@@ -8,6 +8,8 @@ import {
 import "./trace-waterfall.css";
 
 const PAGE_SIZE = 100;
+/** Relationships that need no flag in the diagram. */
+const normal = new Set(["No parent ID", "Parent in snapshot"]);
 function offsetLabel(value: bigint): string {
   if (value < 1_000_000n) return `${value} ns`;
   const fraction = (value % 1_000_000n)
@@ -42,8 +44,8 @@ export function TraceWaterfall({
   const currentPage = Math.min(page, pages - 1);
   const first = currentPage * PAGE_SIZE;
   const shown = model.rows.slice(first, first + PAGE_SIZE);
-  const rowHeight = 42,
-    headerHeight = 36,
+  const rowHeight = 24,
+    headerHeight = 22,
     labelWidth = 300,
     timelineWidth = 700;
   const markerCount = model.rows.filter(
@@ -52,18 +54,43 @@ export function TraceWaterfall({
   if (!model.rows.length) return <p>No spans to diagram in this snapshot.</p>;
   return (
     <section className="trace-waterfall" aria-labelledby={heading}>
-      <h3 id={heading}>Trace waterfall</h3>
-      <p className="hint">
-        Grouped by unambiguous parents from this lookup. Missing spans and
-        sampling can leave gaps; this is not a complete trace. The stored-order
-        span table remains below.
-      </p>
+      <div className="trace-waterfall-head">
+        <h3 id={heading}>Trace waterfall</h3>
+        <span>
+          {model.invalidTiming} rows have no usable timing. {markerCount} spans
+          use minimum-size markers. Red: error status.
+        </span>
+        <details className="trace-waterfall-reference">
+          <summary>About this waterfall</summary>
+          <div className="log-menu-panel log-menu-end">
+            <p>
+              Grouped by unambiguous parents from this lookup. Missing spans and
+              sampling can leave gaps; this is not a complete trace. Bar
+              positions are approximate; exact times and durations remain in
+              span details below.
+            </p>
+            {model.origin === undefined ? (
+              <p>No valid nonzero timing is available.</p>
+            ) : (
+              <dl>
+                <dt>Trace</dt>
+                <dd>{traceId}</dd>
+                <dt>Origin Unix nanoseconds</dt>
+                <dd>{model.origin.toString()}</dd>
+                <dt>Positioned extent (nanoseconds)</dt>
+                <dd>{model.extent!.toString()}</dd>
+              </dl>
+            )}
+          </div>
+        </details>
+      </div>
       {truncation ||
       model.excess ||
       model.unresolvedParents ||
       model.duplicates ||
       model.depthCapped ? (
-        <Callout title="Partial or ambiguous trace relationships">
+        <p className="trace-waterfall-partial">
+          <strong>Partial or ambiguous trace relationships.</strong>{" "}
           {truncation
             ? `The lookup is limited by ${truncation === "spans" ? "span count" : "response size"}. `
             : ""}
@@ -73,31 +100,8 @@ export function TraceWaterfall({
           {model.excess
             ? ` Only the first 1,000 returned rows are prepared; ${model.excess} additional rows are not diagrammed.`
             : ""}
-        </Callout>
+        </p>
       ) : null}
-      <p className="hint">
-        {model.invalidTiming} rows have no usable timing. {markerCount} spans
-        use minimum-size markers. Bar positions are approximate; exact times and
-        durations remain in span details.
-      </p>
-      <p className="hint">
-        Red: error status. Other statuses remain in span details.
-      </p>
-      <details className="trace-waterfall-reference">
-        <summary>Waterfall timing reference</summary>
-        {model.origin === undefined ? (
-          <p>No valid nonzero timing is available.</p>
-        ) : (
-          <dl>
-            <dt>Trace</dt>
-            <dd>{traceId}</dd>
-            <dt>Origin Unix nanoseconds</dt>
-            <dd>{model.origin.toString()}</dd>
-            <dt>Positioned extent (nanoseconds)</dt>
-            <dd>{model.extent!.toString()}</dd>
-          </dl>
-        )}
-      </details>
       <div
         className="trace-waterfall-scroll"
         tabIndex={0}
@@ -121,15 +125,15 @@ export function TraceWaterfall({
               />
             </clipPath>
           </defs>
-          <text x={8} y={20} className="trace-waterfall-axis">
+          <text x={8} y={15} className="trace-waterfall-axis">
             Service / operation · stored row
           </text>
-          <text x={labelWidth} y={20} className="trace-waterfall-axis">
+          <text x={labelWidth} y={15} className="trace-waterfall-axis">
             {model.origin === undefined ? "Unpositioned rows" : "Offset 0"}
           </text>
           <text
             x={1000}
-            y={20}
+            y={15}
             textAnchor="end"
             className="trace-waterfall-axis"
           >
@@ -151,35 +155,34 @@ export function TraceWaterfall({
                 <line
                   x1={0}
                   x2={1000}
-                  y1={y + 37}
-                  y2={y + 37}
+                  y1={y + rowHeight - 0.5}
+                  y2={y + rowHeight - 0.5}
                   className="trace-waterfall-rule"
                 />
                 <text
-                  x={8 + row.depth * 5}
-                  y={y + 15}
+                  x={8 + row.depth * 8}
+                  y={y + 16}
                   clipPath={`url(#${clip})`}
                   className="trace-waterfall-label"
                 >
-                  {row.span.serviceName ?? "Unknown service"} /{" "}
-                  {row.span.name || "Unnamed span"} · #{row.sourceIndex + 1}
-                  {row.duplicate ? " · duplicate" : ""}
-                  {row.depthCapped ? " · depth capped" : ""}
-                </text>
-                <text
-                  x={8 + row.depth * 5}
-                  y={y + 30}
-                  clipPath={`url(#${clip})`}
-                  className="trace-waterfall-axis"
-                >
-                  {row.relationship}
-                  {row.duplicate ? " · Duplicate span ID" : ""}
-                  {row.depthCapped ? " · Depth capped at 32" : ""}
+                  {normal.has(row.relationship) ? null : (
+                    <tspan className="trace-waterfall-flag">
+                      {row.relationship}
+                    </tspan>
+                  )}
+                  {normal.has(row.relationship) ? "" : " "}
+                  {`${row.span.serviceName ?? "Unknown service"} / ${row.span.name || "Unnamed span"}`}
+                  <tspan className="trace-waterfall-axis">
+                    {" "}
+                    #{row.sourceIndex + 1}
+                    {row.duplicate ? " · Duplicate span ID" : ""}
+                    {row.depthCapped ? " · Depth capped at 32" : ""}
+                  </tspan>
                 </text>
                 {row.timingProblem ? (
                   <text
                     x={labelWidth}
-                    y={y + 15}
+                    y={y + 16}
                     className="trace-waterfall-axis"
                   >
                     {row.timingProblem}
@@ -188,8 +191,8 @@ export function TraceWaterfall({
                   <line
                     x1={x}
                     x2={x}
-                    y1={y + 4}
-                    y2={y + 20}
+                    y1={y + 5}
+                    y2={y + 19}
                     className={
                       row.span.statusCode === 2
                         ? "trace-waterfall-marker trace-waterfall-error"
@@ -199,9 +202,9 @@ export function TraceWaterfall({
                 ) : (
                   <rect
                     x={x}
-                    y={y + 5}
+                    y={y + 6}
                     width={width}
-                    height={14}
+                    height={12}
                     rx={2}
                     className={
                       row.span.statusCode === 2
@@ -215,6 +218,7 @@ export function TraceWaterfall({
           })}
         </svg>
       </div>
+      {pages > 1 ? (
       <div className="trace-waterfall-pages" aria-label="Waterfall pages">
         <Button
           size="sm"
@@ -235,6 +239,7 @@ export function TraceWaterfall({
           Next waterfall page
         </Button>
       </div>
+      ) : null}
     </section>
   );
 }
