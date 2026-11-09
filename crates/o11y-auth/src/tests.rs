@@ -366,11 +366,14 @@ async fn admission_preserves_checked_snapshot_when_current_changes_during_gate()
     assert_ne!(admitted.snapshot().destinations, newer.destinations);
 }
 
+const FIXTURE_INSTALLATION_PATH: &str = "/api/apps/self/installations/inst_fixture";
+const FIXTURE_APPLICATION_BEARER: &str = "local-application-fixture";
+
 fn live_provider(server: &MockServer) -> SpiralInstallationAdmission {
     SpiralInstallationAdmission::new(
         spiral::Client::builder()
             .api_url(server.uri())
-            .bearer_token("local-installation-fixture")
+            .bearer_token(FIXTURE_APPLICATION_BEARER)
             .build()
             .unwrap(),
         ClientId::from("client_o11y"),
@@ -399,9 +402,13 @@ fn installation_details(snapshot: &SinkSnapshot) -> InstallationDetails {
 }
 async fn mount_installation(server: &MockServer, details: InstallationDetails) {
     Mock::given(method("GET"))
-        .and(path("/api/apps/installation"))
-        .and(header("authorization", "Bearer local-installation-fixture"))
+        .and(path(FIXTURE_INSTALLATION_PATH))
+        .and(header(
+            "authorization",
+            format!("Bearer {FIXTURE_APPLICATION_BEARER}"),
+        ))
         .respond_with(ResponseTemplate::new(200).set_body_json(details))
+        .expect(1)
         .mount(server)
         .await;
 }
@@ -468,7 +475,7 @@ async fn live_provider_maps_missing_denied_and_dependency_failures_without_detai
     for status in [401, 403, 404, 429, 500, 503] {
         server.reset().await;
         Mock::given(method("GET"))
-            .and(path("/api/apps/installation"))
+            .and(path(FIXTURE_INSTALLATION_PATH))
             .respond_with(
                 ResponseTemplate::new(status).set_body_string("sensitive upstream diagnostic"),
             )

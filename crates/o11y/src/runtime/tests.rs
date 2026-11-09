@@ -286,7 +286,14 @@ async fn retained_resource_mapping_projects_old_snapshot_against_new_additive_sc
     let publisher = DynamicPublisher {
         directory: database.directory(),
         clients: Arc::new(InstallationClients {
-            application_id: ClientId::from("client_runtime"),
+            admission: SpiralInstallationAdmission::new(
+                Client::builder()
+                    .api_url(platform.uri())
+                    .bearer_token("test-credential-never-sent")
+                    .build()
+                    .unwrap(),
+                ClientId::from("client_runtime"),
+            ),
             api: platform.uri().parse().unwrap(),
             auth: platform.uri().parse().unwrap(),
             scandal: platform.uri().parse().unwrap(),
@@ -453,7 +460,14 @@ async fn retained_resource_mapping_projects_old_snapshot_against_new_additive_sc
 #[test]
 fn renewable_client_cache_is_bounded_without_caching_admission() {
     let cache = InstallationClients {
-        application_id: ClientId::from("client_runtime"),
+        admission: SpiralInstallationAdmission::new(
+            Client::builder()
+                .api_url("https://api.example")
+                .bearer_token("test-credential-never-sent")
+                .build()
+                .unwrap(),
+            ClientId::from("client_runtime"),
+        ),
         api: Url::parse("https://api.example").unwrap(),
         auth: Url::parse("https://auth.example").unwrap(),
         scandal: Url::parse("https://scandal.example").unwrap(),
