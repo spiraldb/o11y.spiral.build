@@ -14,7 +14,6 @@ import {
   Button,
   Callout,
   Field,
-  NativeSelect,
   Select,
   Status,
   TextField,
@@ -30,7 +29,7 @@ import type { BrowserRuntime } from "./auth.ts";
 import { errorMessage } from "./errors.ts";
 import { ExplorationVisibility, useScopedQuery } from "./queries.ts";
 import { sinkPath, useWorkspaceRoute, type SinkView } from "./routes.ts";
-import { ConsoleShell, Rail } from "./shell.tsx";
+import { ConsoleShell, SinkSwitcher, type ConsoleAccount } from "./shell.tsx";
 import { TracesExplorer } from "./traces.tsx";
 import { LogsExplorer } from "./logs.tsx";
 import { AlertsExplorer } from "./alerts.tsx";
@@ -57,7 +56,7 @@ export function SinkWorkspace({
 }: {
   runtime: BrowserRuntime;
   installationAccess: ReactNode;
-  account?: ReactNode;
+  account?: ConsoleAccount;
   notices?: ReactNode;
 }) {
   const scope = useSpiralQueryScope();
@@ -120,77 +119,95 @@ export function SinkWorkspace({
     if (setupOpenedFromSink) navigate(-1);
     else navigate("/", { replace: true });
   };
-  const topbar = (
-    <>
-      {route.kind === "sink" ? (
-        <label className="sink-switcher">
-          <span className="sr-only">Sink</span>
-          <NativeSelect
-            value={hasActiveChoice ? activeId : ""}
-            onChange={(event) => {
-              const sinkId = event.currentTarget.value;
-              if (sinkId) navigate(sinkPath(sinkId, route.view));
-            }}
-          >
-            {!hasActiveChoice ? (
-              <option value="" disabled>
-                {selected.isPending ? "Loading sink…" : "Selected sink unavailable"}
-              </option>
-            ) : null}
-            {choices.map((sink) => (
-              <option key={sink.id} value={sink.id}>
-                {sink.id === currentSink?.id ? currentSink.name : sink.name}
-              </option>
-            ))}
-          </NativeSelect>
-        </label>
-      ) : (
-        <span className="topbar-title">
-          {route.kind === "setup" ? "New sink" : "Observability"}
-        </span>
-      )}
-      {route.kind === "sink" && currentSink ? (
-        <div className="topbar-meta">
-          <Status tone={currentSink.lifecycle === "active" ? "ok" : "warn"}>
-            {currentSink.lifecycle === "active" ? "Intake active" : "Intake suspended"}
-          </Status>
-          <code title="Spiral Project / branch">
-            {currentSink.logsBinding.projectId} / {currentSink.logsBinding.branch}
+  const signalBinding =
+    route.kind === "sink" && currentSink
+      ? route.view === "Traces"
+        ? currentSink.traces?.binding
+        : route.view === "Metrics"
+          ? currentSink.metrics?.binding
+          : currentSink.logsBinding
+      : undefined;
+  const title =
+    route.kind === "sink"
+      ? route.view === "Manage"
+        ? "Settings"
+        : route.view
+      : route.kind === "setup"
+        ? "New sink"
+        : "Observability";
+  // Settings carries its own sink heading and intake status.
+  const meta =
+    route.kind === "sink" && route.view !== "Manage" && currentSink ? (
+      <>
+        {signalBinding ? (
+          <code title="Spiral Project / branch / Table">
+            {signalBinding.projectId} / {signalBinding.branch} / {signalBinding.path}
           </code>
-        </div>
-      ) : null}
-      {route.kind === "sink" && list.hasNextPage ? (
-        <Button
-          size="sm"
-          variant="ghost"
-          loading={list.isFetchingNextPage}
-          onClick={() => void list.fetchNextPage()}
+        ) : null}
+        <Status tone={currentSink.lifecycle === "active" ? "ok" : "warn"}>
+          {currentSink.lifecycle === "active" ? "Intake active" : "Intake suspended"}
+        </Status>
+      </>
+    ) : null;
+  const sinkSwitcher =
+    route.kind === "sink" ? (
+      <>
+        <SinkSwitcher
+          name={
+            currentSink?.name ??
+            (selected.isPending ? "Loading sink…" : "Selected sink unavailable")
+          }
+          detail={
+            currentSink
+              ? `${currentSink.logsBinding.projectId} / ${currentSink.logsBinding.branch}`
+              : undefined
+          }
+          value={hasActiveChoice ? (activeId ?? "") : ""}
+          onChange={(event) => {
+            const sinkId = event.currentTarget.value;
+            if (sinkId) navigate(sinkPath(sinkId, route.view));
+          }}
         >
-          Load more sinks
-        </Button>
-      ) : null}
-      <span className="topbar-grow" />
-      {account}
-    </>
-  );
+          {!hasActiveChoice ? (
+            <option value="" disabled>
+              {selected.isPending ? "Loading sink…" : "Selected sink unavailable"}
+            </option>
+          ) : null}
+          {choices.map((sink) => (
+            <option key={sink.id} value={sink.id}>
+              {sink.id === currentSink?.id ? currentSink.name : sink.name}
+            </option>
+          ))}
+        </SinkSwitcher>
+        {list.hasNextPage ? (
+          <Button
+            size="sm"
+            variant="ghost"
+            loading={list.isFetchingNextPage}
+            onClick={() => void list.fetchNextPage()}
+          >
+            Load more sinks
+          </Button>
+        ) : null}
+      </>
+    ) : null;
   const page = (children: ReactNode) => (
     <div className="console-page">{children}</div>
   );
   return (
     <ConsoleShell
-      rail={
-        <Rail
-          sinkId={route.kind === "sink" && currentSink ? currentSink.id : undefined}
-          current={
-            route.kind === "sink"
-              ? route.view
-              : route.kind === "setup"
-                ? "Setup"
-                : undefined
-          }
-        />
+      sinkId={route.kind === "sink" && currentSink ? currentSink.id : undefined}
+      current={
+        route.kind === "sink"
+          ? route.view
+          : route.kind === "setup"
+            ? "Setup"
+            : undefined
       }
-      topbar={topbar}
+      title={title}
+      meta={meta}
+      sinkSwitcher={sinkSwitcher}
+      account={account}
     >
       {notices ? <div className="console-notices">{notices}</div> : null}
       {route.kind === "sink" && currentSink ? (

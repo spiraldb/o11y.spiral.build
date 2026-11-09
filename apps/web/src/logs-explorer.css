@@ -1,8 +1,4 @@
 .log-explorer {
-  --log-error: #f26a6b;
-  --log-warn: #f2994a;
-  --log-info: #6f8cff;
-  --log-other: #4a4a47;
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -359,7 +355,7 @@
   bottom: 3px;
   left: 0;
   border-radius: 1px;
-  background: rgba(255, 255, 255, 0.05);
+  background: color-mix(in srgb, var(--sp-ink) 6%, transparent);
   pointer-events: none;
 }
 .log-facet-label {

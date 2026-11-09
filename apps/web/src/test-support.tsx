@@ -183,8 +183,19 @@ export function deferred<T>() {
 
 /** Navigate through the same accessible controls used by the workspace. */
 export async function openSinkView(view: "Logs" | "Traces" | "Metrics" | "Manage") {
-  const link = await screen.findByRole("link", { name: view });
+  const link = await screen.findByRole("link", {
+    name: view === "Manage" ? "Settings" : view,
+  });
   if (link.getAttribute("aria-current") !== "page") fireEvent.click(link);
+}
+
+/** Open the account menu at the foot of the sidebar. */
+export async function openAccountMenu() {
+  const trigger = await screen.findByRole("button", {
+    name: "Account, theme and help",
+  });
+  fireEvent.keyDown(trigger, { key: "Enter" });
+  return screen.findByRole("menu");
 }
 
 export async function selectSink(id: string) {

@@ -14,17 +14,16 @@ import {
 import type { BrowserRuntime } from "./auth.ts";
 import { authMessage, errorMessage } from "./errors.ts";
 import { workspaceRoute } from "./routes.ts";
+import type { ConsoleAccount } from "./shell.tsx";
 import { SinkWorkspace } from "./sinks.tsx";
+import { Wordmark } from "./wordmark.tsx";
 
 export function Brand() {
   return (
     <a className="brand" href="/" aria-label="Spiral Observability home">
-      <span className="brand-mark" aria-hidden="true">
-        S
-      </span>
-      <span>
-        Spiral <strong>Observability</strong>
-      </span>
+      <Wordmark height={22} />
+      <span className="brand-rule" aria-hidden="true" />
+      <strong>Observability</strong>
     </a>
   );
 }
@@ -182,19 +181,11 @@ function ConnectedApp({
         <InstallationAccess
           runtime={runtime}
           notices={callbackFailure || actionError ? notices : undefined}
-          account={
-            <div className="account-menu">
-              <span className="account-name" title={identity}>
-                {identity ?? "Signed in with Spiral"}
-              </span>
-              <Button size="sm" variant="ghost" onClick={changeOrganization}>
-                Change Organization
-              </Button>
-              <Button size="sm" variant="ghost" onClick={signOut}>
-                Sign out
-              </Button>
-            </div>
-          }
+          account={{
+            identity,
+            onChangeOrganization: changeOrganization,
+            onSignOut: signOut,
+          }}
         />
       </div>
     );
@@ -294,7 +285,7 @@ function InstallationAccess({
   notices,
 }: {
   runtime: BrowserRuntime;
-  account?: ReactNode;
+  account?: ConsoleAccount;
   notices?: ReactNode;
 }) {
   const installation = useInstallation();
