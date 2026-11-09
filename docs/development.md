@@ -121,9 +121,10 @@ excluding the linked upstream checkout.
 The foundation workflow is `.github/workflows/foundation.yml`. It runs on pull
 requests, pushes to `develop` and `feat/installed-observability`, and tag pushes.
 Open a draft PR for branch feedback or run the workflow manually for full checks.
-On a PR that changes only `apps/web/src/`, the Rust job skips backend setup and
-checks; the web, script, and other CI jobs still run. Pushes to `develop` run the
-full suite before qualifying a release.
+On a PR that changes only web source or static assets (`apps/web/src/`,
+`apps/web/public/`, and `apps/web/index.html`), the Rust job skips backend setup
+and checks; the web, script, and other CI jobs still run. Pushes to `develop` run
+the full suite before qualifying a release.
 
 The `web-and-scripts` job needs no private source credential. When the Rust job
 runs its full checks, it checks out the pinned private source and requires a read-only

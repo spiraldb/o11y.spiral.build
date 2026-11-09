@@ -59,9 +59,11 @@ jobs:
           # the web boundary as a deletion plus an addition. Fall back to the
           # full checks if the merge or diff is unavailable.
           if git rev-parse --verify --quiet HEAD^2 >/dev/null &&
-            git diff --quiet --no-renames HEAD^1 HEAD -- . ':(top,exclude)apps/web/src/**'; then
+            git diff --quiet --no-renames HEAD^1 HEAD -- . \
+              ':(top,exclude)apps/web/src/**' ':(top,exclude)apps/web/public/**' \
+              ':(top,exclude)apps/web/index.html'; then
             printf 'ui_only=true\n' >> "$GITHUB_OUTPUT"
-            echo 'Rust and contract checks are skipped because the merge does not change any inputs outside apps/web/src/.' >> "$GITHUB_STEP_SUMMARY"
+            echo 'Rust and contract checks are skipped because the merge changes only web source or static assets.' >> "$GITHUB_STEP_SUMMARY"
           fi
       - name: Read pinned Spiral revision
         if: steps.diff.outputs.ui_only != 'true'
