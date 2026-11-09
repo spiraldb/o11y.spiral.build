@@ -21,8 +21,19 @@ CONFIG = release.Config(
 )
 
 
+def v2_target(route: release.Route) -> dict:
+    result = {
+        "type": release.REVISION_TARGET,
+        "revision": route.revision,
+        "percent": route.percent,
+    }
+    if route.tag:
+        result["tag"] = route.tag
+    return result
+
+
 def status(route: release.Route) -> dict:
-    result = route.wire()
+    result = v2_target(route)
     if route.tag:
         result["uri"] = f"https://{route.tag}---o11y-example.a.run.app"
     return result
@@ -39,7 +50,7 @@ class FakeCloud:
             "etag": "1",
             "terminalCondition": {"state": "CONDITION_SUCCEEDED"},
             "trafficStatuses": [status(PREVIOUS), status(TAGGED)],
-            "traffic": [PREVIOUS.wire(), TAGGED.wire()],
+            "traffic": [v2_target(PREVIOUS), v2_target(TAGGED)],
             "latestReadyRevision": f"{CONFIG.name}/revisions/{PREVIOUS.revision}",
             "template": {
                 "client": "gcloud",
@@ -107,7 +118,7 @@ class FakeCloud:
         self.updates.append(traffic)
         self.advance_etag()
         self.data["trafficStatuses"] = [status(route) for route in traffic]
-        self.data["traffic"] = [route.wire() for route in traffic]
+        self.data["traffic"] = [v2_target(route) for route in traffic]
 
 
 class ReleaseTest(unittest.TestCase):
@@ -218,7 +229,7 @@ class ReleaseTest(unittest.TestCase):
                 failed = release.Route("o11y-c-bbbbbbbb-000002", 0, "c-bbbbbbbb-000002")
                 cloud.data["terminalCondition"]["state"] = release.FAILED
                 cloud.data["latestCreatedRevision"] = failed.revision
-                cloud.data["traffic"].append(failed.wire())
+                cloud.data["traffic"].append(v2_target(failed))
                 if observed_tag:
                     cloud.data["trafficStatuses"].append(status(failed))
                 self.run_release(cloud, [SHA, SHA, SHA], lambda _origin: b"docs")
@@ -230,7 +241,7 @@ class ReleaseTest(unittest.TestCase):
     def test_failed_reconciliation_with_unrelated_desired_traffic_is_rejected(self):
         cloud = FakeCloud()
         cloud.data["terminalCondition"]["state"] = release.FAILED
-        cloud.data["traffic"] = [CANDIDATE.wire()]
+        cloud.data["traffic"] = [v2_target(CANDIDATE)]
         with self.assertRaisesRegex(release.ReleaseError, "desired traffic differs"):
             self.run_release(cloud, [SHA], self.fail)
         self.assertEqual(cloud.staged, [])
@@ -295,16 +306,50 @@ class ReleaseTest(unittest.TestCase):
                     self.run_release(cloud, [], self.fail)
                 self.assertEqual(cloud.staged, [])
 
-    def test_traffic_request_is_an_etag_guarded_field_patch(self):
+    def test_traffic_replacement_preserves_the_template_and_resource_version(self):
         cloud = release.CloudRun(CONFIG)
-        operation = CONFIG.name.rsplit("/services/", 1)[0] + "/operations/operation-id"
-        with patch.object(cloud, "request", return_value={"name": operation, "done": True}) as call:
-            cloud.set_traffic({"name": CONFIG.name, "etag": "observed"}, (PREVIOUS,))
-        call.assert_called_once_with(
-            CONFIG.name + "?updateMask=traffic",
-            "conditional Cloud Run traffic update",
-            {"name": CONFIG.name, "etag": "observed", "traffic": [PREVIOUS.wire()]},
+        url = (
+            "https://us-east4-run.googleapis.com/apis/serving.knative.dev/v1/"
+            "namespaces/spiral-o11y/services/o11y"
         )
+        service = {
+            "metadata": {"uid": "fixture", "generation": 7, "resourceVersion": "observed"},
+            "spec": {"template": {"spec": {"containers": [{"name": "web"}]}}, "traffic": []},
+            "status": {"traffic": []},
+        }
+        original = copy.deepcopy(service)
+        updated = {"metadata": {"generation": 8}}
+        observed = {
+            "uid": "fixture",
+            "generation": "8",
+            "terminalCondition": {"state": release.SUCCEEDED},
+        }
+        with (
+            patch.object(cloud, "admin_request", side_effect=[service, updated]) as admin,
+            patch.object(cloud, "request", return_value=observed) as read,
+        ):
+            cloud.set_traffic({"uid": "fixture", "generation": "7"}, (PREVIOUS,))
+        admin.assert_any_call(url, "Cloud Run traffic state read")
+        admin.assert_called_with(
+            url,
+            "conditional Cloud Run traffic update",
+            {
+                "metadata": original["metadata"],
+                "spec": {
+                    "template": original["spec"]["template"],
+                    "traffic": [
+                        {"revisionName": PREVIOUS.revision, "percent": 100, "tag": PREVIOUS.tag}
+                    ],
+                },
+            },
+        )
+        read.assert_called_once_with(CONFIG.name, "Cloud Run traffic reconciliation")
+        with (
+            patch.object(cloud, "admin_request", return_value=original) as admin,
+            self.assertRaisesRegex(release.ReleaseError, "service changed before"),
+        ):
+            cloud.set_traffic({"uid": "fixture", "generation": "6"}, (PREVIOUS,))
+        admin.assert_called_once_with(url, "Cloud Run traffic state read")
 
     def test_staging_updates_both_images_and_declares_ingress_without_traffic(self):
         cloud = release.CloudRun(CONFIG)

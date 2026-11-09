@@ -48,7 +48,7 @@ def json_request(url: str, token: str, stage: str, body: dict | None = None) -> 
         url,
         data=json.dumps(body).encode() if body is not None else None,
         headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
-        method="PATCH" if body is not None else "GET",
+        method="PUT" if body is not None else "GET",
     )
     try:
         with build_opener(NoRedirect()).open(request, timeout=10) as response:
@@ -132,7 +132,7 @@ class Route:
     tag: str = ""
 
     def wire(self) -> dict:
-        target = {"type": REVISION_TARGET, "revision": self.revision, "percent": self.percent}
+        target = {"revisionName": self.revision, "percent": self.percent}
         if self.tag:
             target["tag"] = self.tag
         return target
@@ -278,7 +278,10 @@ class CloudRun:
         self.config = config
         self.token = ""
 
-    def request(self, path: str, stage: str, body: dict | None = None) -> dict:
+    def request(self, path: str, stage: str) -> dict:
+        return self.admin_request(RUN_API + path, stage)
+
+    def admin_request(self, url: str, stage: str, body: dict | None = None) -> dict:
         if not self.token:
             self.token = (
                 command(
@@ -289,7 +292,7 @@ class CloudRun:
             )
             if not self.token or any(char.isspace() for char in self.token):
                 raise ReleaseError("invalid GCP access credential")
-        return json_request(RUN_API + path, self.token, stage, body)
+        return json_request(url, self.token, stage, body)
 
     def service(self, *, allow_failed: bool = False) -> dict:
         service = self.request(self.config.name, "Cloud Run service read")
@@ -331,28 +334,37 @@ class CloudRun:
         )
 
     def set_traffic(self, snapshot: dict, traffic: tuple[Route, ...]) -> None:
-        name = snapshot["name"]
-        operation = self.request(
-            name + "?updateMask=traffic",
-            "conditional Cloud Run traffic update",
-            {
-                "name": name,
-                "etag": snapshot["etag"],
-                "traffic": [route.wire() for route in traffic],
-            },
+        # The v1 update keeps the existing template and uses resourceVersion for concurrency.
+        config = self.config
+        url = (
+            f"https://{config.region}-run.googleapis.com/apis/serving.knative.dev/v1/"
+            f"namespaces/{config.project}/services/{config.service}"
         )
-        operation_name = operation["name"]
-        parent = name.rsplit("/services/", 1)[0]
-        if not re.fullmatch(re.escape(parent) + r"/operations/[a-zA-Z0-9-]+", operation_name):
-            raise ReleaseError("unexpected Cloud Run operation name")
+        current = self.admin_request(url, "Cloud Run traffic state read")
+        metadata = current["metadata"]
+        if (
+            metadata.get("uid") != snapshot["uid"]
+            or int(metadata["generation"]) != int(snapshot["generation"])
+            or not metadata.get("resourceVersion")
+        ):
+            raise ReleaseError("service changed before the Cloud Run traffic update")
+        current.pop("status", None)
+        current["spec"]["traffic"] = [route.wire() for route in traffic]
+        updated = self.admin_request(url, "conditional Cloud Run traffic update", current)
+        generation = int(updated["metadata"]["generation"])
+
         deadline = time.monotonic() + 60
-        while not operation.get("done"):
-            if time.monotonic() >= deadline:
-                raise ReleaseError("Cloud Run traffic reconciliation timed out")
+        while time.monotonic() < deadline:
+            observed = self.request(config.name, "Cloud Run traffic reconciliation")
+            observed_generation = int(observed["generation"])
+            if observed["uid"] != snapshot["uid"] or observed_generation > generation:
+                raise ReleaseError("service changed during Cloud Run traffic reconciliation")
+            if observed_generation == generation and not observed.get("reconciling"):
+                if observed.get("terminalCondition", {}).get("state") != SUCCEEDED:
+                    raise ReleaseError("Cloud Run traffic reconciliation failed")
+                return
             time.sleep(1)
-            operation = self.request(operation_name, "Cloud Run traffic reconciliation")
-        if "error" in operation:
-            raise ReleaseError("Cloud Run traffic reconciliation failed")
+        raise ReleaseError("Cloud Run traffic reconciliation timed out")
 
 
 def develop_tip() -> str:
