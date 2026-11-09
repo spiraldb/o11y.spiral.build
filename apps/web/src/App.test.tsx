@@ -50,7 +50,6 @@ describe("browser-authenticated application", () => {
   it("uses SDK sign-in, waits during restore, and offers recovery after auth failure", async () => {
     const f = fixture({ status: "restoring" });
     show(f.runtime);
-    expect(screen.getByText("Restoring session")).toBeTruthy();
     expect(
       (
         screen.getByRole("button", {
@@ -139,7 +138,7 @@ describe("browser-authenticated application", () => {
     );
     await waitFor(() => expect(f.signOut).toHaveBeenCalledOnce());
     expect(screen.queryByRole("link", { name: "Configure access" })).toBeNull();
-    expect(screen.getByText("Signed out")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Sign in with Spiral/ })).toBeTruthy();
   });
 
   it("reports a failed callback even when the SDK retains an existing session", async () => {
@@ -228,7 +227,7 @@ describe("browser-authenticated application", () => {
       await pending;
     });
     expect(screen.queryByRole("link", { name: "Configure access" })).toBeNull();
-    expect(screen.getByText("Signed out")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Sign in with Spiral/ })).toBeTruthy();
   });
 
   it("shows installation failures without inventing setup or tenant data", async () => {

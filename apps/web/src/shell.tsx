@@ -13,7 +13,7 @@ import {
   type AppearancePreference,
 } from "./appearance.tsx";
 import { sinkPath, type SinkView } from "./routes.ts";
-import { Glyph, Wordmark } from "./wordmark.tsx";
+import { Glyph, Lockup } from "./wordmark.tsx";
 import "./shell.css";
 
 export type ConsolePage = SinkView | "Setup";
@@ -178,11 +178,10 @@ export function ConsoleShell({
       <nav className="sidebar" id="console-sidebar" aria-label="Workspace">
         <div className="sidebar-brand">
           <Link className="sidebar-home" to="/" aria-label="Spiral Observability home">
-            <Wordmark height={20} />
-            <Glyph size={22} />
+            <Lockup product="Observability" size={16}>
+              <Glyph size={22} />
+            </Lockup>
           </Link>
-          <span className="sidebar-rule" aria-hidden="true" />
-          <span className="sidebar-product">Observability</span>
           <button
             type="button"
             className="sidebar-close"
