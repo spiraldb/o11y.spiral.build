@@ -1,15 +1,10 @@
 import { useState, type FormEvent } from "react";
 import type { Objects } from "@o11y/api";
-import {
-  Button,
-  Callout,
-  Field,
-  NativeSelect,
-  TextField,
-} from "@spiraldb/react/controls";
+import { Button, Callout } from "@spiraldb/react/controls";
 import type { BrowserRuntime } from "./auth.ts";
 import { errorMessage } from "./errors.ts";
 import { timestamp } from "./logs.tsx";
+import { compactTime } from "./log-table.tsx";
 import { explicitQueryPolicy, useScopedQuery } from "./queries.ts";
 import { TraceWaterfall } from "./trace-waterfall.tsx";
 import {
@@ -18,10 +13,11 @@ import {
   type CorrelationCandidate,
   type LogCorrelationSelection,
 } from "./log-correlation.ts";
+import "./traces.css";
 
-type Request =
-  | { mode: "id"; request: Objects.O11yLookupTraceRequest }
-  | { mode: "window"; request: Objects.O11ySearchTracesRequest };
+type Lookup = { request: Objects.O11yLookupTraceRequest; invocation: string };
+type Search = { request: Objects.O11ySearchTracesRequest; invocation: string };
+
 export function traceId(value: string): string {
   const normalized = value.trim().toLowerCase();
   if (!/^[0-9a-f]{32}$/.test(normalized) || /^0+$/.test(normalized))
@@ -41,6 +37,26 @@ export function duration(start: string, end: string): string {
     return "Invalid duration";
   }
 }
+/** Nanosecond duration for geometry only; exact values stay in `duration`. */
+function nanos(span: Objects.O11ySpanRow): number | undefined {
+  try {
+    const delta = BigInt(span.endTimeUnixNano) - BigInt(span.startTimeUnixNano);
+    return delta < 0n ? undefined : Number(delta);
+  } catch {
+    return undefined;
+  }
+}
+function statusLabel(code: number | undefined): string {
+  if (code === 2) return "Error";
+  if (code === 1) return "OK";
+  if (code === 0 || code === undefined) return "Unset";
+  return `Unknown (${code})`;
+}
+function serviceText(service: string | null | undefined) {
+  if (service === "") return <span className="muted">Empty string</span>;
+  return service ?? <span className="muted">Unknown service</span>;
+}
+
 export function TracesExplorer({
   sink,
   runtime,
@@ -60,28 +76,35 @@ export function TracesExplorer({
   const [service, setService] = useState("");
   const [limit, setLimit] = useState("200");
   const [validation, setValidation] = useState<string>();
-  const [request, setRequest] = useState<Request | undefined>(() =>
+  const [search, setSearch] = useState<Search>();
+  const [lookup, setLookup] = useState<Lookup | undefined>(() =>
     initialTraceId
       ? {
-          mode: "id",
           request: { traceId: traceId(initialTraceId), limit: 200 },
+          invocation: crypto.randomUUID(),
         }
       : undefined,
   );
-  const [invocation, setInvocation] = useState(() => crypto.randomUUID());
-  const results = useScopedQuery(
-    ["traces", sink.id, request, invocation],
-    (signal) =>
-      request?.mode === "id"
-        ? runtime.api.lookupTrace(sink.id, request.request, { signal })
-        : runtime.api.searchTraces(
-            sink.id,
-            request!.request as Objects.O11ySearchTracesRequest,
-            { signal },
-          ),
-    request !== undefined && sink.traces !== undefined,
+  const searched = useScopedQuery(
+    ["traces", "search", sink.id, search],
+    (signal) => runtime.api.searchTraces(sink.id, search!.request, { signal }),
+    search !== undefined && sink.traces !== undefined,
     explicitQueryPolicy,
   );
+  const looked = useScopedQuery(
+    ["traces", "lookup", sink.id, lookup],
+    (signal) => runtime.api.lookupTrace(sink.id, lookup!.request, { signal }),
+    lookup !== undefined && sink.traces !== undefined,
+    explicitQueryPolicy,
+  );
+  const openTrace = (value: string, rows: number) => {
+    setId(value);
+    setMode("id");
+    setLookup({
+      request: { traceId: value, limit: rows },
+      invocation: crypto.randomUUID(),
+    });
+  };
   const submit = (event: FormEvent) => {
     event.preventDefault();
     setValidation(undefined);
@@ -89,27 +112,25 @@ export function TracesExplorer({
       const rows = Number(limit);
       if (!Number.isInteger(rows) || rows < 1 || rows > 1000)
         throw new Error("Choose a span limit from 1 to 1,000.");
-      const now = BigInt(Date.now()) * 1_000_000n;
+      if (mode === "id") {
+        openTrace(traceId(id), rows);
+        return;
+      }
       const window = Number(minutes);
       if (![15, 60, 360, 1440].includes(window))
         throw new Error("Choose a supported time window.");
-      const next: Request =
-        mode === "id"
-          ? { mode: "id", request: { traceId: traceId(id), limit: rows } }
-          : {
-              mode: "window",
-              request: {
-                startTimeUnixNano: (
-                  now -
-                  BigInt(window * 60) * 1_000_000_000n
-                ).toString(),
-                endTimeUnixNano: now.toString(),
-                serviceName: service || undefined,
-                limit: rows,
-              },
-            };
-      setInvocation(crypto.randomUUID());
-      setRequest(next);
+      const now = BigInt(Date.now()) * 1_000_000n;
+      // A new span search replaces the trace that the previous results opened.
+      setLookup(undefined);
+      setSearch({
+        request: {
+          startTimeUnixNano: (now - BigInt(window * 60) * 1_000_000_000n).toString(),
+          endTimeUnixNano: now.toString(),
+          serviceName: service || undefined,
+          limit: rows,
+        },
+        invocation: crypto.randomUUID(),
+      });
     } catch (error) {
       setValidation(
         error instanceof Error ? error.message : "Check the trace filters.",
@@ -117,37 +138,62 @@ export function TracesExplorer({
     }
   };
   if (!sink.traces) return null;
-  const data = results.data;
   return (
-    <section className="signal-explorer panel" aria-labelledby="traces-heading">
-      <div className="section-heading">
-        <h2 id="traces-heading">Explore traces</h2>
-        <span className="hint">Committed spans · stored order</span>
-      </div>
-      <form className="explorer-filters log-filters" onSubmit={submit}>
-        <Field label="Trace search">
-          <NativeSelect
+    <section
+      className="signal-explorer trace-explorer"
+      aria-labelledby="traces-heading"
+    >
+      <h2 id="traces-heading" className="sr-only">
+        Explore traces
+      </h2>
+      <form className="log-query" onSubmit={submit} noValidate>
+        <label className="log-query-field">
+          <span className="log-query-key" aria-hidden="true">
+            find
+          </span>
+          <select
+            aria-label="Trace search"
             value={mode}
             onChange={(event) => setMode(event.target.value as "id" | "window")}
           >
-            <option value="window">Service and time</option>
-            <option value="id">Trace ID</option>
-          </NativeSelect>
-        </Field>
+            <option value="window">Spans by service and time</option>
+            <option value="id">Trace by ID</option>
+          </select>
+        </label>
         {mode === "id" ? (
-          <Field label="Trace ID">
-            <TextField
-              mono
+          <label className="log-query-text">
+            <span className="log-query-key" aria-hidden="true">
+              trace_id
+            </span>
+            <input
+              aria-label="Trace ID"
               value={id}
               onChange={(event) => setId(event.target.value)}
               placeholder="32 hexadecimal characters"
-              required
+              spellCheck={false}
             />
-          </Field>
+          </label>
         ) : (
           <>
-            <Field label="Trace time window">
-              <NativeSelect
+            <label className="log-query-text">
+              <span className="log-query-key" aria-hidden="true">
+                service.name
+              </span>
+              <input
+                aria-label="Trace service name"
+                value={service}
+                onChange={(event) => setService(event.target.value)}
+                placeholder="All services"
+                spellCheck={false}
+              />
+            </label>
+            <label className="log-query-field">
+              <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+                <circle cx="8" cy="8" r="6" />
+                <path d="M8 4.5V8l2.5 1.5" />
+              </svg>
+              <select
+                aria-label="Trace time window"
                 value={minutes}
                 onChange={(event) => setMinutes(event.target.value)}
               >
@@ -155,235 +201,554 @@ export function TracesExplorer({
                 <option value="60">Last hour</option>
                 <option value="360">Last 6 hours</option>
                 <option value="1440">Last 24 hours</option>
-              </NativeSelect>
-            </Field>
-            <Field label="Trace service name">
-              <TextField
-                value={service}
-                onChange={(event) => setService(event.target.value)}
-                placeholder="All services"
-              />
-            </Field>
+              </select>
+            </label>
           </>
         )}
-        <Field label="Span limit">
-          <TextField
+        <label className="log-query-field">
+          <span className="log-query-key" aria-hidden="true">
+            limit
+          </span>
+          <input
+            className="trace-limit"
+            aria-label="Span limit"
             type="number"
             min={1}
             max={1000}
             step={1}
             value={limit}
             onChange={(event) => setLimit(event.target.value)}
-            required
           />
-        </Field>
-        <Button type="submit" variant="primary">
+        </label>
+        <Button type="submit" variant="primary" size="sm">
           {mode === "id" ? "Find trace" : "Search spans"}
         </Button>
       </form>
-      <div
-        className="explorer-results"
-        role="region"
-        aria-label="Trace search results"
-        tabIndex={0}
-      >
-        {validation ? (
+      {validation ? (
+        <div className="log-notices">
           <Callout tone="error" title="Check trace filters">
             {validation}
           </Callout>
+        </div>
+      ) : null}
+      <div
+        className="trace-workspace"
+        data-split={search && lookup ? "true" : undefined}
+      >
+        {search ? (
+          <section className="trace-pane" aria-label="Span search results">
+            <SearchResults
+              query={searched}
+              request={search.request}
+              selectedTrace={lookup?.request.traceId}
+              onTrace={(value) => openTrace(value, search.request.limit ?? 200)}
+            />
+          </section>
         ) : null}
-        {!request ? (
-          <p>
-            Search by service and span start time, or open a trace ID from a log.
+        {lookup ? (
+          <section className="trace-pane trace-lookup" aria-label="Selected trace">
+            <LookupResults
+              query={looked}
+              request={lookup.request}
+              onLogsSelected={onLogsSelected}
+              onTrace={(value) => openTrace(value, lookup.request.limit ?? 200)}
+              onClose={search ? () => setLookup(undefined) : undefined}
+            />
+          </section>
+        ) : null}
+        {!search && !lookup ? (
+          <p className="trace-empty">
+            Search spans by service and start time, or open a trace ID from a
+            log.
           </p>
-        ) : results.isPending ? (
-          <p role="status">Searching committed spans…</p>
-        ) : results.isError ? (
-          <Callout tone="error" title="Could not search traces">
-            <p>{errorMessage(results.error)}</p>
-            <Button onClick={() => void results.refetch()}>
-              Retry trace search
-            </Button>
-          </Callout>
-        ) : data ? (
-          <>
-            <p role="status">
-              {data.spans.length.toLocaleString()} spans
-              {results.isFetching ? " · Refreshing…" : ""}
-            </p>
-            {request.mode === "window" ? (
-              <p className="hint">
-                Span start time from{" "}
-                {timestamp(request.request.startTimeUnixNano)} to{" "}
-                {timestamp(request.request.endTimeUnixNano)} (exclusive).
-              </p>
-            ) : null}
-            {data.truncation ? (
-              <Callout title="Span results are limited">
-                {data.truncation === "spans"
-                  ? "The span limit was reached."
-                  : "The response size limit was reached."}{" "}
-                Narrow the search or increase the span limit to inspect more data.
-              </Callout>
-            ) : null}
-            <p className="hint">
-              Late spans may arrive after this snapshot. Sampling and missing
-              parents can leave gaps. Duplicate spans are retained.
-            </p>
-            {request.mode === "id" && onLogsSelected ? (
-              <CorrelationLink
-                candidate={logsForTrace(
-                  data.spans,
-                  request.request.traceId,
-                  data.truncation,
-                )}
-                label="Logs for trace"
-                onSelect={onLogsSelected}
-              />
-            ) : null}
-            {request.mode === "id" && data.spans.length ? (
-              <TraceWaterfall
-                key={`${data.tableId}:${data.versionId}:${request.request.traceId}:${request.request.limit}:${results.dataUpdatedAt}`}
-                spans={data.spans}
-                traceId={request.request.traceId}
-                truncation={data.truncation}
-              />
-            ) : null}
-            {data.spans.length ? (
-              <SpanTable
-                spans={data.spans}
-                lookup={request.mode === "id"}
-                onLogsSelected={onLogsSelected}
-                onTrace={(value) => {
-                  setId(value);
-                  setMode("id");
-                  setInvocation(crypto.randomUUID());
-                  setRequest({
-                    mode: "id",
-                    request: { traceId: value, limit: request.request.limit },
-                  });
-                }}
-              />
-            ) : (
-              <p>
-                No committed spans matched. Check the time window, trace ID and
-                Collector traces pipeline.
-              </p>
-            )}
-            <details className="snapshot">
-              <summary>Trace snapshot details</summary>
-              <dl>
-                <dt>Table</dt>
-                <dd>{data.tableId}</dd>
-                <dt>Version</dt>
-                <dd>{data.versionId}</dd>
-                <dt>Order</dt>
-                <dd>{data.order}</dd>
-              </dl>
-            </details>
-          </>
         ) : null}
       </div>
     </section>
   );
 }
+
+type TraceQuery = ReturnType<
+  typeof useScopedQuery<Objects.O11ySearchTracesResponse>
+>;
+
+function QueryState({
+  query,
+  pending,
+  failure,
+  retry,
+}: {
+  query: TraceQuery;
+  pending: string;
+  failure: string;
+  retry: string;
+}) {
+  if (query.isPending)
+    return (
+      <p className="trace-pane-status" role="status">
+        {pending}
+      </p>
+    );
+  if (query.isError)
+    return (
+      <div className="trace-pane-status">
+        <Callout tone="error" title={failure}>
+          <p>{errorMessage(query.error)}</p>
+          <Button onClick={() => void query.refetch()}>{retry}</Button>
+        </Callout>
+      </div>
+    );
+  return null;
+}
+
+function Truncation({
+  truncation,
+}: {
+  truncation: Objects.O11yTraceTruncation | null | undefined;
+}) {
+  if (!truncation) return null;
+  return (
+    <span
+      className="trace-limit-note"
+      title="Narrow the search or increase the span limit to inspect more data."
+    >
+      {truncation === "spans"
+        ? "The span limit was reached."
+        : "The response size limit was reached."}
+    </span>
+  );
+}
+
+function Snapshot({ data }: { data: Objects.O11ySearchTracesResponse }) {
+  return (
+    <details className="snapshot">
+      <summary>Snapshot details</summary>
+      <div className="log-menu-panel log-menu-up log-menu-end">
+        <p className="hint">
+          Spans committed after this snapshot are not shown. Sampling and
+          missing parents can leave gaps. Duplicate spans are retained.
+        </p>
+        <dl>
+          <dt>Table</dt>
+          <dd>{data.tableId}</dd>
+          <dt>Version</dt>
+          <dd>{data.versionId}</dd>
+          <dt>Order</dt>
+          <dd>{data.order}</dd>
+        </dl>
+      </div>
+    </details>
+  );
+}
+
+function SearchResults({
+  query,
+  request,
+  selectedTrace,
+  onTrace,
+}: {
+  query: TraceQuery;
+  request: Objects.O11ySearchTracesRequest;
+  selectedTrace?: string;
+  onTrace: (id: string) => void;
+}) {
+  const data = query.data;
+  if (!data)
+    return (
+      <QueryState
+        query={query}
+        pending="Searching committed spans…"
+        failure="Could not search traces"
+        retry="Retry trace search"
+      />
+    );
+  return (
+    <>
+      <div className="log-toolbar">
+        <strong role="status">
+          {data.spans.length.toLocaleString()} spans
+          {query.isFetching ? " · Refreshing…" : ""}
+        </strong>
+        <Truncation truncation={data.truncation} />
+        <span className="topbar-grow" />
+        <span>Stored order</span>
+      </div>
+      {data.spans.length ? (
+        <>
+          <DurationScatter
+            spans={data.spans}
+            start={request.startTimeUnixNano}
+            end={request.endTimeUnixNano}
+            selectedTrace={selectedTrace}
+            onTrace={onTrace}
+          />
+          <div className="trace-table-scroll">
+            <SearchTable
+              spans={data.spans}
+              selectedTrace={selectedTrace}
+              onTrace={onTrace}
+            />
+          </div>
+        </>
+      ) : (
+        <p className="trace-pane-status">
+          No committed spans matched. Check the time window, service name and
+          Collector traces pipeline.
+        </p>
+      )}
+      <footer className="log-statusbar">
+        <span>
+          {compactTime(request.startTimeUnixNano)} →{" "}
+          {compactTime(request.endTimeUnixNano)} UTC
+        </span>
+        <span>Table version {data.versionId.slice(0, 8)}</span>
+        <span className="topbar-grow" />
+        <Snapshot data={data} />
+      </footer>
+    </>
+  );
+}
+
+/** Span duration against start time, log-scaled. Points open their trace. */
+function DurationScatter({
+  spans,
+  start,
+  end,
+  selectedTrace,
+  onTrace,
+}: {
+  spans: Objects.O11ySpanRow[];
+  start: string;
+  end: string;
+  selectedTrace?: string;
+  onTrace: (id: string) => void;
+}) {
+  const from = BigInt(start);
+  const range = Number(BigInt(end) - from) || 1;
+  const points = spans.flatMap((span) => {
+    const value = nanos(span);
+    if (value === undefined) return [];
+    let offset: number;
+    try {
+      offset = Number(BigInt(span.startTimeUnixNano) - from) / range;
+    } catch {
+      return [];
+    }
+    if (offset < 0 || offset > 1) return [];
+    return [{ span, offset, value: Math.max(1, value) }];
+  });
+  const values = points.map((point) => point.value);
+  const low = Math.log10(Math.min(...values, 1_000));
+  const high = Math.log10(Math.max(...values, 1_000_000));
+  const height = (value: number) =>
+    high === low ? 0.5 : (Math.log10(value) - low) / (high - low);
+  const label = (value: number) => duration("0", String(Math.round(value)));
+  return (
+    <div className="trace-scatter">
+      <p className="sr-only">
+        Duration scatter of {points.length} positioned spans. Use the table to
+        open traces.
+      </p>
+      <div className="trace-scatter-plot" aria-hidden="true">
+        <span className="trace-scatter-y" style={{ top: 0 }}>
+          {label(10 ** high)}
+        </span>
+        <span className="trace-scatter-y" style={{ bottom: 0 }}>
+          {label(10 ** low)}
+        </span>
+        {points.map(({ span, offset, value }, index) => (
+          <button
+            key={index}
+            type="button"
+            tabIndex={-1}
+            className="trace-point"
+            data-error={span.statusCode === 2 || undefined}
+            data-selected={span.traceId === selectedTrace || undefined}
+            style={{
+              left: `${offset * 100}%`,
+              bottom: `${height(value) * 100}%`,
+            }}
+            title={`${span.serviceName ?? "Unknown service"} / ${span.name || "Unnamed span"} · ${duration(span.startTimeUnixNano, span.endTimeUnixNano)}`}
+            onClick={() => onTrace(span.traceId)}
+          />
+        ))}
+      </div>
+      <div className="trace-scatter-axis" aria-hidden="true">
+        <span>{compactTime(start).slice(11, 16)}</span>
+        <span>duration (log) by start time · red: error status</span>
+        <span>{compactTime(end).slice(11, 16)}</span>
+      </div>
+    </div>
+  );
+}
+
+function DurationCell({ span, max }: { span: Objects.O11ySpanRow; max: number }) {
+  const value = nanos(span);
+  return (
+    <span className="trace-duration">
+      <span>{duration(span.startTimeUnixNano, span.endTimeUnixNano)}</span>
+      {value !== undefined && max > 0 ? (
+        <i
+          aria-hidden="true"
+          style={{ width: `${Math.max(2, (value / max) * 100)}%` }}
+        />
+      ) : null}
+    </span>
+  );
+}
+
+function SearchTable({
+  spans,
+  selectedTrace,
+  onTrace,
+}: {
+  spans: Objects.O11ySpanRow[];
+  selectedTrace?: string;
+  onTrace: (id: string) => void;
+}) {
+  const max = Math.max(0, ...spans.map((span) => nanos(span) ?? 0));
+  return (
+    <table className="data-table">
+      <caption className="sr-only">
+        Matching spans in stored order; this view does not establish trace
+        completeness.
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">Start (UTC)</th>
+          <th scope="col">Service</th>
+          <th scope="col">Operation</th>
+          <th scope="col">Duration</th>
+          <th scope="col" className="trace-status-column">
+            Status
+          </th>
+          <th scope="col">Trace</th>
+        </tr>
+      </thead>
+      <tbody>
+        {spans.map((span, index) => (
+          <tr
+            key={index}
+            aria-current={span.traceId === selectedTrace ? "true" : undefined}
+            data-error={span.statusCode === 2 || undefined}
+          >
+            <td className="trace-mono" title={`${span.startTimeUnixNano} ns`}>
+              {compactTime(span.startTimeUnixNano).slice(11)}
+            </td>
+            <td>{serviceText(span.serviceName)}</td>
+            <td className="trace-operation">{span.name || "Unnamed span"}</td>
+            <td>
+              <DurationCell span={span} max={max} />
+            </td>
+            <td className="trace-status-column">
+              <Status span={span} />
+            </td>
+            <td>
+              <button
+                type="button"
+                className="trace-id-link"
+                onClick={() => onTrace(span.traceId)}
+              >
+                {span.traceId}
+              </button>
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+function Status({ span }: { span: Objects.O11ySpanRow }) {
+  return (
+    <span
+      className="trace-status"
+      data-status={span.statusCode === 2 ? "error" : undefined}
+      title={span.statusMessage || undefined}
+    >
+      {statusLabel(span.statusCode ?? undefined)}
+      {span.statusMessage ? `: ${span.statusMessage}` : ""}
+    </span>
+  );
+}
+
+function LookupResults({
+  query,
+  request,
+  onTrace,
+  onLogsSelected,
+  onClose,
+}: {
+  query: TraceQuery;
+  request: Objects.O11yLookupTraceRequest;
+  onTrace: (id: string) => void;
+  onLogsSelected?: (selection: LogCorrelationSelection) => void;
+  onClose?: () => void;
+}) {
+  const data = query.data;
+  const header = (
+    <div className="log-toolbar trace-lookup-head">
+      <strong>Trace</strong>
+      <code title={request.traceId}>{request.traceId}</code>
+      {data ? (
+        <span role="status">
+          {data.spans.length.toLocaleString()} spans
+          {query.isFetching ? " · Refreshing…" : ""}
+        </span>
+      ) : null}
+      <Truncation truncation={data?.truncation} />
+      <span className="topbar-grow" />
+      {data && onLogsSelected ? (
+        <CorrelationLink
+          candidate={logsForTrace(data.spans, request.traceId, data.truncation)}
+          label="Logs for trace"
+          onSelect={onLogsSelected}
+        />
+      ) : null}
+      {onClose ? (
+        <Button size="sm" variant="ghost" onClick={onClose}>
+          Close trace
+        </Button>
+      ) : null}
+    </div>
+  );
+  if (!data)
+    return (
+      <>
+        {header}
+        <QueryState
+          query={query}
+          pending="Looking up committed spans…"
+          failure="Could not look up the trace"
+          retry="Retry trace lookup"
+        />
+      </>
+    );
+  return (
+    <>
+      {header}
+      <div className="trace-lookup-body">
+        {data.spans.length ? (
+          <>
+            <TraceWaterfall
+              key={`${data.tableId}:${data.versionId}:${request.traceId}:${request.limit}:${query.dataUpdatedAt}`}
+              spans={data.spans}
+              traceId={request.traceId}
+              truncation={data.truncation}
+            />
+            <SpanTable
+              spans={data.spans}
+              onLogsSelected={onLogsSelected}
+              onTrace={onTrace}
+            />
+          </>
+        ) : (
+          <p className="trace-pane-status">
+            No committed spans matched this trace ID. Late spans may arrive
+            after this snapshot; check the Collector traces pipeline.
+          </p>
+        )}
+      </div>
+      <footer className="log-statusbar">
+        <span>Late spans may arrive after this snapshot.</span>
+        <span>Table version {data.versionId.slice(0, 8)}</span>
+        <span className="topbar-grow" />
+        <Snapshot data={data} />
+      </footer>
+    </>
+  );
+}
+
 function SpanTable({
   spans,
-  lookup,
   onTrace,
   onLogsSelected,
 }: {
   spans: Objects.O11ySpanRow[];
-  lookup: boolean;
   onTrace: (id: string) => void;
   onLogsSelected?: (selection: LogCorrelationSelection) => void;
 }) {
   const ids = new Set(spans.map((span) => `${span.traceId}:${span.spanId}`));
+  const max = Math.max(0, ...spans.map((span) => nanos(span) ?? 0));
   return (
-    <div className="log-table-scroll">
-      <table className="log-table">
-        <caption>
-          {lookup ? "Spans for the selected trace" : "Matching spans"} in stored
-          order; this view does not establish trace completeness.
-        </caption>
-        <thead>
-          <tr>
-            <th scope="col">Service / operation</th>
-            <th scope="col">Start (UTC)</th>
-            <th scope="col">Duration</th>
-            <th scope="col">Status / relationship</th>
+    <table className="data-table trace-span-table">
+      <caption>
+        Spans for the selected trace in stored order; this view does not
+        establish trace completeness.
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">Service / operation</th>
+          <th scope="col">Start (UTC)</th>
+          <th scope="col">Duration</th>
+          <th scope="col">Status / relationship</th>
+        </tr>
+      </thead>
+      <tbody>
+        {spans.map((span, index) => (
+          <tr key={index}>
+            <td>
+              <span className="trace-service">{serviceText(span.serviceName)}</span>{" "}
+              <strong className="trace-operation">
+                {span.name || "Unnamed span"}
+              </strong>
+              <details className="trace-span-ids">
+                <summary>Span identifiers</summary>
+                <dl>
+                  <dt>Trace</dt>
+                  <dd>
+                    <button
+                      type="button"
+                      className="trace-id-link"
+                      onClick={() => onTrace(span.traceId)}
+                    >
+                      {span.traceId}
+                    </button>
+                  </dd>
+                  <dt>Span</dt>
+                  <dd>{span.spanId}</dd>
+                  <dt>Parent</dt>
+                  <dd>{span.parentSpanId || "No parent ID"}</dd>
+                  <dt>Kind</dt>
+                  <dd>{span.kind}</dd>
+                  <dt>Flags</dt>
+                  <dd>{span.flags}</dd>
+                  <dt>Start Unix nanoseconds</dt>
+                  <dd>{span.startTimeUnixNano}</dd>
+                  <dt>End Unix nanoseconds</dt>
+                  <dd>{span.endTimeUnixNano}</dd>
+                  <dt>Ingested</dt>
+                  <dd>{timestamp(span.ingestedAtUnixNano)}</dd>
+                </dl>
+                {onLogsSelected ? (
+                  <CorrelationLink
+                    candidate={logsForSpan(span)}
+                    label="Logs for span"
+                    accessibleLabel={`Logs for span ${span.spanId}`}
+                    onSelect={onLogsSelected}
+                  />
+                ) : null}
+              </details>
+            </td>
+            <td className="trace-mono" title={`${span.startTimeUnixNano} ns`}>
+              {compactTime(span.startTimeUnixNano)}
+            </td>
+            <td>
+              <DurationCell span={span} max={max} />
+            </td>
+            <td>
+              <Status span={span} />
+              <span className="hint trace-relationship">
+                {!span.parentSpanId
+                  ? "No parent ID"
+                  : ids.has(`${span.traceId}:${span.parentSpanId}`)
+                    ? "Parent in results"
+                    : "Parent outside these results"}
+              </span>
+            </td>
           </tr>
-        </thead>
-        <tbody>
-          {spans.map((span, index) => (
-            <tr key={index}>
-              <td>
-                <div>{span.serviceName ?? "Unknown service"}</div>
-                <strong>{span.name || "Unnamed span"}</strong>
-                <details>
-                  <summary>Span identifiers</summary>
-                  <dl>
-                    <dt>Trace</dt>
-                    <dd>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => onTrace(span.traceId)}
-                      >
-                        {span.traceId}
-                      </Button>
-                    </dd>
-                    <dt>Span</dt>
-                    <dd>{span.spanId}</dd>
-                    <dt>Parent</dt>
-                    <dd>{span.parentSpanId || "No parent ID"}</dd>
-                    <dt>Kind</dt>
-                    <dd>{span.kind}</dd>
-                    <dt>Flags</dt>
-                    <dd>{span.flags}</dd>
-                    <dt>Start Unix nanoseconds</dt>
-                    <dd>{span.startTimeUnixNano}</dd>
-                    <dt>End Unix nanoseconds</dt>
-                    <dd>{span.endTimeUnixNano}</dd>
-                    <dt>Ingested</dt>
-                    <dd>{timestamp(span.ingestedAtUnixNano)}</dd>
-                  </dl>
-                  {onLogsSelected ? (
-                    <CorrelationLink
-                      candidate={logsForSpan(span)}
-                      label="Logs for span"
-                      accessibleLabel={`Logs for span ${span.spanId}`}
-                      onSelect={onLogsSelected}
-                    />
-                  ) : null}
-                </details>
-              </td>
-              <td className="log-time">{timestamp(span.startTimeUnixNano)}</td>
-              <td>{duration(span.startTimeUnixNano, span.endTimeUnixNano)}</td>
-              <td>
-                <div>
-                  {span.statusCode === 2
-                    ? "Error"
-                    : span.statusCode === 1
-                      ? "OK"
-                      : span.statusCode === 0 || span.statusCode === undefined
-                        ? "Unset"
-                        : `Unknown (${span.statusCode})`}
-                  {span.statusMessage ? `: ${span.statusMessage}` : ""}
-                </div>
-                <span className="hint">
-                  {!span.parentSpanId
-                    ? "No parent ID"
-                    : ids.has(`${span.traceId}:${span.parentSpanId}`)
-                      ? "Parent in results"
-                      : "Parent outside these results"}
-                </span>
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+        ))}
+      </tbody>
+    </table>
   );
 }
 
@@ -399,13 +764,14 @@ function CorrelationLink({
   onSelect: (selection: LogCorrelationSelection) => void;
 }) {
   return (
-    <div>
+    <span className="trace-correlation">
       <Button
         type="button"
         size="sm"
         variant="ghost"
         aria-label={accessibleLabel}
         disabled={!candidate.selection}
+        title={candidate.disabledReason}
         onClick={() => {
           if (candidate.selection)
             onSelect({
@@ -417,8 +783,8 @@ function CorrelationLink({
         {label}
       </Button>
       {candidate.disabledReason ? (
-        <p className="hint">{candidate.disabledReason}</p>
+        <span className="hint">{candidate.disabledReason}</span>
       ) : null}
-    </div>
+    </span>
   );
 }

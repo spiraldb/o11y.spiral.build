@@ -1,0 +1,389 @@
+/* Settings page: sections with a description column beside their controls. */
+.sink-settings {
+  display: grid;
+  gap: 0;
+}
+.settings-header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--sp-line);
+}
+.settings-header h2 {
+  margin: 0 0 4px;
+  color: var(--sp-ink-muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+.settings-header p {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+}
+.settings-header strong {
+  color: var(--sp-ink);
+  font-size: 18px;
+  font-weight: 500;
+}
+.settings-header-links {
+  display: flex;
+  gap: 14px;
+  font-size: 12px;
+}
+.sink-settings > .sp-callout {
+  margin-top: 14px;
+}
+.settings-section {
+  display: grid;
+  grid-template-columns: minmax(12rem, 16rem) minmax(0, 1fr);
+  gap: 24px;
+  padding: 20px 0;
+  border-bottom: 1px solid var(--sp-line);
+}
+.settings-section-intro h3 {
+  margin: 0 0 6px;
+  color: var(--sp-ink);
+  font-size: 13px;
+  font-weight: 500;
+}
+.settings-section-intro p {
+  margin: 0;
+  color: var(--sp-ink-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.settings-section-body {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.settings-section-body .hint {
+  margin: 0;
+}
+.settings-table td,
+.settings-table th[scope="row"] {
+  padding-block: 6px;
+  vertical-align: middle;
+}
+.settings-table th[scope="row"] {
+  padding-inline: 10px;
+  border-bottom: 1px solid var(--sp-line);
+  color: var(--sp-ink);
+  font-size: 12px;
+  font-weight: 500;
+  text-align: left;
+}
+.settings-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+.settings-form {
+  display: grid;
+  gap: 14px;
+  max-width: 32rem;
+}
+
+/* Collector setup: a numbered guide. */
+.settings-collector {
+  margin: 0;
+  padding: 16px 0 20px;
+  border-bottom: 1px solid var(--sp-line);
+}
+.settings-collector > summary {
+  color: var(--sp-ink);
+  font-size: 13px;
+  font-weight: 500;
+}
+.collector-setup {
+  margin-top: 8px;
+  font-size: 12px;
+}
+.collector-lede {
+  max-width: 46rem;
+  margin: 0 0 12px;
+  color: var(--sp-ink-muted);
+  line-height: 1.5;
+}
+.setup-steps {
+  display: grid;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: setup;
+}
+.setup-steps > li {
+  position: relative;
+  margin: 0;
+  padding: 0 0 18px 36px;
+  counter-increment: setup;
+}
+.setup-steps > li::before {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: grid;
+  width: 22px;
+  height: 22px;
+  place-items: center;
+  border: 1px solid var(--sp-edge);
+  border-radius: 50%;
+  color: var(--sp-ink);
+  content: counter(setup);
+  font-size: 11px;
+}
+.setup-steps > li:not(:last-child)::after {
+  position: absolute;
+  top: 26px;
+  bottom: 4px;
+  left: 11px;
+  width: 1px;
+  background: var(--sp-line);
+  content: "";
+}
+.setup-steps h4 {
+  margin: 2px 0 6px;
+  color: var(--sp-ink);
+  font-size: 13px;
+  font-weight: 500;
+}
+.setup-steps p {
+  max-width: 46rem;
+  margin: 0 0 8px;
+  color: var(--sp-ink-body);
+  line-height: 1.5;
+}
+.setup-steps code,
+.setup-facts code {
+  font-family: var(--sp-font-mono);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.setup-value {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--sp-line);
+  border-radius: var(--sp-radius);
+  background: var(--sp-surface-shade);
+}
+.setup-value code {
+  flex: 1;
+  min-width: 0;
+}
+.setup-code {
+  max-height: 22rem;
+  margin: 0 0 8px;
+  padding: 10px 12px;
+  font-size: 11px;
+  line-height: 1.55;
+}
+.copy-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--sp-ink-muted);
+  font-size: 11px;
+}
+.setup-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 14px;
+  margin: 0 0 10px;
+}
+.setup-facts dt {
+  color: var(--sp-ink-muted);
+}
+.setup-facts dd {
+  margin: 0;
+}
+.setup-tabs {
+  display: inline-flex;
+  margin-bottom: -1px;
+  overflow: hidden;
+  border: 1px solid var(--sp-line);
+  border-bottom: 0;
+  border-radius: var(--sp-radius) var(--sp-radius) 0 0;
+}
+.setup-tabs button {
+  height: 26px;
+  padding: 0 12px;
+  border: 0;
+  background: none;
+  color: var(--sp-ink-muted);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.setup-tabs button[aria-pressed="true"] {
+  background: var(--sp-surface-raised);
+  color: var(--sp-ink);
+}
+.setup-tabs + .setup-code {
+  border-top-left-radius: 0;
+}
+.data-arrival ul {
+  display: grid;
+  gap: 0;
+  margin: 0 0 10px;
+  padding: 0;
+  border: 1px solid var(--sp-line);
+  border-radius: var(--sp-radius);
+  list-style: none;
+}
+.arrival-row {
+  display: grid;
+  grid-template-columns: 16px 5rem minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+}
+.arrival-row + .arrival-row {
+  border-top: 1px solid var(--sp-line);
+}
+.arrival-row strong {
+  color: var(--sp-ink);
+  font-weight: 500;
+}
+.arrival-status {
+  color: var(--sp-ink-muted);
+}
+.arrival-mark {
+  color: var(--sp-ink-faint);
+  text-align: center;
+}
+.arrival-row[data-found] .arrival-mark,
+.arrival-row[data-found] .arrival-status {
+  color: #17b65a;
+}
+
+/* Create-sink guide. */
+.setup-guide {
+  display: grid;
+  gap: 18px;
+  max-width: 46rem;
+}
+.setup-guide-header h2 {
+  margin: 0 0 6px;
+  color: var(--sp-ink);
+  font-size: 20px;
+  font-weight: 500;
+}
+.setup-guide-header p {
+  margin: 0;
+  color: var(--sp-ink-muted);
+  line-height: 1.5;
+}
+.setup-guide-header .setup-eyebrow {
+  margin-bottom: 4px;
+  color: var(--sp-accent-ink);
+  font-size: 12px;
+}
+.setup-progress {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--sp-ink-faint);
+  font-size: 12px;
+}
+.setup-progress li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.setup-progress li span {
+  display: grid;
+  width: 18px;
+  height: 18px;
+  place-items: center;
+  border: 1px solid var(--sp-edge);
+  border-radius: 50%;
+  font-size: 10px;
+}
+.setup-progress li[aria-current="step"] {
+  color: var(--sp-ink);
+}
+.setup-progress li[aria-current="step"] span {
+  border-color: var(--sp-accent);
+  background: var(--sp-accent-soft);
+}
+.setup-card {
+  display: grid;
+  gap: 14px;
+  padding: 18px;
+  border: 1px solid var(--sp-line);
+  border-radius: var(--sp-radius);
+  background: var(--sp-surface-shade);
+}
+.setup-card h3 {
+  margin: 0;
+  color: var(--sp-ink);
+  font-size: 14px;
+  font-weight: 500;
+}
+.setup-card .hint {
+  margin: 0;
+}
+.setup-signals {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.setup-signals legend {
+  margin-bottom: 6px;
+  color: var(--sp-ink-body);
+  font-size: 12px;
+}
+.setup-signals label {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  color: var(--sp-ink-muted);
+  font-size: 12px;
+}
+.setup-signals strong {
+  margin-right: 4px;
+  color: var(--sp-ink);
+  font-weight: 500;
+}
+
+@media (max-width: 900px) {
+  .settings-section {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+  .settings-header {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+
+/* Collapsible management panels share the settings rhythm. */
+.sink-management > .panel {
+  margin: 0;
+  padding: 16px 0;
+  border: 0;
+  border-bottom: 1px solid var(--sp-line);
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+.sink-management > .panel > details {
+  margin: 0;
+}
+.sink-management > .panel > details > summary {
+  color: var(--sp-ink);
+  font-size: 13px;
+  font-weight: 500;
+}

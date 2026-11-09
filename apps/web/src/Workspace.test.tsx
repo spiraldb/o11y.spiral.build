@@ -38,9 +38,11 @@ describe("sink and logs workspace", () => {
     );
     show(f.runtime);
     await screen.findByText("payment declined");
-    expect(screen.getByText("2023-11-14T22:13:20.000000001Z")).toBeTruthy();
+    // The table shows milliseconds; the exact nanoseconds stay on the cell.
+    expect(screen.getByText("2023-11-14 22:13:20.000")).toBeTruthy();
+    expect(screen.getByTitle("Event time · 1700000000000000001 ns")).toBeTruthy();
     expect(screen.getByText(/response size limit was reached/)).toBeTruthy();
-    expect(screen.getByText(/Rows use stored order/)).toBeTruthy();
+    expect(screen.getByRole("grid", { name: /Rows use stored order/ })).toBeTruthy();
     const call = f.request.mock.calls.find(([input]) =>
       String(input).endsWith("/logs/search"),
     )!;
@@ -147,7 +149,7 @@ describe("sink and logs workspace", () => {
     await screen.findByText("second sink record");
     expect(picker.value).toBe(second.id);
     expect(screen.getByText("project_two / dev")).toBeTruthy();
-    expect(screen.getByText("suspended")).toBeTruthy();
+    expect(screen.getByText("Intake suspended")).toBeTruthy();
     expect(screen.queryByText("first sink record")).toBeNull();
   });
 
@@ -171,7 +173,7 @@ describe("sink and logs workspace", () => {
     await openSinkView("Manage");
     expect(screen.queryByRole("heading", { name: "Explore logs" })).toBeNull();
     await openSinkView("Logs");
-    expect(screen.getByRole("table", { name: /Rows use stored order/ })).toBeTruthy();
+    expect(screen.getByRole("grid", { name: /Rows use stored order/ })).toBeTruthy();
     expect(logCalls()).toHaveLength(1);
 
     fireEvent.change(screen.getByLabelText("Body contains"), {
@@ -518,7 +520,7 @@ describe("Collector producer origin", () => {
         screen.getByRole("button", { name: "Copy Collector configuration" }),
       );
       await screen.findByText("Configuration copied.");
-      const config = document.querySelector(".collector-setup pre")!.textContent!;
+      const config = document.querySelector(".collector-setup pre.collector-config")!.textContent!;
       expect(writeText).toHaveBeenCalledExactlyOnceWith(config);
       const sinkUrl = `https://ingest.example/sinks/${sink.id}`;
       const tokenUrl = "https://auth.example/spiral/oauth/token";

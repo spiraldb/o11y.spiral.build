@@ -152,6 +152,63 @@ types:
       order: LogOrder
       rows: list<LogRow>
       truncation: optional<LogTruncation>
+  SummarizeLogsRequest:
+    docs: Count records matching the same window and filters as SearchLogsRequest, without a row limit. bucketCount equal-width buckets cover the window, from 1 to 240 (default 60); each record is counted in the bucket of the log time used for window filtering. Inspection is bounded; truncation reports a partial summary over the records inspected before a bound.
+    fields:
+      startTimeUnixNano: uint64
+      endTimeUnixNano: uint64
+      serviceName: optional<string>
+      minimumSeverity: optional<int32>
+      bodyContains: optional<string>
+      resourceFilters: optional<list<LogResourceFilter>>
+      traceId: optional<string>
+      spanId: optional<string>
+      bucketCount: optional<int32>
+  LogSeverityCounts:
+    docs: Record counts by OpenTelemetry severity range. unspecified counts severity number 0 and values outside 1 to 24.
+    fields:
+      unspecified: uint32
+      trace: uint32
+      debug: uint32
+      info: uint32
+      warn: uint32
+      error: uint32
+      fatal: uint32
+  LogVolumeBucket:
+    docs: One equal-width bucket starting at startTimeUnixNano; the final bucket ends at the request's exclusive end.
+    fields:
+      startTimeUnixNano: uint64
+      counts: LogSeverityCounts
+  LogFacetValue:
+    docs: An exact stored string value and its record count. A null value means the stored value was null.
+    fields:
+      value: optional<string>
+      count: uint32
+  LogFacet:
+    docs: The most frequent values, highest count first, with otherCount records holding values not listed. complete is false when the number of distinct values exceeded the tracking bound; listed counts remain exact for the records inspected, and otherCount includes the untracked values.
+    fields:
+      values: list<LogFacetValue>
+      otherCount: uint32
+      complete: boolean
+  LogResourceFacet:
+    fields:
+      columnName: string
+      facet: LogFacet
+  LogSummaryTruncation:
+    enum: [rows_inspected, time]
+  SummarizeLogsResponse:
+    docs: Counts over one exact immutable Table version. matchedRows counts records inspected that matched every filter. With truncation, every count covers only the records inspected before the bound, in stored order, and is not an estimate of the full window.
+    fields:
+      sinkRevision: SinkRevision
+      tableId: uuid
+      versionId: uuid
+      bucketWidthNanos: uint64
+      buckets: list<LogVolumeBucket>
+      severities: LogSeverityCounts
+      services: LogFacet
+      resourceFacets: list<LogResourceFacet>
+      matchedRows: uint32
+      truncation: optional<LogSummaryTruncation>
   LookupTraceRequest:
     docs: Exact nonzero 16-byte trace ID in hexadecimal. Results are committed spans, not a completeness assertion.
     fields:
@@ -535,6 +592,16 @@ services:
         request: SearchLogsRequest
         response: SearchLogsResponse
         paginationExemption: A bounded result window reports truncation explicitly; cursor pagination is a separate capability.
+        errors: [Unauthenticated, NotFound, InvalidArgument, Unavailable, DeadlineExceeded]
+      summarize_logs:
+        docs: Count a filtered window's records by time bucket and severity, with the most frequent service and configured resource-column values, from the sink's exact committed Table version using current delegated user authority.
+        method: POST
+        path: /api/sinks/{sink_id}/logs/summary
+        pathParameters:
+          sink_id: SinkId
+        request: SummarizeLogsRequest
+        response: SummarizeLogsResponse
+        paginationExemption: At most 240 buckets and ten listed values per facet; inspection bounds are reported as truncation.
         errors: [Unauthenticated, NotFound, InvalidArgument, Unavailable, DeadlineExceeded]
       enable_traces:
         docs: Enable traces after checking delegated write authority to the existing sink and newly provisioned Table. Existing trace configuration is returned for a matching retry.

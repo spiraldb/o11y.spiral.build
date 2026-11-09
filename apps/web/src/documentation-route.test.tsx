@@ -17,7 +17,12 @@ function expectDocumentationLinks(count = 2) {
     expect(link.getAttribute("title")).toBe("Opens in a new tab");
     expect(link.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
   }
-  expect(screen.getByRole("banner").contains(links[0])).toBe(true);
+  // The signed-in console keeps documentation in its navigation rail.
+  const holder =
+    count === 1
+      ? screen.getByRole("navigation", { name: "Workspace" })
+      : screen.getByRole("banner");
+  expect(holder.contains(links[0])).toBe(true);
   if (count === 2) {
     expect(screen.getByRole("contentinfo").contains(links[1])).toBe(true);
   }

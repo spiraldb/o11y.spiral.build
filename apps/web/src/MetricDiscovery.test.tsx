@@ -56,7 +56,7 @@ async function base(input: RequestInfo | URL) {
 }
 async function open() {
   await screen.findByLabelText("Metric view");
-  fireEvent.click(screen.getByText("Find metrics", { selector: "summary" }));
+  screen.getByRole("heading", { name: "Find metrics" });
 }
 function find() {
   fireEvent.click(screen.getByRole("button", { name: "Find metric names" }));

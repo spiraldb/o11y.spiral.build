@@ -1040,6 +1040,62 @@ async fn generated_log_correlation_rejects_invalid_ids_before_platform_access_an
     }
 }
 
+#[tokio::test]
+async fn generated_log_summary_rejects_invalid_requests_before_platform_access_and_conceals_denials()
+ {
+    let fixture = Fixture::new().await;
+    let hidden = fixture.named[0].sink.snapshot.reference.id.clone();
+    let summary = || SummarizeLogsRequest {
+        start_time_unix_nano: 1_u64.into(),
+        end_time_unix_nano: 10_u64.into(),
+        service_name: None,
+        minimum_severity: None,
+        body_contains: None,
+        resource_filters: None,
+        trace_id: None,
+        span_id: None,
+        bucket_count: None,
+    };
+    for change in [
+        (|r: &mut SummarizeLogsRequest| r.bucket_count = Some(0)) as fn(&mut SummarizeLogsRequest),
+        |r| r.bucket_count = Some(241),
+        |r| r.end_time_unix_nano = 1_u64.into(),
+        |r| r.span_id = Some("0123456789abcdef".into()),
+        |r| r.body_contains = Some(String::new()),
+    ] {
+        let mut request = summary();
+        change(&mut request);
+        assert_eq!(
+            error_status(
+                fixture
+                    .client
+                    .summarize_logs(auth("delegate-a"), hidden.clone(), request)
+                    .await
+            ),
+            400
+        );
+    }
+    assert!(
+        fixture
+            .platform
+            .received_requests()
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    for id in [hidden, SinkId(Uuid::new_v4())] {
+        assert_eq!(
+            error_status(
+                fixture
+                    .client
+                    .summarize_logs(auth("delegate-a"), id, summary())
+                    .await
+            ),
+            404
+        );
+    }
+}
+
 #[test]
 fn resource_filter_wire_values_preserve_empty_whitespace_and_literal_syntax() {
     let mut request = log_search();
