@@ -14,6 +14,7 @@ import {
   deferred,
   fixture,
   logResponse,
+  openAccountMenu,
   platformResponse,
   resetRuntimeFixtures,
   selectSink,
@@ -426,7 +427,9 @@ it("clears pending status across sink changes and sign-out without leaking old s
   await openSinkView("Manage");
   fireEvent.click(screen.getByText("Metric alerts"));
   await screen.findByText("No alert rules saved.");
-  fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+  fireEvent.click(
+    within(await openAccountMenu()).getByRole("menuitem", { name: "Sign out" }),
+  );
   await screen.findByRole("button", { name: "Sign in with Spiral" });
   expect(screen.queryByText("Metric alerts")).toBeNull();
 });

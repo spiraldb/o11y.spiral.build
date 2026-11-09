@@ -21,7 +21,7 @@
 .trace-waterfall-partial {
   margin: 0;
   padding: 4px 10px 6px;
-  color: var(--log-warn, #f2994a);
+  color: var(--log-warn);
   font-size: 11px;
 }
 .trace-waterfall-partial strong {
@@ -46,7 +46,7 @@
   fill: var(--sp-ink-muted);
 }
 .trace-waterfall-flag {
-  fill: var(--log-warn, #f2994a);
+  fill: var(--log-warn);
 }
 .trace-waterfall-axis {
   fill: var(--sp-ink-faint);
@@ -63,10 +63,10 @@
   stroke-width: 2;
 }
 .trace-waterfall-bar.trace-waterfall-error {
-  fill: #f26a6b;
+  fill: var(--log-error);
 }
 .trace-waterfall-marker.trace-waterfall-error {
-  stroke: #f26a6b;
+  stroke: var(--log-error);
 }
 .trace-waterfall-pages {
   display: flex;

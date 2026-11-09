@@ -1,31 +1,39 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { App } from "./App.tsx";
-import { fixture, resetRuntimeFixtures, show, signedIn } from "./test-support.tsx";
+import {
+  fixture,
+  openAccountMenu,
+  resetRuntimeFixtures,
+  show,
+  signedIn,
+} from "./test-support.tsx";
 
-function expectDocumentationLinks(count = 2) {
+function expectDocumentationLink(link: HTMLElement) {
+  expect(link.getAttribute("href")).toBe("/docs");
+  expect(link.getAttribute("target")).toBe("_blank");
+  expect(link.getAttribute("rel")?.split(" ")).toContain("noopener");
+  expect(link.getAttribute("title")).toBe("Opens in a new tab");
+  expect(link.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
+}
+
+function expectDocumentationLinks() {
   const links = screen.getAllByRole("link", {
     name: "Documentation (opens in a new tab)",
   });
-  expect(links).toHaveLength(count);
-  for (const link of links) {
-    expect(link.getAttribute("href")).toBe("/docs");
-    expect(link.getAttribute("target")).toBe("_blank");
-    expect(link.getAttribute("rel")?.split(" ")).toContain("noopener");
-    expect(link.getAttribute("title")).toBe("Opens in a new tab");
-    expect(link.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
-  }
-  // The signed-in console keeps documentation in its navigation rail.
-  const holder =
-    count === 1
-      ? screen.getByRole("navigation", { name: "Workspace" })
-      : screen.getByRole("banner");
-  expect(holder.contains(links[0])).toBe(true);
-  if (count === 2) {
-    expect(screen.getByRole("contentinfo").contains(links[1])).toBe(true);
-  }
+  expect(links).toHaveLength(2);
+  links.forEach(expectDocumentationLink);
+  expect(screen.getByRole("banner").contains(links[0])).toBe(true);
+  expect(screen.getByRole("contentinfo").contains(links[1])).toBe(true);
 }
 
 const auth = vi.hoisted(() => ({
@@ -105,9 +113,19 @@ describe("public documentation", () => {
       status === "signed-in" ? signedIn : { status: "signed-out" },
     );
     show(f.runtime);
-    if (status === "signed-in") {
-      await screen.findByRole("heading", { name: "Create a logs sink" });
+    if (status === "signed-out") {
+      expectDocumentationLinks();
+      return;
     }
-    expectDocumentationLinks(status === "signed-in" ? 1 : 2);
+    await screen.findByRole("heading", { name: "Create a logs sink" });
+    // The signed-in console keeps documentation in the sidebar's account menu.
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    const menu = await openAccountMenu();
+    fireEvent.click(
+      within(menu).getByRole("menuitem", {
+        name: "Documentation (opens in a new tab)",
+      }),
+    );
+    expect(open).toHaveBeenCalledWith("/docs", "_blank", "noopener,noreferrer");
   });
 });

@@ -260,7 +260,7 @@
 }
 .arrival-row[data-found] .arrival-mark,
 .arrival-row[data-found] .arrival-status {
-  color: #17b65a;
+  color: var(--log-ok);
 }
 
 /* Create-sink guide. */

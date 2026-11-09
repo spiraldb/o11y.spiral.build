@@ -7,6 +7,21 @@
 * {
   box-sizing: border-box;
 }
+/* Severity colours readable as text and as marks in either theme. */
+.sp-theme {
+  --log-error: #c42b2e;
+  --log-warn: #b9531a;
+  --log-info: #4a5fd0;
+  --log-other: var(--sp-chart-muted);
+  --log-ok: #11823f;
+}
+.sp-theme[data-appearance="dark"] {
+  --log-error: #f26a6b;
+  --log-warn: #f2994a;
+  --log-info: #6f8cff;
+  --log-other: #4a4a47;
+  --log-ok: #17b65a;
+}
 body {
   margin: 0;
   min-width: 320px;
@@ -35,20 +50,17 @@ a {
   font-size: 16px;
   color: var(--sp-ink-muted);
 }
-.brand strong {
+.brand .wordmark {
   color: var(--sp-ink);
-  font-weight: 500;
-  margin-left: 8px;
 }
-.brand-mark {
-  display: grid;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  border: 1px solid var(--sp-control-border);
-  border-radius: var(--sp-radius);
-  color: var(--sp-ink);
-  font-weight: 700;
+.brand strong {
+  color: var(--sp-ink-body);
+  font-weight: 500;
+}
+.brand-rule {
+  width: 1px;
+  height: 18px;
+  background: var(--sp-edge);
 }
 main {
   width: min(100%, 1020px);
@@ -335,10 +347,10 @@ pre {
   font-weight: 600;
 }
 .severity-error {
-  color: var(--sp-danger-ink, #f18c8c);
+  color: var(--sp-error-ink);
 }
 .severity-warn {
-  color: var(--sp-warning-ink, #e3bd70);
+  color: var(--log-warn);
 }
 .empty-logs {
   padding: 40px 0;

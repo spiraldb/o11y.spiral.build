@@ -60,7 +60,7 @@ describe("sink and logs workspace", () => {
     const base = `/explore/${sink.id}`;
     window.history.replaceState(null, "", `${base}/manage`);
     const { unmount } = show(f.runtime);
-    const manage = await screen.findByRole("link", { name: "Manage" });
+    const manage = await screen.findByRole("link", { name: "Settings" });
     expect(manage.getAttribute("aria-current")).toBe("page");
     expect(screen.getByRole("link", { name: "Logs" }).getAttribute("href"))
       .toBe(`${base}/logs`);

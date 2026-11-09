@@ -7,6 +7,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { Theme } from "@spiraldb/react/theme";
 import { AuthError } from "@spiraldb/sdk";
@@ -19,6 +20,7 @@ import {
   fixture,
   installation,
   logResponse,
+  openAccountMenu,
   openSinkView,
   platformResponse,
   resetRuntimeFixtures,
@@ -132,7 +134,9 @@ describe("browser-authenticated application", () => {
     expect(new Headers(calls[0][1]?.headers).get("authorization")).toBe(
       "Bearer delegated-user-token",
     );
-    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    fireEvent.click(
+      within(await openAccountMenu()).getByRole("menuitem", { name: "Sign out" }),
+    );
     await waitFor(() => expect(f.signOut).toHaveBeenCalledOnce());
     expect(screen.queryByRole("link", { name: "Configure access" })).toBeNull();
     expect(screen.getByText("Signed out")).toBeTruthy();

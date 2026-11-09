@@ -34,7 +34,7 @@
   color: var(--sp-ink-muted);
 }
 .trace-limit-note {
-  color: var(--log-warn, #f2994a);
+  color: var(--log-warn);
 }
 .trace-lookup-head code {
   overflow: hidden;
@@ -88,7 +88,7 @@
   cursor: pointer;
 }
 .trace-point[data-error] {
-  background: #f26a6b;
+  background: var(--log-error);
   opacity: 0.9;
 }
 .trace-point[data-selected] {
@@ -130,7 +130,7 @@
   opacity: 0.6;
 }
 .trace-status[data-status="error"] {
-  color: #f26a6b;
+  color: var(--log-error);
 }
 .trace-relationship {
   display: block;
@@ -199,7 +199,7 @@
   display: none;
 }
 .data-table tr[data-error] .trace-operation {
-  color: #f26a6b;
+  color: var(--log-error);
 }
 .trace-span-ids:not([open]) {
   display: inline;
