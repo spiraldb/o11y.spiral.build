@@ -133,25 +133,24 @@ fn provider(fixture: &Fixture, id: &str, key: &str) -> Result<PrivateKeyJwtProvi
     .map_err(|_| "private key provider unavailable")?
     .with_credentials(credentials))
 }
-fn clients(fixture: &Fixture, key: &str, scandal: &str) -> Result<(Client, Client), &'static str> {
-    let source: TokenSource = CredentialChain::new(vec![
+fn app_token_source(fixture: &Fixture, key: &str) -> Result<TokenSource, &'static str> {
+    Ok(CredentialChain::new(vec![
         provider(fixture, &fixture.resources.application_id, key)?.into(),
     ])
-    .into();
-    let application = Client::builder()
-        .api_url(&fixture.api_url)
-        .auth_url(&fixture.auth_url)
-        .token_source(source.clone())
-        .build()
-        .map_err(|_| "application client setup failed")?;
-    let installation = Client::builder()
+    .into())
+}
+fn installation_client(
+    fixture: &Fixture,
+    source: TokenSource,
+    scandal: &str,
+) -> Result<Client, &'static str> {
+    Client::builder()
         .api_url(&fixture.api_url)
         .auth_url(&fixture.auth_url)
         .scandal_url(scandal)
         .trusted_issuer(&fixture.resources.installation_id, source)
         .build()
-        .map_err(|_| "installation client setup failed")?;
-    Ok((application, installation))
+        .map_err(|_| "installation client setup failed")
 }
 fn write_private(path: &Path, contents: &[u8]) -> Result<(), &'static str> {
     OpenOptions::new()
@@ -295,7 +294,7 @@ async fn observe(
     table_id: &TableId,
     expected: &[(String, LogRecord)],
 ) -> Result<bool, &'static str> {
-    let client = installation_client(fixture, key, scandal)?;
+    let client = installation_client(fixture, app_token_source(fixture, key)?, scandal)?;
     let table = client
         .project(&fixture.resources.project_id)
         .map_err(|_| "reader Project invalid")?
@@ -369,7 +368,14 @@ async fn qualify() -> Result<(), &'static str> {
     let app_key = private_key(Path::new(&args[1]))?;
     let producer_key = private_key(Path::new(&args[2]))?;
     let table_id = TableId(args[4].parse().map_err(|_| "invalid Table UUID")?);
-    let (application, client) = clients(&fixture, &app_key, &args[3])?;
+    let source = app_token_source(&fixture, &app_key)?;
+    let client = installation_client(&fixture, source.clone(), &args[3])?;
+    let application = Client::builder()
+        .api_url(&fixture.api_url)
+        .auth_url(&fixture.auth_url)
+        .token_source(source)
+        .build()
+        .map_err(|_| "application client setup failed")?;
     let installation = InstallationScope {
         organization_id: OrgId::from(fixture.organization_id.clone()),
         installation_id: ClientId::from(fixture.resources.installation_id.clone()),
