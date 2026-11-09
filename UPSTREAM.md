@@ -1,155 +1,148 @@
-# Upstream requests for Spiral
+# Spiral platform integration
 
-Things the o11y apps need from the platform, found while building them. Each entry says
-what we hit, where, and what would fix it. Nick triages these; delete entries once they
-ship.
+The application implementation is owned by
+[Epic #1](https://github.com/spiraldb/o11y.spiral.build/issues/1).
+The old [prototype epic](https://github.com/spiraldb/spiraldb/issues/9790) is superseded.
+This page identifies reusable platform ownership; current status and acceptance belong to the
+linked native issues, not a duplicate roadmap in this repository.
 
-Status (2026-11-06): the platform side is tracked by epic
-[spiraldb#9790](https://github.com/spiraldb/spiraldb/issues/9790). The Python SDK credential paths, platform identity features and
-error detail are in [spiraldb#9766](https://github.com/spiraldb/spiraldb/pull/9766); the
-installation docs in [#9759](https://github.com/spiraldb/spiraldb/pull/9759); optional
-redirect URIs in [#9761](https://github.com/spiraldb/spiraldb/pull/9761); embedded
-ScanDAL writes in [#9765](https://github.com/spiraldb/spiraldb/pull/9765) and
-[#9777](https://github.com/spiraldb/spiraldb/pull/9777); regex and JSON functions in
-[#9768](https://github.com/spiraldb/spiraldb/pull/9768). Maintenance and app-caller
-authentication were redesigned rather than patched: ADR 076 (resource services own
-automation policies; Tasks is first-party only; a `table:maintain` permission) and
-ADR 077 (apps are resource servers; a Workload is admitted by the Organization's
-installation plus its own audience list) in
-[spiraldb#9775](https://github.com/spiraldb/spiraldb/pull/9775), with implementation
-sessions running. Variant support is in progress separately. Decided against: table
-writes keep needing `catalog:read` and `catalog:write` beside the table scopes (Nick,
-2026-11-06); the five-scope grant in #9759 is the documented minimum.
+## Existing capability and qualification
 
-## Blocking or worked around
+Schema evolution and cheap column appends were delivered through
+[#8673](https://github.com/spiraldb/spiraldb/issues/8673). Integrate the public SDK's schema
+changes and column-write/attachment paths; do not reinvent them. Installed-SDK qualification
+is owned by [#9528](https://github.com/spiraldb/spiraldb/issues/9528).
 
-- **Embedded ScanDAL fails `write_table` on new Volume projects.**
-  `SpiralError: Scandal:Internal (missing field 'message')` from the PyPI SDK and a develop
-  build. Worked around with hosted ScanDAL (`O11Y_SCANDAL_URL`). Filed as
-  [spiraldb#9742](https://github.com/spiraldb/spiraldb/issues/9742).
-- **Python SDK cannot authenticate as an app or an installation.** `spiral.Client` takes
-  a fixed `token` only. The Rust SDK has `trusted_issuer(client_id, source)`,
-  `private_key(...)`, `applications()` and `installations().authenticate()`; Python has
-  the `apps` resource client but no credential path, so the logs app does the two
-  JWT-bearer exchanges by hand (`apps/logs/src/o11y_logs/identity.py`) and rebuilds the
-  `Client` before the token expires. Ask: expose the Rust credential chain in Python
-  (`spiral.Client(installation=...)` or a `TokenSource` argument), and let a `Client`
-  renew its own credential instead of being bound to one token string.
-- **Python SDK native core is built without platform identity.** `lang/python/spiral-sdk/
-  Cargo.toml` enables `device-auth`, `embedded`, `private-key-auth`, `source-runtime`
-  on `spiral-sdk` but not `workload-auth`/`gcp`/`aws`/`kubernetes`, so `SPIRAL_WORKLOAD_ID`
-  fails on Cloud Run with "requires the workload-auth feature". Either enable the
-  platform features in the wheel or document that Python workloads must use a private key.
-- **Docs mark installations as "in development".** `docs-next/content/services/
-  applications/install-an-app.mdx` ("Availability") and `set-up-installations.mdx`
-  (`status: in-development`) say installations work only where Application management is
-  on. They are in production use; the status markers are stale and cost a design detour
-  here.
+Installation grants, delegated authorization, app-audience Workload tokens and SDK verification
+provide the identity foundation. Source merges, released packages and deployed services are
+different facts; the app's integration tests must verify its selected SDK/server pair.
 
-- **Table maintenance must need only table scopes.** An installation with
-  `tables:write` cannot set up maintenance for the tables it creates: the writer's
-  `spiral.table.maintenance@2` interval trigger is refused with
-  `Tasks HTTP 403 Default:PermissionDenied`, and no scope fixes it. `authz-policy`
-  maps `TaskSubmit`/`TaskCancel` to `compute:run` and the trigger-management permission
-  to no scope at all, so even `compute:read` + `compute:run` fail (verified 2026-11-05
-  on `inst_WZ4iO8DFn7bY`). Maintenance is a property of the table, so creating and
-  removing its maintenance Automation should be covered by `tables:write`, or the
-  platform should maintain every table by default. Nick: redesign planned.
-- **Writing a table needs catalog scopes, not just table scopes.** With only
-  `tables:read`/`tables:write` (the exact grant in the install-an-app docs example) the
-  SDK's write path fails at `project.branch()` with `service call rejected`, because
-  branch heads, commits and publishing are `catalog:*` permissions. Either `tables:write`
-  should imply the catalog operations a table write needs, or the docs should show the
-  real minimum: `projects:read`, `catalog:read`, `catalog:write`, `tables:read`,
-  `tables:write`.
-- **`SpiralError: service call rejected` hides the cause.** `spiral-contract`'s
-  `CallError::Service` is rendered without the service's error code or message in the
-  Python SDK, so a scope denial reads the same as any other failure. Include the inner
-  error in `str(e)`.
+Manual resource maintenance exists. The target is Table-owned policies; at planning time,
+[PR #9788](https://github.com/spiraldb/spiraldb/pull/9788) is draft/open under
+[#8621](https://github.com/spiraldb/spiraldb/issues/8621) and
+[#9524](https://github.com/spiraldb/spiraldb/issues/9524). Do not substitute an app maintenance
+scheduler or claim the draft contract is deployed.
 
-## Apps authenticating their own callers
+## Platform owners
 
-- **Apps as token audiences.** Today the authorization server only issues tokens whose
-  `aud` is a Spiral resource (the API, ScanDAL, a stack): `resource` values are taken
-  from the configured clients' and registrar rules' audiences. An app therefore has no
-  way to accept a Spiral identity from a machine: a logging agent's Workload token is
-  minted for Spiral's API, and presenting it to the o11y collector would be token
-  replay. Ask: let a registered Application be an audience, so users (through PKCE),
-  Workloads (through their trust policies) and installations (through narrowing) can
-  obtain a token *for the app*, and publish the JWKS and OIDC discovery an app needs
-  to verify it offline. That is "sign in with Spiral" for machines and the piece that
-  lets an agent authenticate to a Spiral app with the Workload it already has.
-- **Token introspection or verification for third parties.** The only verification
-  API is `workloads.verify_workload_credentials`, which takes a `client_id` and
-  `client_secret`, not a token. An RFC 7662 introspection endpoint, or an API that
-  verifies a bearer token and returns its principal and project, would do until apps
-  can be audiences.
-- **Let a Workload's registered key sign its own JWT-bearer grant.** The stock
-  OpenTelemetry Collector can mint and refresh OAuth tokens by itself through the
-  `oauth2client` extension, but only with the `client_credentials` grant plus a client
-  secret (deprecated here) or the RFC 7523 §2.1 `jwt-bearer` grant with an assertion it
-  signs using `client_certificate_key`. Spiral's §2.1 grant trusts only issuers with OIDC
-  discovery (platform tokens), and a Workload's registered JWK serves only as
-  `private_key_jwt` client authentication on `client_credentials` (§2.2), which the
-  extension cannot do. Ory Hydra's trusted JWT-bearer issuers carry a `jwk`, so a client
-  signs its own assertion: accepting a Workload's registered key the same way, with the
-  Workload as `iss` and `sub`, would let a stock Collector (and any OAuth client library)
-  obtain `https://o11y.spiral.build` tokens with eight lines of config and no sidecar.
-  Until then the agent needs a token file refreshed beside it (`bearertokenauth` with
-  `filename` re-reads it on change).
-- **Installation-scoped app storage.** Each installation of the logs app configures any
-  number of sinks (destination Project and table, retention, promoted attributes), and
-  the app needs that configuration from every installation at once to route an agent's
-  batch by sink id. The owner project holds only the Application definition, never
-  customer configuration, and a customer Project is the wrong place for an index the app
-  reads across customers, so sink definitions live in the app's own store in GCP. A
-  small key-value store on the installation record, or a per-installation Table the app
-  may read with its own identity, would let a Spiral app keep this state without a
-  database of its own.
-- **App-driven setup flows.** Creating a sink ends with the customer making a Workload
-  by hand: an OIDC trust policy for their agents' platform identity and the sink's URL
-  (`https://o11y.spiral.build/sinks/<sink-id>`) on its audience list, then copying the
-  Workload id back into the sink. An app should be able to start a setup flow on Spiral: redirect the user to Studio
-  with a request that names what the app needs (choose a Project from the installation's
-  set, create a Workload with these trust and audience settings), let Spiral collect the
-  choices and create the records under the user's authority, and redirect back to the
-  app with the resulting ids. Until then the sink page shows instructions and a Studio
-  deep link.
+| Capability | Existing issue ownership |
+| --- | --- |
+| Installation-associated configuration | [#9825](https://github.com/spiraldb/spiraldb/issues/9825) |
+| Guided privileged Project/Workload setup | [#9826](https://github.com/spiraldb/spiraldb/issues/9826) |
+| Public Table layout and write ordering | [#9780](https://github.com/spiraldb/spiraldb/issues/9780) |
+| Durable ingestion/publication | [#8637](https://github.com/spiraldb/spiraldb/issues/8637), [#8638](https://github.com/spiraldb/spiraldb/issues/8638), [#9718](https://github.com/spiraldb/spiraldb/issues/9718), [#9719](https://github.com/spiraldb/spiraldb/issues/9719) |
+| Safe physical reclamation | [#9547](https://github.com/spiraldb/spiraldb/issues/9547), [#9720](https://github.com/spiraldb/spiraldb/issues/9720), [#9721](https://github.com/spiraldb/spiraldb/issues/9721) |
+| Additional-Table enrichment contract/lifecycle/maintenance | [#8739](https://github.com/spiraldb/spiraldb/issues/8739), [#9531](https://github.com/spiraldb/spiraldb/issues/9531), [#8740](https://github.com/spiraldb/spiraldb/issues/8740), [#8741](https://github.com/spiraldb/spiraldb/issues/8741) |
+| Durable authenticated usage | [#9525](https://github.com/spiraldb/spiraldb/issues/9525), [#9534](https://github.com/spiraldb/spiraldb/issues/9534), [#9535](https://github.com/spiraldb/spiraldb/issues/9535) |
+| External contract compiler/server transport packaging | [#9828](https://github.com/spiraldb/spiraldb/issues/9828) |
+| Native evaluation nullability correctness | [#9827](https://github.com/spiraldb/spiraldb/issues/9827) |
 
-## Features the apps are standing in for
+The user's latest direction makes enrichments additional-Table-backed aligned column appends.
+Older private-Enrichment APIs are not automatically the final public representation.
+The app integration task [#14](https://github.com/spiraldb/o11y.spiral.build/issues/14) qualifies
+coverage, row identity, old snapshots and maintenance without rewriting raw telemetry.
 
-- **Live ingestion resource (ADR 074).** The ingest gateway, Pub/Sub topic and the
-  micro-batching writer exist only to turn a stream into `Table.append` commits every 15 s.
-- **Partition TTL and version garbage collection (ADR 075).** Retention is a Cloud
-  Scheduler job that drops whole day tables; whether that frees files on a platform Volume
-  is still unknown. Customer buckets need a lifecycle rule as a backstop.
-- **Hosted scan fleet with a split-result cache (#8618).** The query service caches per
-  table version in process; fragment-keyed caching needs the SDK's `read_work` path.
-- **Studio charts (#9231).** Grafana's Loki datasource is the UI until Studio can draw a
-  `count_over_time` by label.
-- **Sorted and partitioned writes.** Day tables sorted by `(service_name,
-  severity_number, ts)` are the app's doing; the platform writes unpartitioned and
-  unsorted. Time-range pruning on `ts` inside a day table is unverified.
+## Schema, backfill and policy boundaries
 
-## SPQL
+At the pinned `effb33017e`, the public Rust SDK's
+[`Table::alter_schema`](https://github.com/spiraldb/spiraldb/blob/effb33017ee6039e2b0a69528200df81ec61e19d/lang/rust/spiral-sdk/src/table_edit.rs)
+and [column writers](https://github.com/spiraldb/spiraldb/blob/effb33017ee6039e2b0a69528200df81ec61e19d/lang/rust/spiral-sdk/src/column_write.rs)
+can create schema successors and attach or patch additional column data. Unwritten old
+fragments read null for nullable additions; new incoming batches must still match the exact
+destination dtype. Nullable schema evolution does not automatically adapt a fixed input batch.
+Backfill streams Arrow values and writes additional files; avoiding a raw-column rewrite does
+not mean zero I/O. Ordinary commits publish the successor, with conflicts qualified separately.
 
-- **Variant type.** Vortex has `variant` and `parquet-variant` (shredded) arrays; SPQL and
-  the DataFusion path do not expose them, so the attribute long tail is a JSON string.
-  Path extraction over a shredded variant column is the single feature that would replace
-  "promoted attributes" as a schema change with a per-table layout choice.
-- **Text functions.** No regex match, no JSON extraction. LogQL `|~` and `| json` cannot
-  be pushed down; the app evaluates them after the scan.
-- **Per-fragment sketches.** Bloom or min/max sketches over string columns in manifest
-  statistics would let a label filter skip fragments without reading them.
+Eligible added native scalar columns receive Arbor's default statistics policies. Native lists
+retain columnar types but do not automatically receive scalar pruning. No custom aggregate or
+private metadata reader is needed to obtain ordinary nullable column behavior.
 
-## Smaller
+The pinned public scan options do not expose exact-version additional-Table aligned
+composition and its coverage/freshness states. The older Enrichment API is not a substitute
+for that representation decision. Table-owned maintenance policy read/set and Project defaults
+were audited on draft PR #9788 head `55adb02`; they are absent from this pin and cached develop
+`8a35cf7`. Do not call the pin's first-party Tasks maintenance path from this app. These source
+facts establish integration boundaries, not a deployed schema/backfill/policy qualification.
 
-- **Backend-only apps must register a redirect URI.** `services/apps` requires 1 to 20
-  `redirectUris` even when an app only authenticates through `jwtBearerIssuers` and never
-  signs a user in. The bootstrap registers `http://localhost:8080/callback` as a dummy.
+Arbitrary Arrow field metadata is not a durable configuration surface at this pin. AddColumn
+converts a field into native Vortex DType, whose ordinary struct fields retain name/type/
+nullability rather than arbitrary metadata; public schemas are reconstructed from that dtype.
+Promotion mappings therefore live once in retained app revisions. Native Table columns remain
+the typed data destination. This source boundary is distinct from codec/compressor or
+aggregate-statistics extension support.
 
-- **Granting an existing role.** It is undocumented whether `grant_role` for a principal
-  that already holds the role returns `Conflict` or succeeds; idempotent bootstrap scripts
-  need to know.
-- **`gcloud run worker-pools deploy` secrets.** Not an upstream issue, noted for the
-  deploy scripts: `--clear-secrets` is accepted, so a redeploy can drop a stale mount.
+## Vortex extension boundaries
+
+The 2026-11-08 source audit uses Spiral `effb33017e` and Vortex `7d003295`, as pinned by
+this app. These findings describe source/public interfaces, not a deployed-service revision
+or a measured performance result.
+
+| Mechanism | Existing source boundary | App consequence |
+| --- | --- | --- |
+| Ordered Arrow input | Public Rust SDK `WriteInput` and `WriteProperties.ordering` attach validated per-stream ordering | A candidate for bounded sorted batches; not global order across streams/fragments. Deployed ordering qualification is separate. |
+| Persistent sort/partition layout | Arbor transactions have setters; public Table setters remain a gap under [#9780](https://github.com/spiraldb/spiraldb/issues/9780) | Do not edit manifests or use private transaction APIs from the app. |
+| Encoding/compressor/layout strategies | Vortex file strategies and compressor plugins support platform choices | Public Table codec/layout selection is not currently an app option. Measure existing strategies before requesting new controls. |
+| Zone/footer aggregate statistics | Vortex supports mergeable aggregate partials; Arbor currently consumes trusted built-in typed scalar statistics | Arbitrary opaque histogram/sketch partials are not app-ready metadata acceleration. Reusable registration, compatibility and evaluation belong in the platform. |
+
+The SDK boundary is in
+[`arrow_input.rs`](https://github.com/spiraldb/spiraldb/blob/effb33017ee6039e2b0a69528200df81ec61e19d/lang/rust/spiral-sdk/src/arrow_input.rs).
+Arbor's [pruning reader](https://github.com/spiraldb/spiraldb/blob/effb33017ee6039e2b0a69528200df81ec61e19d/arbor/arbor-table/src/scan_pruning.rs)
+returns absent for unsupported statistic representations instead of treating them as a negative
+match. Its default scalar statistics include minimum, maximum, null and NaN counts; string and
+floating-point bounds have conservative applicability rules.
+
+Vortex FSST also has a
+[compressed-code LIKE kernel](https://github.com/vortex-data/vortex/blob/7d003295d19d3ba14cbf22e3cc556f656851c2a4/encodings/fsst/src/compute/like.rs)
+for eligible constant, case-sensitive patterns. The app's literal body predicate is a useful
+experiment for that capability before building a separate text index. A successful body filter
+does not establish which encoding or kernel a deployed query used.
+
+The metrics storage slice in development exposes typed numeric values and distribution arrays
+alongside official OTLP protobufs. Lists can benefit from columnar encoding but do not automatically gain scalar pruning
+statistics. Preserve unsigned OTLP nanoseconds; an existing signed temporal partition transform
+must not silently reinterpret them.
+
+Performance qualification belongs to [Task #20](https://github.com/spiraldb/o11y.spiral.build/issues/20).
+Use the platform's `benchmarks-website/README.md` procedure and `scripts/run-local.sh` for one
+suite/lane, with answer verification, same-machine back-to-back runs and scale 10 or larger for
+per-query claims. Existing same-engine Parquet/Vortex lanes provide a format control; Arbor/SDK
+lanes compare platform changes against themselves. An observability suite and work counters
+must be defined before claiming the reported 10x advantage. No benchmark was run by this audit.
+
+## Temporary adapters and release boundary
+
+PostgreSQL is the initial app configuration store; browser sessions use the public SDK. Publication-state machinery is optional
+for later asynchronous ingestion, not a prerequisite for synchronous publish-before-ack. The standard
+collection path remains OTel SDKs and the stock Collector, including its persistent export queue.
+The NATS JetStream harness qualifies an optional backend-buffer candidate; no broker-specific
+app adapter is selected. Prefer managed Spiral ingestion for durable backend acceptance when
+available. Until then, acknowledgments require qualified Spiral publication or qualified backend
+append. Collection retry queues and regional durable acceptance have different failure models.
+
+Local Cargo/uv paths are authorized during development. Pin the selected source and record
+actual tested versions. Generic contract tooling and Axum transport must become independently
+consumable before claiming a standalone released app. Linux images require explicit Linux
+source/artifact inputs, not a host symlink or macOS wheel.
+
+No GCP deployment before Monday, 2026-11-09, and renewed login. Local Orb tests and bounded
+Spiral Organization fixtures are authorized. Do not infer production durability, pricing or
+physical-retention convergence from local query success.
+
+The first answer-checked native metrics workload is now in
+[platform PR #9831](https://github.com/spiraldb/spiraldb/pull/9831). It adds no app dependency
+or source-pin change. [Local baseline evidence](docs/native-metrics-workloads.md) separates
+same-engine Vortex/Parquet files, public SDK/native reads and untimed direct-Arbor diagnostics.
+Results are workload-specific; SDK array/grouping overhead and default physical layout deserve
+measurement before custom codecs/statistics or broad Vortex speed/compression claims.
+
+## Exact schema reads
+
+[Task #9156](https://github.com/spiraldb/spiraldb/issues/9156) and
+[draft PR #9834](https://github.com/spiraldb/spiraldb/pull/9834) own the generic zero-limit
+schema fix in the current source pin `60ab1a75bc127431fae15b66634251327e83536c`.
+The SDK requests zero rows; a supporting runtime returns the validated schema before
+fragment enumeration/statistics, avoiding the schema-read 16,384-split ceiling. Existing
+exact-version resolution, authority and expression validation remain required. Cold metadata
+loading still grows with fragmentation. Updating the SDK alone does not accelerate an older
+host; runtime rollout remains a deployment gate. The earlier source links above retain the
+revision at which those capability audits were made. No GCP deployment is implied.

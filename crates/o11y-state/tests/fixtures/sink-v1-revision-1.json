@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "sink": "01900000-0000-7000-8000-000000000001",
+  "revision": 1,
+  "organization": "org_upgrade_fixture",
+  "installation": "inst_upgrade_fixture",
+  "name": "before rename",
+  "lifecycle": "Active",
+  "destinations": [
+    {
+      "signal": 1,
+      "table": "01900000-0000-7000-8000-000000000002",
+      "schema": "01900000-0000-7000-8000-000000000003",
+      "processor": "01900000-0000-7000-8000-000000000004"
+    }
+  ],
+  "producers": ["work_upgrade_fixture"]
+}

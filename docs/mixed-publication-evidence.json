@@ -1,0 +1,534 @@
+{
+  "date": "2026-11-08",
+  "host": "macOS/arm64 native backend; Orb Linux containers",
+  "public_sdk_revision": "effb33017ee6039e2b0a69528200df81ec61e19d",
+  "limits": {
+    "human_oauth_qualified": false,
+    "two_installations_qualified": false,
+    "performance_qualified": false,
+    "physical_gc_qualified": false
+  },
+  "runs": [
+    {
+      "owner": "289b11ea523f483f904bb3b7971970ff",
+      "backend_source": "93503810616923700d3051dbfafca2a9b7df403b",
+      "binary_hashes": {
+        "o11y": "807c176e545251e507f84c21761bd36d41b39fb3b59e536ac35d1d71e1670b2e",
+        "renew_collector_token": "5324d760f7372527b389d589b9e97c8535862071e1e8381e36900a858ad16af7"
+      },
+      "human_oauth_qualified": false,
+      "two_installations_qualified": false,
+      "owned_cloud_ids": {
+        "project_id": "o11y-fixture-126594",
+        "application_id": "client_xeqVVxOOPpmt",
+        "installation_id": "inst_AEmovf8KYJR6",
+        "workload_id": "work_6YTsyWZtIbib"
+      },
+      "extra_project_id": "o11y-fixture-727405",
+      "sinks": [
+        "e7939b70-5290-4959-9be2-8609ab12e933",
+        "d84475b3-bc82-4023-9232-bbb159389ecd"
+      ],
+      "failed_stage": "qualifier_verify-mixed",
+      "extra_project_cleanup_status": 404,
+      "cloud_cleanup": {
+        "project_id": 404,
+        "application_id": 404,
+        "installation_id": 404,
+        "workload_id": 404
+      },
+      "cleanup_complete": true,
+      "project_deletion": "lifecycle removal; physical garbage collection not qualified",
+      "scenario": "initial_oracle_attempt",
+      "fixture_resources_empty": true,
+      "generated_private_material_destroyed": true,
+      "local_tracking_empty": true,
+      "owned_docker_resources_absent": {
+        "containers": true,
+        "volumes": true,
+        "networks": true
+      },
+      "owned_pids_absent": true
+    },
+    {
+      "owner": "31013b00fa364e30ac87baf67cff8f11",
+      "backend_source": "93503810616923700d3051dbfafca2a9b7df403b",
+      "binary_hashes": {
+        "o11y": "807c176e545251e507f84c21761bd36d41b39fb3b59e536ac35d1d71e1670b2e",
+        "renew_collector_token": "5324d760f7372527b389d589b9e97c8535862071e1e8381e36900a858ad16af7"
+      },
+      "human_oauth_qualified": false,
+      "two_installations_qualified": false,
+      "failed_stage": "AppsConflictError",
+      "extra_project_cleanup_status": 404,
+      "cloud_cleanup": {
+        "project_id": 404,
+        "application_id": 404,
+        "installation_id": 404,
+        "workload_id": 404
+      },
+      "cleanup_complete": true,
+      "project_deletion": "lifecycle removal; physical garbage collection not qualified",
+      "scenario": "canonical_grant_attempt",
+      "owned_cloud_ids": {
+        "project_id": "o11y-fixture-360760",
+        "application_id": "client_krzgjsYngiG1",
+        "installation_id": "inst_vgkTMQ0KOkWV",
+        "workload_id": "work_LH8MnOlgtAYl"
+      },
+      "extra_project_id": "o11y-fixture-266721",
+      "fixture_resources_empty": true,
+      "generated_private_material_destroyed": true,
+      "local_tracking_empty": true,
+      "owned_docker_resources_absent": {
+        "containers": true,
+        "volumes": true,
+        "networks": true
+      },
+      "owned_pids_absent": true
+    },
+    {
+      "owner": "9942b8956c7e4a229188ca6e3f7dcf7b",
+      "backend_source": "93503810616923700d3051dbfafca2a9b7df403b",
+      "binary_hashes": {
+        "o11y": "807c176e545251e507f84c21761bd36d41b39fb3b59e536ac35d1d71e1670b2e",
+        "renew_collector_token": "5324d760f7372527b389d589b9e97c8535862071e1e8381e36900a858ad16af7"
+      },
+      "human_oauth_qualified": false,
+      "two_installations_qualified": false,
+      "owned_cloud_ids": {
+        "project_id": "o11y-fixture-573129",
+        "application_id": "client_OzVw8MBA3FQQ",
+        "installation_id": "inst_OzULcUI9RQGl",
+        "workload_id": "work_LfLchYBkOG0d"
+      },
+      "extra_project_id": "o11y-fixture-703625",
+      "sinks": [
+        "03efdf4c-40d4-4dda-9f54-180269b2f04b",
+        "6cfffe31-6227-4dd3-8d06-fd3bf2afb0e4"
+      ],
+      "token_changed": true,
+      "verification": [
+        {
+          "human_oauth_qualified": false,
+          "installation_sdk_oracle_only": true,
+          "matched_rows": [
+            9,
+            9,
+            72
+          ],
+          "native_proto_context_equal": true,
+          "phases": [
+            "initial",
+            "queued",
+            "ambiguous",
+            "restarted"
+          ],
+          "tables": [
+            "90cc5beb-366a-4d14-8e8c-3df5078559e1",
+            "f8d67d6c-20d9-4bd9-bd59-6ad41ee0f130",
+            "20fcfd6f-45eb-4be9-993e-f8d6c0076b5e"
+          ],
+          "versions": [
+            "01a1ba7e-bae3-7658-ab43-628a609e36d2",
+            "01a1ba7e-b796-73af-9169-f0570565694e",
+            "01a1ba7e-c79a-7541-896b-ef8253cad51f"
+          ]
+        },
+        {
+          "human_oauth_qualified": false,
+          "installation_sdk_oracle_only": true,
+          "matched_rows": [
+            6,
+            6,
+            48
+          ],
+          "native_proto_context_equal": true,
+          "phases": [
+            "initial",
+            "queued",
+            "restarted"
+          ],
+          "tables": [
+            "77c7037e-106c-45df-bbdf-10a7cb3b8801",
+            "b7452e00-ef97-4c9b-befd-348fda20a3ff",
+            "0f8a2334-5fc5-4664-9fbe-1556e2bd09fb"
+          ],
+          "versions": [
+            "01a1ba7e-be07-743e-b6e7-11930fbc2027",
+            "01a1ba7e-c214-74c1-b511-e3f40ec70cd5",
+            "01a1ba7e-b8e8-7463-baf1-9bd8a360a7c8"
+          ]
+        }
+      ],
+      "actual_lost_response_faults": 3,
+      "queue_profile": {
+        "fsync": true,
+        "queue_bytes_per_exporter": 65536,
+        "pre_wal_batch": false,
+        "collector_crash": "SIGKILL then same retained volume"
+      },
+      "publication_fault_qualified": false,
+      "passed": true,
+      "extra_project_cleanup_status": 404,
+      "cloud_cleanup": {
+        "project_id": 404,
+        "application_id": 404,
+        "installation_id": 404,
+        "workload_id": 404
+      },
+      "cleanup_complete": true,
+      "project_deletion": "lifecycle removal; physical garbage collection not qualified",
+      "scenario": "frozen935_mixed",
+      "fixture_resources_empty": true,
+      "generated_private_material_destroyed": true,
+      "local_tracking_empty": true,
+      "owned_docker_resources_absent": {
+        "containers": true,
+        "volumes": true,
+        "networks": true
+      },
+      "owned_pids_absent": true,
+      "lost_response_events": [
+        {
+          "path": "/sinks/03efdf4c-40d4-4dda-9f54-180269b2f04b/v1/logs",
+          "body_sha256": "9abc7158a87b05ecd2bac6eca0a15464ddb4d91b375b8eaabc6ebb2500cbc9ca",
+          "upstream_status": 200,
+          "downstream_status": 503,
+          "started_unix_nanos": "1794130175166002000",
+          "completed_unix_nanos": "1794130179193229000"
+        },
+        {
+          "path": "/sinks/03efdf4c-40d4-4dda-9f54-180269b2f04b/v1/traces",
+          "body_sha256": "8d7fd3c0c12498bcac76893abbbc4d66d4091880b284e762dcbf50c3efa1ad20",
+          "upstream_status": 200,
+          "downstream_status": 503,
+          "started_unix_nanos": "1794130175168965000",
+          "completed_unix_nanos": "1794130179714899000"
+        },
+        {
+          "path": "/sinks/03efdf4c-40d4-4dda-9f54-180269b2f04b/v1/metrics",
+          "body_sha256": "6396f470afb31703aa7d674ed366071c9b98f9442c063406577e92ad98789c20",
+          "upstream_status": 200,
+          "downstream_status": 503,
+          "started_unix_nanos": "1794130175171007000",
+          "completed_unix_nanos": "1794130179938468000"
+        }
+      ],
+      "concurrent_sdk_read_observations": [
+        {
+          "sink_index": 0,
+          "total": 59,
+          "overlapping_successful_application_requests": 24,
+          "final_complete_counts": [
+            9,
+            9,
+            72
+          ]
+        },
+        {
+          "sink_index": 1,
+          "total": 66,
+          "overlapping_successful_application_requests": 24,
+          "final_complete_counts": [
+            6,
+            6,
+            48
+          ]
+        }
+      ],
+      "total_published_rows": 150
+    },
+    {
+      "owner": "880e08e78d5c49fba809babfcddcc665",
+      "backend_source": "52eebfcdd98a3d56dbc75cfe00c38e98f7b76503",
+      "binary_hashes": {
+        "o11y": "807c176e545251e507f84c21761bd36d41b39fb3b59e536ac35d1d71e1670b2e",
+        "renew_collector_token": "5324d760f7372527b389d589b9e97c8535862071e1e8381e36900a858ad16af7"
+      },
+      "human_oauth_qualified": false,
+      "two_installations_qualified": false,
+      "owned_cloud_ids": {
+        "project_id": "o11y-fixture-194828",
+        "application_id": "client_CgG4ByTbrjz3",
+        "installation_id": "inst_xKzVVNHNTcoI",
+        "workload_id": "work_1vIs2Q7NqfI6"
+      },
+      "extra_project_id": "o11y-fixture-742801",
+      "sinks": [
+        "004aa37a-51a9-486c-a87a-30f4de4ce625",
+        "92cab4ea-8ebb-4561-acf5-79c8d9e50608"
+      ],
+      "backend_composition": "public configured_router_with_http; one SDK attempt; trusted exact-Project publication fault",
+      "publication_failure": {
+        "direct_app_status": 503,
+        "catalog_publish_interceptions_before_release": 9,
+        "unchanged_published_versions": [
+          "01a1ba81-c934-7727-b9b4-50f72aacc434",
+          "01a1ba81-c529-7178-b78a-e97cf8746d42",
+          "01a1ba81-cd3a-7725-8f63-d1da62246317"
+        ],
+        "unchanged_rows": [
+          2,
+          2,
+          16
+        ],
+        "other_Project_published_during_fault": true,
+        "unpublished_versions_may_exist": true
+      },
+      "publication_fault_qualified": true,
+      "verification": [
+        {
+          "human_oauth_qualified": false,
+          "installation_sdk_oracle_only": true,
+          "matched_rows": [
+            4,
+            4,
+            32
+          ],
+          "native_proto_context_equal": true,
+          "phases": [
+            "initial",
+            "publication"
+          ],
+          "tables": [
+            "82c82dfe-17da-4173-939c-4e8d5787bb25",
+            "071152cb-3c52-4345-bdd1-e4ac547feef8",
+            "e133e367-3dac-4b46-9ef3-4a902c097672"
+          ],
+          "versions": [
+            "01a1ba82-afdc-7455-9236-335e0ea441bd",
+            "01a1ba82-aafb-74ac-97af-7d49b100918b",
+            "01a1ba82-b7cf-76b5-81a9-ba2fd11aa194"
+          ]
+        },
+        {
+          "human_oauth_qualified": false,
+          "installation_sdk_oracle_only": true,
+          "matched_rows": [
+            4,
+            4,
+            32
+          ],
+          "native_proto_context_equal": true,
+          "phases": [
+            "initial",
+            "publication"
+          ],
+          "tables": [
+            "66695b7a-3415-4526-9cf4-ff04e322e055",
+            "a1044197-f01d-4c9e-823e-e6de72192010",
+            "3ca932d7-432c-4a6d-8ad1-f2c5078b056a"
+          ],
+          "versions": [
+            "01a1ba82-4bd9-76bf-9237-9477b872384d",
+            "01a1ba82-55ed-76d6-a4c1-5866f3381a2c",
+            "01a1ba82-5ea0-7395-ab1c-f3a1bfa1894b"
+          ]
+        }
+      ],
+      "actual_lost_response_faults": 0,
+      "queue_profile": {
+        "fsync": true,
+        "queue_bytes_per_exporter": 65536,
+        "pre_wal_batch": false,
+        "collector_crash": "not performed in publication-only mode"
+      },
+      "passed": true,
+      "extra_project_cleanup_status": 404,
+      "cloud_cleanup": {
+        "project_id": 404,
+        "application_id": 404,
+        "installation_id": 404,
+        "workload_id": 404
+      },
+      "cleanup_complete": true,
+      "project_deletion": "lifecycle removal; physical garbage collection not qualified",
+      "scenario": "publication_unavailable",
+      "fixture_resources_empty": true,
+      "generated_private_material_destroyed": true,
+      "local_tracking_empty": true,
+      "owned_docker_resources_absent": {
+        "containers": true,
+        "volumes": true,
+        "networks": true
+      },
+      "owned_pids_absent": true,
+      "total_published_rows": 80
+    },
+    {
+      "owner": "de154e6e9b2046688997c4dc10c6008b",
+      "backend_source": "52eebfcdd98a3d56dbc75cfe00c38e98f7b76503",
+      "binary_hashes": {
+        "o11y": "807c176e545251e507f84c21761bd36d41b39fb3b59e536ac35d1d71e1670b2e",
+        "renew_collector_token": "5324d760f7372527b389d589b9e97c8535862071e1e8381e36900a858ad16af7"
+      },
+      "human_oauth_qualified": false,
+      "two_installations_qualified": false,
+      "owned_cloud_ids": {
+        "project_id": "o11y-fixture-534765",
+        "application_id": "client_1V1DAyz27MBw",
+        "installation_id": "inst_84et6tKkTHgI",
+        "workload_id": "work_9NpYyCzaqV9m"
+      },
+      "extra_project_id": "o11y-fixture-425529",
+      "sinks": [
+        "ad7f453e-4395-4af9-b5e8-de0e41cd46b5",
+        "799989f6-4a23-4b5b-9c67-ef69a9b1754e"
+      ],
+      "backend_composition": "public configured_router_with_http; one SDK attempt; trusted exact-Project publication fault",
+      "catalog_commit_response_loss": {
+        "app_statuses": [
+          503,
+          503,
+          503
+        ],
+        "upstream_publish_200_responses_replaced": 3,
+        "payload_sha256_replayed_unchanged": [
+          "39f556a29ea143d6a868c99d0a5b6a51186410d4585c7178f36f5b62147b88e7",
+          "95cfaae382c712fe9cba8088f064790a4e823d656e38e815c9921d2d66d3d5e3",
+          "7dfd44db2e7f53a88683caea2578af4a41b184365d493572f9a5d821e8846248"
+        ],
+        "before_versions": [
+          "01a1ba89-37a4-7149-b82d-264e3dfa8415",
+          "01a1ba89-3a74-7076-83a2-324f440b958a",
+          "01a1ba89-371e-733c-a77b-049c44cce8c9"
+        ],
+        "committed_before_replay_versions": [
+          "01a1ba89-75df-7772-b49a-927ed792db0c",
+          "01a1ba89-7e3d-71da-a9cc-2576e6b31ece",
+          "01a1ba89-891c-7560-a9b2-3a343c9c1116"
+        ],
+        "committed_before_replay_counts": [
+          3,
+          3,
+          24
+        ],
+        "after_exact_replay_counts": [
+          4,
+          4,
+          32
+        ],
+        "serial_project_writes": true,
+        "sdk_transport_retries": false
+      },
+      "verification": [
+        {
+          "human_oauth_qualified": false,
+          "installation_sdk_oracle_only": true,
+          "matched_rows": [
+            4,
+            4,
+            32
+          ],
+          "native_proto_context_equal": true,
+          "phases": [
+            "initial",
+            "catalog-loss"
+          ],
+          "tables": [
+            "d9f3cbb9-a5a4-46c7-8ae3-5ebe93b35413",
+            "a07154ba-4a90-4ac8-8221-a3318d68126b",
+            "bc49a49e-3728-4bf9-8f1a-cec9ca06e3eb"
+          ],
+          "versions": [
+            "01a1ba89-b4e8-7397-a745-3db1f55a9572",
+            "01a1ba89-bd01-708a-bfc1-e6580d37bdc0",
+            "01a1ba89-c58f-76dc-bed4-78fb154bd27d"
+          ]
+        },
+        {
+          "human_oauth_qualified": false,
+          "installation_sdk_oracle_only": true,
+          "matched_rows": [
+            2,
+            2,
+            16
+          ],
+          "native_proto_context_equal": true,
+          "phases": [
+            "initial"
+          ],
+          "tables": [
+            "cab53830-012e-465a-bad2-7690bf7080c8",
+            "0c814664-47b4-42d4-b043-f6c44eb8744c",
+            "c85d33e8-952d-4d21-81e8-53e6416eb2ac"
+          ],
+          "versions": [
+            "01a1ba89-3d38-7671-92b7-f3f4db3a5e6a",
+            "01a1ba89-3745-7143-82d2-82de543d4c1e",
+            "01a1ba89-360e-74c9-9c95-0392d78c3b82"
+          ]
+        }
+      ],
+      "actual_lost_response_faults": 0,
+      "queue_profile": {
+        "fsync": true,
+        "queue_bytes_per_exporter": 65536,
+        "pre_wal_batch": false,
+        "collector_crash": "not performed in publication-only mode"
+      },
+      "publication_fault_qualified": false,
+      "passed": true,
+      "extra_project_cleanup_status": 404,
+      "cloud_cleanup": {
+        "project_id": 404,
+        "application_id": 404,
+        "installation_id": 404,
+        "workload_id": 404
+      },
+      "cleanup_complete": true,
+      "project_deletion": "lifecycle removal; physical garbage collection not qualified",
+      "scenario": "catalog_commit_response_loss",
+      "fixture_resources_empty": true,
+      "generated_private_material_destroyed": true,
+      "local_tracking_empty": true,
+      "owned_docker_resources_absent": {
+        "containers": true,
+        "volumes": true,
+        "networks": true
+      },
+      "owned_pids_absent": true,
+      "qualifier_binary_sha256": "760eafa34422ed6fb89093edbc3b61b97de223a6df58b2e41cb79bdaf9127df0",
+      "catalog_response_loss_qualified": true,
+      "total_published_rows": 60
+    }
+  ],
+  "container_images": {
+    "postgres": "postgres@sha256:ef257d85f76e48da1c64832459b59fcaba1a4dac97bf5d7450c77753542eee94",
+    "collector": "otel/opentelemetry-collector-contrib@sha256:faf125d656fa47cea568b2f3b4494efd2525083bc75c1e96038bc23f05cd68fd",
+    "tls_proxy": "nginx@sha256:b3c656d55d7ad751196f21b7fd2e8d4da9cb430e32f646adcf92441b72f82b14"
+  },
+  "last_live_source_sha256": {
+    "scripts/qualify_mixed_runtime.py": "86f77eea804e4971c818aaaf79f5259b8a38dbe8d88d9754ed37f6f9c9c66763",
+    "crates/o11y/examples/qualify_mixed_runtime.rs": "b774734b44b47ecf57727482b2a5ddb3ea4261adbc588d2d89abaabe765ea372",
+    "crates/o11y/examples/support/runtime_fixture.rs": "bd0cfd384cc86f5dc7c7ab456d00255bb06f61c837160141747ab54e93275ea7",
+    "crates/o11y/examples/support/runtime_host.rs": "8c341815a68005035fa4dee5e7a973f2737a7cc33fef3b510c5e24e9a37a02be"
+  },
+  "live_source_checkpoint": "23782d820cec7a7b663823b7326be0e72a686515",
+  "post_live_changes": [
+    "Persist nonsecret evidence before cleanup and identity mutations can fail; record cleanup tracking booleans.",
+    "Rename test-host fault boolean for clarity; no runtime product behavior change."
+  ],
+  "post_live_source_sha256": {
+    "scripts/qualify_mixed_runtime.py": "2a8f478c533fbe3fded7c27df9dda65849b6d288ec141a5b1a3d6a326bd390cd",
+    "crates/o11y/examples/support/runtime_host.rs": "59850d5eb3c10307e37f85da173177c63c2ebcb972c38db425a90aa608606938"
+  },
+  "oracle_scope": {
+    "native_assertions": [
+      "sink/service identity",
+      "timestamp",
+      "configuration revision",
+      "signal name",
+      "nullable int64 and float64 bits",
+      "valid metrics family range"
+    ],
+    "native_not_independently_asserted": [
+      "expected metrics family equality",
+      "schema UUID",
+      "processor UUID",
+      "every remaining native column"
+    ],
+    "known_protobuf_and_resource_scope_context": "exact equality; does not imply omitted native assertions"
+  }
+}

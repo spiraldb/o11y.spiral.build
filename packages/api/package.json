@@ -1,0 +1,12 @@
+{
+  "name": "@o11y/api",
+  "version": "0.1.0-dev",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/generated/index.ts"
+  },
+  "dependencies": {
+    "@opentelemetry/api": "^1.9.0"
+  }
+}

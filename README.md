@@ -1,46 +1,158 @@
 # o11y.spiral.build
 
-Observability apps (logs, traces, metrics) built on the Spiral platform. The thesis is that
-Spiral should provide primitives good enough that a product like Datadog can be built on top
-of it as a thin application. Everything here is either a thin app (schema, OTLP flattening,
-query translation, UI) or infrastructure that stands in for a platform primitive that does
-not exist yet, marked with the platform feature that will replace it.
+One observability application installed into a Spiral Organization, with customer-owned
+telemetry, configurable sinks and a native operating experience.
 
-Logs, traces and metrics are separate Spiral Applications with separate tables, query
-translators and UIs. They share only a convention: the OpenTelemetry semantic-convention
-resource columns every table carries, `trace_id` and `span_id` as the cross-signal keys,
-and deep links between apps. Logs come first; traces and metrics follow. See
-[DESIGN.md](DESIGN.md) for the decisions behind the structure.
+The clean-sheet implementation is tracked in
+[Epic #1](https://github.com/spiraldb/o11y.spiral.build/issues/1).
+It replaces [the prototype epic](https://github.com/spiraldb/spiraldb/issues/9790).
+The accepted architecture is in [DESIGN.md](DESIGN.md); reusable platform ownership is in
+[UPSTREAM.md](UPSTREAM.md).
 
-## Layout
+## Current implementation
 
-```
-DESIGN.md                  design and decisions (source of truth)
-pyproject.toml             uv workspace root
-packages/otel_schema/      shared resource convention, schemas and OTLP flatteners
-apps/logs/                 spiral-o11y-logs: writer, query service, live tail
-apps/traces/               planned
-apps/metrics/              planned
-infra/                     collector config, GCP scripts, Grafana, local stack
-scripts/                   sample log generators, smoke checks
-```
+The configured Rust service exposes delegated sink create/read/update/list, opt-in signal
+configuration, bounded log/trace search, raw metric-point selection and optional reference
+Prometheus metric evaluation. Exact-sink-authenticated
+OTLP HTTP/protobuf and standard gRPC intake accept logs, traces and metrics. It uses PostgreSQL
+configuration and renewable installation credentials to publish to stable customer-owned
+Tables through the public SDK. Without runtime configuration, only liveness is usable and
+tenant operations fail closed. The separate web app needs a registered Application to sign in.
+Authenticated intake also shares configurable process-local input byte-rate budgets across
+signals/transports; attempted bytes and retryable pressure are separate from billable usage.
 
-## Tests
+The browser uses released public `@spiraldb/sdk` BrowserAuth and `@spiraldb/react` components
+for sign-in, installation setup, Project selection, sink management, log/trace exploration and
+raw metric observations. The raw chart uses the public ScatterPlot; evaluated ranges use
+TimeSeriesView/Plot. Metrics views load only for an enabled metrics sink. App-owned requests use the generated `@o11y/api` client and the same delegated user credential.
+Interactive requests never use the broader background installation credential.
 
-```bash
-uv sync
-uv run pytest
-uv run ruff check .
-uv run ruff format .
-```
+Trace-ID lookup includes a [bounded waterfall](docs/trace-ui.md) alongside the stored-order
+span table, with exact timing details, retained duplicate rows and incomplete-parent states.
+Trace and span links open matching logs with exact IDs and a visible bounded time window.
+Log search and display use event time, then observed time, then ingestion time while keeping
+all original timestamps. [Portable log views](docs/log-views.md) export only explicit filters
+and time settings; import fills the matching sink form without running a query. [Mixed-publication qualification](docs/mixed-publication-qualification.md)
+records real retry, retained-queue restart, publication-failure and commit-response-loss checks.
+The [configured Linux proof](deploy/container/configured-linux.md) separately records actual
+stock Collector publication, credential renewal and backend restart through public SDK reads.
 
-Unit tests run without Spiral credentials. Integration tests skip unless `SPIRAL_TOKEN`
-and `O11Y_TARGET_PROJECT` are set.
+Real-service checks cover stock Collector -> authenticated intake -> Table publication ->
+independent SDK reads, plus native time/service/severity/sink and literal text filters before
+limits. A sparse record beyond 300 earlier rows is returned with a one-row limit. These checks
+use an explicit installation fixture; human browser OAuth and live delegated-user exploration
+remain separate qualification. Browser rendering has not been checked in the current locked
+and browser-disabled environment.
 
-## Local stack
+The sink's [resource string column editor](docs/log-resource-columns-ui.md) configures exact
+resource attributes as native nullable columns for future accepted log requests. Definitions
+live in retained immutable app revisions; missing/non-string values become null and originals
+remain retained. Existing data is not automatically backfilled. Configuration uses delegated
+Table write authority, public schema changes and explicit conflict refresh. The log explorer
+returns these native values and supports up to sixteen exact resource filters before result
+limits, including empty strings. Expandable values distinguish nulls from quoted strings and
+show each row's admitting revision beside the selected mapping revision. These source-level
+checks are complemented by the [configured resource data-path proof](docs/resource-runtime-qualification.md):
+seeded mappings pass stock Collector publication and independent installation reads/search.
+Positive delegated-human configuration and query remain unqualified.
 
-See [infra/README.md](infra/README.md).
+Writers [adapt to supported nullable column additions](docs/storage-adapter.md#appending-after-nullable-schema-additions)
+on the exact destination Table version, retaining existing native arrays and filling new
+columns with typed nulls. Incompatible changes fail before append. Promotion configuration,
+backfills and aligned enrichment remain separate capabilities.
 
-## Deploy
+Each sink starts with logs; enabling traces provisions a stable spans Table in the same
+Project. Trace-ID and service/time searches return bounded committed spans, including explicit
+limits and missing-parent relationships. Native predicates precede result limits; no indexed
+lookup latency or physical scan-cost guarantee is claimed. The app's Collector setup uses the
+stock JWT bearer grant to obtain and refresh a Workload token for its sink. For older Collectors,
+a public SDK Workload-token helper feeds the bearer-file extension. Both the synthetic
+file-rotation test and
+[a live short-token renewal/trace publication test](docs/traces-runtime-qualification.md) pass.
+The latter keeps a stock Collector running beyond the original credential's expiry and verifies
+new non-empty exports through independent SDK reads.
 
-See [infra/README.md](infra/README.md).
+Enabling metrics adds one stable points Table for all names, series and five OTLP point
+families. Native fields include exact numeric types, timestamps, identity and typed histogram
+arrays beside known OTLP protobuf data. Generated raw-point APIs preserve int64 strings and
+binary64 bit patterns; missing-value markers are gaps, never zero. The raw UI plots one selected
+series without rates, accumulation or percentile computation. [Native metric discovery](docs/metrics-discovery.md)
+finds observed definitions and preserves resource/time context into raw or evaluated exploration. A separate live
+[metrics storage proof](docs/metrics-storage-qualification.md) and
+[Collector/runtime proof](docs/metrics-runtime-qualification.md) verify exact values and arrays
+through real services. These installation-fixture reads do not replace delegated-user queries.
+
+Optional [bounded metric evaluation](docs/metrics-evaluation.md) now connects the pinned official
+[Prometheus evaluator](adapters/prometheus/README.md) to a [complete immutable native reader](docs/metrics-input.md),
+generated delegated APIs and the public Spiral time-series UI. It supports one explicit raw
+metric with gauge/cumulative sum/classic histogram semantics; unsupported data and exceeded
+budgets fail explicitly. Raw all-family exploration remains available. Rollups, wider Prometheus
+compatibility, tail/pagination, production deployment and operational qualification remain under
+the epic's tasks. No capacity or production availability claim is made.
+
+[Metric alert rules](docs/alert-rules.md) add revisioned definitions, delegated instant previews,
+durable pending/firing/resolved state and a separate bounded installation-authorized worker.
+Errors preserve last-success state; edits deliberately reset it. Notification delivery, silences
+and recording writes remain open work. A firing condition does not imply a notification.
+The [real worker proof](docs/rules-runtime-qualification.md) separately verifies pending across
+restart, firing, grant denial/recovery, resolution and disable behavior from two stock-Collector
+gauge exports. It uses seeded configuration and installation authority; human API/browser and
+capacity qualification remain separate.
+
+The existing `apps/logs/`, `packages/otel_schema/` and `infra/` directories contain the historical
+Python/GCP prototype. Its scripts are not the new app's startup or deployment procedure.
+The reviewed prototype work is preserved separately on
+`archive/prototype-review-20261107` at `c755dc8`.
+
+## Development
+
+Read [AGENTS.md](AGENTS.md) for task ownership and validation boundaries. Bootstrap and run
+commands are in [the development reference](docs/development.md). Configure the service using
+[the runtime guide](docs/runtime.md), [metric alert rules](docs/alert-rules.md) and browser settings
+in [the web guide](apps/web/README.md).
+
+Development may use a pinned local Spiral checkout through `.upstream/spiraldb`.
+This is an explicit source dependency, not a released SDK. Container builds need a matching
+Linux source build or released artifact. Portable source-build Dockerfiles and owned
+health/static smoke commands are in [the container guide](deploy/container/README.md).
+
+Orb Docker is available for integration testing. The platform's temporary local stack is
+started from the selected Spiral source checkout with `./spiraldb/local_up.sh --local`.
+New app integration orchestration belongs under `deploy/local/`.
+
+No GCP deployment is authorized before Monday, 2026-11-09, and renewed login.
+
+## Backend development references
+
+- [Domain contracts](docs/domain-contracts.md): sink revisions, authority, buffer ownership,
+  public SDK recovery, query budgets and source-aligned enrichment boundaries.
+- [Telemetry representation](docs/telemetry-model.md): official OTLP types, canonical metric
+  identity, lossless fixtures and the columnar storage boundary.
+- [Standard Collector qualification](deploy/local/collector-qualification.md): stock OTLP
+  receivers, persistent export queues, overflow backpressure and exact acknowledged-request
+  replay after restart. No broker is required.
+- [Control API](docs/control-api.md) and [delegated authentication](docs/delegated-auth.md):
+  resource-scoped sink operations and user-authorized queries.
+- [Signal intake](docs/otlp-intake.md) and [Table writer/search](docs/storage-adapter.md): bounded
+  synchronous HTTP/protobuf and gRPC signal publication, conventional retries and searchable native fields.
+- [Operational schema/backfill qualification](docs/schema-backfill-qualification.md): public
+  nullable schema changes, real RowID patches, retained snapshots and conflict recovery.
+  Its source-specific direct-writer proof is separate from configured promotions and physical
+  raw-file preservation.
+- [Collector authentication](docs/collector-credentials.md) covers the stock JWT bearer grant
+  and legacy token-file renewal.
+- [Trace storage/search](docs/traces-storage.md): stable spans, typed protocol data and bounded
+  native trace-ID or service/time predicates.
+- [Metrics storage](docs/storage-adapter.md#raw-metrics-points) and
+  [runtime qualification](docs/metrics-runtime-qualification.md): canonical points, native
+  distribution arrays, exact numeric wire types and bounded raw observation selection.
+- [Sink state](docs/state-adapter.md) and [producer authentication](docs/auth-adapter.md):
+  immutable PostgreSQL revisions and public SDK credential verification with a mandatory
+  current installation check and platform-enforced write authorization.
+- [Owned Spiral fixtures](docs/spiral-fixture.md): opt-in real-service provisioning, ownership
+  checks and cleanup limited to the run.
+- [Optional backend experiments](docs/local-integration.md): isolated PostgreSQL/JetStream,
+  real restart/capacity checks and ownership-checked cleanup.
+
+[Bounded reference metric evaluation](docs/metrics-evaluation.md) uses complete native reads
+from one immutable version and an explicitly configured credentialless official evaluator.

@@ -1,0 +1,521 @@
+//! Public generated service fixtures exercise the real SDK writer orchestration.
+use std::sync::Arc;
+
+use arrow_schema::{DataType, Field, Schema, SchemaRef};
+use o11y_model::{
+    ClientId, ContractVersion, InstallationScope, OrgId, ProcessingRevision,
+    ResourceStringPromotion, Signal, SignalDestination, SinkId, SinkReference, SinkRevision,
+    SinkSnapshot, TableId, logs_processor_revision,
+};
+use o11y_telemetry::{Logs, Metrics, Traces};
+use spiral::api::catalog::objects::{
+    Branch, BranchEventId, BranchId, BranchName, CommitId, NamespacePath, NamespaceSegment,
+    OperationReceipt, Publication, PublishOperationRequest, PublishOperationResponse,
+    ResolvePathRequest, ResolvePathResponse, ResourceDescriptor, ResourceId, ResourceKind,
+    ResourceServiceId, ResourceState, VersionId,
+};
+use spiral::api::scandal::objects::{
+    AppendedFragments, ArrowSchema, FragmentReceipt, PlanScanRequest, PreparedWriteReceipt,
+    ScanInfo, ScanPlan, ScandalError,
+};
+use spiral::api::tables::objects::{
+    CreateVersionResponse, ReadVersionResponse, SecretToken, SignedAccess, StorageAccess,
+    StorageBinding, StorageMode,
+};
+use spiral::{Client, RemoteScandal};
+use uuid::Uuid;
+use wiremock::{
+    Mock, MockServer, ResponseTemplate,
+    matchers::{body_json, method, path},
+};
+
+use crate::{
+    SpiralLogsWriter, SpiralMetricsWriter, SpiralTracesWriter, StorageError, logs_schema,
+    metrics_schema, resource_string_column, traces_schema,
+};
+
+const PROJECT: &str = "project_append_fixture";
+struct Fixture {
+    server: MockServer,
+    client: Client,
+    snapshot: SinkSnapshot,
+    installation: InstallationScope,
+    version: Uuid,
+}
+impl Fixture {
+    async fn new(signal: Signal, target: SchemaRef, schema_status: u16) -> Self {
+        let server = MockServer::start().await;
+        let table = Uuid::new_v4();
+        let version = Uuid::now_v7();
+        let next = Uuid::now_v7();
+        let commit = CommitId(Uuid::now_v7());
+        let branch = BranchId(Uuid::now_v7());
+        Mock::given(method("GET"))
+            .and(path(format!(
+                "/api/catalog/projects/{PROJECT}/branches/by-name"
+            )))
+            .respond_with(ResponseTemplate::new(200).set_body_json(Branch {
+                branch_id: branch,
+                created_at_micros: 1_i64.into(),
+                deleted_at_micros: None,
+                head_commit_id: commit,
+                last_branch_event_id: BranchEventId(Uuid::now_v7()),
+                name: BranchName("main".into()),
+            }))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path(format!("/api/catalog/projects/{PROJECT}/initialize")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(Branch {
+                branch_id: branch,
+                created_at_micros: 1_i64.into(),
+                deleted_at_micros: None,
+                head_commit_id: commit,
+                last_branch_event_id: BranchEventId(Uuid::now_v7()),
+                name: BranchName("main".into()),
+            }))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path(format!(
+                "/api/catalog/projects/{PROJECT}/commits/{commit}/namespace/resolve"
+            )))
+            .and(body_json(ResolvePathRequest {
+                path: NamespacePath(vec![NamespaceSegment("telemetry".into())]),
+            }))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(ResolvePathResponse {
+                    commit_id: commit,
+                    resource: Some(ResourceState {
+                        descriptor: ResourceDescriptor {
+                            kind: ResourceKind("table".into()),
+                            namespace_managed: false,
+                            namespace_root: None,
+                            resource_id: ResourceId(table),
+                            service: ResourceServiceId("arbor".into()),
+                        },
+                        version_id: VersionId(version),
+                    }),
+                }),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(format!("/api/tables/{table}/versions/{version}")))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(ReadVersionResponse {
+                    parent_version_id: None,
+                    project_id: PROJECT.into(),
+                    root_uri: "spfsu://fixture/".into(),
+                    seq_no: 1_u64.into(),
+                }),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path(format!("/api/tables/{table}/storage-binding")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(StorageBinding {
+                root_uri: "spfsu://fixture/".into(),
+                mode: StorageMode::ReadWrite,
+                expires_at: u64::MAX.into(),
+                access: StorageAccess::Signed(SignedAccess {
+                    endpoint: String::new(),
+                    token: SecretToken("inert-fixture-capability".into()),
+                    direct_read: None,
+                }),
+            }))
+            .mount(&server)
+            .await;
+        let plan = ResponseTemplate::new(schema_status);
+        let plan = if schema_status == 200 {
+            plan.set_body_json(ScanPlan {
+                info: ScanInfo {
+                    filter_clauses: vec![],
+                    final_schema: None,
+                    schema: ArrowSchema::from_schema(&target).unwrap(),
+                    source_fields: None,
+                    statistics: None,
+                    write_layout: None,
+                },
+                metrics: None,
+                splits: vec![],
+            })
+        } else {
+            let error = match schema_status {
+                401 => ScandalError::Unauthenticated {
+                    message: "fixture".into(),
+                },
+                403 => ScandalError::PermissionDenied {
+                    operation: "fixture".into(),
+                    resource: "fixture".into(),
+                },
+                404 => ScandalError::NotFound {
+                    resource: "fixture".into(),
+                },
+                503 => ScandalError::Unavailable {
+                    message: "fixture".into(),
+                },
+                _ => ScandalError::InvalidArgument {
+                    message: "fixture".into(),
+                },
+            };
+            plan.set_body_json(error.envelope(Uuid::new_v4().to_string()))
+        };
+        Mock::given(method("POST"))
+            .and(path("/scans/plan"))
+            .respond_with(plan)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/writes/append"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(AppendedFragments {
+                receipts: vec![FragmentReceipt {
+                    token: "inert-receipt".into(),
+                }],
+            }))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/writes/finalize"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(PreparedWriteReceipt {
+                    base_version: Some(version),
+                    resource_id: table,
+                    sequence: 2_u64.into(),
+                    version_id: next,
+                }),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path(format!("/api/tables/{table}/versions")))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(CreateVersionResponse {
+                    parent_version_id: Some(version),
+                    seq_no: 2_u64.into(),
+                    version_id: next,
+                }),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path(format!(
+                "/api/catalog/projects/{PROJECT}/operations/publish"
+            )))
+            .respond_with(move |request: &wiremock::Request| {
+                let request: PublishOperationRequest =
+                    serde_json::from_slice(&request.body).unwrap();
+                ResponseTemplate::new(200).set_body_json(PublishOperationResponse::Published(
+                    OperationReceipt {
+                        operation: request.operation,
+                        publication: Publication {
+                            commit_id: CommitId(Uuid::now_v7()),
+                            parent_commit_id: commit,
+                        },
+                    },
+                ))
+            })
+            .mount(&server)
+            .await;
+        let client = Client::builder()
+            .api_url(server.uri())
+            .bearer_token("inert-fixture-platform-credential")
+            .scandal(Arc::new(
+                RemoteScandal::new(server.uri().parse().unwrap()).unwrap(),
+            ))
+            .build()
+            .unwrap();
+        let snapshot = SinkSnapshot {
+            version: ContractVersion::V1,
+            reference: SinkReference {
+                id: SinkId(Uuid::now_v7()),
+                revision: SinkRevision(1.into()),
+            },
+            installation: InstallationScope {
+                organization_id: OrgId::from("org_fixture"),
+                installation_id: ClientId::from("inst_fixture"),
+            },
+            destinations: vec![SignalDestination {
+                signal,
+                table_id: TableId(table),
+                processing: ProcessingRevision {
+                    schema: Uuid::now_v7(),
+                    processor: Uuid::now_v7(),
+                },
+            }],
+            allowed_producer_ids: vec![],
+        };
+        Self {
+            installation: snapshot.installation.clone(),
+            server,
+            client,
+            snapshot,
+            version,
+        }
+    }
+    async fn publish(&self, signal: &Signal) -> Result<(), StorageError> {
+        let project = self.client.project(PROJECT).unwrap();
+        let installation = self.installation.clone();
+        let table = self.snapshot.destinations[0].table_id.clone();
+        match signal {
+            Signal::Logs => {
+                SpiralLogsWriter::new(
+                    project,
+                    "main".into(),
+                    "telemetry".into(),
+                    installation,
+                    table,
+                )
+                .unwrap()
+                .publish(
+                    &self.snapshot,
+                    &Logs::decode(include_bytes!("../../../../fixtures/otel/logs.pb").to_vec())
+                        .unwrap(),
+                )
+                .await
+            }
+            Signal::Traces => {
+                SpiralTracesWriter::new(
+                    project,
+                    "main".into(),
+                    "telemetry".into(),
+                    installation,
+                    table,
+                )
+                .unwrap()
+                .publish(
+                    &self.snapshot,
+                    &Traces::decode(include_bytes!("../../../../fixtures/otel/traces.pb").to_vec())
+                        .unwrap(),
+                )
+                .await
+            }
+            Signal::Metrics => {
+                SpiralMetricsWriter::new(
+                    project,
+                    "main".into(),
+                    "telemetry".into(),
+                    installation,
+                    table,
+                )
+                .unwrap()
+                .publish(
+                    &self.snapshot,
+                    &Metrics::decode(
+                        include_bytes!("../../../../fixtures/otel/metrics.pb").to_vec(),
+                    )
+                    .unwrap(),
+                )
+                .await
+            }
+            Signal::Unknown(_) => unreachable!("fixture only uses the three known signals"),
+        }
+    }
+}
+fn schemas() -> [(Signal, SchemaRef); 3] {
+    [
+        (Signal::Logs, logs_schema()),
+        (Signal::Traces, traces_schema()),
+        (Signal::Metrics, metrics_schema()),
+    ]
+}
+#[tokio::test]
+async fn each_writer_fetches_exact_schema_before_one_append_and_commit() {
+    for (signal, schema) in schemas() {
+        let mut fields = schema.fields().to_vec();
+        fields.reverse();
+        fields.push(Arc::new(Field::new(
+            "customer_promoted",
+            DataType::Utf8,
+            true,
+        )));
+        let fixture = Fixture::new(signal.clone(), Arc::new(Schema::new(fields)), 200).await;
+        let result = fixture.publish(&signal).await;
+        assert_eq!(
+            result,
+            Ok(()),
+            "paths: {:?}",
+            fixture
+                .server
+                .received_requests()
+                .await
+                .unwrap()
+                .iter()
+                .map(|r| r.url.path())
+                .collect::<Vec<_>>()
+        );
+        let requests = fixture.server.received_requests().await.unwrap();
+        let schema = requests
+            .iter()
+            .position(|r| r.url.path() == "/scans/plan")
+            .unwrap();
+        let planned: PlanScanRequest = serde_json::from_slice(&requests[schema].body).unwrap();
+        assert_eq!(planned.scan.table.version_id, fixture.version);
+        let append = requests
+            .iter()
+            .position(|r| r.url.path() == "/writes/append")
+            .unwrap();
+        let publish = requests
+            .iter()
+            .position(|r| r.url.path().ends_with("/operations/publish"))
+            .unwrap();
+        assert!(schema < append && append < publish);
+        assert_eq!(
+            requests
+                .iter()
+                .filter(|r| r.url.path() == "/scans/plan")
+                .count(),
+            1
+        );
+        assert_eq!(
+            requests
+                .iter()
+                .filter(|r| r.url.path() == "/writes/append")
+                .count(),
+            1
+        );
+        assert_eq!(
+            requests
+                .iter()
+                .filter(|r| r.url.path().ends_with("/operations/publish"))
+                .count(),
+            1
+        );
+    }
+}
+#[tokio::test]
+async fn schema_fetch_denial_or_failure_and_incompatible_schema_never_append_or_commit() {
+    for (signal, schema) in schemas() {
+        for status in [400, 401, 403, 404, 200] {
+            let fields = schema.fields()[1..].to_vec();
+            let fixture = Fixture::new(signal.clone(), Arc::new(Schema::new(fields)), status).await;
+            assert_eq!(
+                fixture.publish(&signal).await,
+                Err(if matches!(status, 401 | 403 | 404) {
+                    StorageError::NotFound
+                } else {
+                    StorageError::Unavailable
+                })
+            );
+            let requests = fixture.server.received_requests().await.unwrap();
+            assert!(
+                requests.iter().any(|r| r.url.path() == "/scans/plan"),
+                "paths: {:?}",
+                requests.iter().map(|r| r.url.path()).collect::<Vec<_>>()
+            );
+            assert!(
+                !requests.iter().any(|r| r.url.path().starts_with("/writes/")
+                    || r.url.path().ends_with("/operations/publish"))
+            );
+        }
+    }
+}
+#[tokio::test]
+async fn snapshot_mismatch_precedes_any_schema_or_write_requests_for_all_signals() {
+    for (signal, schema) in schemas() {
+        let mut fixture = Fixture::new(signal.clone(), schema, 200).await;
+        fixture.snapshot.installation.installation_id = ClientId::from("inst_foreign");
+        assert_eq!(fixture.publish(&signal).await, Err(StorageError::NotFound));
+        assert!(fixture.server.received_requests().await.unwrap().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn temporary_schema_failure_exhausts_public_sdk_retry_without_writing() {
+    let fixture = Fixture::new(Signal::Logs, logs_schema(), 503).await;
+    assert_eq!(
+        fixture.publish(&Signal::Logs).await,
+        Err(StorageError::Unavailable)
+    );
+    let requests = fixture.server.received_requests().await.unwrap();
+    assert!(requests.iter().any(|r| r.url.path() == "/scans/plan"));
+    assert!(
+        !requests.iter().any(|r| r.url.path().starts_with("/writes/")
+            || r.url.path().ends_with("/operations/publish"))
+    );
+}
+
+#[tokio::test]
+async fn configured_resource_promotion_uses_exact_schema_and_processor_before_publication() {
+    let definitions = vec![ResourceStringPromotion {
+        column_name: "attr_service".into(),
+        attribute_key: "service.name".into(),
+    }];
+    let mut fields = logs_schema().fields().to_vec();
+    fields.push(Arc::new(resource_string_column(&definitions[0]).unwrap()));
+    let mut fixture = Fixture::new(Signal::Logs, Arc::new(Schema::new(fields)), 200).await;
+    fixture.snapshot.destinations[0].processing.processor =
+        logs_processor_revision(&definitions).unwrap();
+    let writer = SpiralLogsWriter::new(
+        fixture.client.project(PROJECT).unwrap(),
+        "main".into(),
+        "telemetry".into(),
+        fixture.installation.clone(),
+        fixture.snapshot.destinations[0].table_id.clone(),
+    )
+    .unwrap()
+    .with_resource_promotions(definitions.clone())
+    .unwrap();
+    let logs = Logs::decode(include_bytes!("../../../../fixtures/otel/logs.pb").to_vec()).unwrap();
+    writer.publish(&fixture.snapshot, &logs).await.unwrap();
+    let requests = fixture.server.received_requests().await.unwrap();
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|r| r.url.path() == "/scans/plan")
+            .count(),
+        1
+    );
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|r| r.url.path() == "/writes/append")
+            .count(),
+        1
+    );
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|r| r.url.path().ends_with("/operations/publish"))
+            .count(),
+        1
+    );
+
+    let mut missing = Fixture::new(Signal::Logs, logs_schema(), 200).await;
+    missing.snapshot.destinations[0].processing.processor =
+        logs_processor_revision(&definitions).unwrap();
+    let writer = SpiralLogsWriter::new(
+        missing.client.project(PROJECT).unwrap(),
+        "main".into(),
+        "telemetry".into(),
+        missing.installation.clone(),
+        missing.snapshot.destinations[0].table_id.clone(),
+    )
+    .unwrap()
+    .with_resource_promotions(definitions)
+    .unwrap();
+    assert_eq!(
+        writer.publish(&missing.snapshot, &logs).await,
+        Err(StorageError::Unavailable)
+    );
+    assert!(
+        !missing
+            .server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .any(|r| r.url.path().starts_with("/writes/")
+                || r.url.path().ends_with("/operations/publish"))
+    );
+    missing.snapshot.destinations[0].processing.processor = Uuid::new_v4();
+    let previous = missing.server.received_requests().await.unwrap().len();
+    assert_eq!(
+        writer.publish(&missing.snapshot, &logs).await,
+        Err(StorageError::Unavailable)
+    );
+    assert_eq!(
+        missing.server.received_requests().await.unwrap().len(),
+        previous
+    );
+}

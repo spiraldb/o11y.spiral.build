@@ -1,0 +1,37 @@
+[package]
+name = "o11y-storage"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+arrow-array = "59.2"
+arrow-schema = "59.2"
+o11y-model = { path = "../o11y-model" }
+o11y-telemetry = { path = "../o11y-telemetry" }
+spiral-sdk = { path = "../../.upstream/spiraldb/lang/rust/spiral-sdk", default-features = false, features = [
+  "tables",
+  "ring",
+] }
+thiserror.workspace = true
+spiral-contract.workspace = true
+prost = "0.14"
+
+tokio = { workspace = true, features = ["time"] }
+vortex-array = { git = "https://github.com/vortex-data/vortex.git", rev = "7d003295d19d3ba14cbf22e3cc556f656851c2a4" }
+
+[dev-dependencies]
+wiremock = "0.6"
+vortex-arrow = { git = "https://github.com/vortex-data/vortex.git", rev = "7d003295d19d3ba14cbf22e3cc556f656851c2a4" }
+vortex-session = { git = "https://github.com/vortex-data/vortex.git", rev = "7d003295d19d3ba14cbf22e3cc556f656851c2a4" }
+uuid.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+reqwest.workspace = true
+spiral-sdk = { path = "../../.upstream/spiraldb/lang/rust/spiral-sdk", default-features = false, features = [
+  "private-key-auth",
+] }

@@ -1,0 +1,175 @@
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { BrowserRouter } from "react-router";
+import { Theme } from "@spiraldb/react/theme";
+import { type AuthState } from "@spiraldb/sdk";
+import { vi } from "vitest";
+import type { Objects } from "@o11y/api";
+
+import { App } from "./App.tsx";
+import {
+  configuration,
+  createRuntime,
+  type BrowserRuntime,
+  type WebEnvironment,
+} from "./auth.ts";
+
+// JSDOM has no layout scrolling; the public Radix picker focuses its selected item.
+Object.defineProperty(Element.prototype, "scrollIntoView", {
+  configurable: true,
+  value: () => {},
+});
+
+const created: BrowserRuntime[] = [];
+export function resetRuntimeFixtures() {
+  cleanup();
+  created.splice(0).forEach((runtime) => runtime.auth.dispose());
+  sessionStorage.clear();
+  window.history.replaceState(null, "", "/");
+  vi.restoreAllMocks();
+}
+export const signedIn: AuthState = {
+  status: "signed-in",
+  userId: "user_one",
+  organizationId: "org_one",
+  expiresAt: Date.now() + 300_000,
+};
+export const installation = {
+  configurationUrl:
+    "https://app.spiraldb.com/organizations/org_one/applications?install=client_ui",
+  installation: {
+    id: "inst_one",
+    applicationId: "client_ui",
+    organizationId: "org_one",
+    status: "active",
+    approvedScopes: ["projects:read"],
+    requestedScopes: ["projects:read"],
+    apiUrl: "https://api.spiraldb.dev",
+    approvedAllProjects: true,
+  },
+};
+export const sink: Objects.O11ySink = {
+  id: "00000000-0000-4000-8000-000000000001",
+  name: "Production",
+  revision: "1",
+  lifecycle: "active",
+  logsTableId: "00000000-0000-4000-8000-000000000002",
+  logsBinding: { projectId: "project_one", branch: "main", path: "logs" },
+  allowedProducerIds: ["work_producer"],
+};
+export function row(body: string): Objects.O11yLogRow {
+  return {
+    bodyText: body,
+    sinkRevision: "1",
+    resourceValues: {},
+    serviceName: "checkout",
+    severityNumber: 17,
+    severityText: "ERROR",
+    eventName: "",
+    flags: 1,
+    timeUnixNano: "1700000000000000001",
+    observedTimeUnixNano: "1700000000000000009",
+    ingestedAtUnixNano: "1700000000000000010",
+    traceId: "0123456789abcdef",
+    spanId: "12345678",
+  };
+}
+export function logResponse(
+  rows: Objects.O11yLogRow[] = [],
+  truncation?: Objects.O11yLogTruncation,
+): Objects.O11ySearchLogsResponse {
+  return {
+    tableId: sink.logsTableId,
+    versionId: "00000000-0000-4000-8000-000000000003",
+    order: "stored",
+    rows,
+    sinkRevision: "1",
+    resourceColumns: [],
+    truncation,
+  };
+}
+export async function platformResponse(
+  input: RequestInfo | URL,
+): Promise<Response> {
+  if (String(input).endsWith("/userinfo"))
+    return Response.json({ sub: "user_one", name: "Alex" });
+  if (new URL(String(input)).pathname === "/api/apps/user/installation")
+    return Response.json(installation);
+  if (String(input).includes("/projects/list"))
+    return Response.json({
+      projects: [
+        {
+          id: "project_one",
+          organizationId: "org_one",
+          description: "Production",
+        },
+      ],
+    });
+  if (String(input).includes("/api/sinks/list"))
+    return Response.json({ sinks: [] });
+  return Response.json({ status: "alive", version: "test" });
+}
+export function fixture(
+  initial: AuthState = { status: "signed-out" },
+  fetcher: typeof fetch = platformResponse,
+  environment: WebEnvironment = {},
+) {
+  const request = vi.fn(fetcher);
+  const config = configuration(
+    {
+      VITE_SPIRAL_CLIENT_ID: "client_ui",
+      VITE_O11Y_ORIGIN: "https://ingest.example",
+      ...environment,
+    },
+    window.location.origin,
+  )!;
+  const runtime = createRuntime(config, request);
+  created.push(runtime);
+  let state = initial;
+  const listeners = new Set<() => void>();
+  vi.spyOn(runtime.auth, "getState").mockImplementation(() => state);
+  vi.spyOn(runtime.auth, "subscribe").mockImplementation((listener) => {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  });
+  vi.spyOn(runtime.auth, "getAccessToken").mockImplementation(async () =>
+    state.status === "signed-in" ? "delegated-user-token" : undefined,
+  );
+  const emit = (next: AuthState) => {
+    state = next;
+    listeners.forEach((listener) => listener());
+  };
+  const signIn = vi.spyOn(runtime.auth, "signIn").mockResolvedValue();
+  const signOut = vi
+    .spyOn(runtime.auth, "signOut")
+    .mockImplementation(async () => {
+      emit({ status: "signed-out" });
+    });
+  return { runtime, request, emit, signIn, signOut };
+}
+export function show(runtime?: BrowserRuntime) {
+  return render(
+    <Theme appearance="dark">
+      <BrowserRouter>
+        <App runtime={runtime} />
+      </BrowserRouter>
+    </Theme>,
+  );
+}
+export function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+/** Navigate through the same accessible controls used by the workspace. */
+export async function openSinkView(view: "Logs" | "Traces" | "Metrics" | "Manage") {
+  const link = await screen.findByRole("link", { name: view });
+  if (link.getAttribute("aria-current") !== "page") fireEvent.click(link);
+}
+
+export async function selectSink(id: string) {
+  const picker = await screen.findByRole("combobox", { name: "Sink" });
+  fireEvent.change(picker, { target: { value: id } });
+}

@@ -1,0 +1,49 @@
+use std::env;
+use std::error::Error;
+
+use tokio::net::TcpListener;
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
+    let mut arguments = env::args_os().skip(1);
+    if let Some(mode) = arguments.next() {
+        if mode != "rules-worker" || arguments.next().is_some() {
+            return Err("usage: o11y [rules-worker]".into());
+        }
+        o11y::runtime::run_configured_rules_worker(shutdown()).await?;
+        return Ok(());
+    }
+    let bind = env::var("O11Y_BIND").unwrap_or_else(|_| "127.0.0.1:8080".to_owned());
+    let router = o11y::runtime::configured_router()
+        .await?
+        .unwrap_or_else(o11y::router);
+    let listener = TcpListener::bind(&bind).await?;
+    eprintln!("o11y listening on {}", listener.local_addr()?);
+    axum::serve(listener, router)
+        .with_graceful_shutdown(shutdown())
+        .await?;
+    Ok(())
+}
+
+async fn shutdown() {
+    let interrupt = async {
+        if let Err(error) = tokio::signal::ctrl_c().await {
+            eprintln!("could not listen for shutdown: {error}");
+        }
+    };
+    #[cfg(unix)]
+    let terminate = async {
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            Ok(mut signal) => {
+                signal.recv().await;
+            }
+            Err(error) => eprintln!("could not listen for SIGTERM: {error}"),
+        }
+    };
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+    tokio::select! {
+        _ = interrupt => {},
+        _ = terminate => {},
+    }
+}

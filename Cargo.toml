@@ -1,0 +1,59 @@
+[workspace]
+members = [
+  "crates/o11y-admission",
+  "crates/o11y-api",
+  "crates/o11y-auth",
+  "crates/o11y-ingest",
+  "crates/o11y-model",
+  "crates/o11y-notify",
+  "crates/o11y-query",
+  "crates/o11y-rules",
+  "crates/o11y-state",
+  "crates/o11y-storage",
+  "crates/o11y-telemetry",
+  "crates/o11y",
+]
+exclude = [".upstream/spiraldb"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0-dev"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+
+[workspace.dependencies]
+async-trait = "0.1.89"
+axum = "0.8.6"
+bytes = "1.10.1"
+deadpool-postgres = "0.14"
+futures = "0.3.31"
+o11y-api = { path = "crates/o11y-api" }
+reqwest = { version = "0.13.4", default-features = false, features = [
+  "json",
+  "rustls",
+] }
+reqwest-middleware = { version = "0.5", default-features = false, features = [
+  "json",
+] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+spiral-contract = { path = ".upstream/spiraldb/lang/rust/spiral-contract" }
+# Source dependency until the generic generated-server transport is published.
+spiral-contract-axum = { path = ".upstream/spiraldb/shared/spiral-contract-axum" }
+thiserror = "2.0.17"
+tokio = { version = "1.48.0", features = [
+  "macros",
+  "rt-multi-thread",
+  "net",
+  "signal",
+] }
+tower = { version = "0.5", features = ["util"] }
+uuid = { version = "1.18.1", features = ["serde", "v4", "v7"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+dbg_macro = "deny"
+todo = "deny"

@@ -9,7 +9,7 @@ dependencies = ["otel-schema", "spiral-o11y-logs"]
 package = false
 
 [tool.uv.workspace]
-members = ["packages/*", "apps/*"]
+members = ["packages/otel_schema", "apps/logs"]
 exclude = ["apps/traces", "apps/metrics"]
 
 [tool.uv.sources]
@@ -17,11 +17,7 @@ otel-schema = { workspace = true }
 spiral-o11y-logs = { workspace = true }
 
 [dependency-groups]
-dev = [
-    "httpx>=0.28.1",
-    "pytest>=8",
-    "ruff>=0.8",
-]
+dev = ["httpx>=0.28.1", "pytest>=8", "ruff>=0.8"]
 
 [tool.ruff]
 line-length = 100

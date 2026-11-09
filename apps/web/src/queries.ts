@@ -1,0 +1,45 @@
+import { createContext, useContext, useEffect } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useSpiralQueryScope } from "@spiraldb/react/spiral";
+
+export const ExplorationVisibility = createContext(true);
+
+/** Explicit explorations fetch per invocation and discard retired result entries. */
+export const explicitQueryPolicy = {
+  refetchOnWindowFocus: false,
+  refetchOnReconnect: false,
+  refetchOnMount: false,
+  retry: false,
+  staleTime: Infinity,
+  gcTime: 0,
+} as const;
+
+export function useScopedQuery<T>(
+  key: readonly unknown[],
+  operation: (signal: AbortSignal) => Promise<T>,
+  enabled = true,
+  policy: {
+    refetchOnWindowFocus?: boolean;
+    refetchOnReconnect?: boolean;
+    refetchOnMount?: boolean;
+    retry?: boolean;
+    staleTime?: number;
+    gcTime?: number;
+  } = {},
+) {
+  const scope = useSpiralQueryScope();
+  const isVisible = useContext(ExplorationVisibility);
+  const cache = useQueryClient();
+  const queryKey = [...scope.key, "o11y", ...key];
+  const result = useQuery({
+    queryKey,
+    enabled: scope.enabled && enabled && isVisible,
+    queryFn: ({ signal }) => scope.run(() => operation(signal), signal),
+    ...policy,
+  });
+  useEffect(() => {
+    if (!isVisible && result.fetchStatus !== "idle")
+      void cache.cancelQueries({ queryKey, exact: true });
+  }, [cache, isVisible, queryKey, result.fetchStatus]);
+  return result;
+}

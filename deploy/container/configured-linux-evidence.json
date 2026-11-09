@@ -1,0 +1,103 @@
+{
+  "qualifier_base": "ccd17a1",
+  "qualifier_source_sha256": "9d95daf847edd9dbf29022771975dd8d6ec6ed366f9c469f664c4007707bee40",
+  "harness_source_sha256": "2642372524f0b1db5f3fcca7899c643deb8da7050111ce97fd8856f64a72f330",
+  "backend_source": "2b9b92035c25a549d6e56dcaa174fe963b38eeab",
+  "backend_image": "sha256:8f11cec599be9889f04b592ee3b5c4896de9a3b598a21f636a296d5a8ff08c03",
+  "owned_cloud_ids": {
+    "project_id": "o11y-fixture-911286",
+    "application_id": "client_0F0fsUI4bCWB",
+    "installation_id": "inst_1ddopi4Whost",
+    "workload_id": "work_cbiWHDMr3Ctn"
+  },
+  "public_config_sha256": {
+    "collector.json": "6e251e807916edaa7226381b603f49111f818539c233836b245a9ea9782968e6",
+    "nginx.conf": "e00301ffb3f2bb2b33c58e883b34e0f028bcf6a5f29f7e9e312d3f8c84fa6c3b"
+  },
+  "tables": [
+    "de04820b-3ecf-4f47-95b1-55a4862a985d",
+    "6c713f82-b98f-4688-b6fc-7c835275e95a",
+    "d068d7d1-77de-456d-88f1-49e2ce818ce3"
+  ],
+  "versions": [
+    "01a1ba51-39cc-76a6-a167-dbc0a275c74b",
+    "01a1ba51-436d-750d-851f-36cb54f2ea77",
+    "01a1ba51-52d6-73ee-9626-d87bf6e7e5ec"
+  ],
+  "phases": [
+    "initial",
+    "restarted"
+  ],
+  "matched_rows": [
+    4,
+    4,
+    32
+  ],
+  "native_proto_context_equal": true,
+  "renewal_observation": {
+    "last64_renewal_messages": 4,
+    "helper_status": "running 0",
+    "token_changed": true,
+    "known_helper_lines": [
+      "Collector token file renewed",
+      "Collector token file renewed",
+      "Collector token file renewed",
+      "Collector token file renewed"
+    ],
+    "original_admitted_200_then_denied_401": true
+  },
+  "backend_restart_retained_targets": true,
+  "all_signals_both_exporters": true,
+  "producer_and_wrong_audience_denied_401": true,
+  "cloud_cleanup_statuses": {
+    "project_id": 404,
+    "application_id": 404,
+    "installation_id": 404,
+    "workload_id": 404
+  },
+  "local_cleanup_complete": true,
+  "generated_private_material_destroyed": true,
+  "project_removal": "lifecycle deletion; no physical GC claim",
+  "human_oauth_qualified": false,
+  "date": "2026-11-08",
+  "platform": "linux/arm64",
+  "sdk_source": "effb33017ee6039e2b0a69528200df81ec61e19d",
+  "proof_scope": "Configured intake and background installation publication; no positive interactive query/browser OAuth proof",
+  "earlier_attempts": [
+    {
+      "owned_cloud_ids": {
+        "project_id": "o11y-fixture-528351",
+        "application_id": "client_tW5gf9GtoMdJ",
+        "installation_id": "inst_sOhFWVh6aXw1",
+        "workload_id": "work_XPjV8AeCoWiO"
+      },
+      "outcome": "stopped at initial oracle; present stale payload expectation corrected",
+      "cloud_cleanup_statuses": {
+        "project_id": 404,
+        "application_id": 404,
+        "installation_id": 404,
+        "workload_id": 404
+      },
+      "local_cleanup_complete": true,
+      "generated_private_material_destroyed": true
+    },
+    {
+      "owned_cloud_ids": {
+        "project_id": "o11y-fixture-467194",
+        "application_id": "client_wetw9o7VYaEZ",
+        "installation_id": "inst_TdSvh8S5BNNf",
+        "workload_id": "work_lbOBDAfcSIJg"
+      },
+      "outcome": "initial oracles passed; stopped at overly specific renewal log-count condition",
+      "cloud_cleanup_statuses": {
+        "project_id": 404,
+        "application_id": 404,
+        "installation_id": 404,
+        "workload_id": 404
+      },
+      "local_cleanup_complete": true,
+      "generated_private_material_destroyed": true
+    }
+  ],
+  "qualified_harness_commit": "f7849f258f7f77bed3c9293b55540b28098c904a"
+}

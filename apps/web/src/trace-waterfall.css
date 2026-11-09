@@ -1,0 +1,54 @@
+.trace-waterfall {
+  margin-block: 24px;
+}
+.trace-waterfall h3 {
+  margin-bottom: 12px;
+}
+.trace-waterfall-scroll {
+  overflow: auto;
+  max-height: 560px;
+  border: 1px solid var(--sp-line);
+  border-radius: var(--sp-radius);
+}
+.trace-waterfall svg {
+  display: block;
+  width: 100%;
+  min-width: 1000px;
+  font-family: var(--sp-font-body, sans-serif);
+  font-size: 12px;
+}
+.trace-waterfall-label {
+  fill: var(--sp-ink);
+}
+.trace-waterfall-axis {
+  fill: var(--sp-ink-muted);
+}
+.trace-waterfall-rule {
+  stroke: var(--sp-line);
+  stroke-width: 1;
+}
+.trace-waterfall-bar {
+  fill: var(--sp-accent-ink);
+}
+.trace-waterfall-marker {
+  stroke: var(--sp-accent-ink);
+  stroke-width: 2;
+}
+.trace-waterfall-bar.trace-waterfall-error {
+  fill: var(--sp-danger-ink, #ef8b8b);
+}
+.trace-waterfall-marker.trace-waterfall-error {
+  stroke: var(--sp-danger-ink, #ef8b8b);
+}
+.trace-waterfall-pages {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 12px;
+}
+.trace-waterfall-reference {
+  font-family: var(--sp-font-mono, monospace);
+  font-size: var(--sp-text-small);
+  overflow-wrap: anywhere;
+}

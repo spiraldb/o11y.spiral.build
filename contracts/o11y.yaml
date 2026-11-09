@@ -1,0 +1,693 @@
+# Authored application API contract. Generated bindings are committed and checked.
+version: 1
+name: o11y
+server: https://o11y.spiral.build
+docs: The installed Spiral observability application's resource APIs.
+types:
+  SinkId:
+    docs: Globally unique sink identity; addressed requests derive its installation and destination.
+    alias: uuid
+  SinkRevision:
+    docs: Monotonically increasing sink configuration revision, encoded as a decimal string.
+    alias: uint64
+  Signal:
+    enum: [logs, metrics, traces]
+  SinkReference:
+    docs: >-
+      One immutable configuration revision, including processor version, signal schema
+      contract, and destination bindings. Implementations must retain this snapshot while
+      accepted backlog or publication recovery references it, including after sink deletion.
+      A retained configuration does not extend current installation or producer authority.
+    fields:
+      id: SinkId
+      revision: SinkRevision
+  HealthStatus:
+    enum: [alive]
+  HealthResponse:
+    docs: Process liveness only. This does not attest to authentication, ingestion, or storage readiness.
+    fields:
+      status: HealthStatus
+      version: string
+  SinkLifecycle:
+    enum: [active, suspended, deleted, uninstalled]
+  EditableSinkLifecycle:
+    enum: [active, suspended]
+  LogsBinding:
+    docs: An operational namespace binding to reopen and verify against the expected stable signal Table ID, not an authorization claim. The historical type name is retained for compatibility.
+    fields:
+      projectId: string
+      branch: string
+      path: string
+  TraceDestination:
+    docs: Stable spans Table and operational namespace binding; the binding is not an authorization claim.
+    fields:
+      tableId: uuid
+      binding: LogsBinding
+  MetricsDestination:
+    docs: Stable raw-points Table for all metric names, series and point families in this sink.
+    fields:
+      tableId: uuid
+      binding: LogsBinding
+  EnableMetricsRequest:
+    docs: Provision a stable points Table in the existing sink Project/branch, preserving other destinations. Reuse the expected revision for an exact retry.
+    fields:
+      expectedRevision: SinkRevision
+  EnableTracesRequest:
+    docs: Provision a stable spans Table in the sink’s existing Project and branch, preserving its logs destination. Retry at the same expected revision.
+    fields:
+      expectedRevision: SinkRevision
+  Sink:
+    fields:
+      id: SinkId
+      name: string
+      revision: SinkRevision
+      lifecycle: SinkLifecycle
+      logsTableId: uuid
+      logsBinding: LogsBinding
+      traces: optional<TraceDestination>
+      metrics: optional<MetricsDestination>
+      allowedProducerIds: list<string>
+  CreateSinkRequest:
+    docs: Create a logs sink and stable customer-owned Table in an approved Project. Reuse the addressed sink ID when retrying.
+    fields:
+      name: string
+      projectId: string
+      allowedProducerIds: list<string>
+  UpdateSinkRequest:
+    docs: Atomically update a sink configuration at the expected revision. This does not move its Table or erase data.
+    fields:
+      expectedRevision: SinkRevision
+      name: string
+      allowedProducerIds: list<string>
+      lifecycle: EditableSinkLifecycle
+  ListSinksRequest:
+    fields:
+      pageSize: optional<int32>
+      pageToken: optional<string>
+  SinkPage:
+    fields:
+      sinks: list<Sink>
+      nextPageToken: optional<string>
+  LogResourceColumn:
+    docs: Immutable mapping from one exact OTLP resource attribute key to a nullable native UTF8 log column. Missing or non-string values are null, empty strings remain empty, and duplicate selected keys reject the request. Existing rows are not automatically backfilled.
+    fields:
+      columnName: string
+      attributeKey: string
+  ConfigureLogResourceColumnRequest:
+    docs: Add one immutable resource-string mapping at the expected sink revision. The addressed native column must begin attr_ and have at most 64 ASCII characters; the exact nonempty attribute key has at most 1024 UTF8 bytes. A compatible existing nullable UTF8 column may be adopted for future writes. A matching retry returns current configuration without redefining it.
+    fields:
+      expectedRevision: SinkRevision
+      attributeKey: string
+  LogResourceColumnsResponse:
+    docs: Bounded immutable promotion definitions from one sink revision, checked against the identified exact logs Table version. This is configuration and schema provenance, not historical backfill coverage or a global ingestion cutover guarantee.
+    fields:
+      sinkRevision: SinkRevision
+      tableId: uuid
+      versionId: uuid
+      columns: list<LogResourceColumn>
+  LogResourceFilter:
+    docs: Exact case-sensitive equality on a configured native resource-string column. Empty strings match present empty values; null values do not match. Column names are literal identifiers, not expressions.
+    fields:
+      columnName: string
+      value: string
+  SearchLogsRequest:
+    docs: Search an inclusive start and exclusive end window using event time when nonzero, otherwise observed time, otherwise app ingestion time. Records with all three times zero are outside time-window searches; original timestamp fields are preserved. Text matching is literal and case sensitive. Optional traceId and spanId are exact nonzero hexadecimal IDs of 16 and 8 bytes; spanId requires traceId. An omitted serviceName is unconstrained, while an explicit empty string matches the present empty service name. The optional resourceFilters list accepts at most sixteen distinct configured column names and exact values of at most 1024 UTF8 bytes each. All filters precede result limits. Rows use stored order.
+    fields:
+      startTimeUnixNano: uint64
+      endTimeUnixNano: uint64
+      serviceName: optional<string>
+      minimumSeverity: optional<int32>
+      bodyContains: optional<string>
+      resourceFilters: optional<list<LogResourceFilter>>
+      traceId: optional<string>
+      spanId: optional<string>
+      limit: optional<int32>
+  LogRow:
+    docs: Stored native values at the response Table version. sinkRevision identifies the admitting configuration for this row; it can differ from the response's mapping revision. Resource values retain null and empty strings. Null is not a backfill-coverage or original-attribute provenance claim.
+    fields:
+      sinkRevision: SinkRevision
+      resourceValues: map<optional<string>>
+      timeUnixNano: uint64
+      observedTimeUnixNano: uint64
+      ingestedAtUnixNano: uint64
+      severityNumber: int32
+      severityText: string
+      bodyText: optional<string>
+      serviceName: optional<string>
+      traceId: string
+      spanId: string
+      flags: uint32
+      eventName: string
+  LogOrder:
+    enum: [stored]
+  LogTruncation:
+    enum: [rows, response_bytes]
+  SearchLogsResponse:
+    docs: One exact immutable Table version and one retained sink mapping revision. Resource columns describe the configured native names returned in every row, not historical backfill coverage or the provenance of adopted existing values. Truncation describes rows omitted by result bounds; no total count or newest-first order is implied.
+    fields:
+      sinkRevision: SinkRevision
+      resourceColumns: list<LogResourceColumn>
+      tableId: uuid
+      versionId: uuid
+      order: LogOrder
+      rows: list<LogRow>
+      truncation: optional<LogTruncation>
+  LookupTraceRequest:
+    docs: Exact nonzero 16-byte trace ID in hexadecimal. Results are committed spans, not a completeness assertion.
+    fields:
+      traceId: string
+      limit: optional<int32>
+  SearchTracesRequest:
+    docs: Search span start time in an inclusive start and exclusive end window, with optional exact service name.
+    fields:
+      startTimeUnixNano: uint64
+      endTimeUnixNano: uint64
+      serviceName: optional<string>
+      limit: optional<int32>
+  SpanRow:
+    fields:
+      traceId: string
+      spanId: string
+      parentSpanId: string
+      startTimeUnixNano: uint64
+      endTimeUnixNano: uint64
+      ingestedAtUnixNano: uint64
+      name: string
+      kind: int32
+      serviceName: optional<string>
+      statusCode: optional<int32>
+      statusMessage: optional<string>
+      flags: uint32
+  TraceOrder:
+    enum: [stored]
+  TraceTruncation:
+    enum: [spans, response_bytes]
+  SearchTracesResponse:
+    docs: One immutable version with explicit result bounds. Duplicate spans are retained; missing or late parents do not imply a complete trace. No index or physical scan-cost guarantee is implied.
+    fields:
+      tableId: uuid
+      versionId: uuid
+      order: TraceOrder
+      spans: list<SpanRow>
+      truncation: optional<TraceTruncation>
+  Float64Bits:
+    docs: Exact IEEE-754 binary64 bits encoded as a decimal uint64 string. Decode with integer/bit operations; preserves NaN payloads, infinities and negative zero without JSON number coercion.
+    alias: uint64
+  MetricFamily:
+    enum: [gauge, sum, histogram, exponential_histogram, summary]
+  SearchMetricPointsRequest:
+    docs: Select exactly one nonempty metricName or canonical lowercase seriesKey hex, with point observation/end time in an inclusive-start exclusive-end window. This returns raw observations, not aggregation or PromQL.
+    fields:
+      metricName: optional<string>
+      seriesKey: optional<string>
+      startTimeUnixNano: uint64
+      endTimeUnixNano: uint64
+      serviceName: optional<string>
+      limit: optional<int32>
+  MetricPoint:
+    docs: Raw point projection. Exactly typed integers and double bit patterns stay distinct. Histogram bucket/quantile arrays, exemplars and attributes remain in the canonical customer Table. No retry deduplication, delta accumulation or rate conversion is implied.
+    fields:
+      metricName: string
+      unit: string
+      description: string
+      family: MetricFamily
+      aggregationTemporality: optional<int32>
+      isMonotonic: optional<boolean>
+      startTimeUnixNano: uint64
+      timeUnixNano: uint64
+      ingestedAtUnixNano: uint64
+      serviceName: optional<string>
+      flags: uint32
+      valueInt: optional<int64>
+      valueDoubleBits: optional<Float64Bits>
+      count: optional<uint64>
+      sumBits: optional<Float64Bits>
+      minBits: optional<Float64Bits>
+      maxBits: optional<Float64Bits>
+      seriesKey: string
+  MetricOrder:
+    enum: [stored]
+  MetricTruncation:
+    enum: [points, response_bytes]
+  SearchMetricPointsResponse:
+    docs: Bounded raw points from one exact immutable version. Duplicate observations remain visible. Stored order and exhausted matching scan do not establish a complete stream or scan-byte bound.
+    fields:
+      tableId: uuid
+      versionId: uuid
+      order: MetricOrder
+      points: list<MetricPoint>
+      truncation: optional<MetricTruncation>
+  DescribeMetricRequest:
+    docs: Resolve one exact raw OTLP metric name to the pinned official Prometheus aliases from complete bounded metadata. Optional serviceName selects the exact native resource service.name universe; it is not an inferred PromQL label matcher. No independent name translation or unbounded catalog enumeration is implied.
+    fields:
+      metricName: string
+      serviceName: optional<string>
+  MetricDefinitionResponse:
+    docs: Descriptor metadata and official aliases from one immutable Table version. Unsupported or ambiguous definitions fail explicitly.
+    fields:
+      tableId: uuid
+      versionId: uuid
+      protocolVersion: uint32
+      engine: string
+      mapping: string
+      metricName: string
+      unit: string
+      family: MetricFamily
+      aggregationTemporality: optional<string>
+      isMonotonic: optional<boolean>
+      aliases: list<string>
+  QueryMetricRangeRequest:
+    docs: >-
+      Evaluate PromQL over exactly one explicit raw OTLP metric name. Every selector must
+      select an official alias of that metric. Evaluation uses Prometheus binary64 values
+      and millisecond timestamps; it does not preserve raw int64 precision. Start and end
+      are inclusive, currently nonnegative, step must be positive. Range/lookback/source
+      and result budgets fail the request rather than returning truncated successful math.
+      Optional serviceName selects the exact native resource service.name universe before
+      input limits; it is separate from PromQL label matching and applies to empty metadata too.
+    fields:
+      metricName: string
+      query: string
+      startTimeUnixMillis: int64
+      endTimeUnixMillis: int64
+      stepMillis: int64
+      serviceName: optional<string>
+  MetricLabel:
+    fields:
+      name: string
+      value: string
+  MetricRangeSample:
+    docs: One evaluated Prometheus binary64 result. IEEE bits preserve nonfinite values and negative zero in JSON; precision is that of the evaluator, not the raw OTLP observation.
+    fields:
+      timeUnixMillis: int64
+      valueBits: Float64Bits
+  MetricRangeSeries:
+    fields:
+      labels: list<MetricLabel>
+      samples: list<MetricRangeSample>
+  QueryMetricRangeResponse:
+    docs: Complete bounded evaluation of one exact immutable source version. Empty series is a successful empty result, distinct from unsupported input, exceeded budgets, failures and warnings.
+    fields:
+      tableId: uuid
+      versionId: uuid
+      protocolVersion: uint32
+      engine: string
+      mapping: string
+      series: list<MetricRangeSeries>
+      warnings: list<string>
+      infos: list<string>
+  DiscoverMetricNamesRequest:
+    docs: Discover identifying metric definitions observed in a nonempty inclusive-start exclusive-end window of at most seven days. Optional namePrefix is literal and case sensitive; serviceName selects exact native resource service.name. All predicates precede bounded candidate inspection.
+    fields:
+      startTimeUnixNano: uint64
+      endTimeUnixNano: uint64
+      namePrefix: optional<string>
+      serviceName: optional<string>
+      limit: optional<int32>
+  MetricNameDescriptor:
+    docs: Native identifying descriptor tuple. Repeated observations and descriptions do not create duplicate entries; variants in unit/family/temporality/monotonicity remain separate.
+    fields:
+      metricName: string
+      unit: string
+      family: MetricFamily
+      aggregationTemporality: optional<int32>
+      isMonotonic: optional<boolean>
+  MetricDiscoveryTruncation:
+    enum: [rows, definitions, response_bytes]
+  DiscoverMetricNamesResponse:
+    docs: Definitions from one exact immutable Table version, sorted within the observed subset. Truncation means incomplete discovery; these are not globally first names, a persistent catalog, a total count or a cursor page. inspectedRows counts post-native-filter candidates, not physical rows/bytes scanned.
+    fields:
+      tableId: uuid
+      versionId: uuid
+      definitions: list<MetricNameDescriptor>
+      inspectedRows: uint32
+      truncation: optional<MetricDiscoveryTruncation>
+  QueryMetricInstantRequest:
+    docs: Evaluate an official PromQL instant vector at an explicit Unix millisecond timestamp over one raw OTLP metric universe. Every selector must select an official alias of that metric. Optional serviceName is an exact native input scope, separate from PromQL labels. Non-vector results and incomplete input fail explicitly.
+    fields:
+      metricName: string
+      serviceName: optional<string>
+      query: string
+      timeUnixMillis: int64
+  MetricInstantSample:
+    docs: One official binary64 sample. Decimal text preserves negative zero and nonfinite values without JSON number coercion. Vector presence, including a zero value, satisfies an alert condition.
+    fields:
+      labels: list<MetricLabel>
+      timeUnixMillis: int64
+      value: string
+  QueryMetricInstantResponse:
+    docs: Complete bounded instant vector from one exact immutable source version. An empty vector is a successful absence, distinct from unsupported input, budget errors and failed reads.
+    fields:
+      tableId: uuid
+      versionId: uuid
+      protocolVersion: uint32
+      engine: string
+      mapping: string
+      vector: list<MetricInstantSample>
+      warnings: list<string>
+      infos: list<string>
+  AlertRuleId:
+    alias: uuid
+  AlertRuleRevision:
+    alias: uint64
+  AlertRuleSpec:
+    docs: A single-metric official PromQL vector condition. Nonempty vectors activate one instance per complete label set, including zero-valued samples. Interval is 15 through 3600 seconds; for is 0 through 604800 seconds. Structural validation does not establish query support or a successful evaluation. Saving any edit starts fresh evaluation and pending state.
+    fields:
+      name: string
+      metricName: string
+      serviceName: optional<string>
+      query: string
+      intervalSeconds: uint32
+      forSeconds: uint32
+      isEnabled: boolean
+  AlertRule:
+    fields:
+      id: AlertRuleId
+      revision: AlertRuleRevision
+      sinkId: SinkId
+      spec: AlertRuleSpec
+  CreateAlertRuleRequest:
+    docs: Create the globally addressed rule in the identified sink. An exact retry can return the existing definition after current delegated write authorization.
+    fields:
+      sinkId: SinkId
+      spec: AlertRuleSpec
+  UpdateAlertRuleRequest:
+    docs: Replace the rule specification at the expected revision after current delegated write authorization. Every edit resets evaluation state and invalidates prior evaluation leases.
+    fields:
+      expectedRevision: AlertRuleRevision
+      spec: AlertRuleSpec
+  DeleteAlertRuleRequest:
+    fields:
+      expectedRevision: AlertRuleRevision
+  AlertRulesResponse:
+    fields:
+      rules: list<AlertRule>
+  AlertCondition:
+    enum: [pending, firing, resolved]
+  AlertEvaluationHealth:
+    enum: [never, ok, error]
+  AlertEvaluationFailure:
+    enum: [invalid, not_found, inactive, unsupported, budget_exceeded, deadline_exceeded, unavailable, corrupt]
+  AlertSourceProvenance:
+    fields:
+      sinkRevision: SinkRevision
+      tableId: uuid
+      versionId: uuid
+      protocolVersion: uint32
+      engine: string
+      mapping: string
+  AlertInstance:
+    fields:
+      labels: map<string>
+      condition: AlertCondition
+      activeSinceUnixMillis: int64
+      firingSinceUnixMillis: optional<int64>
+      resolvedAtUnixMillis: optional<int64>
+      lastSeenUnixMillis: int64
+      value: string
+  AlertEvaluationState:
+    docs: Evaluation health is distinct from instance condition. Failures preserve previous instances and last successful source. Elapsed pending time across errors or missed slots is not proof of continuously observed telemetry. A never-evaluated rule has no fabricated success. Resolved history is bounded; active instances are never silently truncated.
+    fields:
+      evaluationTimeUnixMillis: optional<int64>
+      completedAtUnixMillis: optional<int64>
+      lastSuccessTimeUnixMillis: optional<int64>
+      missedEvaluations: uint64
+      health: AlertEvaluationHealth
+      error: optional<AlertEvaluationFailure>
+      source: optional<AlertSourceProvenance>
+      warnings: list<string>
+      infos: list<string>
+      instances: list<AlertInstance>
+  AlertRuleEvaluationResponse:
+    fields:
+      ruleRevision: AlertRuleRevision
+      nextEvaluationTimeUnixMillis: int64
+      isEvaluating: boolean
+      evaluation: AlertEvaluationState
+  PreviewAlertRuleRequest:
+    fields:
+      timeUnixMillis: int64
+  PreviewAlertRuleResponse:
+    docs: Evaluate the saved specification with current delegated user authority. This does not mutate background evaluation, pending state or notification delivery.
+    fields:
+      ruleRevision: AlertRuleRevision
+      result: QueryMetricInstantResponse
+errors:
+  Unavailable:
+    code: UNAVAILABLE
+  Unauthenticated:
+    code: UNAUTHENTICATED
+  NotFound:
+    code: NOT_FOUND
+  InvalidArgument:
+    code: INVALID_ARGUMENT
+  Conflict:
+    code: CONFLICT
+  DeadlineExceeded:
+    code: TIMEOUT
+  QueryBudgetExceeded:
+    code: FAILED_PRECONDITION
+  UnsupportedQuery:
+    code: FAILED_PRECONDITION
+services:
+  o11y:
+    auth: bearer
+    endpoints:
+      get_health:
+        docs: Report process liveness. This endpoint does not contact tenant resources.
+        method: GET
+        path: /api/health
+        auth: none
+        response: HealthResponse
+        errors: [Unavailable]
+      get_readiness:
+        docs: Check that the configured application can read its PostgreSQL migration ledger through the application pool.
+        method: GET
+        path: /api/readiness
+        auth: none
+        errors: [Unavailable]
+      list_sinks:
+        docs: List visible sinks in the caller's current installation, filtering resource authorization before pagination.
+        method: POST
+        path: /api/sinks/list
+        request: ListSinksRequest
+        response: SinkPage
+        pagination:
+          requestToken: pageToken
+          responseToken: nextPageToken
+          items: sinks
+        errors: [Unauthenticated, NotFound, InvalidArgument, Unavailable, DeadlineExceeded]
+      create_sink:
+        docs: Create the addressed sink and a stable logs Table using the delegated user's approved Project authority. A conflicting configuration never overwrites an existing sink.
+        method: PUT
+        path: /api/sinks/{sink_id}
+        pathParameters:
+          sink_id: SinkId
+        request: CreateSinkRequest
+        response: Sink
+        paginationExemption: One sink with at most 64 configured producer identities.
+        errors: [Unauthenticated, NotFound, InvalidArgument, Conflict, Unavailable, DeadlineExceeded]
+      get_sink:
+        docs: Read a sink after checking the caller's current delegated access to its destination.
+        method: GET
+        path: /api/sinks/{sink_id}
+        pathParameters:
+          sink_id: SinkId
+        response: Sink
+        paginationExemption: One sink with at most 64 configured producer identities.
+        errors: [Unauthenticated, NotFound, Unavailable, DeadlineExceeded]
+      update_sink:
+        docs: Update name, producer allowlist and lifecycle after checking current delegated write authority to the existing destination.
+        method: PATCH
+        path: /api/sinks/{sink_id}
+        pathParameters:
+          sink_id: SinkId
+        request: UpdateSinkRequest
+        response: Sink
+        paginationExemption: One sink with at most 64 configured producer identities.
+        errors: [Unauthenticated, NotFound, InvalidArgument, Conflict, Unavailable, DeadlineExceeded]
+      list_log_resource_columns:
+        docs: List the sink's configured resource-string columns after checking current delegated visibility and exact destination schema. Promotion definitions belong to retained app revisions, never arbitrary Arrow field metadata.
+        method: GET
+        path: /api/sinks/{sink_id}/logs/columns
+        pathParameters:
+          sink_id: SinkId
+        response: LogResourceColumnsResponse
+        paginationExemption: At most sixteen configured resource-string columns.
+        errors: [Unauthenticated, NotFound, Unavailable, DeadlineExceeded]
+      configure_log_resource_column:
+        docs: Add a resource-string column after current delegated logs Table write authority. Publish the nullable schema addition before retaining the new app revision. If config persistence fails, a nullable unconfigured column may remain; an exact retry is safe. No historical backfill or cross-store atomicity is implied.
+        method: PUT
+        path: /api/sinks/{sink_id}/logs/columns/{column_name}
+        pathParameters:
+          sink_id: SinkId
+          column_name: string
+        request: ConfigureLogResourceColumnRequest
+        response: LogResourceColumnsResponse
+        paginationExemption: At most sixteen configured resource-string columns.
+        errors: [Unauthenticated, NotFound, InvalidArgument, Conflict, Unavailable, DeadlineExceeded]
+      search_logs:
+        docs: Read a bounded filtered window from the sink's exact committed Table version using current delegated user authority.
+        method: POST
+        path: /api/sinks/{sink_id}/logs/search
+        pathParameters:
+          sink_id: SinkId
+        request: SearchLogsRequest
+        response: SearchLogsResponse
+        paginationExemption: A bounded result window reports truncation explicitly; cursor pagination is a separate capability.
+        errors: [Unauthenticated, NotFound, InvalidArgument, Unavailable, DeadlineExceeded]
+      enable_traces:
+        docs: Enable traces after checking delegated write authority to the existing sink and newly provisioned Table. Existing trace configuration is returned for a matching retry.
+        method: PUT
+        path: /api/sinks/{sink_id}/traces
+        pathParameters:
+          sink_id: SinkId
+        request: EnableTracesRequest
+        response: Sink
+        paginationExemption: One sink with at most 64 configured producer identities.
+        errors: [Unauthenticated, NotFound, InvalidArgument, Conflict, Unavailable, DeadlineExceeded]
+      lookup_trace:
+        docs: Read committed spans for one trace ID using the delegated user and native ID predicate before result limits.
+        method: POST
+        path: /api/sinks/{sink_id}/traces/lookup
+        pathParameters:
+          sink_id: SinkId
+        request: LookupTraceRequest
+        response: SearchTracesResponse
+        paginationExemption: Bounded span results report truncation; no completeness assertion or cursor is implied.
+        errors: [Unauthenticated, NotFound, InvalidArgument, Unavailable, DeadlineExceeded]
+      search_traces:
+        docs: Read a bounded committed span window using delegated user authority and native predicates before result limits.
+        method: POST
+        path: /api/sinks/{sink_id}/traces/search
+        pathParameters:
+          sink_id: SinkId
+        request: SearchTracesRequest
+        response: SearchTracesResponse
+        paginationExemption: Bounded span results report truncation; no completeness assertion or cursor is implied.
+        errors: [Unauthenticated, NotFound, InvalidArgument, Unavailable, DeadlineExceeded]
+      enable_metrics:
+        docs: Enable a stable raw-points Table after checking current delegated write authority to all configured destinations and the newly provisioned Table.
+        method: PUT
+        path: /api/sinks/{sink_id}/metrics
+        pathParameters:
+          sink_id: SinkId
+        request: EnableMetricsRequest
+        response: Sink
+        paginationExemption: One sink with at most 64 configured producer identities.
+        errors: [Unauthenticated, NotFound, InvalidArgument, Conflict, Unavailable, DeadlineExceeded]
+      search_metric_points:
+        docs: Select raw metric observations using native sink/name-or-series/time predicates before result limits, with the current delegated user credential.
+        method: POST
+        path: /api/sinks/{sink_id}/metrics/points/search
+        pathParameters:
+          sink_id: SinkId
+        request: SearchMetricPointsRequest
+        response: SearchMetricPointsResponse
+        paginationExemption: Bounded points report truncation; cursor pagination and metric evaluation are separate capabilities.
+        errors: [Unauthenticated, NotFound, InvalidArgument, Unavailable, DeadlineExceeded]
+      describe_metric:
+        docs: Resolve one metric definition with the current delegated user and complete bounded metadata from a single immutable Table version.
+        method: POST
+        path: /api/sinks/{sink_id}/metrics/definition
+        pathParameters:
+          sink_id: SinkId
+        request: DescribeMetricRequest
+        response: MetricDefinitionResponse
+        paginationExemption: One exact metric name with bounded aliases; metadata must be complete or the request fails.
+        errors: [Unauthenticated, NotFound, InvalidArgument, UnsupportedQuery, QueryBudgetExceeded, Unavailable, DeadlineExceeded]
+      query_metric_range:
+        docs: Execute the pinned reference Prometheus evaluator against complete bounded data read with the same delegated user credential. Worker processes receive protobuf data and no credentials.
+        method: POST
+        path: /api/sinks/{sink_id}/metrics/query/range
+        pathParameters:
+          sink_id: SinkId
+        request: QueryMetricRangeRequest
+        response: QueryMetricRangeResponse
+        paginationExemption: Evaluation is bounded and complete or fails; mathematical results cannot be paginated or truncated silently.
+        errors: [Unauthenticated, NotFound, InvalidArgument, UnsupportedQuery, QueryBudgetExceeded, Unavailable, DeadlineExceeded]
+      discover_metric_names:
+        docs: Discover native metric definitions observed in a bounded window using the current delegated user credential and exact source version. It does not decode point protobufs or enumerate an unbounded catalog.
+        method: POST
+        path: /api/sinks/{sink_id}/metrics/names/search
+        pathParameters:
+          sink_id: SinkId
+        request: DiscoverMetricNamesRequest
+        response: DiscoverMetricNamesResponse
+        paginationExemption: Bounded exploration reports incomplete results explicitly; no global order, total or cursor pagination is implied.
+        errors: [Unauthenticated, NotFound, InvalidArgument, Unavailable, DeadlineExceeded]
+      query_metric_instant:
+        docs: Evaluate a complete bounded instant vector with the same delegated user credential. No installation fallback or persisted rule state is involved.
+        method: POST
+        path: /api/sinks/{sink_id}/metrics/query/instant
+        pathParameters:
+          sink_id: SinkId
+        request: QueryMetricInstantRequest
+        response: QueryMetricInstantResponse
+        paginationExemption: Complete bounded mathematical results cannot be paginated or silently truncated.
+        errors: [Unauthenticated, NotFound, InvalidArgument, UnsupportedQuery, QueryBudgetExceeded, Unavailable, DeadlineExceeded]
+      create_alert_rule:
+        docs: Create an alert rule after checking current delegated visibility and metrics Table write authority. Rule storage never grants access to its source.
+        method: PUT
+        path: /api/alert-rules/{rule_id}
+        pathParameters:
+          rule_id: AlertRuleId
+        request: CreateAlertRuleRequest
+        response: AlertRule
+        paginationExemption: One structurally bounded rule definition.
+        errors: [Unauthenticated, NotFound, InvalidArgument, Conflict, Unavailable, DeadlineExceeded]
+      get_alert_rule:
+        docs: Derive the rule's sink from its global identity, then check current delegated source visibility.
+        method: GET
+        path: /api/alert-rules/{rule_id}
+        pathParameters:
+          rule_id: AlertRuleId
+        response: AlertRule
+        paginationExemption: One structurally bounded rule definition.
+        errors: [Unauthenticated, NotFound, Unavailable, DeadlineExceeded]
+      update_alert_rule:
+        docs: Check current delegated source write authority before revision conflicts or idempotent retries. Saving resets evaluation and pending state.
+        method: PATCH
+        path: /api/alert-rules/{rule_id}
+        pathParameters:
+          rule_id: AlertRuleId
+        request: UpdateAlertRuleRequest
+        response: AlertRule
+        paginationExemption: One structurally bounded rule definition.
+        errors: [Unauthenticated, NotFound, InvalidArgument, Conflict, Unavailable, DeadlineExceeded]
+      delete_alert_rule:
+        docs: Tombstone the rule at its expected revision after checking current delegated source write authority. Customer telemetry remains owned by the customer.
+        method: DELETE
+        path: /api/alert-rules/{rule_id}
+        pathParameters:
+          rule_id: AlertRuleId
+        request: DeleteAlertRuleRequest
+        errors: [Unauthenticated, NotFound, InvalidArgument, Conflict, Unavailable, DeadlineExceeded]
+      list_alert_rules:
+        docs: List bounded rule definitions after checking current delegated source visibility. Evaluation state is a separate resource read.
+        method: GET
+        path: /api/sinks/{sink_id}/alert-rules
+        pathParameters:
+          sink_id: SinkId
+        response: AlertRulesResponse
+        paginationExemption: At most one hundred active rule definitions per sink.
+        errors: [Unauthenticated, NotFound, Unavailable, DeadlineExceeded]
+      get_alert_rule_evaluation:
+        docs: Read the current bounded evaluation state after checking current delegated source visibility. Pending and firing conditions do not imply notification delivery.
+        method: GET
+        path: /api/alert-rules/{rule_id}/evaluation
+        pathParameters:
+          rule_id: AlertRuleId
+        response: AlertRuleEvaluationResponse
+        paginationExemption: One bounded evaluation with at most one thousand instances and two MiB persisted state.
+        errors: [Unauthenticated, NotFound, Unavailable, DeadlineExceeded]
+      preview_alert_rule:
+        docs: Evaluate a saved rule with the same current delegated user credential, without changing background state. Disabled rules may be previewed; source authority is still required.
+        method: POST
+        path: /api/alert-rules/{rule_id}/preview
+        pathParameters:
+          rule_id: AlertRuleId
+        request: PreviewAlertRuleRequest
+        response: PreviewAlertRuleResponse
+        paginationExemption: Complete bounded vector results cannot be paginated or silently truncated.
+        errors: [Unauthenticated, NotFound, InvalidArgument, UnsupportedQuery, QueryBudgetExceeded, Unavailable, DeadlineExceeded]

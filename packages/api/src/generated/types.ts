@@ -1,0 +1,147 @@
+// Generated from service contract IR and OpenAPI. Do not edit.
+
+export type ErrorEnvelope = { errorCode: string; errorInstanceId: string; errorName: string; parameters?: Record<string, string>; };
+
+export type O11y = null;
+
+export type O11yAlertCondition = "pending" | "firing" | "resolved" | (string & {});
+
+export type O11yAlertEvaluationFailure = "invalid" | "not_found" | "inactive" | "unsupported" | "budget_exceeded" | "deadline_exceeded" | "unavailable" | "corrupt" | (string & {});
+
+export type O11yAlertEvaluationHealth = "never" | "ok" | "error" | (string & {});
+
+export type O11yAlertEvaluationState = { completedAtUnixMillis?: (string) | (null); error?: (O11yAlertEvaluationFailure) | (null); evaluationTimeUnixMillis?: (string) | (null); health: O11yAlertEvaluationHealth; infos: Array<string>; instances: Array<O11yAlertInstance>; lastSuccessTimeUnixMillis?: (string) | (null); missedEvaluations: string; source?: (O11yAlertSourceProvenance) | (null); warnings: Array<string>; };
+
+export type O11yAlertInstance = { activeSinceUnixMillis: string; condition: O11yAlertCondition; firingSinceUnixMillis?: (string) | (null); labels: Record<string, string>; lastSeenUnixMillis: string; resolvedAtUnixMillis?: (string) | (null); value: string; };
+
+export type O11yAlertRule = { id: O11yAlertRuleId; revision: O11yAlertRuleRevision; sinkId: O11ySinkId; spec: O11yAlertRuleSpec; };
+
+export type O11yAlertRuleEvaluationResponse = { evaluation: O11yAlertEvaluationState; isEvaluating: boolean; nextEvaluationTimeUnixMillis: string; ruleRevision: O11yAlertRuleRevision; };
+
+export type O11yAlertRuleId = string;
+
+export type O11yAlertRuleRevision = string;
+
+export type O11yAlertRuleSpec = { forSeconds: number; intervalSeconds: number; isEnabled: boolean; metricName: string; name: string; query: string; serviceName?: (string) | (null); };
+
+export type O11yAlertRulesResponse = { rules: Array<O11yAlertRule>; };
+
+export type O11yAlertSourceProvenance = { engine: string; mapping: string; protocolVersion: number; sinkRevision: O11ySinkRevision; tableId: string; versionId: string; };
+
+export type O11yConfigureLogResourceColumnRequest = { attributeKey: string; expectedRevision: O11ySinkRevision; };
+
+export type O11yCreateAlertRuleRequest = { sinkId: O11ySinkId; spec: O11yAlertRuleSpec; };
+
+export type O11yCreateSinkRequest = { allowedProducerIds: Array<string>; name: string; projectId: string; };
+
+export type O11yDeleteAlertRuleRequest = { expectedRevision: O11yAlertRuleRevision; };
+
+export type O11yDescribeMetricRequest = { metricName: string; serviceName?: (string) | (null); };
+
+export type O11yDiscoverMetricNamesRequest = { endTimeUnixNano: string; limit?: (number) | (null); namePrefix?: (string) | (null); serviceName?: (string) | (null); startTimeUnixNano: string; };
+
+export type O11yDiscoverMetricNamesResponse = { definitions: Array<O11yMetricNameDescriptor>; inspectedRows: number; tableId: string; truncation?: (O11yMetricDiscoveryTruncation) | (null); versionId: string; };
+
+export type O11yEditableSinkLifecycle = "active" | "suspended" | (string & {});
+
+export type O11yEnableMetricsRequest = { expectedRevision: O11ySinkRevision; };
+
+export type O11yEnableTracesRequest = { expectedRevision: O11ySinkRevision; };
+
+export type O11yFloat64Bits = string;
+
+export type O11yHealthResponse = { status: O11yHealthStatus; version: string; };
+
+export type O11yHealthStatus = "alive" | (string & {});
+
+export type O11yListSinksRequest = { pageSize?: (number) | (null); pageToken?: (string) | (null); };
+
+export type O11yLogOrder = "stored" | (string & {});
+
+export type O11yLogResourceColumn = { attributeKey: string; columnName: string; };
+
+export type O11yLogResourceColumnsResponse = { columns: Array<O11yLogResourceColumn>; sinkRevision: O11ySinkRevision; tableId: string; versionId: string; };
+
+export type O11yLogResourceFilter = { columnName: string; value: string; };
+
+export type O11yLogRow = { bodyText?: (string) | (null); eventName: string; flags: number; ingestedAtUnixNano: string; observedTimeUnixNano: string; resourceValues: Record<string, (string) | (null)>; serviceName?: (string) | (null); severityNumber: number; severityText: string; sinkRevision: O11ySinkRevision; spanId: string; timeUnixNano: string; traceId: string; };
+
+export type O11yLogTruncation = "rows" | "response_bytes" | (string & {});
+
+export type O11yLogsBinding = { branch: string; path: string; projectId: string; };
+
+export type O11yLookupTraceRequest = { limit?: (number) | (null); traceId: string; };
+
+export type O11yMetricDefinitionResponse = { aggregationTemporality?: (string) | (null); aliases: Array<string>; engine: string; family: O11yMetricFamily; isMonotonic?: (boolean) | (null); mapping: string; metricName: string; protocolVersion: number; tableId: string; unit: string; versionId: string; };
+
+export type O11yMetricDiscoveryTruncation = "rows" | "definitions" | "response_bytes" | (string & {});
+
+export type O11yMetricFamily = "gauge" | "sum" | "histogram" | "exponential_histogram" | "summary" | (string & {});
+
+export type O11yMetricInstantSample = { labels: Array<O11yMetricLabel>; timeUnixMillis: string; value: string; };
+
+export type O11yMetricLabel = { name: string; value: string; };
+
+export type O11yMetricNameDescriptor = { aggregationTemporality?: (number) | (null); family: O11yMetricFamily; isMonotonic?: (boolean) | (null); metricName: string; unit: string; };
+
+export type O11yMetricOrder = "stored" | (string & {});
+
+export type O11yMetricPoint = { aggregationTemporality?: (number) | (null); count?: (string) | (null); description: string; family: O11yMetricFamily; flags: number; ingestedAtUnixNano: string; isMonotonic?: (boolean) | (null); maxBits?: (O11yFloat64Bits) | (null); metricName: string; minBits?: (O11yFloat64Bits) | (null); seriesKey: string; serviceName?: (string) | (null); startTimeUnixNano: string; sumBits?: (O11yFloat64Bits) | (null); timeUnixNano: string; unit: string; valueDoubleBits?: (O11yFloat64Bits) | (null); valueInt?: (string) | (null); };
+
+export type O11yMetricRangeSample = { timeUnixMillis: string; valueBits: O11yFloat64Bits; };
+
+export type O11yMetricRangeSeries = { labels: Array<O11yMetricLabel>; samples: Array<O11yMetricRangeSample>; };
+
+export type O11yMetricTruncation = "points" | "response_bytes" | (string & {});
+
+export type O11yMetricsDestination = { binding: O11yLogsBinding; tableId: string; };
+
+export type O11yPreviewAlertRuleRequest = { timeUnixMillis: string; };
+
+export type O11yPreviewAlertRuleResponse = { result: O11yQueryMetricInstantResponse; ruleRevision: O11yAlertRuleRevision; };
+
+export type O11yQueryMetricInstantRequest = { metricName: string; query: string; serviceName?: (string) | (null); timeUnixMillis: string; };
+
+export type O11yQueryMetricInstantResponse = { engine: string; infos: Array<string>; mapping: string; protocolVersion: number; tableId: string; vector: Array<O11yMetricInstantSample>; versionId: string; warnings: Array<string>; };
+
+export type O11yQueryMetricRangeRequest = { endTimeUnixMillis: string; metricName: string; query: string; serviceName?: (string) | (null); startTimeUnixMillis: string; stepMillis: string; };
+
+export type O11yQueryMetricRangeResponse = { engine: string; infos: Array<string>; mapping: string; protocolVersion: number; series: Array<O11yMetricRangeSeries>; tableId: string; versionId: string; warnings: Array<string>; };
+
+export type O11ySearchLogsRequest = { bodyContains?: (string) | (null); endTimeUnixNano: string; limit?: (number) | (null); minimumSeverity?: (number) | (null); resourceFilters?: (Array<O11yLogResourceFilter>) | (null); serviceName?: (string) | (null); spanId?: (string) | (null); startTimeUnixNano: string; traceId?: (string) | (null); };
+
+export type O11ySearchLogsResponse = { order: O11yLogOrder; resourceColumns: Array<O11yLogResourceColumn>; rows: Array<O11yLogRow>; sinkRevision: O11ySinkRevision; tableId: string; truncation?: (O11yLogTruncation) | (null); versionId: string; };
+
+export type O11ySearchMetricPointsRequest = { endTimeUnixNano: string; limit?: (number) | (null); metricName?: (string) | (null); seriesKey?: (string) | (null); serviceName?: (string) | (null); startTimeUnixNano: string; };
+
+export type O11ySearchMetricPointsResponse = { order: O11yMetricOrder; points: Array<O11yMetricPoint>; tableId: string; truncation?: (O11yMetricTruncation) | (null); versionId: string; };
+
+export type O11ySearchTracesRequest = { endTimeUnixNano: string; limit?: (number) | (null); serviceName?: (string) | (null); startTimeUnixNano: string; };
+
+export type O11ySearchTracesResponse = { order: O11yTraceOrder; spans: Array<O11ySpanRow>; tableId: string; truncation?: (O11yTraceTruncation) | (null); versionId: string; };
+
+export type O11ySignal = "logs" | "metrics" | "traces" | (string & {});
+
+export type O11ySink = { allowedProducerIds: Array<string>; id: O11ySinkId; lifecycle: O11ySinkLifecycle; logsBinding: O11yLogsBinding; logsTableId: string; metrics?: (O11yMetricsDestination) | (null); name: string; revision: O11ySinkRevision; traces?: (O11yTraceDestination) | (null); };
+
+export type O11ySinkId = string;
+
+export type O11ySinkLifecycle = "active" | "suspended" | "deleted" | "uninstalled" | (string & {});
+
+export type O11ySinkPage = { nextPageToken?: (string) | (null); sinks: Array<O11ySink>; };
+
+export type O11ySinkReference = { id: O11ySinkId; revision: O11ySinkRevision; };
+
+export type O11ySinkRevision = string;
+
+export type O11ySpanRow = { endTimeUnixNano: string; flags: number; ingestedAtUnixNano: string; kind: number; name: string; parentSpanId: string; serviceName?: (string) | (null); spanId: string; startTimeUnixNano: string; statusCode?: (number) | (null); statusMessage?: (string) | (null); traceId: string; };
+
+export type O11yTraceDestination = { binding: O11yLogsBinding; tableId: string; };
+
+export type O11yTraceOrder = "stored" | (string & {});
+
+export type O11yTraceTruncation = "spans" | "response_bytes" | (string & {});
+
+export type O11yUpdateAlertRuleRequest = { expectedRevision: O11yAlertRuleRevision; spec: O11yAlertRuleSpec; };
+
+export type O11yUpdateSinkRequest = { allowedProducerIds: Array<string>; expectedRevision: O11ySinkRevision; lifecycle: O11yEditableSinkLifecycle; name: string; };

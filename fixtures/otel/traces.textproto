@@ -1,0 +1,17 @@
+resource_spans {
+ resource { attributes { key: "service.name" value { string_value: "checkout" } } }
+ schema_url: "resource-schema"
+ scope_spans {
+  scope { name: "fixture" version: "1" } schema_url: "scope-schema"
+  spans {
+   trace_id: "0123456789abcdef" span_id: "12345678" parent_span_id: "abcdefgh"
+   trace_state: "vendor=value" name: "checkout" kind: SPAN_KIND_SERVER
+   start_time_unix_nano: 1700000000000000000 end_time_unix_nano: 1700000000000000100
+   attributes { key: "http.status_code" value { int_value: 500 } }
+   events { time_unix_nano: 1700000000000000050 name: "exception" attributes { key: "exception.message" value { bytes_value: "\377" } } dropped_attributes_count: 1 }
+   links { trace_id: "fedcba9876543210" span_id: "87654321" trace_state: "other=x" attributes { key: "remote" value { bool_value: true } } flags: 257 }
+   status { code: STATUS_CODE_ERROR message: "failed" }
+   dropped_attributes_count: 1 dropped_events_count: 2 dropped_links_count: 3 flags: 257
+  }
+ }
+}

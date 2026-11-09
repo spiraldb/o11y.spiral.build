@@ -1,0 +1,31 @@
+resource_metrics {
+ resource { attributes { key: "service.name" value { string_value: "checkout" } } }
+ schema_url: "resource-schema"
+ scope_metrics {
+  scope { name: "fixture" version: "1" } schema_url: "scope-schema"
+  metrics { name: "temperature" unit: "Cel" description: "typed gauge"
+   gauge { data_points { time_unix_nano: 300 as_double: -inf flags: 1 } }
+  }
+  metrics { name: "requests" unit: "1" description: "delta counter" metadata { key: "source" value { string_value: "fixture" } }
+   sum { aggregation_temporality: AGGREGATION_TEMPORALITY_DELTA is_monotonic: true
+    data_points { attributes { key: "b" value { bytes_value: "x" } } attributes { key: "a" value { int_value: 1 } } start_time_unix_nano: 100 time_unix_nano: 200 as_int: 9007199254740993 exemplars { time_unix_nano: 150 as_int: 7 trace_id: "0123456789abcdef" span_id: "12345678" filtered_attributes { key: "sample" value { bool_value: true } } } }
+    data_points { attributes { key: "a" value { int_value: 1 } } attributes { key: "b" value { bytes_value: "x" } } start_time_unix_nano: 100 time_unix_nano: 200 as_int: 9007199254740993 }
+    data_points { start_time_unix_nano: 50 time_unix_nano: 100 as_int: 2 }
+   }
+  }
+  metrics { name: "latency" unit: "s"
+   histogram { aggregation_temporality: AGGREGATION_TEMPORALITY_CUMULATIVE
+    data_points { start_time_unix_nano: 100 time_unix_nano: 300 count: 6 sum: 10 explicit_bounds: 1 explicit_bounds: 2 bucket_counts: 1 bucket_counts: 2 bucket_counts: 3 min: 0 max: 4 exemplars { time_unix_nano: 200 as_double: 2.5 trace_id: "0123456789abcdef" span_id: "12345678" } }
+    data_points { start_time_unix_nano: 400 time_unix_nano: 500 count: 0 bucket_counts: 0 }
+   }
+  }
+  metrics { name: "exp" unit: "s"
+   exponential_histogram { aggregation_temporality: AGGREGATION_TEMPORALITY_DELTA
+    data_points { start_time_unix_nano: 100 time_unix_nano: 300 count: 10 sum: -1 scale: -2 zero_count: 1 zero_threshold: 0.001 positive { offset: -3 bucket_counts: 2 bucket_counts: 3 } negative { offset: 1 bucket_counts: 4 } min: -8 max: 4 }
+   }
+  }
+  metrics { name: "legacy" unit: "s"
+   summary { data_points { start_time_unix_nano: 100 time_unix_nano: 300 count: 3 sum: 12 quantile_values { quantile: 0.5 value: 4 } quantile_values { quantile: 0.99 value: 8 } } }
+  }
+ }
+}

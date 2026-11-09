@@ -1,0 +1,31 @@
+{
+  "name": "o11y-spiral-build",
+  "version": "0.1.0-dev",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24.14.1"
+  },
+  "packageManager": "npm@11.11.0",
+  "workspaces": [
+    "apps/web",
+    "packages/api"
+  ],
+  "scripts": {
+    "dev": "npm run dev --workspace @o11y/web",
+    "build": "npm run build --workspace @o11y/web",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "contracts": "python3 scripts/contracts.py",
+    "contracts:check": "python3 scripts/contracts.py --check"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "typescript": "7.0.2",
+    "vite": "8.3.6",
+    "vitest": "5.1.0",
+    "jsdom": "29.1.1"
+  }
+}

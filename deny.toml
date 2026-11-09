@@ -1,0 +1,26 @@
+[licenses]
+allow = [
+  # Also allowed by the platform; public SDK Table dependencies.
+  "0BSD",
+  "Apache-2.0",
+  "BSD-3-Clause",
+  "CC0-1.0",
+  "CDLA-Permissive-2.0",
+  "ISC",
+  "MIT",
+  "Unicode-3.0",
+  # Approved in the platform allow-list; required by the public SDK gzip transport.
+  "Zlib",
+]
+
+[licenses.private]
+# The application's license is a release decision; it is not selected by this scaffold.
+ignore = true
+
+[bans]
+multiple-versions = "warn"
+deny = [{ name = "libsqlite3-sys" }]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

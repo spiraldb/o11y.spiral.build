@@ -1,0 +1,242 @@
+# Delegated sink configuration and signal search
+
+`o11y::control::ControlPlane` implements the generated `O11yApi` service. The host
+constructs it with `DelegatedAuthenticator` and an already migrated
+`PostgresSinkDatabase`, then mounts `o11y_api::server::router(Arc::new(control))`.
+`contracts/o11y.yaml` owns request, response, lifecycle, pagination and error shapes;
+this module introduces no alternate HTTP DTOs or hand-written endpoint JSON.
+The configured runtime supplies the whole-request 30-second deadline; signal scans
+also have a 20-second internal deadline. Health remains process liveness only.
+
+After fresh delegated authentication and installation checks, one shared process-local gate
+admits at most 32 API operations, 8 per installation and 4 per existing sink. Admission
+rejects immediately with the generated 503 `Unavailable` error; there is no waiting queue.
+Installation capacity covers all users and sinks in that installation. List/new-create work
+uses installation capacity only. Existing-resource operations attach the sink after all enabled
+Tables are visible; mutations also establish write authority first. Saturating a hidden sink
+therefore cannot replace its normal 404 with an availability response. The permit stays alive
+through SDK operations and response construction, including metric source resolution.
+
+These are concurrency limits for normalized work within one backend process. The outer HTTP
+bounds still protect authentication and body handling; a busy authentication dependency can
+consume that global capacity. They are not distributed quotas, usage meters, cardinality
+policies or a guarantee of fair scheduling between installations.
+
+## Exact log correlation
+
+`searchLogs` accepts optional nonzero hexadecimal `traceId` (32 characters) and `spanId`
+(16 characters), with either hex case accepted. A span ID requires its trace ID. They
+become exact native binary predicates alongside the time, sink and other filters before
+row limits. No residual scan or query-language parser is involved. Malformed IDs fail as
+400 before platform work; valid IDs do not change delegated authorization or concealed 404s.
+
+`serviceName` is an exact optional constraint: omission searches all services, an explicit
+empty string matches the present empty service name, and whitespace is preserved. An absent
+resource service does not match an empty-name filter. Body text still uses nonempty literal
+matching. The time interval remains inclusive-start/exclusive-end uint64 nanoseconds, using event time
+when nonzero and otherwise observed time, following the [OpenTelemetry timestamp recommendation](https://opentelemetry.io/docs/specs/otel/logs/data-model/#field-observedtimestamp).
+When both are absent, the app uses ingestion time and labels that source separately. All-zero
+records remain outside time-window searches; all three original timestamp fields stay intact. A log operation's
+20-second deadline covers delegated authentication, visibility, scan and response construction
+inside the outer 30-second HTTP request bound.
+
+## Authority and visibility
+
+Every tenant operation authenticates the incoming delegated platform credential
+again and requires its active installation. All Project, Catalog, Table and search
+operations use that context's **same incoming-user SDK Client**, preserving user,
+installation, actor and scope restrictions. No ambient, producer or background
+installation credential can replace it. A cached database row is not authorization.
+
+The database facade is installation-scoped. Before exposing a sink, the backend
+resolves every enabled namespace binding once with the delegated client, verifies the stable
+signal Table IDs, and performs an actual public `tables().get_version` read. The returned
+owning Project must match the locator. Native Table UUIDs are never passed as generic
+Authz resource IDs. Missing/denied resources, other installations, deleted/uninstalled
+sinks, legacy rows without a binding and unsupported signal configurations are hidden
+with the same 404. Configuration reads check each enabled destination; suspended sinks remain
+visible and editable. Table read failures that are transient abort the request with 503.
+No hidden count, parent ID or partial successful page is exposed.
+
+Whole-sink configuration writes additionally call `authorize_configuration_write` for the
+existing destinations before comparing or changing the revision, using the resolved Table
+vector. Native log-column changes instead reopen the logs binding at one exact head for
+schema mutation and Catalog publication. They verify the stable Table identity again and
+check write authority on that exact version before admission or idempotent replies. That
+helper derives
+the owning Project from the authorized exact Table read, then checks delegable
+`table:write` on that Project with the same credential. Permission changes can race
+subsequent operations; these are ordinary platform revocation semantics, not a
+cross-service transaction or a fence.
+
+## Creation, changes and retries
+
+A client chooses one Sink UUID and calls the generated create operation with a name,
+approved Project and producer allowlist. Creation uses branch `main` and deterministic
+namespace path `o11y_<sink-uuid-without-hyphens>_logs`. The public SDK writes an empty
+`logs_schema()` Table and publishes its Catalog binding. Only after authorized Table
+metadata and configuration-write checks succeed does PostgreSQL persist revision 1,
+the stable Table ID, namespace locator and fixed app-owned V1 schema/processor UUIDs.
+The API never accepts a second parent Project beside a pre-existing Table ID.
+
+Retry the same Sink ID. An existing sink is returned only after current delegated
+read/write checks and matching name, Project and producer set; different parameters
+return 409. A foreign installation's ID returns 404 before touching its destination.
+If a previous attempt published the deterministic Table binding but did not persist
+configuration, a retry can adopt it only when its actual fields/types/nullability match
+the fixed logs schema. Existing rows are never overwritten. A failed/ambiguous commit
+or database failure can leave a customer-owned empty Table; the caller retries with
+the same ID. There is no saga, publication journal or object-path deletion. Coordinated
+fixture/resource owners handle cleanup; uninstall does not delete customer Tables.
+
+Updates change only name, allowlist and active/suspended state. The expected revision
+is checked after authorization and again by PostgreSQL CAS. Successful changes
+increment the revision and retain historical names, destinations and configuration.
+No update moves the Table, purges data or reactivates deleted/uninstalled state.
+Names require 1–256 UTF-8 bytes with non-whitespace content and no control characters.
+Producer allowlists contain at most 64 unique, nonempty `work_` IDs of at most 256 bytes,
+without whitespace/control characters. An empty allowlist is valid setup state and
+admits no producer by itself; it is not a platform grant.
+
+## Enabling traces
+
+The generated `enableTraces` operation (`PUT /api/sinks/{sink_id}/traces`) takes only
+an expected revision. It checks current delegated read/write access to the sink's
+existing destinations, then provisions `o11y_<sink-uuid-without-hyphens>_spans` in the
+checked logs Project and branch. The customer-owned spans Table is recorded as an
+additional signal destination; the logs Table, producers and lifecycle are preserved.
+No new Project or parent ID is accepted for an existing sink.
+
+Table creation, schema-compatible adoption after an ambiguous attempt, authorization
+and PostgreSQL CAS follow the same ordinary retry rules as logs creation. An exact
+retry of the immediately preceding enable operation returns its existing configuration;
+a retry spanning later edits conflicts. A request at the current revision is also
+idempotent when traces are already enabled. No disable, Table relocation, data purge,
+maintenance scheduler or stronger cross-store transaction is implied.
+
+Trace lookup accepts a nonzero 32-character hexadecimal trace ID. Trace search takes
+an inclusive/exclusive span-start-time window and optional exact service name. Both
+use native sink and signal predicates before the N+1 result bound, the same delegated
+client, a 20-second deadline and at most 1,000 spans / 4 MiB serialized JSON. Responses
+include the exact Table/version, stored order and explicit truncation. Canonical Tables
+retain official span/resource/scope protobuf including attributes, events and links;
+the initial UI/API projects identity, timing, service, operation, status and relationships.
+Duplicates and late/missing parents remain visible. This baseline does not establish
+an index, bounded physical scan bytes, newest-first order or trace completeness.
+
+## Enabling and selecting raw metric points
+
+The generated `enableMetrics` operation (`PUT /api/sinks/{sink_id}/metrics`) takes
+only the expected revision and uses the same checked enable/CAS path as traces.
+It creates or schema-checks `o11y_<sink-uuid-without-hyphens>_points` in the existing
+logs Project and branch, then records its stable Table ID, optional metrics locator
+and fixed app V1 processing identities. Logs, traces, allowlist and lifecycle remain
+in that same revision. Every read and mutation, including an idempotent retry,
+checks all enabled destinations with the same incoming delegated user client.
+An exact immediately preceding enable retry is recognized only if removing that
+one signal restores the complete previous configuration; later edits or another
+signal enable do not qualify. Historical locators remain attached to their exact
+retained revisions.
+
+`searchMetricPoints` selects exactly one nonempty metric name (at most 1,024 UTF-8
+bytes) or canonical lowercase even-length hexadecimal series key. The decoded key
+must have the canonical V1 prefix and be at most 64 KiB. It validates this XOR,
+service-name bounds, an inclusive-start/exclusive-end point-observation-time window,
+and point limit 1–1,000 (default 200) before platform query work. The native query
+uses the same delegated client, applies predicates before the N+1 bound, and has a
+20-second deadline. Final generated JSON is capped at 4 MiB after escaping and
+metadata, with explicit point/response-byte truncation and exact Table/version.
+Stored order and exhausted matching scan do not imply stream completeness or a
+physical scan-byte bound.
+
+The response contains raw point projections and canonical series keys. Signed
+integers use generated decimal int64 strings; floating values use `Float64Bits`,
+exact decimal uint64 bit patterns preserving NaN payloads, infinities and negative
+zero. Absence stays absent, including a missing numeric value on a point marked
+`NO_RECORDED_VALUE`; flags are retained without interpreting it as zero. Unknown
+persisted families fail closed. Histogram arrays, quantiles, exemplars and complete
+OTLP context remain in the canonical customer Table. No deduplication, accumulation,
+rate conversion, rollup or PromQL evaluation is provided by this raw-point route.
+
+## Listing and search
+
+List page sizes are 1–100, default 50. SQL pages have at most 101 rows and use UUID
+ordering internally. Every candidate is authorized/filtered **before** the visible
+page limit and one-row lookahead. A next token is only the last returned visible
+Sink UUID, and exists only if an additional authorized row was found. Continuation
+rechecks the token's resource with the current credential. Revoked/hidden/deleted
+cursor resources return 404; hidden scan positions are never returned as tokens.
+The host deadline interrupts long scans with an error rather than a falsely complete page.
+
+Search uses the delegated `SpiralLogsSearcher`, including native Sink ID filtering,
+inclusive start/exclusive end nanoseconds, exact service, inclusive minimum severity
+and literal case-sensitive body substring. Default limit is 200; maximum is 1000.
+The result identifies the exact Table version and stored ordering. It reports row or
+response-byte truncation, preserves unsigned timestamps as the generated decimal-string
+wire type, and renders correlation IDs as lowercase hex. The internal conservative
+4 MiB response budget is followed by an actual generated-object serialization size
+check; the wire response also stays below 4 MiB and stops before an oversized next row.
+There is no total count, newest-first promise, cursor/tail/cache or hard scan-byte ceiling.
+
+The public error mapping is 401 for invalid credentials, concealed 404 for missing or
+denied resources, 409 for CAS/conflicts, 400 for supplied validation errors, 503 for
+storage/dependency/configuration failures and 504 for deadlines. Persisted corruption
+is a server failure, not a client validation error. Raw SDK bodies, headers, credentials
+and telemetry values are never included in these error shapes.
+
+## Local qualification
+
+```sh
+cargo test -p o11y control::tests
+cargo clippy -p o11y --all-targets -- -D warnings
+RUSTDOCFLAGS="-D warnings" cargo doc -p o11y --no-deps
+```
+
+The control tests start uniquely named, owned PostgreSQL 17.6 containers, migrate the
+committed state SQL, and remove only their immutable container IDs. The real generated
+O11y client calls the generated router and real backend. Public generated SDK objects
+and HTTP clients talk to explicit loopback Authz/Apps/Catalog/Table fixtures. Tests
+cover two delegated users, authorization before pagination, visible cursor behavior,
+hidden/missing equivalence, concurrent CAS, retained old configuration, old-destination
+write denial, idempotent existing creation parameters, cross-installation collisions,
+legacy bindings, metrics enable/CAS/retry/denial, exact numeric wire codecs, final
+JSON byte bounds, selector validation and dependency/corruption failures without
+partial success.
+These fixtures do not claim deployed delegated-user qualification, new-Table creation
+fault injection or live HTTP search execution. Those remain opt-in service/browser
+integration work; this change creates no cloud resources or deployments.
+
+## Resource string columns
+
+The generated `listLogResourceColumns` and `configureLogResourceColumn` operations address
+`/api/sinks/{sink_id}/logs/columns` and its named column. Reads return at most sixteen
+revision-owned definitions plus the checked Table/version. PUT takes the expected sink
+revision and one exact resource attribute key. Names occupy the `attr_` namespace, with a
+lowercase letter after the prefix and lowercase letters/digits/underscores afterwards,
+up to 64 bytes. Keys are nonempty and at most 1,024 UTF-8 bytes; whitespace is significant.
+Names and keys are unique within the configuration. This first projection supports strings.
+
+A new column is nullable native UTF8. Compatible existing columns can be adopted explicitly
+for future writes. Missing or non-string attributes become null; empty strings remain
+present. Duplicate occurrences of a selected resource key reject that export. Indexed OTLP
+keys/values are not resolved by this projection. Original typed OTLP data is retained.
+
+Definitions belong only to immutable app revisions. Arbitrary Arrow field metadata does not
+survive the current native schema conversion and is never used as configuration. The logs
+processor UUID is derived from the complete canonical definition set; the runtime obtains
+that set from the exact retained revision whose snapshot was authenticated.
+
+The operation checks current visibility and logs Table write authority, then publishes a
+schema successor through public SDK `alter_schema` and Catalog commit before retaining the
+new PostgreSQL revision. This is two operations with ordinary conflicts and ambiguous
+failures, not a cross-store transaction. A failure or PostgreSQL CAS conflict can leave a
+nullable unconfigured column; old revisions keep filling it with null and a fresh-revision
+retry can adopt it. A matching definition is idempotent, but still requires current write
+authority. Existing definitions cannot be rebound to another key.
+
+Configuration applies to requests admitted with the new immutable revision. Earlier in-flight
+requests may still use the old definition set. No global cutover, automatic historical
+backfill or historical-value provenance is asserted by configuring/adopting a column. The
+entire operation has a 20-second deadline including authentication, schema and state work.
+The [UI](log-resource-columns-ui.md) performs explicit reads/writes and manual conflict refresh;
+only generated app calls disable transport retries, without changing public SDK OAuth.

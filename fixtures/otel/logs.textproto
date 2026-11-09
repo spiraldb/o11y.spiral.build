@@ -1,0 +1,21 @@
+resource_logs {
+ resource { attributes { key: "service.name" value { string_value: "checkout" } } dropped_attributes_count: 2 }
+ schema_url: "https://opentelemetry.io/schemas/1.30.0"
+ scope_logs {
+  scope { name: "fixture" version: "1" attributes { key: "enabled" value { bool_value: true } } }
+  schema_url: "https://opentelemetry.io/schemas/1.29.0"
+  log_records {
+   time_unix_nano: 1700000000000000001 observed_time_unix_nano: 1700000000000000009
+   severity_number: SEVERITY_NUMBER_ERROR severity_text: "ERROR"
+   body { kvlist_value { values { key: "nested" value { array_value {
+    values { int_value: 9223372036854775807 } values { int_value: -9223372036854775808 }
+    values { bytes_value: "\000\377binary" } values { string_value: "\000binary" }
+    values { double_value: inf } values { double_value: -inf } values { double_value: nan }
+    values { bool_value: false } values {} values { kvlist_value {} }
+   } } } } }
+   attributes { key: "duplicate" value { int_value: 1 } }
+   attributes { key: "duplicate" value { int_value: 2 } }
+   trace_id: "0123456789abcdef" span_id: "12345678" flags: 1 dropped_attributes_count: 3
+  }
+ }
+}

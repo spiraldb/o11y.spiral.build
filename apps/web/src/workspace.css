@@ -1,0 +1,287 @@
+.console-brand-group,
+.console-organization {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  min-width: 0;
+}
+.console-organization {
+  color: var(--sp-ink-muted);
+  font-size: var(--sp-text-caption);
+}
+.console-organization > span:first-child {
+  max-width: min(26vw, 25rem);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.installation-card .installation-client-id {
+  margin-top: 8px;
+  overflow-wrap: anywhere;
+}
+.console-application {
+  height: 100dvh;
+  min-height: 0;
+}
+.console-application .masthead {
+  flex: none;
+  padding: 10px clamp(16px, 2.6vw, 40px);
+  gap: 8px 12px;
+}
+.console-application .workspace {
+  width: 100%;
+  max-width: none;
+  padding: 12px clamp(12px, 2.6vw, 40px);
+}
+.console-application .workspace,
+.sink-console,
+.sink-content,
+.sink-exploration:not([hidden]),
+.signal-explorer,
+.range-query {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.sink-console,
+.sink-content,
+.sink-exploration,
+.sink-management,
+.range-query {
+  flex: 1;
+  min-height: 0;
+}
+.console-application .workspace,
+.sink-content,
+.sink-exploration,
+.sink-management {
+  overflow: auto;
+}
+.sink-context,
+.sink-views {
+  flex: none;
+}
+.signal-explorer {
+  flex: 1 0 16rem;
+}
+.signal-explorer.panel {
+  margin: 0;
+  padding: 12px;
+}
+.signal-explorer .section-heading {
+  flex: none;
+  margin-bottom: 8px;
+}
+.explorer-filters,
+.metrics-tools {
+  flex: 0 0 auto;
+  max-height: 55%;
+  overflow: auto;
+  padding: 2px;
+}
+.explorer-filters.log-filters {
+  gap: 8px 12px;
+}
+.explorer-results {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.signal-explorer.panel .explorer-results {
+  margin-top: 10px;
+}
+.explorer-results:focus-visible {
+  outline: 2px solid var(--sp-accent-ink);
+  outline-offset: -2px;
+}
+.metrics-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  max-height: max(3rem, 36%);
+  margin-bottom: 8px;
+}
+.metrics-tools > .panel {
+  min-width: 0;
+  margin: 0;
+  padding: 4px 8px;
+}
+.metrics-tools > :first-child {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.metrics-tools > :first-child .sp-field {
+  flex-direction: row;
+  align-items: center;
+}
+.metrics-tools > details[open] {
+  flex-basis: 100%;
+}
+.metrics-tools > details > .log-filters {
+  margin-block: 8px;
+}
+.signal-explorer .range-definition {
+  max-height: 34%;
+}
+.range-query {
+  margin-top: 8px;
+}
+.range-query .stack-form {
+  gap: 8px 12px;
+  margin-top: 8px;
+}
+.console-application .workspace-heading {
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.console-application .workspace-heading h1 {
+  font-size: 20px;
+  margin: 2px 0;
+}
+.console-application .installation-active {
+  background: transparent;
+  border-width: 0 0 1px;
+  border-radius: 0;
+  gap: 12px;
+  margin-bottom: 20px;
+  padding: 0 0 12px;
+}
+.console-application .installation-active h2 {
+  margin: 0;
+}
+.console-application .installation-active p {
+  font-size: var(--sp-text-small);
+}
+.sink-context {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 8px 16px;
+  margin-bottom: 8px;
+}
+.sink-context-title {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.sink-picker {
+  width: clamp(12rem, 26vw, 22rem);
+  max-width: 100%;
+  min-width: 0;
+}
+.sink-picker select {
+  width: 100%;
+  text-overflow: ellipsis;
+}
+.sink-context-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  min-width: 0;
+  min-height: 32px;
+}
+.sink-project {
+  margin: 0;
+  color: var(--sp-ink-muted);
+  font-size: var(--sp-text-small);
+  overflow-wrap: anywhere;
+}
+.sink-views {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-bottom: 6px;
+  margin-bottom: 10px;
+  border-bottom: 1px solid var(--sp-line);
+}
+.sink-management-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 8px;
+}
+.sink-management .sink-details h2 {
+  margin-top: 0;
+}
+.sink-management .sink-details h3 {
+  font-size: var(--sp-text-small);
+  margin: 22px 0 8px;
+}
+.sink-management .sink-details .inline-actions {
+  margin-top: 8px;
+}
+@media (max-width: 520px) {
+  .sink-context {
+    gap: 4px 12px;
+  }
+  .sink-picker {
+    flex: 1 0 9rem;
+    width: auto;
+  }
+  .sink-context-meta {
+    min-height: var(--sp-control-height);
+    gap: 4px 8px;
+  }
+}
+
+@media (min-width: 860px) {
+  .explorer-filters.log-filters {
+    grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr));
+  }
+  .range-query .stack-form {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .range-query .stack-form > :nth-child(n + 3) {
+    grid-column: 1 / -1;
+  }
+}
+@media (max-width: 760px) {
+  .signal-explorer.panel .section-heading {
+    flex-wrap: wrap;
+    gap: 2px 12px;
+  }
+  .explorer-filters.log-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px 8px;
+  }
+  .explorer-filters.log-filters .sp-button {
+    max-width: 100%;
+    white-space: normal;
+  }
+}
+@media (max-height: 30rem) {
+  .console-application .masthead,
+  .console-application .workspace {
+    padding-block: 8px;
+  }
+  .sink-content {
+    flex-basis: 12rem;
+  }
+}
+@media (min-width: 761px) and (max-height: 30rem) {
+  .signal-explorer:not(:has(> .range-definition)) {
+    flex-basis: 12rem;
+  }
+}
+@media (max-width: 640px) {
+  .console-application .brand strong {
+    display: inline;
+    margin: 0 0 0 4px;
+  }
+  .console-application .account-actions {
+    gap: 6px;
+  }
+  .console-application .account-actions .sp-button {
+    padding-inline: 8px;
+  }
+}
