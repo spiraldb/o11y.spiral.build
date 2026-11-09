@@ -115,6 +115,7 @@ async fn schema_publication(fixture: &Fixture, next: Uuid, publish_ok: bool) {
                 project_id: PROJECT.into(),
                 root_uri: "s3://fixture/root".into(),
                 seq_no: 2_u64.into(),
+                state: None,
             }),
         )
         .mount(&fixture.platform)

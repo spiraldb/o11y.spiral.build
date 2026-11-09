@@ -10,6 +10,24 @@ types:
   SinkRevision:
     docs: Monotonically increasing sink configuration revision, encoded as a decimal string.
     alias: uint64
+  StartCollectorProducerRequest:
+    docs: Bind the Studio return to this browser attempt. An unchanged retry uses the same state.
+    fields:
+      state: uuid
+  CollectorProducerInteraction:
+    fields:
+      requestId: uuid
+      studioUrl: string
+      expiresAt: string
+  CompleteCollectorProducerRequest:
+    docs: Apply the receipt only to the sink configuration the user started from.
+    fields:
+      expectedRevision: SinkRevision
+  CollectorProducerCompletion:
+    docs: The sink and Workload are returned after the approved producer is saved.
+    fields:
+      sink: Sink
+      workloadId: string
   Signal:
     enum: [logs, metrics, traces]
   SinkReference:
@@ -561,6 +579,26 @@ services:
           sink_id: SinkId
         request: UpdateSinkRequest
         response: Sink
+        paginationExemption: One sink with at most 64 configured producer identities.
+        errors: [Unauthenticated, NotFound, InvalidArgument, Conflict, Unavailable, DeadlineExceeded]
+      start_collector_producer:
+        docs: Request a Studio review to configure an existing Workload for this sink's exact audience.
+        method: POST
+        path: /api/sinks/{sink_id}/collector-producers
+        pathParameters:
+          sink_id: SinkId
+        request: StartCollectorProducerRequest
+        response: CollectorProducerInteraction
+        errors: [Unauthenticated, NotFound, InvalidArgument, Conflict, Unavailable, DeadlineExceeded]
+      complete_collector_producer:
+        docs: Read the originating installation's Action receipt and add the approved producer with delegated sink write access.
+        method: PUT
+        path: /api/sinks/{sink_id}/collector-producers/{request_id}
+        pathParameters:
+          sink_id: SinkId
+          request_id: uuid
+        request: CompleteCollectorProducerRequest
+        response: CollectorProducerCompletion
         paginationExemption: One sink with at most 64 configured producer identities.
         errors: [Unauthenticated, NotFound, InvalidArgument, Conflict, Unavailable, DeadlineExceeded]
       list_log_resource_columns:

@@ -6,6 +6,7 @@ use crate::objects::*;
 use reqwest::Url;
 use reqwest_middleware::ClientWithMiddleware;
 use spiral_contract::error::ErrorEnvelope;
+use uuid::Uuid;
 
 use crate::service::O11yApi;
 use async_trait::async_trait;
@@ -69,6 +70,45 @@ impl O11yClient {
     pub fn with_http(mut self, http: impl Into<ClientWithMiddleware>) -> Self {
         self.http = http.into();
         self
+    }
+    /// Read the originating installation's Action receipt and add the approved producer with delegated sink write access.
+    pub async fn complete_collector_producer_http(
+        &self,
+        auth_header: AuthHeader,
+        sink_id: SinkId,
+        request_id: Uuid,
+        request: CompleteCollectorProducerRequest,
+    ) -> Result<CollectorProducerCompletion, CallError<O11yError>> {
+        let mut url = self.base.clone();
+        {
+            let mut path = url.path_segments_mut().map_err(|_| {
+                CallError::<O11yError>::protocol("base URL cannot contain path segments")
+            })?;
+            path.pop_if_empty();
+            path.push("api");
+            path.push("sinks");
+            let segment = sink_id.to_string();
+            if matches!(segment.as_str(), "." | "..") {
+                return Err(CallError::<O11yError>::protocol("dot path segment"));
+            }
+            path.push(&segment);
+            path.push("collector-producers");
+            let segment = request_id.to_string();
+            if matches!(segment.as_str(), "." | "..") {
+                return Err(CallError::<O11yError>::protocol("dot path segment"));
+            }
+            path.push(&segment);
+        }
+        let builder = self.http.put(url).header("accept", "application/json");
+        let builder = builder.header("authorization", auth_header.as_str());
+        let builder = builder
+            .header("content-type", "application/json")
+            .json(&request);
+        let response = self.send(builder, "application/json").await?;
+        let status = response.status().as_u16();
+        let bytes = bounded_body(response, 8 * 1024 * 1024).await?;
+        serde_json::from_slice(&bytes)
+            .map_err(|_| CallError::protocol_response(status, "invalid JSON response"))
     }
     /// Add a resource-string column after current delegated logs Table write authority. Publish the nullable schema addition before retaining the new app revision. If config persistence fails, a nullable unconfigured column may remain; an exact retry is safe. No historical backfill or cross-store atomicity is implied.
     pub async fn configure_log_resource_column_http(
@@ -824,6 +864,39 @@ impl O11yClient {
         serde_json::from_slice(&bytes)
             .map_err(|_| CallError::protocol_response(status, "invalid JSON response"))
     }
+    /// Request a Studio review to configure an existing Workload for this sink's exact audience.
+    pub async fn start_collector_producer_http(
+        &self,
+        auth_header: AuthHeader,
+        sink_id: SinkId,
+        request: StartCollectorProducerRequest,
+    ) -> Result<CollectorProducerInteraction, CallError<O11yError>> {
+        let mut url = self.base.clone();
+        {
+            let mut path = url.path_segments_mut().map_err(|_| {
+                CallError::<O11yError>::protocol("base URL cannot contain path segments")
+            })?;
+            path.pop_if_empty();
+            path.push("api");
+            path.push("sinks");
+            let segment = sink_id.to_string();
+            if matches!(segment.as_str(), "." | "..") {
+                return Err(CallError::<O11yError>::protocol("dot path segment"));
+            }
+            path.push(&segment);
+            path.push("collector-producers");
+        }
+        let builder = self.http.post(url).header("accept", "application/json");
+        let builder = builder.header("authorization", auth_header.as_str());
+        let builder = builder
+            .header("content-type", "application/json")
+            .json(&request);
+        let response = self.send(builder, "application/json").await?;
+        let status = response.status().as_u16();
+        let bytes = bounded_body(response, 8 * 1024 * 1024).await?;
+        serde_json::from_slice(&bytes)
+            .map_err(|_| CallError::protocol_response(status, "invalid JSON response"))
+    }
     /// Count a filtered window's records by time bucket and severity, with the most frequent service and configured resource-column values, from the sink's exact committed Table version using current delegated user authority.
     pub async fn summarize_logs_http(
         &self,
@@ -1021,6 +1094,18 @@ async fn bounded_error_body<E>(
 }
 #[async_trait]
 impl O11yApi for O11yClient {
+    async fn complete_collector_producer(
+        &self,
+        auth_header: AuthHeader,
+        sink_id: SinkId,
+        request_id: Uuid,
+        request: CompleteCollectorProducerRequest,
+    ) -> Result<CollectorProducerCompletion, CallError<O11yError>> {
+        let response =
+            Self::complete_collector_producer_http(self, auth_header, sink_id, request_id, request)
+                .await?;
+        Ok(response)
+    }
     async fn configure_log_resource_column(
         &self,
         auth_header: AuthHeader,
@@ -1219,6 +1304,16 @@ impl O11yApi for O11yClient {
         request: SearchTracesRequest,
     ) -> Result<SearchTracesResponse, CallError<O11yError>> {
         let response = Self::search_traces_http(self, auth_header, sink_id, request).await?;
+        Ok(response)
+    }
+    async fn start_collector_producer(
+        &self,
+        auth_header: AuthHeader,
+        sink_id: SinkId,
+        request: StartCollectorProducerRequest,
+    ) -> Result<CollectorProducerInteraction, CallError<O11yError>> {
+        let response =
+            Self::start_collector_producer_http(self, auth_header, sink_id, request).await?;
         Ok(response)
     }
     async fn summarize_logs(

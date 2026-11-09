@@ -38,6 +38,7 @@ import { ConsoleShell, SinkSwitcher, type ConsoleAccount } from "./shell.tsx";
 import { TracesExplorer } from "./traces.tsx";
 import { LogsExplorer } from "./logs.tsx";
 import { SinkSettings } from "./sink-settings.tsx";
+import { CollectorProducerReturn } from "./collector-actions.tsx";
 import { producerIds, sinkName, useSave } from "./sink-save.ts";
 import type { LogCorrelationSelection } from "./log-correlation.ts";
 import "./workspace.css";
@@ -233,6 +234,9 @@ export function SinkWorkspace({
             ) : null}
             {route.kind === "home" && list.isPending ? (
               <p role="status">Loading sinks…</p>
+            ) : null}
+            {route.kind === "collector-return" ? (
+              <CollectorProducerReturn runtime={runtime} onSaved={saved} />
             ) : null}
             {route.kind === "setup" ? (
               <CreateSink

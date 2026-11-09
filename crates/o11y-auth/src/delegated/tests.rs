@@ -217,6 +217,7 @@ async fn resource_auth_derives_project_and_checks_same_delegated_identity() {
                 project_id: "derived_project".into(),
                 root_uri: "s3://fixture/root".into(),
                 seq_no: 1_u64.into(),
+                state: None,
             }),
         )
         .expect(1)
@@ -334,6 +335,7 @@ async fn configuration_denials_changed_caller_and_malformed_batch_fail_closed() 
                     project_id: "derived_project".into(),
                     root_uri: "s3://fixture/root".into(),
                     seq_no: 1_u64.into(),
+                    state: None,
                 }),
             )
             .mount(&server)

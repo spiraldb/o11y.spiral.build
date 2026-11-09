@@ -14,6 +14,7 @@ export type SettingsSection = (typeof settingsSections)[number];
 type WorkspaceRoute =
   | { kind: "home" }
   | { kind: "setup" }
+  | { kind: "collector-return" }
   | { kind: "sink"; sinkId: string; view: SinkView; section?: SettingsSection }
   | { kind: "unknown" };
 
@@ -35,6 +36,7 @@ export function sinkPath(
 
 export function workspaceRoute(pathname: string): WorkspaceRoute {
   if (pathname === "/") return { kind: "home" };
+  if (pathname === "/setup/collector-return") return { kind: "collector-return" };
   if (matchPath({ path: "/setup", caseSensitive: true }, pathname)) {
     return { kind: "setup" };
   }

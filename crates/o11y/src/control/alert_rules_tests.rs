@@ -31,6 +31,7 @@ async fn make_readable_to_nonwriter(fixture: &Fixture) {
                 project_id: PROJECT.into(),
                 root_uri: "s3://fixture/root".into(),
                 seq_no: 1_u64.into(),
+                state: None,
             }),
         )
         .with_priority(1)

@@ -108,6 +108,7 @@ impl Fixture {
                     project_id: PROJECT.into(),
                     root_uri: "spfsu://fixture/".into(),
                     seq_no: 1_u64.into(),
+                    state: None,
                 }),
             )
             .mount(&server)

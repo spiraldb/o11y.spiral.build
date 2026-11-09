@@ -1,5 +1,5 @@
 import { useState, type FormEvent, type ReactNode } from "react";
-import { Link } from "react-router";
+import { Link, useLocation } from "react-router";
 import type { Objects } from "@o11y/api";
 import {
   Button,
@@ -12,6 +12,7 @@ import {
 
 import type { BrowserRuntime } from "./auth.ts";
 import { errorMessage } from "./errors.ts";
+import { StartCollectorProducer } from "./collector-actions.tsx";
 import { useScopedQuery } from "./queries.ts";
 import { AlertsExplorer } from "./alerts.tsx";
 import { LogResourceColumns } from "./log-resource-columns.tsx";
@@ -199,6 +200,7 @@ export function SinkSettings({
           <CollectorSetup
             sink={sink}
             runtime={runtime}
+            editable={editable}
             origin={runtime.config.o11yOrigin}
             authUrl={runtime.config.authUrl}
           />
@@ -424,9 +426,12 @@ function GeneralSettings({
   );
 }
 
-export function collectorConfig(sink: Sink, sinkUrl: string, tokenUrl: string) {
-  const producer =
-    sink.allowedProducerIds.length === 1 ? sink.allowedProducerIds[0] : undefined;
+export function collectorConfig(
+  sink: Sink,
+  sinkUrl: string,
+  tokenUrl: string,
+  producer = sink.allowedProducerIds.length === 1 ? sink.allowedProducerIds[0] : undefined,
+) {
   return `extensions:
   oauth2client/spiral:
     token_url: ${JSON.stringify(tokenUrl)}
@@ -481,15 +486,21 @@ type ConfigTab = "yaml" | "docker" | "kubernetes";
 function CollectorSetup({
   sink,
   runtime,
+  editable,
   origin,
   authUrl,
 }: {
   sink: Sink;
   runtime: BrowserRuntime;
+  editable: boolean;
   origin: string;
   authUrl: string;
 }) {
   const [tab, setTab] = useState<ConfigTab>("yaml");
+  const { state } = useLocation();
+  const [selectedProducer, selectProducer] = useState<string | undefined>(
+    typeof state?.collectorProducer === "string" ? state.collectorProducer : undefined,
+  );
   if (!origin.startsWith("https://")) {
     return (
       <div className="collector-setup">
@@ -505,14 +516,15 @@ function CollectorSetup({
   }
   const sinkUrl = `${origin}/sinks/${sink.id}`;
   const tokenUrl = `${authUrl}/oauth/token`;
-  const producer =
-    sink.allowedProducerIds.length === 1 ? sink.allowedProducerIds[0] : undefined;
+  const producer = selectedProducer && sink.allowedProducerIds.includes(selectedProducer)
+    ? selectedProducer
+    : sink.allowedProducerIds.length === 1 ? sink.allowedProducerIds[0] : undefined;
   const signals = [
     "logs",
     ...(sink.traces ? ["traces"] : []),
     ...(sink.metrics ? ["metrics"] : []),
   ];
-  const config = collectorConfig(sink, sinkUrl, tokenUrl);
+  const config = collectorConfig(sink, sinkUrl, tokenUrl, producer);
   const keygen = `openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out collector.pem
 openssl pkey -in collector.pem -pubout -out collector.pub`;
   const workloadEnv = producer ? "" : "\n  -e SPIRAL_WORKLOAD_ID=<allowed Workload ID> \\";
@@ -543,6 +555,9 @@ kubectl create configmap spiral-collector-config \\
       <ol className="setup-steps">
         <li>
           <h4>Allow your Collector's Workload</h4>
+          {editable && window.location.origin === origin ? (
+            <StartCollectorProducer key={sink.id} sink={sink} runtime={runtime} />
+          ) : null}
           {sink.allowedProducerIds.length ? (
             <p>
               Allowed producer{" "}
@@ -569,7 +584,7 @@ kubectl create configmap spiral-collector-config \\
               .
             </p>
           )}
-          <p>On that Workload in Spiral, add this sink's audience:</p>
+          <p>For manual setup, add this sink's audience to the Workload in Spiral:</p>
           <div className="setup-value">
             <code>{sinkUrl}</code>
             <CopyButton text={sinkUrl} label="Copy audience" />
@@ -598,6 +613,15 @@ kubectl create configmap spiral-collector-config \\
         </li>
         <li>
           <h4>Configure the Collector</h4>
+          {sink.allowedProducerIds.length > 1 ? (
+            <label>
+              Producer Workload for this configuration
+              <NativeSelect value={producer ?? ""} onChange={(event) => selectProducer(event.target.value || undefined)}>
+                <option value="">Choose a Workload</option>
+                {sink.allowedProducerIds.map((id) => <option key={id} value={id}>{id}</option>)}
+              </NativeSelect>
+            </label>
+          ) : null}
           <p>
             Use OpenTelemetry Collector Contrib 0.165.0. The values for this
             sink are already filled in.

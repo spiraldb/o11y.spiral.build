@@ -287,6 +287,7 @@ async fn retained_resource_mapping_projects_old_snapshot_against_new_additive_sc
         directory: database.directory(),
         clients: Arc::new(InstallationClients {
             application_id: ClientId::from("client_runtime"),
+            collector_return_registered: false,
             api: platform.uri().parse().unwrap(),
             auth: platform.uri().parse().unwrap(),
             scandal: platform.uri().parse().unwrap(),
@@ -454,6 +455,7 @@ async fn retained_resource_mapping_projects_old_snapshot_against_new_additive_sc
 fn renewable_client_cache_is_bounded_without_caching_admission() {
     let cache = InstallationClients {
         application_id: ClientId::from("client_runtime"),
+        collector_return_registered: false,
         api: Url::parse("https://api.example").unwrap(),
         auth: Url::parse("https://auth.example").unwrap(),
         scandal: Url::parse("https://scandal.example").unwrap(),
@@ -597,6 +599,7 @@ async fn configured_readiness_tracks_database_fault_without_platform_requests() 
                 project_id: "project_runtime".into(),
                 status: ApplicationStatus::Active,
                 configuration: ApplicationConfiguration {
+                    action_return_url: None,
                     allowed_cors_origins: None,
                     audiences: None,
                     background_identity: None,

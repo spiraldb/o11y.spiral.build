@@ -497,6 +497,60 @@
         "type": "object",
         "x-spiral-kind": "object"
       },
+      "o11y.CollectorProducerCompletion": {
+        "additionalProperties": false,
+        "description": "The sink and Workload are returned after the approved producer is saved.",
+        "properties": {
+          "sink": {
+            "$ref": "#/components/schemas/o11y.Sink"
+          },
+          "workloadId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "sink",
+          "workloadId"
+        ],
+        "type": "object",
+        "x-spiral-kind": "object"
+      },
+      "o11y.CollectorProducerInteraction": {
+        "additionalProperties": false,
+        "properties": {
+          "expiresAt": {
+            "type": "string"
+          },
+          "requestId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "studioUrl": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "expiresAt",
+          "requestId",
+          "studioUrl"
+        ],
+        "type": "object",
+        "x-spiral-kind": "object"
+      },
+      "o11y.CompleteCollectorProducerRequest": {
+        "additionalProperties": false,
+        "description": "Apply the receipt only to the sink configuration the user started from.",
+        "properties": {
+          "expectedRevision": {
+            "$ref": "#/components/schemas/o11y.SinkRevision"
+          }
+        },
+        "required": [
+          "expectedRevision"
+        ],
+        "type": "object",
+        "x-spiral-kind": "object"
+      },
       "o11y.ConfigureLogResourceColumnRequest": {
         "additionalProperties": false,
         "description": "Add one immutable resource-string mapping at the expected sink revision. The addressed native column must begin attr_ and have at most 64 ASCII characters; the exact nonempty attribute key has at most 1024 UTF8 bytes. A compatible existing nullable UTF8 column may be adopted for future writes. A matching retry returns current configuration without redefining it.",
@@ -2710,6 +2764,21 @@
         "type": "object",
         "x-spiral-kind": "object"
       },
+      "o11y.StartCollectorProducerRequest": {
+        "additionalProperties": false,
+        "description": "Bind the Studio return to this browser attempt. An unchanged retry uses the same state.",
+        "properties": {
+          "state": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "type": "object",
+        "x-spiral-kind": "object"
+      },
       "o11y.SummarizeLogsRequest": {
         "additionalProperties": false,
         "description": "Count records matching the same window and filters as SearchLogsRequest, without a row limit. bucketCount equal-width buckets cover the window, from 1 to 240 (default 60); each record is counted in the bucket of the log time used for window filtering. Inspection is bounded; truncation reports a partial summary over the records inspected before a bound.",
@@ -4117,6 +4186,230 @@
         "x-spiral-request-type": null,
         "x-spiral-response-body": "json",
         "x-spiral-response-type": "AlertRulesResponse"
+      }
+    },
+    "/api/sinks/{sink_id}/collector-producers": {
+      "post": {
+        "description": "Request a Studio review to configure an existing Workload for this sink's exact audience.",
+        "operationId": "o11y.start_collector_producer",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sink_id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/o11y.SinkId"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/o11y.StartCollectorProducerRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/o11y.CollectorProducerInteraction"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:InvalidArgument"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:Unauthenticated"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:NotFound"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:Conflict"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:Unavailable"
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:DeadlineExceeded"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-spiral-request-body": "json",
+        "x-spiral-request-type": "StartCollectorProducerRequest",
+        "x-spiral-response-body": "json",
+        "x-spiral-response-type": "CollectorProducerInteraction"
+      }
+    },
+    "/api/sinks/{sink_id}/collector-producers/{request_id}": {
+      "put": {
+        "description": "Read the originating installation's Action receipt and add the approved producer with delegated sink write access.",
+        "operationId": "o11y.complete_collector_producer",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sink_id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/o11y.SinkId"
+            }
+          },
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/o11y.CompleteCollectorProducerRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/o11y.CollectorProducerCompletion"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:InvalidArgument"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:Unauthenticated"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:NotFound"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:Conflict"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:Unavailable"
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:DeadlineExceeded"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-spiral-pagination-exemption": "One sink with at most 64 configured producer identities.",
+        "x-spiral-request-body": "json",
+        "x-spiral-request-type": "CompleteCollectorProducerRequest",
+        "x-spiral-response-body": "json",
+        "x-spiral-response-type": "CollectorProducerCompletion"
       }
     },
     "/api/sinks/{sink_id}/logs/columns": {

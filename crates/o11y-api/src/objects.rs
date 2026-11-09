@@ -592,6 +592,90 @@ impl<'de> DeserializeStrict<'de> for AlertSourceProvenance {
     }
 }
 
+/// The sink and Workload are returned after the approved producer is saved.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CollectorProducerCompletion {
+    /// Contract field sink.
+    #[serde(rename = "sink")]
+    pub sink: Sink,
+    /// Contract field workloadId.
+    #[serde(rename = "workloadId")]
+    pub workload_id: String,
+}
+impl<'de> DeserializeStrict<'de> for CollectorProducerCompletion {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "sink")]
+            sink: Strict<Sink>,
+            #[serde(rename = "workloadId")]
+            workload_id: Strict<String>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            sink: wire.sink.0,
+            workload_id: wire.workload_id.0,
+        })
+    }
+}
+
+/// CollectorProducerInteraction contract value.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CollectorProducerInteraction {
+    /// Contract field expiresAt.
+    #[serde(rename = "expiresAt")]
+    pub expires_at: String,
+    /// Contract field requestId.
+    #[serde(rename = "requestId")]
+    pub request_id: Uuid,
+    /// Contract field studioUrl.
+    #[serde(rename = "studioUrl")]
+    pub studio_url: String,
+}
+impl<'de> DeserializeStrict<'de> for CollectorProducerInteraction {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "expiresAt")]
+            expires_at: Strict<String>,
+            #[serde(rename = "requestId")]
+            request_id: Strict<Uuid>,
+            #[serde(rename = "studioUrl")]
+            studio_url: Strict<String>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            expires_at: wire.expires_at.0,
+            request_id: wire.request_id.0,
+            studio_url: wire.studio_url.0,
+        })
+    }
+}
+
+/// Apply the receipt only to the sink configuration the user started from.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CompleteCollectorProducerRequest {
+    /// Contract field expectedRevision.
+    #[serde(rename = "expectedRevision")]
+    pub expected_revision: SinkRevision,
+}
+impl<'de> DeserializeStrict<'de> for CompleteCollectorProducerRequest {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "expectedRevision")]
+            expected_revision: Strict<SinkRevision>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            expected_revision: wire.expected_revision.0,
+        })
+    }
+}
+
 /// Add one immutable resource-string mapping at the expected sink revision. The addressed native column must begin attr_ and have at most 64 ASCII characters; the exact nonempty attribute key has at most 1024 UTF8 bytes. A compatible existing nullable UTF8 column may be adopted for future writes. A matching retry returns current configuration without redefining it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ConfigureLogResourceColumnRequest {
@@ -3199,6 +3283,28 @@ impl<'de> DeserializeStrict<'de> for SpanRow {
             status_code: wire.status_code.0,
             status_message: wire.status_message.0,
             trace_id: wire.trace_id.0,
+        })
+    }
+}
+
+/// Bind the Studio return to this browser attempt. An unchanged retry uses the same state.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StartCollectorProducerRequest {
+    /// Contract field state.
+    #[serde(rename = "state")]
+    pub state: Uuid,
+}
+impl<'de> DeserializeStrict<'de> for StartCollectorProducerRequest {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "state")]
+            state: Strict<Uuid>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            state: wire.state.0,
         })
     }
 }

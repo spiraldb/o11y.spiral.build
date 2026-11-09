@@ -10,6 +10,7 @@ use axum::Router;
 use o11y_api::O11yApi;
 use o11y_api::objects::{
     AlertRule, AlertRuleEvaluationResponse, AlertRuleId, AlertRulesResponse,
+    CollectorProducerCompletion, CollectorProducerInteraction, CompleteCollectorProducerRequest,
     ConfigureLogResourceColumnRequest, CreateAlertRuleRequest, CreateSinkRequest,
     DeleteAlertRuleRequest, DescribeMetricRequest, DiscoverMetricNamesRequest,
     DiscoverMetricNamesResponse, EnableMetricsRequest, EnableTracesRequest, HealthResponse,
@@ -18,11 +19,13 @@ use o11y_api::objects::{
     QueryMetricInstantRequest, QueryMetricInstantResponse, QueryMetricRangeRequest,
     QueryMetricRangeResponse, SearchLogsRequest, SearchLogsResponse, SearchMetricPointsRequest,
     SearchMetricPointsResponse, SearchTracesRequest, SearchTracesResponse, Sink, SinkId, SinkPage,
-    SummarizeLogsRequest, SummarizeLogsResponse, UpdateAlertRuleRequest, UpdateSinkRequest,
+    StartCollectorProducerRequest, SummarizeLogsRequest, SummarizeLogsResponse,
+    UpdateAlertRuleRequest, UpdateSinkRequest,
 };
 use o11y_api::server;
 use spiral_contract::auth::AuthHeader;
 use spiral_contract::call::CallError;
+use uuid::Uuid;
 
 struct Application;
 
@@ -167,6 +170,23 @@ impl O11yApi for Application {
         _: SinkId,
         _: SearchTracesRequest,
     ) -> Result<SearchTracesResponse, CallError<O11yError>> {
+        Err(O11yError::Unavailable {}.into())
+    }
+    async fn start_collector_producer(
+        &self,
+        _: AuthHeader,
+        _: SinkId,
+        _: StartCollectorProducerRequest,
+    ) -> Result<CollectorProducerInteraction, CallError<O11yError>> {
+        Err(O11yError::Unavailable {}.into())
+    }
+    async fn complete_collector_producer(
+        &self,
+        _: AuthHeader,
+        _: SinkId,
+        _: Uuid,
+        _: CompleteCollectorProducerRequest,
+    ) -> Result<CollectorProducerCompletion, CallError<O11yError>> {
         Err(O11yError::Unavailable {}.into())
     }
     async fn create_sink(

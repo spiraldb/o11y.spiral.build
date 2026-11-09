@@ -328,8 +328,9 @@ fn private_key(path: &Path) -> Result<String, RuntimeError> {
     Ok(text)
 }
 
-struct InstallationClients {
+pub(crate) struct InstallationClients {
     application_id: ClientId,
+    collector_return_registered: bool,
     api: Url,
     auth: Url,
     scandal: Url,
@@ -338,7 +339,21 @@ struct InstallationClients {
     clients: Mutex<HashMap<ClientId, Client>>,
 }
 impl InstallationClients {
-    fn client(&self, id: &ClientId) -> Result<Client, RuntimeError> {
+    #[cfg(test)]
+    pub(crate) fn test_fixture(api: Url) -> Arc<Self> {
+        Arc::new(Self {
+            application_id: ClientId::from("client_control"),
+            collector_return_registered: true,
+            auth: api.clone(),
+            scandal: api.clone(),
+            api,
+            http: default_http_client().unwrap(),
+            app_source: TokenSource::fixed("app-fixture-assertion".into()),
+            clients: Mutex::new(HashMap::new()),
+        })
+    }
+
+    pub(crate) fn client(&self, id: &ClientId) -> Result<Client, RuntimeError> {
         if let Some(client) = self.clients.lock().get(id).cloned() {
             return Ok(client);
         }
@@ -791,8 +806,21 @@ async fn connect_runtime(
         }
     }
     .map_err(|_| RuntimeError::Database)?;
+    let collector_return_registered = info
+        .configuration
+        .action_return_url
+        .and_then(|value| Url::parse(&value).ok())
+        .is_some_and(|url| {
+            url.origin().ascii_serialization() == config.origin
+                && url.path() == "/setup/collector-return"
+                && url.username().is_empty()
+                && url.password().is_none()
+                && url.query().is_none()
+                && url.fragment().is_none()
+        });
     let clients = Arc::new(InstallationClients {
         application_id: config.application_id.clone(),
+        collector_return_registered,
         api: config.api.clone(),
         auth: config.auth.clone(),
         scandal: config.scandal.clone(),
@@ -844,6 +872,9 @@ async fn build_with_http(
     )
     .map_err(|_| RuntimeError::Configuration)?;
     let mut control = ControlPlane::new(delegated, database);
+    if clients.collector_return_registered {
+        control = control.with_producer_actions(config.origin, Arc::clone(&clients));
+    }
     if let Some(path) = config.prometheus_worker {
         control =
             control.with_query_host(QueryHost::new(path).map_err(|_| RuntimeError::Configuration)?);
