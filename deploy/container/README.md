@@ -104,6 +104,35 @@ change grants, or orchestrate the two services. The helper handles SIGTERM itsel
 [renewal semantics and stock Collector config](../../docs/collector-credentials.md), including
 half-life refresh for short tokens, bounded retry, and permanent OTLP auth failures.
 
+### Run a Cloud Run token sidecar with the stock Collector
+
+Build the opt-in helper image using the prepared Spiral source context above. This target
+packages the renewal executable and runs as UID/GID `10001:10001`, matching the stock
+Collector Contrib `0.163.2` image used by the source deployment.
+
+```sh
+docker buildx build --load --platform linux/amd64 --target collector-token \
+  --build-context spiral-source=/PRIVATE/NEW/spiral-linux-source \
+  -f deploy/container/backend.Dockerfile -t o11y-collector-token:local .
+```
+
+Mount a shared Cloud Run in-memory volume at `/var/run/o11y-credentials`, writable by UID
+`10001` in the helper. Set `SPIRAL_WORKLOAD_ID` and `O11Y_SINK_ENDPOINT` for the exact producer
+and sink. Override the helper container command with `/bin/sh -ec` and pass this script:
+
+```sh
+token_directory=/var/run/o11y-credentials/token
+install -d -m 0700 "$token_directory"
+exec /usr/local/bin/o11y-renew-collector-token \
+  https://auth.spiraldb.com "$SPIRAL_WORKLOAD_ID" --gcp \
+  "$O11Y_SINK_ENDPOINT" "$token_directory"
+```
+
+Point the Collector's `bearertokenauth.filename` at
+`/var/run/o11y-credentials/token/access.token`. Set `wait_for_token_file: true` and
+`retry_on_failure: {enabled: true, interval: 1s}` so the Collector waits for the first
+successful renewal. See the [Workload trust and renewal instructions](../../docs/collector-credentials.md#use-cloud-run-service-identity).
+
 ### Run the credentialless Prometheus worker
 
 The backend image also packages `/usr/local/bin/o11y-prometheus` from
