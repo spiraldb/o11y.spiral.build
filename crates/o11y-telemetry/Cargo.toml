@@ -6,6 +6,7 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+bytes.workspace = true
 opentelemetry-proto = { version = "=0.32.0", default-features = false, features = [
   "gen-tonic",
   "logs",

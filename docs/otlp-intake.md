@@ -25,7 +25,7 @@ no default publisher or unauthenticated route. The existing verifier checks issu
 its mandatory current installation gate checks fresh active installation metadata
 and the app/Organization binding. The authenticator checks active sink state and its
 producer allowlist. The real installation-authenticated SDK write enforces current
-destination grants before effects; OTLP success still waits for Catalog publication.
+destination grants before effects. The synchronous path waits for Catalog publication.
 Header credentials are never written to logs or returned in errors.
 Missing, denied, inactive and mismatched resources share an opaque 404 response.
 Invalid producer credentials return 401. The checked snapshot must include the requested
@@ -46,15 +46,12 @@ HTTP wrappers retain original request bytes; standard tonic decoding normalizes 
 known fields. The storage adapter defines the writer's supported stored representation.
 No claim of preserving unknown future protobuf fields in Tables follows from intake.
 
-Each publisher must return success only after publishing the full request. Empty exports
-can complete as an authenticated no-op with nothing to publish.
-The configured runtime uses the corresponding public SDK logs, traces or metrics writer
-with that exact snapshot. This crate does not start background tasks, append to an
-in-memory queue, or acknowledge a handoff. Partial publication cannot return
-success. The host must supply current renewable installation credentials and
-resolve the actual destination through public SDK APIs; a checked producer token
-is not publication authority. Checks do not fence a grant change racing external
-I/O.
+Empty exports complete as an authenticated no-op. Each nonempty export waits for
+durable acceptance of the full request. The synchronous path awaits Catalog
+publication. For the dedicated buffered logs pilot, success follows confirmation
+from Pub/Sub. The subscriber uses renewable installation credentials and
+acknowledges messages after Catalog publication. See the
+[canary runtime configuration](runtime.md#buffered-logs-canary).
 
 ## Bounds and outcomes
 
@@ -91,8 +88,7 @@ are exposed. New scope pressure returns HTTP 503 with `Retry-After: 1`, or gRPC
 `Unavailable`. Existing front-door pressure retains HTTP 429 / gRPC `Unavailable`.
 The scope permit remains held through body reception, decoding and awaited publication,
 and is released when that future completes, fails, times out or is cancelled. Tonic
-client cancellation is tested through the actual HTTP/2 generated client. Success still
-requires completed synchronous publication, with no partial-success or background handoff.
+client cancellation is tested through the actual HTTP/2 generated client.
 
 The full deadline includes authentication, body reception and publication. These are
 process-local request/work bounds, not cluster-wide quotas, resource reservations,
@@ -121,11 +117,10 @@ The narrow protocol behavior follows the [OTLP specification](https://openteleme
 Retryable HTTP responses include `Retry-After: 1`. gRPC uses standard status codes without
 `Retry-After` or a `RetryInfo` detail. A deadline drops the local future;
 it cannot undo an external commit already in flight. A failure, lost response or
-client retry may duplicate records. There is no exactly-once guarantee or durable
-application buffer. Publisher implementations must classify ambiguous commits as
-retryable failures, never pretend that cancellation proves nothing was committed.
-The semaphore bounds active local futures, not remote work continuing after
-cancellation. Publication recovery remains the storage adapter's responsibility.
+client retry may duplicate records. Publishers classify ambiguous commits or
+unconfirmed Pub/Sub acceptance as retryable failures. The intake semaphore bounds
+active local requests. The Pub/Sub publisher retains a separate permit until the
+SDK reports its outcome, including after HTTP cancellation.
 
 ## Validation and release state
 

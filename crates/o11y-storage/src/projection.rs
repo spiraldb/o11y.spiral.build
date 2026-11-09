@@ -1,3 +1,4 @@
+use std::iter::repeat_n;
 use std::sync::Arc;
 
 use arrow_array::{
@@ -8,11 +9,7 @@ use o11y_model::{Signal, SinkSnapshot};
 use o11y_telemetry::{Logs, otlp::common::v1::any_value::Value};
 use prost::Message;
 
-use crate::StorageError;
-
-/// Maximum admitted request size and row count for this initial synchronous adapter.
-pub const MAX_REQUEST_BYTES: usize = 16 * 1024 * 1024;
-pub const MAX_LOG_RECORDS: usize = 10_000;
+use crate::{LogWrite, LogWriteSize, MAX_LOG_WRITES, StorageError, log_write_size};
 
 /// Fixed V1 schema for creating an empty stable Table before its ID exists.
 /// All columns are nullable to permit subsequent compatible column evolution.
@@ -53,68 +50,80 @@ pub fn project_logs(
     snapshot: &SinkSnapshot,
     ingested_at_unix_nanos: u64,
 ) -> Result<RecordBatch, StorageError> {
+    project_log_writes(
+        &[LogWrite {
+            logs,
+            accepted_at_unix_nanos: ingested_at_unix_nanos,
+        }],
+        snapshot,
+    )
+}
+
+pub(crate) fn project_log_writes(
+    writes: &[LogWrite<'_>],
+    snapshot: &SinkSnapshot,
+) -> Result<RecordBatch, StorageError> {
     snapshot.validate().map_err(|_| StorageError::Invalid)?;
     let destination = snapshot
         .destinations
         .iter()
         .find(|d| d.signal == Signal::Logs)
         .ok_or(StorageError::Invalid)?;
-    if logs.raw().len() > MAX_REQUEST_BYTES {
+    if writes.len() > MAX_LOG_WRITES {
         return Err(StorageError::Invalid);
     }
-    let records = logs.records().take(MAX_LOG_RECORDS + 1).collect::<Vec<_>>();
-    if records.len() > MAX_LOG_RECORDS {
-        return Err(StorageError::Invalid);
+    let size = writes
+        .iter()
+        .try_fold(LogWriteSize::default(), |size, write| {
+            size.checked_add(log_write_size(write.logs)?)
+        })?;
+    let mut records = Vec::with_capacity(size.rows);
+    for write in writes {
+        records.extend(
+            write
+                .logs
+                .records()
+                .map(|(context, record)| (context, record, write.accepted_at_unix_nanos)),
+        );
     }
-    // Bound repeated context before serialization/allocation: one large Resource repeated by
-    // many tiny records must not amplify a small input into an unbounded batch.
-    let mut projected_bytes = 0_usize;
-    for (context, record) in &records {
-        let bytes = record.encoded_len()
-            + context.resource.map_or(0, Message::encoded_len)
-            + context.scope.map_or(0, Message::encoded_len)
-            + context.resource_schema_url.len()
-            + context.scope_schema_url.len();
-        projected_bytes = projected_bytes
-            .checked_add(bytes)
-            .ok_or(StorageError::Invalid)?;
-        if projected_bytes > MAX_REQUEST_BYTES {
-            return Err(StorageError::Invalid);
-        }
-    }
-    let count = records.len();
-    let mut columns: Vec<(&str, ArrayRef)> = vec![
+    let count = size.rows;
+    let sink_id = snapshot.reference.id.to_string();
+    let schema_revision = destination.processing.schema.to_string();
+    let processor_revision = destination.processing.processor.to_string();
+    let columns: Vec<(&str, ArrayRef)> = vec![
         (
             "time_unix_nano",
             Arc::new(UInt64Array::from_iter_values(
-                records.iter().map(|(_, r)| r.time_unix_nano),
+                records.iter().map(|(_, r, _)| r.time_unix_nano),
             )),
         ),
         (
             "observed_time_unix_nano",
             Arc::new(UInt64Array::from_iter_values(
-                records.iter().map(|(_, r)| r.observed_time_unix_nano),
+                records.iter().map(|(_, r, _)| r.observed_time_unix_nano),
             )),
         ),
         (
             "ingested_at_unix_nano",
-            Arc::new(UInt64Array::from(vec![ingested_at_unix_nanos; count])),
+            Arc::new(UInt64Array::from_iter_values(
+                records.iter().map(|(_, _, accepted_at)| *accepted_at),
+            )),
         ),
         (
             "severity_number",
             Arc::new(Int32Array::from_iter_values(
-                records.iter().map(|(_, r)| r.severity_number),
+                records.iter().map(|(_, r, _)| r.severity_number),
             )),
         ),
         (
             "severity_text",
             Arc::new(StringArray::from_iter_values(
-                records.iter().map(|(_, r)| r.severity_text.as_str()),
+                records.iter().map(|(_, r, _)| r.severity_text.as_str()),
             )),
         ),
         (
             "body_text",
-            Arc::new(StringArray::from_iter(records.iter().map(|(_, r)| {
+            Arc::new(StringArray::from_iter(records.iter().map(|(_, r, _)| {
                 match r.body.as_ref().and_then(|b| b.value.as_ref()) {
                     Some(Value::StringValue(v)) => Some(v.as_str()),
                     _ => None,
@@ -123,7 +132,7 @@ pub fn project_logs(
         ),
         (
             "service_name",
-            Arc::new(StringArray::from_iter(records.iter().map(|(c, _)| {
+            Arc::new(StringArray::from_iter(records.iter().map(|(c, _, _)| {
                 c.resource.as_ref().and_then(|resource| {
                     let mut matches = resource
                         .attributes
@@ -143,126 +152,90 @@ pub fn project_logs(
         (
             "trace_id",
             Arc::new(BinaryArray::from_iter_values(
-                records.iter().map(|(_, r)| r.trace_id.as_slice()),
+                records.iter().map(|(_, r, _)| r.trace_id.as_slice()),
             )),
         ),
         (
             "span_id",
             Arc::new(BinaryArray::from_iter_values(
-                records.iter().map(|(_, r)| r.span_id.as_slice()),
+                records.iter().map(|(_, r, _)| r.span_id.as_slice()),
             )),
         ),
         (
             "flags",
             Arc::new(UInt32Array::from_iter_values(
-                records.iter().map(|(_, r)| r.flags),
+                records.iter().map(|(_, r, _)| r.flags),
             )),
         ),
         (
             "event_name",
             Arc::new(StringArray::from_iter_values(
-                records.iter().map(|(_, r)| r.event_name.as_str()),
+                records.iter().map(|(_, r, _)| r.event_name.as_str()),
             )),
         ),
         (
             "resource_schema_url",
             Arc::new(StringArray::from_iter_values(
-                records.iter().map(|(c, _)| c.resource_schema_url),
+                records.iter().map(|(c, _, _)| c.resource_schema_url),
             )),
         ),
         (
             "scope_schema_url",
             Arc::new(StringArray::from_iter_values(
-                records.iter().map(|(c, _)| c.scope_schema_url),
+                records.iter().map(|(c, _, _)| c.scope_schema_url),
             )),
         ),
-    ];
-    let encoded_records = records
-        .iter()
-        .map(|(_, r)| r.encode_to_vec())
-        .collect::<Vec<_>>();
-    let encoded_resources = records
-        .iter()
-        .map(|(c, _)| c.resource.map(Message::encode_to_vec))
-        .collect::<Vec<_>>();
-    let encoded_scopes = records
-        .iter()
-        .map(|(c, _)| c.scope.map(Message::encode_to_vec))
-        .collect::<Vec<_>>();
-    // Charge actual materialized projection bytes, including repeated resource/scope context.
-    let encoded_bytes = encoded_records
-        .iter()
-        .map(Vec::len)
-        .chain(
-            encoded_resources
-                .iter()
-                .filter_map(Option::as_ref)
-                .map(Vec::len),
-        )
-        .chain(
-            encoded_scopes
-                .iter()
-                .filter_map(Option::as_ref)
-                .map(Vec::len),
-        )
-        .sum::<usize>();
-    if encoded_bytes > MAX_REQUEST_BYTES {
-        return Err(StorageError::Invalid);
-    }
-    columns.extend([
         (
             "log_record_proto",
             Arc::new(BinaryArray::from_iter_values(
-                encoded_records.iter().map(Vec::as_slice),
-            )) as ArrayRef,
+                records.iter().map(|(_, r, _)| r.encode_to_vec()),
+            )),
         ),
         (
             "resource_proto",
             Arc::new(BinaryArray::from_iter(
-                encoded_resources.iter().map(|v| v.as_deref()),
-            )) as ArrayRef,
+                records
+                    .iter()
+                    .map(|(c, _, _)| c.resource.map(Message::encode_to_vec)),
+            )),
         ),
         (
             "scope_proto",
             Arc::new(BinaryArray::from_iter(
-                encoded_scopes.iter().map(|v| v.as_deref()),
-            )) as ArrayRef,
+                records
+                    .iter()
+                    .map(|(c, _, _)| c.scope.map(Message::encode_to_vec)),
+            )),
         ),
         (
             "sink_id",
-            Arc::new(StringArray::from(vec![
-                snapshot.reference.id.to_string();
-                count
-            ])) as ArrayRef,
+            Arc::new(StringArray::from_iter_values(repeat_n(
+                sink_id.as_str(),
+                count,
+            ))),
         ),
         (
             "sink_revision",
-            Arc::new(UInt64Array::from(vec![
-                snapshot.reference.revision.0.0;
-                count
-            ])) as ArrayRef,
+            Arc::new(UInt64Array::from_iter_values(repeat_n(
+                snapshot.reference.revision.0.0,
+                count,
+            ))),
         ),
         (
             "schema_revision",
-            Arc::new(StringArray::from(vec![
-                destination
-                    .processing
-                    .schema
-                    .to_string();
-                count
-            ])) as ArrayRef,
+            Arc::new(StringArray::from_iter_values(repeat_n(
+                schema_revision.as_str(),
+                count,
+            ))),
         ),
         (
             "processor_revision",
-            Arc::new(StringArray::from(vec![
-                destination
-                    .processing
-                    .processor
-                    .to_string();
-                count
-            ])) as ArrayRef,
+            Arc::new(StringArray::from_iter_values(repeat_n(
+                processor_revision.as_str(),
+                count,
+            ))),
         ),
-    ]);
+    ];
     let schema = logs_schema();
     debug_assert!(
         columns

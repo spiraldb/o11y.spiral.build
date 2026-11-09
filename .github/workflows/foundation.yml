@@ -75,6 +75,8 @@ jobs:
           cargo fmt --check
           cargo test --locked --workspace --all-targets
           cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: Qualify the buffered logs worker against the Pub/Sub emulator
+        run: deploy/local/pubsub-qualification.sh
       - name: Check Rust host against the real reference evaluator
         run: |
           (cd adapters/prometheus && go build -mod=readonly -o "$RUNNER_TEMP/o11y-prometheus" .)

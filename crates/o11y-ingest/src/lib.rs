@@ -44,10 +44,10 @@ pub enum PublishError {
     Ambiguous,
 }
 
-/// A host supplies a real writer, bound to its resolved destination and current credentials.
-/// Return success only after all records are durably published. No partial success or detached
-/// work is supported. Cancellation or an error may leave an ambiguous external commit; clients
-/// can retry and duplicate records. Keep the checked snapshot and original bytes together.
+/// A host supplies the durable acceptance boundary for the checked sink. Success means
+/// synchronous Catalog publication or durable acceptance into the configured logs buffer.
+/// Keep the checked snapshot and original bytes together. Cancellation or a failed response
+/// may leave an ambiguous outcome, and a retry can duplicate accepted records.
 pub trait LogsPublisher: Send + Sync + 'static {
     fn publish(
         &self,
@@ -56,7 +56,7 @@ pub trait LogsPublisher: Send + Sync + 'static {
     ) -> BoxFuture<'_, Result<(), PublishError>>;
 }
 
-/// Trace publication has the same synchronous, checked-revision contract as [`LogsPublisher`].
+/// Return success after synchronous trace publication for the checked revision.
 /// HTTP wrappers retain received bytes; official tonic decoding normalizes gRPC requests
 /// to known protobuf fields. Neither transport grants query or configuration authority.
 pub trait TracesPublisher: Send + Sync + 'static {
@@ -67,7 +67,7 @@ pub trait TracesPublisher: Send + Sync + 'static {
     ) -> BoxFuture<'_, Result<(), PublishError>>;
 }
 
-/// Metrics publication has the same synchronous, checked-revision contract as [`LogsPublisher`].
+/// Return success after synchronous metric publication for the checked revision.
 /// Point families, temporality, exemplars and typed values remain official OTLP data; intake
 /// supplies no aggregation, normalization or deduplication. HTTP retains received bytes while
 /// official tonic decoding normalizes known protobuf fields.
