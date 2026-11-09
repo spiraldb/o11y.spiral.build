@@ -314,15 +314,9 @@ jobs:
               continue
             fi
             repository="$GCP_ARTIFACT_REGISTRY/o11y-$image"
-            tag="$repository:$O11Y_RELEASE_SHA"
-            docker tag "o11y-$image:$O11Y_RELEASE_SHA" "$tag"
-            docker push "$tag"
-            digest=$(docker buildx imagetools inspect "$tag" --format '{{.Manifest.Digest}}')
-            if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-              echo '::error::Artifact Registry did not return an immutable image digest.'
-              exit 1
-            fi
-            printf '%s=%s@%s\n' "$image" "$repository" "$digest" >> "$GITHUB_OUTPUT"
+            published=$(bash deploy/gcp/publish-image.sh \
+              "o11y-$image:$O11Y_RELEASE_SHA" "$repository" "$O11Y_RELEASE_SHA")
+            printf '%s=%s\n' "$image" "$published" >> "$GITHUB_OUTPUT"
           done
       - name: Roll out the matching Cloud Run revision
         if: steps.preflight.outputs.deploy == 'true'
