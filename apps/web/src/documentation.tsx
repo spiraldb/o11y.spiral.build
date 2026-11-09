@@ -172,10 +172,13 @@ export function Documentation({ brand }: { brand: ReactNode }) {
             Select <strong>Logs</strong> and choose a <strong>Time window</strong>.
             Type literal, case-sensitive message text in the search field, or
             open <strong>Filter</strong> to set an exact <strong>Service
-            name</strong> or minimum severity, then select{" "}
-            <strong>Search logs</strong>. Start with the service name you just
+            name</strong> or minimum severity. Results update as you type or
+            change a filter; select <strong>Search logs</strong> to run again
+            with the current time. Start with the service name you just
             emitted and a window covering that request. Active filters show as
-            tokens in the search field; remove one with its ×.
+            tokens in the search field; remove one with its ×. Zooming into the
+            volume chart shows its exact range in the time picker; choose a
+            preset to widen it again.
           </p>
           <p>
             Select a log message to open <strong>Record details</strong> with
@@ -188,11 +191,11 @@ export function Documentation({ brand }: { brand: ReactNode }) {
           </p>
           <h3>Traces</h3>
           <p>
-            Select <strong>Traces</strong>, then choose
-            {" "}<strong>Service and time</strong> and select
-            {" "}<strong>Search spans</strong>, or choose <strong>Trace ID</strong>,
-            paste a nonzero 32-character hexadecimal ID and select
-            {" "}<strong>Find trace</strong>. Inspect the waterfall and span
+            Select <strong>Traces</strong>, choose a time window, open
+            {" "}<strong>Filter</strong> to set a service name or span limit,
+            and select <strong>Search spans</strong>. To open one trace, paste
+            a nonzero 32-character hexadecimal ID into the search field and
+            select <strong>Find trace</strong>. Inspect the waterfall and span
             details. Trace and span actions can open matching logs.
           </p>
           <p>

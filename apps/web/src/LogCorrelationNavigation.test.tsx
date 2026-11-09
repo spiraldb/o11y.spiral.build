@@ -412,11 +412,19 @@ it.each([
       });
       expect(screen.getByText("Correlation time window")).toBeTruthy();
     }
-    await act(async () => {
-      await Promise.resolve();
-    });
-    // Retiring a navigation event must not remount or silently fetch preset logs.
-    expect(logCalls(f)).toHaveLength(correlatedCount);
+    // Clearing or editing runs one search for the preset or edited filters; leaving runs none.
+    const searched = retire === "leave" ? 0 : 1;
+    await waitFor(() =>
+      expect(logCalls(f)).toHaveLength(correlatedCount + searched),
+    );
+    if (retire === "clear")
+      expect(body(logCalls(f).at(-1)!)).not.toHaveProperty("traceId");
+    if (retire === "edit")
+      expect(body(logCalls(f).at(-1)!)).toMatchObject({
+        traceId: trace,
+        bodyContains: "edited draft",
+      });
+    const retiredCount = logCalls(f).length;
     if (remount === "switch sinks") {
       await selectSink(other.id);
       await screen.findByRole("heading", { name: "Explore logs" });
@@ -432,7 +440,7 @@ it.each([
     await screen.findByRole("heading", { name: "Explore logs" });
     await waitFor(() =>
       expect(logCalls(f).length).toBe(
-        correlatedCount + (remount === "switch sinks" ? 2 : 1),
+        retiredCount + (remount === "switch sinks" ? 2 : 1),
       ),
     );
     const request = body(logCalls(f).at(-1)!);
@@ -447,7 +455,9 @@ it.each([
     expect(
       (screen.getByLabelText("Time window") as HTMLSelectElement).value,
     ).toBe("60");
-    expect(logCalls(f).filter((call) => body(call).traceId)).toHaveLength(1);
+    expect(logCalls(f).filter((call) => body(call).traceId)).toHaveLength(
+      retire === "edit" ? 2 : 1,
+    );
   },
 );
 

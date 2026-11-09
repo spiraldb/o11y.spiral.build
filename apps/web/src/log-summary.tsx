@@ -1,4 +1,5 @@
 import type { Objects } from "@o11y/api";
+import { Skeleton } from "@spiraldb/react/controls";
 
 import type { LogTimeWindow } from "./log-correlation.ts";
 
@@ -53,6 +54,8 @@ export function truncationText(
   return undefined;
 }
 
+const volumeSkeleton = ["30%", "55%", "40%", "70%", "45%", "60%", "35%", "50%", "65%", "40%", "55%", "30%"];
+
 /** Log volume per bucket, stacked by severity. Clicking a bar narrows the window to it. */
 export function LogVolume({
   summary,
@@ -102,6 +105,11 @@ export function LogVolume({
         </span>
       </div>
       <div className="log-volume-bars" data-pending={pending || undefined}>
+        {pending && !summary
+          ? volumeSkeleton.map((height, index) => (
+              <Skeleton key={index} className="log-volume-skeleton" style={{ height }} />
+            ))
+          : null}
         {buckets.map((bucket, index) => {
           const from = BigInt(bucket.startTimeUnixNano);
           const to = from + width > end ? end : from + width;
@@ -219,8 +227,10 @@ export function LogFacets({
   onService,
   onSeverity,
   onResource,
+  pending = false,
 }: {
   summary: Objects.O11ySummarizeLogsResponse | undefined;
+  pending?: boolean;
   resourceColumns: Objects.O11yLogResourceColumn[];
   service: string | undefined;
   severity: string;
@@ -232,7 +242,20 @@ export function LogFacets({
   if (!summary)
     return (
       <aside className="log-facets" aria-label="Field values">
-        <p className="hint">Value counts appear after a search.</p>
+        {pending ? (
+          <div className="log-facets-skeleton" aria-hidden="true">
+            {[0, 1].map((group) => (
+              <section key={group}>
+                <Skeleton width="5rem" />
+                {[78, 52, 64, 40].map((width) => (
+                  <Skeleton key={width} width={`${width}%`} />
+                ))}
+              </section>
+            ))}
+          </div>
+        ) : (
+          <p className="hint">Value counts are unavailable for this search.</p>
+        )}
       </aside>
     );
   const matched = summary.matchedRows;
