@@ -16,7 +16,7 @@ use spiral::Error as SdkError;
 use spiral_contract::call::CallError;
 use tokio::time::{sleep_until, timeout, timeout_at};
 
-use super::{DynamicInstallationAdmission, InstallationClients};
+use super::InstallationClients;
 
 const CLAIM_WAIT: Duration = Duration::from_secs(2);
 const JOB_WAIT: Duration = Duration::from_secs(25);
@@ -69,7 +69,9 @@ impl Evaluator for InstallationEvaluator {
         Box::pin(async move {
             validate_claim(claim)?;
             let snapshot = &claim.sink.sink.snapshot;
-            let permit = DynamicInstallationAdmission(self.clients.clone())
+            let permit = self
+                .clients
+                .admission
                 .current(snapshot)
                 .await
                 .map_err(admission_error)?;

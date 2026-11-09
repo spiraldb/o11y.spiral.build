@@ -45,10 +45,9 @@ impl AdmissionError {
     }
 }
 
-/// A recent active-installation check, valid for immediate synchronous intake use.
-/// This is not destination authorization or asynchronous durable-acceptance authority.
-/// Installation-authenticated writes enforce current resource grants before mutation;
-/// intake must acknowledge only after the required publication completes.
+/// A recent active-installation check for intake and buffered replay.
+/// The publication path enforces destination grants and defines its own
+/// acknowledgment boundary.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct InstallationPermit {
     pub scope: InstallationScope,

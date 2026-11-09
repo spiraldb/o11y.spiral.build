@@ -32,7 +32,7 @@ use o11y_api::objects::O11yError;
 use o11y_api::server::router as api_router;
 use o11y_auth::{
     AdmissionError, AuthenticatedSink, DelegatedAuthenticator, InstallationAdmission,
-    InstallationPermit, ProducerAuthenticator, SpiralInstallationAdmission,
+    ProducerAuthenticator, SpiralInstallationAdmission,
 };
 use o11y_ingest::{
     IntakeLimits, LogsPublisher, MetricsPublisher, PublishError, TracesPublisher,
@@ -329,7 +329,7 @@ fn private_key(path: &Path) -> Result<String, RuntimeError> {
 }
 
 struct InstallationClients {
-    application_id: ClientId,
+    admission: SpiralInstallationAdmission,
     api: Url,
     auth: Url,
     scandal: Url,
@@ -368,23 +368,6 @@ impl InstallationClients {
         };
         drop(evicted);
         Ok(selected)
-    }
-}
-struct DynamicInstallationAdmission(Arc<InstallationClients>);
-impl InstallationAdmission for DynamicInstallationAdmission {
-    fn current<'a>(
-        &'a self,
-        snapshot: &'a SinkSnapshot,
-    ) -> BoxFuture<'a, Result<InstallationPermit, AdmissionError>> {
-        Box::pin(async move {
-            let client = self
-                .0
-                .client(&snapshot.installation.installation_id)
-                .map_err(|_| AdmissionError::Unavailable)?;
-            SpiralInstallationAdmission::new(client, self.0.application_id.clone())
-                .current(snapshot)
-                .await
-        })
     }
 }
 #[derive(Clone)]
@@ -478,7 +461,8 @@ impl DynamicPublisher {
         {
             return Err(PublishError::NotFound);
         }
-        DynamicInstallationAdmission(Arc::clone(&self.clients))
+        self.clients
+            .admission
             .current(&snapshot)
             .await
             .map_err(|error| match error {
@@ -792,7 +776,7 @@ async fn connect_runtime(
     }
     .map_err(|_| RuntimeError::Database)?;
     let clients = Arc::new(InstallationClients {
-        application_id: config.application_id.clone(),
+        admission: SpiralInstallationAdmission::new(application, config.application_id.clone()),
         api: config.api.clone(),
         auth: config.auth.clone(),
         scandal: config.scandal.clone(),
@@ -840,7 +824,7 @@ async fn build_with_http(
         &config.origin,
         AppTokenVerifier::new(http, &config.origin, config.auth),
         directory.clone(),
-        DynamicInstallationAdmission(Arc::clone(&clients)),
+        clients.admission.clone(),
     )
     .map_err(|_| RuntimeError::Configuration)?;
     let mut control = ControlPlane::new(delegated, database);
