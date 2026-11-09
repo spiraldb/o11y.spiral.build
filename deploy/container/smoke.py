@@ -83,6 +83,9 @@ def smoke(backend_image: str, web_image: str) -> None:
         wait_healthy(port(backend), "/api/health", 200)
         wait_healthy(port(web), "/healthz", 204)
         assert get(port(web), "/api/health")[0] == 200
+        for origin in (port(backend), port(web)):
+            status, body = get(origin, "/api/readiness")
+            assert status == 503 and json.loads(body)["errorName"] == "O11Y:Unavailable"
         assert get(port(web), "/api/nonexistent")[0] == 404
         status, index = get(port(web), "/")
         assert status == 200 and b'<div id="root"></div>' in index
@@ -102,6 +105,7 @@ def smoke(backend_image: str, web_image: str) -> None:
                     "backend_health": 200,
                     "web_health": 204,
                     "same_origin_proxy": 200,
+                    "unconfigured_readiness": 503,
                     "callback_fallback": 200,
                     "missing_assets": 404,
                     "nonroot": True,

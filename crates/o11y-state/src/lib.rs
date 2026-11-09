@@ -17,6 +17,7 @@ pub use rules::{PostgresRuleDirectory, PostgresRuleStore, RuleClaim, RuleStatus}
 
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
+use std::time::Duration;
 
 use deadpool_postgres::Manager;
 use futures::future::BoxFuture;
@@ -29,6 +30,7 @@ use session::{Connections, Policy, configure};
 use sha2::{Digest, Sha256};
 use spiral::ResourceAddress;
 use spiral::catalog_types::{ProjectBranchName, ProjectId};
+use tokio::time::timeout;
 use tokio_postgres::{Client, Row, Transaction};
 
 /// Display name and lifecycle accompanying a retained immutable configuration revision.
@@ -204,6 +206,20 @@ impl PostgresSinkDatabase {
         configure(&client, Policy::Operation).await?;
         drop(client);
         Ok(Self { connections })
+    }
+
+    /// Check access to the PostgreSQL migration ledger without reading rows or applying migrations.
+    /// The two-second deadline covers both connection checkout and the query.
+    pub async fn check_readiness(&self) -> Result<(), DomainError> {
+        timeout(Duration::from_secs(2), async {
+            let client = self.connections.checkout().await?;
+            client
+                .batch_execute("SELECT 1 FROM o11y_state_migrations LIMIT 0")
+                .await
+                .map_err(|_| DomainError::Unavailable)
+        })
+        .await
+        .map_err(|_| DomainError::Unavailable)?
     }
 
     /// Select a scope without opening a connection, querying, or rerunning migrations.

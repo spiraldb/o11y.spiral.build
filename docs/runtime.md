@@ -92,6 +92,12 @@ replace it once PostgreSQL is reachable. A request that loses its connection or 
 out while waiting for a slot returns the ordinary unavailable error. The pool replaces
 connections without replaying SQL operations.
 
+`GET /api/readiness` returns HTTP 200 when the configured process can query its
+PostgreSQL migration ledger through the application pool. It returns HTTP 503 if
+the process is unconfigured, the ledger query fails, or checkout and query take
+more than two seconds together. This probe requires no credentials. Use it for
+traffic admission and use `GET /api/health` for process liveness.
+
 PostgreSQL statement and lock limits are 20s and 5s during migration and 1500ms and
 500ms on every ordinary session. They apply even when a caller drops its query future.
 Host request and job deadlines still apply. If the connection is lost during a commit,

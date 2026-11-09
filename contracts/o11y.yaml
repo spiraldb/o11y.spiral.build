@@ -460,6 +460,12 @@ services:
         auth: none
         response: HealthResponse
         errors: [Unavailable]
+      get_readiness:
+        docs: Check that the configured application can read its PostgreSQL migration ledger through the application pool.
+        method: GET
+        path: /api/readiness
+        auth: none
+        errors: [Unavailable]
       list_sinks:
         docs: List visible sinks in the caller's current installation, filtering resource authorization before pagination.
         method: POST

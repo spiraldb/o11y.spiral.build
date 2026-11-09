@@ -160,19 +160,23 @@ async fn pool_bounds_checkouts_and_recovers_after_postgres_restart() {
     let reference = original.sink.snapshot.reference.clone();
     let store = database.installation(original.sink.snapshot.installation.clone());
     store.create(original.clone()).await.unwrap();
+    database.check_readiness().await.unwrap();
 
     let first = database.connections.checkout().await.unwrap();
     let second = database.connections.checkout().await.unwrap();
     assert_ne!(backend_pid(&first).await, backend_pid(&second).await);
     let original_start = server_start(&first).await;
     let directory = database.directory();
-    let result = timeout(
-        Duration::from_secs(4),
-        directory.named(reference.id.clone()),
-    )
+    let (result, readiness) = timeout(Duration::from_secs(4), async {
+        tokio::join!(
+            directory.named(reference.id.clone()),
+            database.check_readiness(),
+        )
+    })
     .await
     .expect("a saturated pool must bound the entire checkout");
     assert_eq!(result, Err(DomainError::Unavailable));
+    assert_eq!(readiness, Err(DomainError::Unavailable));
 
     let restarted = Command::new("docker")
         .args(["restart", "--time", "5", db.container_id()])
@@ -204,6 +208,7 @@ async fn pool_bounds_checkouts_and_recovers_after_postgres_restart() {
         assert_eq!(setting(client, "lock_timeout").await, "500ms");
     }
     drop((first, second));
+    database.check_readiness().await.unwrap();
     assert_eq!(
         directory.named(reference.id.clone()).await.unwrap(),
         original

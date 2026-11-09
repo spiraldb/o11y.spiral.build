@@ -2949,6 +2949,22 @@
           "responseBody": "json"
         },
         {
+          "auth": "none",
+          "description": "Check that the configured application can read its PostgreSQL migration ledger through the application pool.",
+          "error": "O11YError",
+          "errors": [
+            "O11Y:Unavailable"
+          ],
+          "method": "GET",
+          "name": "get_readiness",
+          "path": "/api/readiness",
+          "pathParameters": [],
+          "request": null,
+          "requestBody": "json",
+          "response": "()",
+          "responseBody": "json"
+        },
+        {
           "auth": "bearer",
           "description": "Read a sink after checking the caller's current delegated access to its destination.",
           "error": "O11YError",

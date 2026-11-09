@@ -55,6 +55,7 @@ pub fn router<S: O11yApi + ?Sized>(service: Arc<S>) -> Router {
             get(handle_get_alert_rule_evaluation::<S>),
         )
         .route("/api/health", get(handle_get_health::<S>))
+        .route("/api/readiness", get(handle_get_readiness::<S>))
         .route("/api/sinks/{sink_id}", get(handle_get_sink::<S>))
         .route(
             "/api/sinks/{sink_id}/alert-rules",
@@ -216,6 +217,14 @@ async fn handle_get_health<S: O11yApi + ?Sized>(
     _: EmptyRequest,
 ) -> Result<Response, RequestError> {
     let result = service.get_health().await;
+    Ok(json_response(result))
+}
+
+async fn handle_get_readiness<S: O11yApi + ?Sized>(
+    State(service): State<Arc<S>>,
+    _: EmptyRequest,
+) -> Result<Response, RequestError> {
+    let result = service.get_readiness().await;
     Ok(json_response(result))
 }
 

@@ -79,6 +79,8 @@ pub trait O11yApi: Send + Sync + 'static {
     ) -> Result<AlertRuleEvaluationResponse, CallError<O11yError>>;
     /// Report process liveness. This endpoint does not contact tenant resources.
     async fn get_health(&self) -> Result<HealthResponse, CallError<O11yError>>;
+    /// Check that the configured application can read its PostgreSQL migration ledger through the application pool.
+    async fn get_readiness(&self) -> Result<(), CallError<O11yError>>;
     /// Read a sink after checking the caller's current delegated access to its destination.
     async fn get_sink(
         &self,

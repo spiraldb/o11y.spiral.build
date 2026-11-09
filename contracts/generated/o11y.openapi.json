@@ -3251,6 +3251,40 @@
         "x-spiral-response-type": "HealthResponse"
       }
     },
+    "/api/readiness": {
+      "get": {
+        "description": "Check that the configured application can read its PostgreSQL migration ledger through the application pool.",
+        "operationId": "o11y.get_readiness",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "null"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:Unavailable"
+          }
+        },
+        "security": [],
+        "x-spiral-request-body": "json",
+        "x-spiral-request-type": null,
+        "x-spiral-response-body": "json",
+        "x-spiral-response-type": "()"
+      }
+    },
     "/api/sinks/list": {
       "post": {
         "description": "List visible sinks in the caller's current installation, filtering resource authorization before pagination.\n\nThis operation returns results in pages. To get the next page, send the `nextPageToken` value of the response as `pageToken` in a new request with the same parameters. When the response has no `nextPageToken`, there are no more pages. A page can have an empty `sinks` list before the last page.",

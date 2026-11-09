@@ -209,6 +209,9 @@ impl O11yApi for Application {
             version: env!("CARGO_PKG_VERSION").to_owned(),
         })
     }
+    async fn get_readiness(&self) -> Result<(), CallError<O11yError>> {
+        Err(O11yError::Unavailable {}.into())
+    }
 }
 
 /// Compose generated resource routes. Tenant operations fail closed until runtime configuration is supplied.
@@ -222,13 +225,14 @@ mod tests {
     use axum::http::{Request, StatusCode};
     use o11y_api::objects::HealthStatus;
     use o11y_api::{O11yApi as _, O11yClient};
+    use spiral_contract::call::CallError;
     use tokio::net::TcpListener;
     use tower::ServiceExt as _;
 
     use super::router;
 
     #[tokio::test]
-    async fn generated_client_reads_liveness_over_http() {
+    async fn unconfigured_liveness_and_readiness_over_http() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let server = tokio::spawn(async move { axum::serve(listener, router()).await.unwrap() });
@@ -236,6 +240,10 @@ mod tests {
         let response = client.get_health().await.unwrap();
         assert_eq!(response.status, HealthStatus::Alive);
         assert_eq!(response.version, env!("CARGO_PKG_VERSION"));
+        let Err(CallError::Service(error)) = client.get_readiness().await else {
+            panic!("unconfigured readiness must return the generated service error");
+        };
+        assert_eq!(error.status(), 503);
         server.abort();
     }
 

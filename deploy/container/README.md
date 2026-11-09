@@ -156,10 +156,11 @@ at the fixed standard OTLP service paths (for example,
 reverse proxy to the backend; do not route those paths through this HTTP SPA fallback or
 disable transport security on the Collector's credential extension.
 
-Nginx uses SIGQUIT for graceful shutdown. `/healthz` checks the static server only;
-`/api/health` checks the backend shell through the proxy. Neither is a readiness proof of
-live Spiral writes, queries, OAuth installation, or database availability. The image contains
-no deployment orchestration, service credentials or cloud configuration.
+Nginx uses SIGQUIT for graceful shutdown. `/healthz` checks the static server, and
+`/api/health` checks backend process liveness through the proxy. `/api/readiness` reports
+whether the configured backend can access its PostgreSQL state. See the
+[runtime reference](../../docs/runtime.md#database-and-runtime-boundaries) for probe timing
+and response codes.
 
 ## Local smoke qualification
 

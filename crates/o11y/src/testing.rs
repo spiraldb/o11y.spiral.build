@@ -64,7 +64,7 @@ impl Database {
         }
         panic!("isolated PostgreSQL did not start");
     }
-    fn dsn(&self) -> String {
+    pub(crate) fn dsn(&self) -> String {
         format!(
             "host=127.0.0.1 port={} user=postgres password=local-only-test dbname=postgres",
             self.port

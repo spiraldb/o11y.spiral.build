@@ -21,6 +21,12 @@ use reqwest_middleware::{
     ClientBuilder as HttpClientBuilder, Middleware, Next as HttpNext, Result as HttpResult,
 };
 #[cfg(unix)]
+use spiral::api::apps::objects::{Application as PlatformApplication, ApplicationConfiguration};
+#[cfg(unix)]
+use spiral::auth::{OAuth2TokenResponse, Token};
+#[cfg(unix)]
+use spiral_contract::error::ErrorEnvelope;
+#[cfg(unix)]
 use std::fs;
 #[cfg(unix)]
 use std::fs::OpenOptions;
@@ -500,6 +506,137 @@ fn key_file_permissions_are_checked_before_private_content_is_used() {
 }
 
 #[cfg(unix)]
+struct ApplicationKeyFixture(PathBuf);
+
+#[cfg(unix)]
+impl ApplicationKeyFixture {
+    fn create() -> Self {
+        // Published upstream test fixture, not an operator/user key.
+        let mut key: serde_json::Value = serde_json::from_str(include_str!("../../../../.upstream/spiraldb/lang/rust/spiral-auth/src/providers/testdata/rsa-private.jwk.json")).unwrap();
+        key["kid"] = "runtime-test-only".into();
+        let path = env::temp_dir().join(format!("o11y-runtime-test-key-{}.json", Uuid::new_v4()));
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&path)
+            .unwrap();
+        let fixture = Self(path);
+        file.write_all(serde_json::to_string(&key).unwrap().as_bytes())
+            .unwrap();
+        fixture
+    }
+}
+
+#[cfg(unix)]
+impl Drop for ApplicationKeyFixture {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn configured_readiness_tracks_database_fault_without_platform_requests() {
+    let pg = Database::start().await;
+    let platform = MockServer::start().await;
+    let key = ApplicationKeyFixture::create();
+    let mut values = configured();
+    values.insert("O11Y_APP_JWK_FILE", key.0.clone().into_os_string());
+    values.insert("O11Y_DATABASE_URL", pg.dsn().into());
+    for name in [
+        "O11Y_PLATFORM_API_URL",
+        "O11Y_PLATFORM_AUTH_URL",
+        "O11Y_SCANDAL_URL",
+    ] {
+        values.insert(name, platform.uri().into());
+    }
+    let config = config(&values).unwrap().unwrap();
+
+    // The loopback platform accepts this synthetic token for Application self only.
+    // Its JWT payload has exp=4102444800 for the SDK's token lifetime parser.
+    let token = Token::from("eyJhbGciOiJub25lIn0.eyJleHAiOjQxMDI0NDQ4MDB9.");
+    Mock::given(method("POST"))
+        .and(path("/oauth/token"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(OAuth2TokenResponse {
+                access_token: token,
+                token_type: "Bearer".into(),
+                expires_in: Some(300),
+                refresh_token: None,
+                resource: None,
+            }),
+        )
+        .mount(&platform)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/apps/self"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(PlatformApplication {
+                id: config.application_id.to_string(),
+                organization_id: "org_runtime".into(),
+                project_id: "project_runtime".into(),
+                status: ApplicationStatus::Active,
+                configuration: ApplicationConfiguration {
+                    allowed_cors_origins: None,
+                    audiences: None,
+                    background_identity: None,
+                    enabled: true,
+                    install_on_sign_in: None,
+                    jwks: None,
+                    jwt_bearer_issuers: None,
+                    name: "Runtime test".into(),
+                    redirect_on_update: None,
+                    redirect_uris: None,
+                    scopes: vec![],
+                    setup_url: None,
+                    visibility: None,
+                },
+            }),
+        )
+        .mount(&platform)
+        .await;
+
+    let app = build(config).await.unwrap();
+    assert_eq!(platform.received_requests().await.unwrap().len(), 2);
+    let probe = |path| {
+        app.clone()
+            .oneshot(HttpRequest::get(path).body(Body::empty()).unwrap())
+    };
+    let ready = probe("/api/readiness").await.unwrap();
+    assert_eq!(ready.status(), StatusCode::OK);
+    assert_eq!(to_bytes(ready.into_body(), 32).await.unwrap(), "null");
+
+    // This lock conflicts with the readiness query's AccessShareLock. A separate
+    // session holds it past the configured operation lock timeout.
+    let mut blocker = pg.client().await;
+    let transaction = blocker.transaction().await.unwrap();
+    transaction
+        .batch_execute("LOCK TABLE o11y_state_migrations IN ACCESS EXCLUSIVE MODE")
+        .await
+        .unwrap();
+    let unavailable = timeout(Duration::from_secs(3), probe("/api/readiness"))
+        .await
+        .expect("readiness must return while the ledger is locked")
+        .unwrap();
+    assert_eq!(unavailable.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let error: ErrorEnvelope =
+        serde_json::from_slice(&to_bytes(unavailable.into_body(), 4096).await.unwrap()).unwrap();
+    assert!(!error.error_instance_id.is_empty());
+    assert_eq!(
+        error,
+        O11yError::Unavailable {}.envelope(error.error_instance_id.clone())
+    );
+    assert_eq!(probe("/api/health").await.unwrap().status(), StatusCode::OK);
+
+    transaction.rollback().await.unwrap();
+    let ready_again = probe("/api/readiness").await.unwrap();
+    assert_eq!(ready_again.status(), StatusCode::OK);
+    assert_eq!(to_bytes(ready_again.into_body(), 32).await.unwrap(), "null");
+    assert_eq!(platform.received_requests().await.unwrap().len(), 2);
+}
+
+#[cfg(unix)]
 #[tokio::test]
 async fn rejected_application_credentials_never_fall_back_to_database_or_personal_auth() {
     let server = MockServer::start().await;
@@ -509,22 +646,9 @@ async fn rejected_application_credentials_never_fall_back_to_database_or_persona
         .expect(2)
         .mount(&server)
         .await;
-    // Published upstream test fixture, not an operator/user key.
-    let mut key: serde_json::Value = serde_json::from_str(include_str!("../../../../.upstream/spiraldb/lang/rust/spiral-auth/src/providers/testdata/rsa-private.jwk.json")).unwrap();
-    key["kid"] = "runtime-test-only".into();
-    let file_path =
-        env::temp_dir().join(format!("o11y-runtime-rejected-key-{}.json", Uuid::new_v4()));
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&file_path)
-        .unwrap();
-    file.write_all(serde_json::to_string(&key).unwrap().as_bytes())
-        .unwrap();
-    drop(file);
+    let key = ApplicationKeyFixture::create();
     let mut values = configured();
-    values.insert("O11Y_APP_JWK_FILE", file_path.clone().into_os_string());
+    values.insert("O11Y_APP_JWK_FILE", key.0.clone().into_os_string());
     values.insert(
         "O11Y_DATABASE_URL",
         "host=127.0.0.1 port=1 user=unused".into(),
@@ -543,7 +667,6 @@ async fn rejected_application_credentials_never_fall_back_to_database_or_persona
         };
         assert!(matches!(result, Err(RuntimeError::Platform)));
     }
-    fs::remove_file(file_path).unwrap();
     assert_eq!(observed.load(Ordering::SeqCst), 1);
     assert_eq!(server.received_requests().await.unwrap().len(), 2);
 }

@@ -416,6 +416,24 @@ impl O11yClient {
         serde_json::from_slice(&bytes)
             .map_err(|_| CallError::protocol_response(status, "invalid JSON response"))
     }
+    /// Check that the configured application can read its PostgreSQL migration ledger through the application pool.
+    pub async fn get_readiness_http(&self) -> Result<(), CallError<O11yError>> {
+        let mut url = self.base.clone();
+        {
+            let mut path = url.path_segments_mut().map_err(|_| {
+                CallError::<O11yError>::protocol("base URL cannot contain path segments")
+            })?;
+            path.pop_if_empty();
+            path.push("api");
+            path.push("readiness");
+        }
+        let builder = self.http.get(url).header("accept", "application/json");
+        let response = self.send(builder, "application/json").await?;
+        let status = response.status().as_u16();
+        let bytes = bounded_body(response, 8 * 1024 * 1024).await?;
+        serde_json::from_slice(&bytes)
+            .map_err(|_| CallError::protocol_response(status, "invalid JSON response"))
+    }
     /// Read a sink after checking the caller's current delegated access to its destination.
     pub async fn get_sink_http(
         &self,
@@ -1068,6 +1086,10 @@ impl O11yApi for O11yClient {
     }
     async fn get_health(&self) -> Result<HealthResponse, CallError<O11yError>> {
         let response = Self::get_health_http(self).await?;
+        Ok(response)
+    }
+    async fn get_readiness(&self) -> Result<(), CallError<O11yError>> {
+        let response = Self::get_readiness_http(self).await?;
         Ok(response)
     }
     async fn get_sink(

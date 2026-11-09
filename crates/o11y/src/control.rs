@@ -946,6 +946,12 @@ impl O11yApi for ControlPlane {
     async fn get_health(&self) -> ApiResult<HealthResponse> {
         self.get_health_inner().await.map_err(Into::into)
     }
+    async fn get_readiness(&self) -> ApiResult<()> {
+        self.database
+            .check_readiness()
+            .await
+            .map_err(|_| unavailable().into())
+    }
     async fn get_sink(&self, auth: AuthHeader, id: SinkId) -> ApiResult<Sink> {
         self.get_sink_inner(auth, id).await.map_err(Into::into)
     }
