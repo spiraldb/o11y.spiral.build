@@ -1,8 +1,8 @@
-//! Synchronous, conventional at-least-once logs storage through public Spiral APIs.
+//! Bounded, conventional at-least-once logs storage through public Spiral APIs.
 //!
-//! A host supplies an authorized target and a freshly authenticated sink snapshot. Success
-//! means the Table append and Catalog publish returned successfully. Ambiguous failures may
-//! produce duplicate logs when the Collector retries. No broker or publication journal exists.
+//! A host supplies an authorized target and an immutable sink snapshot. For nonempty writes,
+//! success means the Table append and Catalog publish returned successfully. Ambiguous failures
+//! may produce duplicate logs when the caller retries. The host owns admission and retries.
 
 mod append_schema;
 use append_schema::align_append;
@@ -24,11 +24,14 @@ pub use resource_columns::{
 };
 use resource_columns::{project_resource_columns, validate_promotion_processor};
 
+mod log_write;
 mod projection;
 mod query;
 mod traces;
 mod traces_projection;
 mod traces_query;
+pub use log_write::{LogWrite, LogWriteSize, MAX_LOG_WRITES, log_write_size};
+use projection::project_log_writes;
 pub use projection::{logs_schema, project_logs};
 pub use query::*;
 pub use traces::SpiralTracesWriter;
@@ -126,7 +129,6 @@ impl SpiralLogsWriter {
     /// Await append then Catalog publication. The host bounds concurrent calls and the entire
     /// future with its request deadline. A timeout must never be converted into success.
     pub async fn publish(&self, snapshot: &SinkSnapshot, logs: &Logs) -> Result<(), StorageError> {
-        self.validate_snapshot(snapshot)?;
         let ingested_at = u64::try_from(
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -134,7 +136,26 @@ impl SpiralLogsWriter {
                 .as_nanos(),
         )
         .map_err(|_| StorageError::Unavailable)?;
-        let batch = project_logs(logs, snapshot, ingested_at)?;
+        self.publish_batch(
+            snapshot,
+            &[LogWrite {
+                logs,
+                accepted_at_unix_nanos: ingested_at,
+            }],
+        )
+        .await
+    }
+
+    /// Append and publish a bounded group from one immutable sink snapshot in a single Catalog
+    /// commit. The host is responsible for grouping requests that were accepted with this snapshot.
+    /// Retrying after an unknown publication outcome may duplicate already published rows.
+    pub async fn publish_batch(
+        &self,
+        snapshot: &SinkSnapshot,
+        writes: &[LogWrite<'_>],
+    ) -> Result<(), StorageError> {
+        self.validate_snapshot(snapshot)?;
+        let batch = project_log_writes(writes, snapshot)?;
         if batch.num_rows() == 0 {
             return Ok(());
         }
@@ -148,8 +169,12 @@ impl SpiralLogsWriter {
             return Err(StorageError::NotFound);
         }
         let target_schema = table.schema().await.map_err(storage_error)?;
-        let batch =
-            project_resource_columns(logs, batch, &target_schema, &self.resource_promotions)?;
+        let batch = project_resource_columns(
+            writes.iter().map(|write| write.logs),
+            batch,
+            &target_schema,
+            &self.resource_promotions,
+        )?;
         let next = table.append(batch).await.map_err(storage_error)?;
         let mut commit = head.commit();
         commit

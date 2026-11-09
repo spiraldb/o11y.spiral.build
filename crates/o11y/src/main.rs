@@ -7,10 +7,11 @@ use tokio::net::TcpListener;
 async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
     let mut arguments = env::args_os().skip(1);
     if let Some(mode) = arguments.next() {
-        if mode != "rules-worker" || arguments.next().is_some() {
-            return Err("usage: o11y [rules-worker]".into());
+        match mode.to_str().filter(|_| arguments.next().is_none()) {
+            Some("rules-worker") => o11y::runtime::run_configured_rules_worker(shutdown()).await?,
+            Some("logs-worker") => o11y::runtime::run_configured_logs_worker(shutdown()).await?,
+            _ => return Err("usage: o11y [rules-worker|logs-worker]".into()),
         }
-        o11y::runtime::run_configured_rules_worker(shutdown()).await?;
         return Ok(());
     }
     let bind = env::var("O11Y_BIND").unwrap_or_else(|_| "127.0.0.1:8080".to_owned());
