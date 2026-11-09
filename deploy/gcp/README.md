@@ -111,11 +111,15 @@ replace the pending job while the active release runs to completion. The pending
 a newer qualified source even if an older CI run queued it.
 [GitHub Actions concurrency](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency).
 
-The deploy job reads the exact revision serving 100% of traffic and skips a source already
-deployed. It requires a forward Git ancestry relationship before building or staging. New
-revisions record their full release SHA in `o11y-release-sha`. Previously deployed revisions
-resolve their recorded short SHA against Git history. Leave the qualification branch managed
-by CI.
+The deploy job reads the exact revision serving 100% of traffic. If it already serves the
+qualified source, the job checks public readiness and docs and skips the build. It requires
+a forward Git ancestry relationship before building or staging a newer source. New revisions
+record their full release SHA in `o11y-release-sha`, which the job verifies on the candidate
+revision before promotion. Previously deployed revisions resolve their recorded short SHA
+against Git history.
+
+Leave the qualification branch managed by CI. If a run stops after qualification but before
+a deployment job queues, rerun that workflow to queue the latest qualified source.
 
 The job builds and smoke-tests both images, then stages their digests in a tagged revision
 with zero service traffic. It checks the tagged revision's database readiness and docs before

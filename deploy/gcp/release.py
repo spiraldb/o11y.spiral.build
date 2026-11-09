@@ -408,7 +408,8 @@ def revision_source(config: Config, cloud: CloudRun, name: str) -> str:
 def needs_release(config: Config, cloud: CloudRun, traffic: tuple[Route, ...]) -> bool:
     previous_sha = revision_source(config, cloud, serving(traffic))
     if previous_sha == config.sha:
-        sys.stdout.write("The qualified source is already serving.\n")
+        smoke(config.origin)
+        sys.stdout.write("The qualified source is already serving and passed origin smoke.\n")
         return False
     command(
         ["git", "merge-base", "--is-ancestor", previous_sha, config.sha],
@@ -517,7 +518,6 @@ def release(config: Config, cloud: CloudRun) -> None:
         or tuple(route for route in candidate_routes if route.tag != tag) != previous_routes
         or len(tagged) != 1
         or tagged[0].get("percent", 0) != 0
-        or candidate["template"].get("labels", {}).get(RELEASE_SHA_LABEL) != config.sha
     ):
         raise ReleaseError("staged service or traffic changed unexpectedly")
     revision = config.revision(tagged[0]["revision"])
@@ -538,6 +538,8 @@ def release(config: Config, cloud: CloudRun) -> None:
     if not tagged_origin.startswith(f"https://{tag}---") or not tagged_origin.endswith(".run.app"):
         raise ReleaseError("unexpected Cloud Run traffic tag URL")
     try:
+        if cloud.revision(revision).get("labels", {}).get(RELEASE_SHA_LABEL) != config.sha:
+            raise ReleaseError("staged revision does not have the exact release source")
         candidate_docs = smoke(tagged_origin)
     except ReleaseError as error:
         raise ReleaseError(

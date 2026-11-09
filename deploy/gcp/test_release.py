@@ -45,6 +45,7 @@ class FakeCloud:
         self.updates = []
         self.version = 1
         self.source_sha = OLDER_SHA
+        self.staged_source_sha = None
         self.data = {
             "name": CONFIG.name,
             "uid": "approved-service",
@@ -104,11 +105,14 @@ class FakeCloud:
         return copy.deepcopy(self.data)
 
     def revision(self, name):
+        if name == CANDIDATE.revision and self.staged:
+            return {"labels": {release.RELEASE_SHA_LABEL: self.staged_source_sha}}
         assert name == PREVIOUS.revision, "source must come from the revision serving traffic"
         return {"labels": {release.RELEASE_SHA_LABEL: self.source_sha}}
 
     def stage(self, tag):
         self.staged.append(tag)
+        self.staged_source_sha = SHA
         self.advance_etag()
         self.data["terminalCondition"]["state"] = release.SUCCEEDED
         self.data["latestReadyRevision"] = f"{CONFIG.name}/revisions/{CANDIDATE.revision}"
@@ -138,11 +142,26 @@ class ReleaseTest(unittest.TestCase):
             release.release(CONFIG, cloud)
         return git
 
-    def test_already_serving_source_skips_staging(self):
+    def test_already_serving_source_smokes_origin_and_skips_staging(self):
         cloud = FakeCloud()
         cloud.source_sha = SHA
-        git = self.run_release(cloud, self.fail)
+        origins = []
+        git = self.run_release(cloud, origins.append)
         git.assert_not_called()
+        self.assertEqual(origins, [ORIGIN])
+        self.assertEqual(cloud.staged, [])
+        self.assertEqual(cloud.updates, [])
+
+    def test_already_serving_source_surfaces_a_failed_origin_smoke(self):
+        cloud = FakeCloud()
+        cloud.source_sha = SHA
+
+        def unhealthy(origin):
+            self.assertEqual(origin, ORIGIN)
+            raise release.ReleaseError("unhealthy origin")
+
+        with self.assertRaisesRegex(release.ReleaseError, "unhealthy origin"):
+            self.run_release(cloud, unhealthy)
         self.assertEqual(cloud.staged, [])
         self.assertEqual(cloud.updates, [])
 
@@ -187,14 +206,16 @@ class ReleaseTest(unittest.TestCase):
 
         def stage_with_wrong_source(tag):
             stage(tag)
-            cloud.data["template"]["labels"][release.RELEASE_SHA_LABEL] = OLDER_SHA
+            cloud.staged_source_sha = OLDER_SHA
 
         with (
             patch.object(cloud, "stage", side_effect=stage_with_wrong_source),
-            self.assertRaisesRegex(release.ReleaseError, "staged service or traffic changed"),
+            self.assertRaisesRegex(
+                release.ReleaseError, "staged revision does not have the exact release source"
+            ),
         ):
             self.run_release(cloud, self.fail)
-        self.assertEqual(cloud.updates, [])
+        self.assertEqual(cloud.updates, [tuple(sorted((PREVIOUS, TAGGED)))])
 
     def test_success_promotes_exact_pair_and_preserves_other_tags(self):
         cloud = FakeCloud()
