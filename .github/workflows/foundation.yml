@@ -31,6 +31,10 @@ jobs:
           npm run build
   rust-and-contracts:
     runs-on: ubuntu-latest
+    env:
+      # Leave runner disk space for the PostgreSQL test containers.
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
     steps:
       - uses: actions/checkout@v4
       - name: Read pinned Spiral revision
