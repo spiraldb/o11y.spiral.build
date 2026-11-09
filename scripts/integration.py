@@ -27,8 +27,8 @@ ROOT = Path(__file__).resolve().parents[1]
 OWNER = "build.spiral.o11y.local-run"
 
 
-def docker(*args: str) -> str:
-    return subprocess.check_output(["docker", *args], text=True).strip()
+def docker(*args: str, timeout: int | None = None) -> str:
+    return subprocess.check_output(["docker", *args], text=True, timeout=timeout).strip()
 
 
 def compose(state: Path, *args: str) -> str:
@@ -239,8 +239,11 @@ async def smoke(state: Path) -> None:
     assert (await js.get_msg(stream, seq=1)).data == payload
     await nc.close()
     # Abrupt process death, retain the same named volume; not a host/power crash.
-    compose(state, "kill", "-s", "SIGKILL", "nats")
-    compose(state, "up", "-d", "nats")
+    nats_container = compose(state, "ps", "--quiet", "nats")
+    docker("kill", "--signal", "SIGKILL", nats_container)
+    # A signal can return before Docker records the exit, so Compose may still see it running.
+    docker("wait", nats_container, timeout=30)
+    compose(state, "up", "-d", "--wait", "--wait-timeout", "90", "nats")
     nc = await connect_nats(state)
     js = nc.jetstream()
     after = await wait_stream_ready(js, stream)
