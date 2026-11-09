@@ -534,6 +534,60 @@
       "type": "object",
       "x-spiral-kind": "object"
     },
+    "o11y.CollectorProducerCompletion": {
+      "additionalProperties": false,
+      "description": "The sink and Workload are returned after the approved producer is saved.",
+      "properties": {
+        "sink": {
+          "$ref": "#/components/schemas/o11y.Sink"
+        },
+        "workloadId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sink",
+        "workloadId"
+      ],
+      "type": "object",
+      "x-spiral-kind": "object"
+    },
+    "o11y.CollectorProducerInteraction": {
+      "additionalProperties": false,
+      "properties": {
+        "expiresAt": {
+          "type": "string"
+        },
+        "requestId": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "studioUrl": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "expiresAt",
+        "requestId",
+        "studioUrl"
+      ],
+      "type": "object",
+      "x-spiral-kind": "object"
+    },
+    "o11y.CompleteCollectorProducerRequest": {
+      "additionalProperties": false,
+      "description": "Apply the receipt only to the sink configuration the user started from.",
+      "properties": {
+        "expectedRevision": {
+          "$ref": "#/components/schemas/o11y.SinkRevision"
+        }
+      },
+      "required": [
+        "expectedRevision"
+      ],
+      "type": "object",
+      "x-spiral-kind": "object"
+    },
     "o11y.ConfigureLogResourceColumnRequest": {
       "additionalProperties": false,
       "description": "Add one immutable resource-string mapping at the expected sink revision. The addressed native column must begin attr_ and have at most 64 ASCII characters; the exact nonempty attribute key has at most 1024 UTF8 bytes. A compatible existing nullable UTF8 column may be adopted for future writes. A matching retry returns current configuration without redefining it.",
@@ -2747,6 +2801,21 @@
       "type": "object",
       "x-spiral-kind": "object"
     },
+    "o11y.StartCollectorProducerRequest": {
+      "additionalProperties": false,
+      "description": "Bind the Studio return to this browser attempt. An unchanged retry uses the same state.",
+      "properties": {
+        "state": {
+          "format": "uuid",
+          "type": "string"
+        }
+      },
+      "required": [
+        "state"
+      ],
+      "type": "object",
+      "x-spiral-kind": "object"
+    },
     "o11y.SummarizeLogsRequest": {
       "additionalProperties": false,
       "description": "Count records matching the same window and filters as SearchLogsRequest, without a row limit. bucketCount equal-width buckets cover the window, from 1 to 240 (default 60); each record is counted in the bucket of the log time used for window filtering. Inspection is bounded; truncation reports a partial summary over the records inspected before a bound.",
@@ -3036,6 +3105,37 @@
   "services": [
     {
       "endpoints": [
+        {
+          "auth": "bearer",
+          "description": "Read the originating installation's Action receipt and add the approved producer with delegated sink write access.",
+          "error": "O11YError",
+          "errors": [
+            "O11Y:Unauthenticated",
+            "O11Y:NotFound",
+            "O11Y:InvalidArgument",
+            "O11Y:Conflict",
+            "O11Y:Unavailable",
+            "O11Y:DeadlineExceeded"
+          ],
+          "method": "PUT",
+          "name": "complete_collector_producer",
+          "paginationExemption": "One sink with at most 64 configured producer identities.",
+          "path": "/api/sinks/{sink_id}/collector-producers/{request_id}",
+          "pathParameters": [
+            {
+              "name": "sink_id",
+              "type": "SinkId"
+            },
+            {
+              "name": "request_id",
+              "type": "Uuid"
+            }
+          ],
+          "request": "CompleteCollectorProducerRequest",
+          "requestBody": "json",
+          "response": "CollectorProducerCompletion",
+          "responseBody": "json"
+        },
         {
           "auth": "bearer",
           "description": "Add a resource-string column after current delegated logs Table write authority. Publish the nullable schema addition before retaining the new app revision. If config persistence fails, a nullable unconfigured column may remain; an exact retry is safe. No historical backfill or cross-store atomicity is implied.",
@@ -3623,6 +3723,32 @@
           "request": "SearchTracesRequest",
           "requestBody": "json",
           "response": "SearchTracesResponse",
+          "responseBody": "json"
+        },
+        {
+          "auth": "bearer",
+          "description": "Request a Studio review to configure an existing Workload for this sink's exact audience.",
+          "error": "O11YError",
+          "errors": [
+            "O11Y:Unauthenticated",
+            "O11Y:NotFound",
+            "O11Y:InvalidArgument",
+            "O11Y:Conflict",
+            "O11Y:Unavailable",
+            "O11Y:DeadlineExceeded"
+          ],
+          "method": "POST",
+          "name": "start_collector_producer",
+          "path": "/api/sinks/{sink_id}/collector-producers",
+          "pathParameters": [
+            {
+              "name": "sink_id",
+              "type": "SinkId"
+            }
+          ],
+          "request": "StartCollectorProducerRequest",
+          "requestBody": "json",
+          "response": "CollectorProducerInteraction",
           "responseBody": "json"
         },
         {

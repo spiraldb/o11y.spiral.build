@@ -28,6 +28,12 @@ export type O11yAlertRulesResponse = { rules: Array<O11yAlertRule>; };
 
 export type O11yAlertSourceProvenance = { engine: string; mapping: string; protocolVersion: number; sinkRevision: O11ySinkRevision; tableId: string; versionId: string; };
 
+export type O11yCollectorProducerCompletion = { sink: O11ySink; workloadId: string; };
+
+export type O11yCollectorProducerInteraction = { expiresAt: string; requestId: string; studioUrl: string; };
+
+export type O11yCompleteCollectorProducerRequest = { expectedRevision: O11ySinkRevision; };
+
 export type O11yConfigureLogResourceColumnRequest = { attributeKey: string; expectedRevision: O11ySinkRevision; };
 
 export type O11yCreateAlertRuleRequest = { sinkId: O11ySinkId; spec: O11yAlertRuleSpec; };
@@ -147,6 +153,8 @@ export type O11ySinkReference = { id: O11ySinkId; revision: O11ySinkRevision; };
 export type O11ySinkRevision = string;
 
 export type O11ySpanRow = { endTimeUnixNano: string; flags: number; ingestedAtUnixNano: string; kind: number; name: string; parentSpanId: string; serviceName?: (string) | (null); spanId: string; startTimeUnixNano: string; statusCode?: (number) | (null); statusMessage?: (string) | (null); traceId: string; };
+
+export type O11yStartCollectorProducerRequest = { state: string; };
 
 export type O11ySummarizeLogsRequest = { bodyContains?: (string) | (null); bucketCount?: (number) | (null); endTimeUnixNano: string; minimumSeverity?: (number) | (null); resourceFilters?: (Array<O11yLogResourceFilter>) | (null); serviceName?: (string) | (null); spanId?: (string) | (null); startTimeUnixNano: string; traceId?: (string) | (null); };
 

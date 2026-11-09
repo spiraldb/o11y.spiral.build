@@ -9,6 +9,11 @@ export class O11yClient extends RawClient {
     super(baseUrl, options, decodeO11yError);
   }
 
+  /** PUT /api/sinks/{sink_id}/collector-producers/{request_id}. */
+  completeCollectorProducer(sinkId: Types.O11ySinkId, requestId: string, request: Types.O11yCompleteCollectorProducerRequest, options: CallOptions = {}): Promise<Types.O11yCollectorProducerCompletion> {
+    return this.request<Types.O11yCollectorProducerCompletion>("PUT", `/api/sinks/${encodePathSegment(String(sinkId))}/collector-producers/${encodePathSegment(String(requestId))}`, request, { ...options, authenticated: true });
+  }
+
   /** PUT /api/sinks/{sink_id}/logs/columns/{column_name}. */
   configureLogResourceColumn(sinkId: Types.O11ySinkId, columnName: string, request: Types.O11yConfigureLogResourceColumnRequest, options: CallOptions = {}): Promise<Types.O11yLogResourceColumnsResponse> {
     return this.request<Types.O11yLogResourceColumnsResponse>("PUT", `/api/sinks/${encodePathSegment(String(sinkId))}/logs/columns/${encodePathSegment(String(columnName))}`, request, { ...options, authenticated: true });
@@ -141,6 +146,11 @@ export class O11yClient extends RawClient {
   /** POST /api/sinks/{sink_id}/traces/search. */
   searchTraces(sinkId: Types.O11ySinkId, request: Types.O11ySearchTracesRequest, options: CallOptions = {}): Promise<Types.O11ySearchTracesResponse> {
     return this.request<Types.O11ySearchTracesResponse>("POST", `/api/sinks/${encodePathSegment(String(sinkId))}/traces/search`, request, { ...options, authenticated: true });
+  }
+
+  /** POST /api/sinks/{sink_id}/collector-producers. */
+  startCollectorProducer(sinkId: Types.O11ySinkId, request: Types.O11yStartCollectorProducerRequest, options: CallOptions = {}): Promise<Types.O11yCollectorProducerInteraction> {
+    return this.request<Types.O11yCollectorProducerInteraction>("POST", `/api/sinks/${encodePathSegment(String(sinkId))}/collector-producers`, request, { ...options, authenticated: true });
   }
 
   /** POST /api/sinks/{sink_id}/logs/summary. */

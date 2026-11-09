@@ -13,10 +13,15 @@ use spiral_contract_axum::{
     Authorization, ContractPath, EmptyRequest, RequestError, StrictJson, json_response,
 };
 use std::sync::Arc;
+use uuid::Uuid;
 
 /// Mount declared endpoints and forward their declared Authorization header.
 pub fn router<S: O11yApi + ?Sized>(service: Arc<S>) -> Router {
     Router::new()
+        .route(
+            "/api/sinks/{sink_id}/collector-producers/{request_id}",
+            put(handle_complete_collector_producer::<S>),
+        )
         .route(
             "/api/sinks/{sink_id}/logs/columns/{column_name}",
             put(handle_configure_log_resource_column::<S>),
@@ -95,6 +100,10 @@ pub fn router<S: O11yApi + ?Sized>(service: Arc<S>) -> Router {
             post(handle_search_traces::<S>),
         )
         .route(
+            "/api/sinks/{sink_id}/collector-producers",
+            post(handle_start_collector_producer::<S>),
+        )
+        .route(
             "/api/sinks/{sink_id}/logs/summary",
             post(handle_summarize_logs::<S>),
         )
@@ -104,6 +113,18 @@ pub fn router<S: O11yApi + ?Sized>(service: Arc<S>) -> Router {
         )
         .route("/api/sinks/{sink_id}", patch(handle_update_sink::<S>))
         .with_state(service)
+}
+
+async fn handle_complete_collector_producer<S: O11yApi + ?Sized>(
+    State(service): State<Arc<S>>,
+    Authorization(auth_header): Authorization,
+    ContractPath((sink_id, request_id)): ContractPath<(SinkId, Uuid)>,
+    StrictJson(request): StrictJson<CompleteCollectorProducerRequest>,
+) -> Result<Response, RequestError> {
+    let result = service
+        .complete_collector_producer(auth_header, sink_id, request_id, request)
+        .await;
+    Ok(json_response(result))
 }
 
 async fn handle_configure_log_resource_column<S: O11yApi + ?Sized>(
@@ -348,6 +369,18 @@ async fn handle_search_traces<S: O11yApi + ?Sized>(
     StrictJson(request): StrictJson<SearchTracesRequest>,
 ) -> Result<Response, RequestError> {
     let result = service.search_traces(auth_header, sink_id, request).await;
+    Ok(json_response(result))
+}
+
+async fn handle_start_collector_producer<S: O11yApi + ?Sized>(
+    State(service): State<Arc<S>>,
+    Authorization(auth_header): Authorization,
+    ContractPath((sink_id,)): ContractPath<(SinkId,)>,
+    StrictJson(request): StrictJson<StartCollectorProducerRequest>,
+) -> Result<Response, RequestError> {
+    let result = service
+        .start_collector_producer(auth_header, sink_id, request)
+        .await;
     Ok(json_response(result))
 }
 

@@ -1,6 +1,7 @@
 //! Delegated resource API implementation. Generated contracts own every wire object.
 mod log_columns;
 mod log_summary;
+mod producer_actions;
 use std::ops::Deref;
 use std::time::{Duration, Instant};
 
@@ -10,6 +11,7 @@ use o11y_admission::{AdmissionGate, AdmissionKey, AdmissionLimits, AdmissionPerm
 use o11y_api::O11yApi;
 use o11y_api::objects::{
     AlertRule, AlertRuleEvaluationResponse, AlertRuleId, AlertRulesResponse,
+    CollectorProducerCompletion, CollectorProducerInteraction, CompleteCollectorProducerRequest,
     ConfigureLogResourceColumnRequest, CreateAlertRuleRequest, CreateSinkRequest,
     DeleteAlertRuleRequest, DescribeMetricRequest, DiscoverMetricNamesRequest,
     DiscoverMetricNamesResponse, EditableSinkLifecycle, EnableMetricsRequest, EnableTracesRequest,
@@ -21,8 +23,8 @@ use o11y_api::objects::{
     QueryMetricRangeRequest, QueryMetricRangeResponse, SearchLogsRequest, SearchLogsResponse,
     SearchMetricPointsRequest, SearchMetricPointsResponse, SearchTracesRequest,
     SearchTracesResponse, Sink, SinkId, SinkLifecycle as WireLifecycle, SinkPage, SpanRow,
-    SummarizeLogsRequest, SummarizeLogsResponse, TraceDestination, TraceOrder, TraceTruncation,
-    UpdateAlertRuleRequest, UpdateSinkRequest,
+    StartCollectorProducerRequest, SummarizeLogsRequest, SummarizeLogsResponse, TraceDestination,
+    TraceOrder, TraceTruncation, UpdateAlertRuleRequest, UpdateSinkRequest,
 };
 use o11y_auth::{DelegatedAuthError, DelegatedAuthenticator, DelegatedContext};
 use o11y_model::{
@@ -43,6 +45,8 @@ use spiral::api::scandal::objects::ScandalError;
 use spiral::{Error as SdkError, PublishError, ScanOptions, Table};
 use spiral_contract::auth::AuthHeader;
 use spiral_contract::call::CallError;
+
+use self::producer_actions::ProducerActions;
 use tokio::time::{timeout, timeout_at};
 use uuid::Uuid;
 
@@ -82,6 +86,7 @@ pub struct ControlPlane {
     authenticator: DelegatedAuthenticator,
     database: PostgresSinkDatabase,
     query_host: Option<QueryHost>,
+    producer_actions: Option<ProducerActions>,
     admission: AdmissionGate,
 }
 impl ControlPlane {
@@ -90,6 +95,7 @@ impl ControlPlane {
             authenticator,
             database,
             query_host: None,
+            producer_actions: None,
             admission: AdmissionGate::new(AdmissionLimits {
                 global: 32,
                 per_installation: 8,
@@ -1007,6 +1013,27 @@ impl O11yApi for ControlPlane {
         request: UpdateSinkRequest,
     ) -> ApiResult<Sink> {
         self.update_sink_inner(auth, id, request)
+            .await
+            .map_err(Into::into)
+    }
+    async fn start_collector_producer(
+        &self,
+        auth: AuthHeader,
+        sink_id: SinkId,
+        request: StartCollectorProducerRequest,
+    ) -> ApiResult<CollectorProducerInteraction> {
+        self.start_collector_producer_inner(auth, sink_id, request)
+            .await
+            .map_err(Into::into)
+    }
+    async fn complete_collector_producer(
+        &self,
+        auth: AuthHeader,
+        sink_id: SinkId,
+        request_id: Uuid,
+        request: CompleteCollectorProducerRequest,
+    ) -> ApiResult<CollectorProducerCompletion> {
+        self.complete_collector_producer_inner(auth, sink_id, request_id, request)
             .await
             .map_err(Into::into)
     }

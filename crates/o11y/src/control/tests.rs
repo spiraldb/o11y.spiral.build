@@ -4,6 +4,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use o11y_api::objects::LogResourceFilter;
 use o11y_api::{O11yClient, server};
 use o11y_model::{ClientId, InstallationScope, OrgId};
+use serde_json::json;
+use spiral::api::actions::{
+    ActionDefinition, ActionDefinitionRef, ActionInteraction, ActionOutcome, ActionRequest,
+    ActionSucceeded,
+};
 use spiral::api::apps::objects::{InstallationStatus, InstallationSummary, UserInstallation};
 use spiral::api::authorization::objects::{
     CallerUserIdentity, DelegatedUserInfo, PermissionBatch, PermissionBatchRequest,
@@ -22,10 +27,11 @@ use tokio::time::timeout;
 use url::Url;
 use wiremock::{
     Mock, MockServer, Request as MockRequest, ResponseTemplate,
-    matchers::{body_json, header, method, path},
+    matchers::{body_json, body_string_contains, header, method, path},
 };
 
 use super::*;
+use crate::runtime::InstallationClients;
 use crate::testing::Database;
 
 const PROJECT: &str = "project_control";
@@ -237,6 +243,7 @@ impl Fixture {
                         project_id: PROJECT.into(),
                         root_uri: "s3://fixture/root".into(),
                         seq_no: 1_u64.into(),
+                        state: None,
                     })
                 } else {
                     ResponseTemplate::new(404)
@@ -260,7 +267,12 @@ impl Fixture {
         .unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
-        let backend = Arc::new(ControlPlane::new(authenticator, db.clone()));
+        let backend = Arc::new(
+            ControlPlane::new(authenticator, db.clone()).with_producer_actions(
+                "https://o11y.example".to_owned(),
+                InstallationClients::test_fixture(Url::parse(&platform.uri()).unwrap()),
+            ),
+        );
         let service = backend.clone();
         let server = tokio::spawn(async move {
             axum::serve(listener, server::router(service))
@@ -1283,3 +1295,176 @@ mod log_columns_tests;
 
 #[path = "alert_rules_tests.rs"]
 mod alert_rules_tests;
+
+#[tokio::test]
+async fn collector_action_uses_the_installation_and_exact_sink_then_applies_one_revision() {
+    let fixture = Fixture::new().await;
+    let sink_id = fixture.named[1].sink.snapshot.reference.id.clone();
+    let other_sink = fixture.named[2].sink.snapshot.reference.id.clone();
+    let request_id = Uuid::new_v4();
+    let state = Uuid::new_v4();
+    let audience = format!("https://o11y.example/sinks/{}", sink_id.0);
+    let definition = ActionDefinitionRef {
+        id: "workloads.add_audience".to_owned(),
+        version: 1,
+    };
+    // The SDK reads JWT expiry before it uses the fixture token.
+    let token = "eyJhbGciOiJub25lIn0.eyJleHAiOjQxMDI0NDQ4MDB9.fixture";
+    let proof = format!("Bearer {token}");
+
+    Mock::given(method("POST"))
+        .and(path("/oauth/token"))
+        .and(body_string_contains("client_id=inst_control"))
+        .and(body_string_contains("assertion=app-fixture-assertion"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "access_token": token,
+            "token_type": "Bearer",
+            "expires_in": 300,
+        })))
+        .mount(&fixture.platform)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(
+            "/api/actions/definitions/workloads.add_audience/versions/1",
+        ))
+        .and(header("authorization", proof.as_str()))
+        .respond_with(ResponseTemplate::new(200).set_body_json(ActionDefinition {
+            definition: definition.clone(),
+            input_schema: json!({}),
+            result_schema: json!({}),
+        }))
+        .mount(&fixture.platform)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/actions/requests"))
+        .and(header("authorization", proof.as_str()))
+        .and(body_json(json!({
+            "definition": definition,
+            "inputs": { "audience": audience },
+            "idempotencyKey": format!("o11y-collector/{}/{state}", sink_id.0),
+            "state": state,
+            "reason": "Allow an OpenTelemetry Collector to send telemetry to this sink.",
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(ActionRequest {
+            id: request_id,
+            definition: definition.clone(),
+            interaction: Some(ActionInteraction {
+                studio_url: format!("https://studio.example/actions/{request_id}"),
+                expires_at: "2026-12-01T00:00:00Z".to_owned(),
+            }),
+            outcome: None,
+        }))
+        .expect(1)
+        .mount(&fixture.platform)
+        .await;
+
+    let started = fixture
+        .client
+        .start_collector_producer(
+            auth("delegate-a"),
+            sink_id.clone(),
+            StartCollectorProducerRequest { state },
+        )
+        .await
+        .unwrap();
+    assert_eq!(started.request_id, request_id);
+    let finished = CompleteCollectorProducerRequest {
+        expected_revision: SinkRevision(1.into()),
+    };
+    let receipt = ActionRequest {
+        id: request_id,
+        definition,
+        interaction: None,
+        outcome: Some(ActionOutcome::Succeeded(ActionSucceeded {
+            result: serde_json::from_value(json!({
+                "projectId": PROJECT, "workloadId": "work_from_action", "audience": audience,
+            }))
+            .unwrap(),
+        })),
+    };
+    Mock::given(method("GET"))
+        .and(path(format!("/api/actions/requests/{request_id}")))
+        .and(header("authorization", proof.as_str()))
+        .respond_with(ResponseTemplate::new(200).set_body_json(receipt))
+        .expect(4)
+        .mount(&fixture.platform)
+        .await;
+
+    assert_eq!(
+        error_status(
+            fixture
+                .client
+                .complete_collector_producer(
+                    auth("delegate-b"),
+                    other_sink.clone(),
+                    request_id,
+                    finished.clone(),
+                )
+                .await
+        ),
+        404
+    );
+    assert_eq!(
+        error_status(
+            fixture
+                .client
+                .complete_collector_producer(
+                    auth("delegate-a"),
+                    other_sink,
+                    request_id,
+                    finished.clone(),
+                )
+                .await
+        ),
+        404
+    );
+
+    let applied = fixture
+        .client
+        .complete_collector_producer(
+            auth("delegate-a"),
+            sink_id.clone(),
+            request_id,
+            finished.clone(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(applied.workload_id, "work_from_action");
+    assert_eq!(applied.sink.revision, SinkRevision(2.into()));
+    assert_eq!(applied.sink.allowed_producer_ids, ["work_from_action"]);
+    let replayed = fixture
+        .client
+        .complete_collector_producer(
+            auth("delegate-a"),
+            sink_id.clone(),
+            request_id,
+            finished.clone(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(replayed, applied);
+
+    fixture
+        .client
+        .update_sink(
+            auth("delegate-a"),
+            sink_id.clone(),
+            UpdateSinkRequest {
+                name: applied.sink.name,
+                allowed_producer_ids: vec![],
+                lifecycle: EditableSinkLifecycle::Active,
+                expected_revision: applied.sink.revision,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        error_status(
+            fixture
+                .client
+                .complete_collector_producer(auth("delegate-a"), sink_id, request_id, finished,)
+                .await
+        ),
+        409
+    );
+}

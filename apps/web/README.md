@@ -81,6 +81,23 @@ The workspace uses browser routes under `/explore/{sink_id}/` for `logs`, `trace
 with browser history. `/setup` opens the sink creation form. Serve these routes through
 the same static fallback as `/docs`. The `/sinks/` prefix belongs to Collector traffic.
 
+In **Collector setup**, choose **Configure Workload in Spiral** to review the sink's
+audience on an existing Workload. The sink already has its stable ID, so the Studio review
+shows the exact audience before approval. Return in the same browser tab. o11y checks the
+receipt with the originating installation and adds the approved Workload to the sink.
+The Collector configuration then includes that Workload ID. Register and mount the key
+separately. Use the manual steps on the same page if the stack lacks Actions or setup
+cannot complete.
+
+To enable this flow on a deployment, register the Application's `actionReturnUrl` as
+`https://<your-o11y-origin>/setup/collector-return` and admit the application's
+`https://<your-o11y-origin>/sinks/` Workload audience prefix. Serve the browser and
+Collector through the configured public origin for guided setup. Serve the callback
+through the SPA fallback and use a Spiral stack that exposes
+`workloads.add_audience` version 1. Restart the o11y backend after updating the registered
+callback. A previously qualified manual Collector setup does
+not qualify the new approval and return flow.
+
 The generated **Collector setup** configuration targets OpenTelemetry Collector Contrib
 `v0.165.0`. Stock `oauth2client/spiral` signs a JWT bearer grant with a registered Workload RSA
 key in PEM format. Mount that key read-only at `/etc/otelcol/collector.pem` and set

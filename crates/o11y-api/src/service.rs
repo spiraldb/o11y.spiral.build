@@ -5,9 +5,18 @@ use crate::objects::*;
 use async_trait::async_trait;
 use spiral_contract::auth::AuthHeader;
 use spiral_contract::call::CallError;
+use uuid::Uuid;
 /// Service implementations authenticate Authorization headers and enforce resource permissions.
 #[async_trait]
 pub trait O11yApi: Send + Sync + 'static {
+    /// Read the originating installation's Action receipt and add the approved producer with delegated sink write access.
+    async fn complete_collector_producer(
+        &self,
+        auth_header: AuthHeader,
+        sink_id: SinkId,
+        request_id: Uuid,
+        request: CompleteCollectorProducerRequest,
+    ) -> Result<CollectorProducerCompletion, CallError<O11yError>>;
     /// Add a resource-string column after current delegated logs Table write authority. Publish the nullable schema addition before retaining the new app revision. If config persistence fails, a nullable unconfigured column may remain; an exact retry is safe. No historical backfill or cross-store atomicity is implied.
     async fn configure_log_resource_column(
         &self,
@@ -154,6 +163,13 @@ pub trait O11yApi: Send + Sync + 'static {
         sink_id: SinkId,
         request: SearchTracesRequest,
     ) -> Result<SearchTracesResponse, CallError<O11yError>>;
+    /// Request a Studio review to configure an existing Workload for this sink's exact audience.
+    async fn start_collector_producer(
+        &self,
+        auth_header: AuthHeader,
+        sink_id: SinkId,
+        request: StartCollectorProducerRequest,
+    ) -> Result<CollectorProducerInteraction, CallError<O11yError>>;
     /// Count a filtered window's records by time bucket and severity, with the most frequent service and configured resource-column values, from the sink's exact committed Table version using current delegated user authority.
     async fn summarize_logs(
         &self,
