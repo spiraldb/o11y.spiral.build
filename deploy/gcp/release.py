@@ -15,7 +15,7 @@ from urllib.error import URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-DEVELOP_REF = "https://api.github.com/repos/spiraldb/o11y.spiral.build/git/ref/heads/develop"
+RELEASE_SHA_LABEL = "o11y-release-sha"
 RUN_API = "https://run.googleapis.com/v2/"
 REVISION_TARGET = "TRAFFIC_TARGET_ALLOCATION_TYPE_REVISION"
 MAX_RESPONSE = 1024 * 1024
@@ -84,16 +84,16 @@ class Config:
     web_image: str
 
     @classmethod
-    def read(cls) -> Config:
+    def read(cls, *, require_images: bool = True) -> Config:
         config = cls(
             project=os.environ["GCP_PROJECT"],
             region=os.environ["GCP_REGION"],
             service=os.environ["GCP_CLOUD_RUN_SERVICE"],
-            sha=os.environ["GITHUB_SHA"],
+            sha=os.environ["O11Y_RELEASE_SHA"],
             origin=https_origin(os.environ["O11Y_PUBLIC_ORIGIN"]),
             client_id=os.environ["O11Y_APP_CLIENT_ID"],
-            backend_image=os.environ["O11Y_BACKEND_IMAGE"],
-            web_image=os.environ["O11Y_WEB_IMAGE"],
+            backend_image=os.environ["O11Y_BACKEND_IMAGE"] if require_images else "",
+            web_image=os.environ["O11Y_WEB_IMAGE"] if require_images else "",
         )
         if not all(
             re.fullmatch(pattern, value)
@@ -106,6 +106,8 @@ class Config:
             )
         ):
             raise ReleaseError("invalid release target or commit")
+        if not require_images:
+            return config
         registry = re.escape(f"{config.region}-docker.pkg.dev/{config.project}/")
         image_ref = registry + r"[a-z0-9][a-z0-9._-]*/[a-z0-9][a-z0-9._/-]*@sha256:[a-f0-9]{64}"
         if config.backend_image == config.web_image or not all(
@@ -254,7 +256,12 @@ def runtime_config(config: Config, service: dict) -> dict:
             **{
                 key: value
                 for key, value in template.items()
-                if key not in {"client", "clientVersion", "containers", "revision"}
+                if key not in {"client", "clientVersion", "containers", "labels", "revision"}
+            },
+            "labels": {
+                key: value
+                for key, value in template.get("labels", {}).items()
+                if key != RELEASE_SHA_LABEL
             },
             "containers": {
                 name: {
@@ -309,6 +316,15 @@ class CloudRun:
             raise ReleaseError("expected an existing, reconciled Cloud Run service")
         return service
 
+    def revision(self, name: str) -> dict:
+        config = self.config
+        revision = self.request(
+            f"{config.name}/revisions/{name}", "serving Cloud Run revision read"
+        )
+        if config.revision(revision["name"]) != name:
+            raise ReleaseError("unexpected serving Cloud Run revision")
+        return revision
+
     def stage(self, tag: str) -> None:
         config = self.config
         command(
@@ -323,6 +339,7 @@ class CloudRun:
                 "--no-traffic",
                 f"--tag={tag}",
                 f"--revision-suffix={tag}",
+                f"--update-labels={RELEASE_SHA_LABEL}={config.sha}",
                 "--container=backend",
                 f"--image={config.backend_image}",
                 "--container=web",
@@ -367,17 +384,39 @@ class CloudRun:
         raise ReleaseError("Cloud Run traffic reconciliation timed out")
 
 
-def develop_tip() -> str:
-    token = os.environ["GITHUB_TOKEN"]
-    if not token or any(char.isspace() for char in token):
-        raise ReleaseError("invalid GitHub read credential")
-    response = json_request(DEVELOP_REF, token, "develop tip lookup")
-    if response.get("ref") != "refs/heads/develop" or response["object"]["type"] != "commit":
-        raise ReleaseError("unexpected develop ref response")
-    sha = response["object"]["sha"]
-    if not re.fullmatch(r"[a-f0-9]{40}", sha):
-        raise ReleaseError("invalid develop tip")
+def revision_source(config: Config, cloud: CloudRun, name: str) -> str:
+    sha = cloud.revision(name).get("labels", {}).get(RELEASE_SHA_LABEL)
+    if sha is None:
+        # Existing releases recorded the source prefix in the immutable revision name.
+        match = re.fullmatch(rf"{re.escape(config.service)}-c-([a-f0-9]{{8}})-[a-f0-9]{{6}}", name)
+        if not match:
+            raise ReleaseError("serving revision has no release source")
+        sha = (
+            command(
+                ["git", "rev-parse", "--verify", match[1] + "^{commit}"],
+                10,
+                "resolve legacy serving revision source",
+            )
+            .decode()
+            .strip()
+        )
+    if not isinstance(sha, str) or not re.fullmatch(r"[a-f0-9]{40}", sha):
+        raise ReleaseError("invalid serving revision source")
     return sha
+
+
+def needs_release(config: Config, cloud: CloudRun, traffic: tuple[Route, ...]) -> bool:
+    previous_sha = revision_source(config, cloud, serving(traffic))
+    if previous_sha == config.sha:
+        smoke(config.origin)
+        sys.stdout.write("The qualified source is already serving and passed origin smoke.\n")
+        return False
+    command(
+        ["git", "merge-base", "--is-ancestor", previous_sha, config.sha],
+        10,
+        "forward release ancestry check",
+    )
+    return True
 
 
 def smoke(origin: str) -> bytes:
@@ -444,8 +483,7 @@ def release(config: Config, cloud: CloudRun) -> None:
     previous = cloud.service(allow_failed=True)
     previous_routes = routes(config, previous)
     previous_runtime = runtime_config(config, previous)
-    if develop_tip() != config.sha:
-        sys.stdout.write("Superseded before staging.\n")
+    if not needs_release(config, cloud, previous_routes):
         return
 
     clean_routes = (
@@ -468,9 +506,6 @@ def release(config: Config, cloud: CloudRun) -> None:
             raise ReleaseError("could not confirm cleanup of the prior failed candidate tag")
         previous = cleaned
         previous_routes = clean_routes
-        if develop_tip() != config.sha:
-            sys.stdout.write("Superseded before staging.\n")
-            return
 
     tag = f"c-{config.sha[:8]}-{secrets.token_hex(3)}"
     cloud.stage(tag)
@@ -503,6 +538,8 @@ def release(config: Config, cloud: CloudRun) -> None:
     if not tagged_origin.startswith(f"https://{tag}---") or not tagged_origin.endswith(".run.app"):
         raise ReleaseError("unexpected Cloud Run traffic tag URL")
     try:
+        if cloud.revision(revision).get("labels", {}).get(RELEASE_SHA_LABEL) != config.sha:
+            raise ReleaseError("staged revision does not have the exact release source")
         candidate_docs = smoke(tagged_origin)
     except ReleaseError as error:
         raise ReleaseError(
@@ -512,10 +549,6 @@ def release(config: Config, cloud: CloudRun) -> None:
     current = cloud.service()
     if current["uid"] != candidate["uid"] or current["etag"] != candidate["etag"]:
         raise ReleaseError("service changed during candidate smoke")
-    if develop_tip() != config.sha:
-        cleanup = clean_candidate(cloud, candidate, previous_routes)
-        sys.stdout.write(f"Superseded before promotion. {cleanup}\n")
-        return
 
     promoted_routes = tuple(
         sorted(
@@ -555,8 +588,20 @@ def release(config: Config, cloud: CloudRun) -> None:
 
 def main() -> int:
     try:
-        config = Config.read()
-        release(config, CloudRun(config))
+        args = sys.argv[1:]
+        if args == ["preflight"]:
+            config = Config.read(require_images=False)
+            cloud = CloudRun(config)
+            service = cloud.service(allow_failed=True)
+            runtime_config(config, service)
+            needed = needs_release(config, cloud, routes(config, service))
+            with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+                output.write(f"deploy={str(needed).lower()}\n")
+        elif not args:
+            config = Config.read()
+            release(config, CloudRun(config))
+        else:
+            raise ReleaseError("usage: release.py [preflight]")
         return 0
     except ReleaseError as error:
         sys.stderr.write(f"Release stopped. {error}\n")

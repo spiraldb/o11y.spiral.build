@@ -100,11 +100,26 @@ federated repository principal set Workload Identity User on the deploy account.
 
 ## Automatic rollout
 
-A `develop` push is eligible after the six foundation checks pass. The workflow checks the
-branch tip before joining the deployment slot and rechecks it before building, publishing,
-staging and promoting. GitHub retains one active and one pending deployment job. An eligible
-new run can replace the pending run. The active job finishes any traffic update it started.
+A `develop` push qualifies after all six foundation checks pass. A short job records the
+qualified source in the fast-forward-only `o11y-qualified-develop` branch. The branch contains
+metadata-only commits, so out-of-order CI completions can record progress without moving the
+qualified source backwards or updating workflow files.
+
+GitHub retains one active deployment job and one pending job. When a job starts, it reads the
+latest qualified source and pins it for the entire build and rollout. New qualified commits can
+replace the pending job while the active release runs to completion. The pending job can pick up
+a newer qualified source even if an older CI run queued it.
 [GitHub Actions concurrency](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency).
+
+The deploy job reads the exact revision serving 100% of traffic. If it already serves the
+qualified source, the job checks public readiness and docs and skips the build. It requires
+a forward Git ancestry relationship before building or staging a newer source. New revisions
+record their full release SHA in `o11y-release-sha`, which the job verifies on the candidate
+revision before promotion. Previously deployed revisions resolve their recorded short SHA
+against Git history.
+
+Leave the qualification branch managed by CI. If a run stops after qualification but before
+a deployment job queues, rerun that workflow to queue the latest qualified source.
 
 The job builds and smoke-tests both images, then stages their digests in a tagged revision
 with zero service traffic. It checks the tagged revision's database readiness and docs before
