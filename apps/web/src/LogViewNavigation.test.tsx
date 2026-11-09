@@ -11,6 +11,7 @@ import {
   platformResponse,
   resetRuntimeFixtures,
   row,
+  selectSink,
   show,
   signedIn,
   sink,
@@ -201,10 +202,8 @@ it.each(["edit", "second import", "session", "sink"] as const)(
     }
     if (action === "session") act(() => f.emit({ status: "signed-out" }));
     if (action === "sink") {
-      fireEvent.click(
-        screen.getByRole("button", { name: /Other sink.*active/ }),
-      );
-      await screen.findByRole("heading", { name: "Other sink" });
+      await selectSink(other.id);
+      await screen.findByRole("heading", { name: "Explore logs" });
     }
     await act(async () => {
       late.resolve(
@@ -221,10 +220,8 @@ it.each(["edit", "second import", "session", "sink"] as const)(
         (screen.getByLabelText("Body contains") as HTMLInputElement).value,
       ).toBe(action === "edit" ? "new draft" : "new import");
     if (action === "sink") {
-      fireEvent.click(
-        screen.getByRole("button", { name: /Production.*active/ }),
-      );
-      await screen.findByRole("heading", { name: "Production" });
+      await selectSink(sink.id);
+      await screen.findByRole("heading", { name: "Explore logs" });
       expect(
         (screen.getByLabelText("Body contains") as HTMLInputElement).value,
       ).toBe("");

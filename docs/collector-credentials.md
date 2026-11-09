@@ -6,6 +6,49 @@ and configure its permitted audience in Spiral. A producer credential cannot que
 Do not give the Collector an Application signing key, an installation writer credential,
 or a user's interactive token.
 
+## Configure the stock Collector
+
+Use OpenTelemetry Collector Contrib `v0.165.0`. Its `oauth2client` extension can sign an
+[RFC 7523 JWT bearer grant](https://www.rfc-editor.org/rfc/rfc7523#section-2.1) and obtain
+a fresh access token when needed. Spiral stores the Workload's public key. Keep its private
+RSA PEM key in the Collector's secret mount. See
+[Spiral's Workload key guide](https://docs.spiraldb.com/docs/services/workloads/private-keys)
+for key creation and public key registration.
+
+1. Give the Workload the exact HTTPS sink audience shown in **Manage → Collector setup**.
+   Allow that Workload in the sink's **Producer Workload IDs**.
+2. Register the RSA public key on the Workload and record its key ID (`kid`). Mount the
+   private PEM read-only at `/etc/otelcol/collector.pem` with read access for the Collector's
+   runtime user. The extension requires RSA PEM without a passphrase. Spiral's default
+   generated P-256 JWK is for other clients.
+3. Select **Copy Collector configuration** and run it with the contrib Collector. Set
+   `SPIRAL_WORKLOAD_KEY_ID` to the registered `kid` in the Collector's environment. If
+   the configuration references `SPIRAL_WORKLOAD_ID`, set it to the allowed Workload ID
+   to use. Copy the configuration again after enabling another signal.
+
+The generated exporter uses `oauth2client/spiral`. The assertion names the Workload ID
+as issuer and subject and names Spiral's authorization server token endpoint as its audience
+(`https://auth.spiraldb.com/oauth/token` for the hosted service). The extension sends a
+fresh assertion ID on each exchange. The separate `endpoint_params.resource` names the
+exact sink URL. The resulting Spiral access token has that sink URL as its audience.
+The generated `expiry_buffer: 10s` lets the Collector reuse short-lived tokens until
+they are close to expiry. See the
+[Collector JWT grant implementation](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/v0.165.0/extension/oauth2clientauthextension/jwtbearergranttype.go).
+
+GCP-hosted Spiral clients use the same grant with a Google metadata ID token as their
+assertion. Spiral verifies the Workload's configured issuer and identity before issuing
+its own access token. The stock Collector's Google client authenticator can attach a
+Google ID token directly to a request. The Spiral sink requires the exchanged Spiral
+token, so direct Google ID token forwarding does not authenticate the producer.
+
+The generated configuration accepts OTLP HTTP and gRPC on loopback and forwards
+uncompressed OTLP HTTP to the app with TLS verification. Adjust the receiver network
+configuration if the application sending telemetry cannot reach those loopback
+listeners. Use the [persistent queue reference](../deploy/local/collector-qualification.md)
+when you need an exporter queue and restart tolerance.
+
+## Legacy token-file helper for Collector v0.139.0
+
 The stock contrib Collector 0.139.0 `oauth2client` extension accepts a client secret; its
 configuration does not expose RFC 7523 private-key JWT signing. The smallest supported bridge
 is the public Spiral SDK `PrivateKeyJwtProvider`, which obtains short-lived tokens for the
@@ -13,7 +56,7 @@ exact sink resource, and stock `bearertokenauth` reading a private token file. S
 [OAuth extension configuration](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/v0.139.0/extension/oauth2clientauthextension/config.go)
 and [bearer extension implementation](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/v0.139.0/extension/bearertokenauthextension/bearertokenauth.go).
 
-## Run the helper
+### Run the helper
 
 The Unix helper is an opt-in example, built against the repository's pinned public SDK source.
 It uses only the explicit Workload ID and JWK file; it has no environment credential fallback.
@@ -49,7 +92,7 @@ retries; there is no guarantee of uninterrupted authorization. SIGINT/SIGTERM ca
 failure. The last complete token remains on disk after failure or shutdown and eventually
 expires; the helper does not delete a credential while the Collector is using it.
 
-## Configure the stock Collector
+### Configure the bearer token file
 
 Start the helper and wait for the first successful renewal before starting the Collector.
 Mount the **whole token directory** read-only at `/var/run/o11y-token`, not just `access.token`:
@@ -75,7 +118,7 @@ recovery for subsequent requests, not replay of permanently rejected requests. S
 removed producer permission, or revoked Workload credentials must remain denied. At-least-once
 retries can produce duplicates after an ambiguous publication response.
 
-## Qualification and limits
+### Legacy qualification and limits
 
 ```sh
 uv run --script scripts/collector_credential_qualification.py
@@ -106,5 +149,6 @@ roundtrips. That probe could neither mint credentials nor replace the token file
 proof uses the corrected half-life policy in `ddb2457`; it does not qualify an authorization
 service outage or guarantee uninterrupted renewal.
 
-No cloud deployment is implied. The public SDK source remains pinned at
-`effb33017ee6039e2b0a69528200df81ec61e19d`; this source example is not a standalone release.
+These qualification records describe the token-file flow. The historical proof used SDK
+source `effb33017ee6039e2b0a69528200df81ec61e19d`. See
+[the current source pin](../toolchains/spiral-source.json) when building the helper.

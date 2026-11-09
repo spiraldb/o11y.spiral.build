@@ -124,70 +124,76 @@ export function SinkWorkspace({
     setSelectedId(sink.id);
     setCreating(false);
   };
-  const showCreate = creating || (list.isSuccess && sinks.length === 0);
+  const currentSink = selected.isError ? undefined : selected.data;
+  const showCreate =
+    creating ||
+    (list.isSuccess && sinks.length === 0 && currentSink === undefined);
+  // A created sink can fall outside the pages already loaded in the picker.
+  const choices =
+    currentSink && !sinks.some((sink) => sink.id === currentSink.id)
+      ? [...sinks, currentSink]
+      : sinks;
+  const hasActiveChoice = choices.some((sink) => sink.id === activeId);
   return (
-    <div className="sink-workspace">
-      <aside className="panel sink-sidebar" aria-label="Sinks">
-        <div className="section-heading">
-          <h2>Telemetry sinks</h2>
-          <Button
-            size="sm"
-            onClick={() => {
-              setCreating(true);
-            }}
-          >
-            New sink
-          </Button>
-        </div>
-        {list.isPending ? (
-          <p role="status">Loading sinks…</p>
-        ) : list.isError ? (
-          <Callout tone="error" title="Could not load sinks">
-            <p>{errorMessage(list.error)}</p>
-            <Button onClick={() => void list.refetch()}>Retry sink list</Button>
-          </Callout>
-        ) : (
-          <>
-            {sinks.length === 0 ? (
-              <p>No sinks yet. Create one to collect logs.</p>
-            ) : (
-              <ul className="sink-list">
-                {sinks.map((sink) => (
-                  <li key={sink.id}>
-                    <Button
-                      className="sink-choice"
-                      variant={
-                        activeId === sink.id && !showCreate
-                          ? "secondary"
-                          : "ghost"
-                      }
-                      aria-pressed={activeId === sink.id && !showCreate}
-                      onClick={() => {
-                        setStartWithCollector(false);
-                        setSelectedId(sink.id);
-                        setCreating(false);
-                      }}
-                    >
-                      {sink.name}
-                      <span className="sink-state">{sink.lifecycle}</span>
-                    </Button>
-                  </li>
-                ))}
-              </ul>
-            )}
-            {list.hasNextPage ? (
-              <Button
-                loading={list.isFetchingNextPage}
-                onClick={() => void list.fetchNextPage()}
+    <div className="sink-console">
+      {!showCreate && (choices.length > 0 || activeId) ? (
+        <header className="sink-context">
+          <h1 className="sink-context-title">Telemetry workspace</h1>
+          <div className="sink-picker">
+            <Field label="Sink">
+              <NativeSelect
+                value={hasActiveChoice ? activeId : ""}
+                onChange={(event) => {
+                  setStartWithCollector(false);
+                  setSelectedId(event.currentTarget.value);
+                }}
               >
-                Load more sinks
-              </Button>
-            ) : null}
-          </>
-        )}
-      </aside>
+                {!hasActiveChoice ? (
+                  <option value="" disabled>
+                    Selected sink unavailable
+                  </option>
+                ) : null}
+                {choices.map((sink) => (
+                  <option key={sink.id} value={sink.id}>
+                    {sink.id === currentSink?.id ? currentSink.name : sink.name}
+                  </option>
+                ))}
+              </NativeSelect>
+            </Field>
+          </div>
+          {currentSink ? (
+            <div className="sink-context-meta">
+              <p className="sink-project">
+                {currentSink.logsBinding.projectId} /{" "}
+                {currentSink.logsBinding.branch}
+              </p>
+              <Status tone={currentSink.lifecycle === "active" ? "ok" : "warn"}>
+                {currentSink.lifecycle}
+              </Status>
+            </div>
+          ) : null}
+          {list.hasNextPage ? (
+            <Button
+              size="sm"
+              variant="ghost"
+              loading={list.isFetchingNextPage}
+              onClick={() => void list.fetchNextPage()}
+            >
+              Load more sinks
+            </Button>
+          ) : null}
+        </header>
+      ) : null}
+      {list.isPending ? (
+        <p role="status">Loading sinks…</p>
+      ) : list.isError ? (
+        <Callout tone="error" title="Could not load sinks">
+          <p>{errorMessage(list.error)}</p>
+          <Button onClick={() => void list.refetch()}>Retry sink list</Button>
+        </Callout>
+      ) : null}
       <div className="sink-content">
-        {showCreate || !selected.data || selected.isError ? installationAccess : null}
+        {showCreate || !currentSink ? installationAccess : null}
         {showCreate ? (
           <CreateSink
             runtime={runtime}
@@ -195,7 +201,7 @@ export function SinkWorkspace({
               setStartWithCollector(true);
               saved(sink);
             }}
-            onCancel={sinks.length ? () => setCreating(false) : undefined}
+            onCancel={choices.length ? () => setCreating(false) : undefined}
           />
         ) : activeId ? (
           selected.isPending ? (
@@ -218,6 +224,7 @@ export function SinkWorkspace({
               runtime={runtime}
               startWithCollector={startWithCollector}
               installationAccess={installationAccess}
+              onCreate={() => setCreating(true)}
               onSaved={saved}
               onReload={() => void selected.refetch()}
             />
@@ -236,6 +243,7 @@ function SelectedSink({
   runtime,
   startWithCollector,
   installationAccess,
+  onCreate,
   onSaved,
   onReload,
 }: {
@@ -243,6 +251,7 @@ function SelectedSink({
   runtime: BrowserRuntime;
   startWithCollector: boolean;
   installationAccess: ReactNode;
+  onCreate: () => void;
   onSaved: (sink: Sink) => void;
   onReload: () => void;
 }) {
@@ -284,18 +293,6 @@ function SelectedSink({
   };
   return (
     <>
-      <header className="sink-context">
-        <div>
-          <h1>{sink.name}</h1>
-          <p className="sink-project">
-            {sink.logsBinding.projectId} <span aria-hidden="true">/</span>{" "}
-            {sink.logsBinding.branch}
-          </p>
-        </div>
-        <Status tone={sink.lifecycle === "active" ? "ok" : "warn"}>
-          {sink.lifecycle}
-        </Status>
-      </header>
       <nav className="sink-views" aria-label="Sink workspace views">
         {sinkViews.map((next) => (
           <Button
@@ -359,6 +356,11 @@ function SelectedSink({
       ) : null}
       {view === "Manage" ? (
         <div className="sink-management">
+          <div className="sink-management-actions">
+            <Button size="sm" variant="secondary" onClick={onCreate}>
+              New sink
+            </Button>
+          </div>
           <SinkDetails
             key={sink.revision}
             sink={sink}
@@ -554,7 +556,11 @@ function SinkDetails({
         onToggle={(event) => setShowCollector(event.currentTarget.open)}
       >
         <summary>Collector setup</summary>
-        <CollectorSetup sink={sink} origin={runtime.config.o11yOrigin} />
+        <CollectorSetup
+          sink={sink}
+          origin={runtime.config.o11yOrigin}
+          authUrl={runtime.config.authUrl}
+        />
       </details>
       <h3>Signal destinations</h3>
       <p className="destination">
@@ -673,7 +679,15 @@ function SinkDetails({
     </section>
   );
 }
-function CollectorSetup({ sink, origin }: { sink: Sink; origin: string }) {
+function CollectorSetup({
+  sink,
+  origin,
+  authUrl,
+}: {
+  sink: Sink;
+  origin: string;
+  authUrl: string;
+}) {
   const [copyStatus, setCopyStatus] = useState<string>();
   if (!origin.startsWith("https://")) {
     return (
@@ -686,10 +700,21 @@ function CollectorSetup({ sink, origin }: { sink: Sink; origin: string }) {
       </Callout>
     );
   }
-  const audience = `${origin}/sinks/${sink.id}`;
+  const sinkUrl = `${origin}/sinks/${sink.id}`;
+  const tokenUrl = `${authUrl}/oauth/token`;
+  const producer =
+    sink.allowedProducerIds.length === 1 ? sink.allowedProducerIds[0] : undefined;
   const config = `extensions:
-  bearertokenauth/spiral:
-    filename: /var/run/o11y-token/access.token
+  oauth2client/spiral:
+    token_url: ${JSON.stringify(tokenUrl)}
+    grant_type: urn:ietf:params:oauth:grant-type:jwt-bearer
+    client_id: ${JSON.stringify(producer ?? "${env:SPIRAL_WORKLOAD_ID}")}
+    client_certificate_key_file: /etc/otelcol/collector.pem
+    client_certificate_key_id: "\${env:SPIRAL_WORKLOAD_KEY_ID}"
+    audience: ${JSON.stringify(tokenUrl)}
+    expiry_buffer: 10s
+    endpoint_params:
+      resource: [${JSON.stringify(sinkUrl)}]
 receivers:
   otlp:
     protocols:
@@ -698,31 +723,31 @@ receivers:
       http:
         endpoint: 127.0.0.1:4318
 exporters:
-  otlphttp/o11y:
-    endpoint: ${JSON.stringify(audience)}
+  otlp_http/o11y:
+    endpoint: ${JSON.stringify(sinkUrl)}
     compression: none
     auth:
-      authenticator: bearertokenauth/spiral
+      authenticator: oauth2client/spiral
     sending_queue:
       enabled: false
 service:
-  extensions: [bearertokenauth/spiral]
+  extensions: [oauth2client/spiral]
   pipelines:
     logs:
       receivers: [otlp]
-      exporters: [otlphttp/o11y]
+      exporters: [otlp_http/o11y]
 ${
   sink.traces
     ? `    traces:
       receivers: [otlp]
-      exporters: [otlphttp/o11y]
+      exporters: [otlp_http/o11y]
 `
     : ""
 }${
     sink.metrics
       ? `    metrics:
       receivers: [otlp]
-      exporters: [otlphttp/o11y]
+      exporters: [otlp_http/o11y]
 `
       : ""
   }`;
@@ -730,23 +755,26 @@ ${
     <div className="collector-setup">
       <ol>
         <li>
-          In Spiral, configure{" "}
-          {sink.allowedProducerIds.length
-            ? sink.allowedProducerIds.join(", ")
-            : "a producer Workload, then add its ID to this sink"}{" "}
-          with the exact audience <code>{audience}</code>.
+          {producer ? (
+            <>Use the allowed producer Workload <code>{producer}</code>.</>
+          ) : (
+            <>
+              Choose a Workload and make sure its ID is allowed on this sink.
+              Set <code>SPIRAL_WORKLOAD_ID</code> to that ID in the Collector
+              environment.
+            </>
+          )}
+          {" "}Add <code>{sinkUrl}</code> to its audiences in Spiral.
         </li>
         <li>
-          Run the Workload token renewal helper, then mount its private token
-          directory read-only at <code>/var/run/o11y-token</code>. Mount the
-          whole directory so the Collector observes token replacements. Keep the
-          private Workload key outside the Collector.
+          Register an RSA public key on the Workload. Mount its private PEM
+          read-only at <code>/etc/otelcol/collector.pem</code> and set{" "}
+          <code>SPIRAL_WORKLOAD_KEY_ID</code> to the registered key ID.
         </li>
         <li>
-          Forward logs{sink.traces ? ", traces" : ""}
-          {sink.metrics ? " and metrics" : ""} with the stock OpenTelemetry
-          Collector. This minimal synchronous configuration waits for
-          publication and uses no local export queue.
+          Run OpenTelemetry Collector Contrib 0.165.0 with this configuration.
+          The Collector signs a JWT to obtain and refresh its Spiral token for
+          this sink.
         </li>
       </ol>
       <pre tabIndex={0}>
@@ -792,7 +820,7 @@ ${
           target="_blank"
           rel="noopener noreferrer"
         >
-          Workload credential renewal guide
+          Collector authentication guide
         </a>{" "}
         before starting the Collector. This sink accepts OTLP HTTP Protobuf logs
         {sink.traces ? ", traces" : ""}

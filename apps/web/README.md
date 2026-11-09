@@ -72,11 +72,19 @@ ranges. The expandable [metric alert panel](../../docs/alert-rules.md) adds rule
 explicit draft/saved previews and separately loaded durable evaluation status. Firing condition
 and evaluation health are distinct; notification delivery is not available yet.
 The [metrics UI guide](../../docs/metrics-ui.md) describes official aliases, input
-scope, supported evaluation and chart limits. Workloads and credentials are managed through Spiral under their existing
-privileged setup flow. Collector instructions use stock `bearertokenauth` with a private
-file maintained by the public SDK Workload renewal helper; no browser or installation
-token enters the snippet. Mount its whole token directory and follow the
-[renewal guide](../../docs/collector-credentials.md). The minimal forwarding configuration
+scope, supported evaluation and chart limits. Create the first sink from the initial form.
+For additional sinks, open **Manage** and select **New sink**.
+
+The generated **Collector setup** configuration targets OpenTelemetry Collector Contrib
+`v0.165.0`. Stock `oauth2client/spiral` signs a JWT bearer grant with a registered Workload RSA
+key in PEM format. Mount that key read-only at `/etc/otelcol/collector.pem` and set
+`SPIRAL_WORKLOAD_KEY_ID` to the registered key ID. If the configuration references
+`SPIRAL_WORKLOAD_ID`, set it to the allowed Workload to use. The assertion's audience is
+Spiral's token endpoint, and the grant's `resource` is the exact sink URL. The
+[credential guide](../../docs/collector-credentials.md) covers this flow and the legacy
+`v0.139.0` token-file helper.
+
+The minimal forwarding configuration
 accepts SDK OTLP HTTP/gRPC at the stock Collector and sends uncompressed OTLP HTTP logs
 and enabled traces/metrics to the application, with its export queue off. It is not a complete
 persistent-queue or fleet deployment configuration.

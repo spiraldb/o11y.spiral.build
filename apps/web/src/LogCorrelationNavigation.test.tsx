@@ -10,6 +10,7 @@ import {
   platformResponse,
   resetRuntimeFixtures,
   row,
+  selectSink,
   show,
   openSinkView,
   signedIn,
@@ -411,14 +412,11 @@ it.each([
     // Retiring a navigation event must not remount or silently fetch preset logs.
     expect(logCalls(f)).toHaveLength(correlatedCount);
     if (remount === "switch sinks") {
-      fireEvent.click(
-        screen.getByRole("button", { name: /Other sink.*active/ }),
-      );
-      await screen.findByRole("heading", { name: "Other sink" });
-      fireEvent.click(
-        screen.getByRole("button", { name: /Production.*active/ }),
-      );
+      await selectSink(other.id);
+      await screen.findByRole("heading", { name: "Explore logs" });
+      await selectSink(sink.id);
     } else {
+      await openSinkView("Manage");
       fireEvent.click(screen.getByRole("button", { name: "New sink" }));
       await screen.findByRole("button", { name: "Create sink" });
       fireEvent.click(screen.getByRole("button", { name: "Cancel" }));

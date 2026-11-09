@@ -6,11 +6,12 @@ import {
   fixture,
   installation,
   logResponse,
+  openSinkView,
   platformResponse,
   resetRuntimeFixtures,
   row,
+  selectSink,
   show,
-  openSinkView,
   signedIn,
   sink,
 } from "./test-support.tsx";
@@ -47,6 +48,49 @@ describe("sink and logs workspace", () => {
       "Bearer delegated-user-token",
     );
     expect(JSON.parse(String(call[1]?.body)).limit).toBe(100);
+  });
+
+  it("loads another sink page without changing the current investigation", async () => {
+    const second = {
+      ...sink,
+      id: "00000000-0000-4000-8000-000000000098",
+      name: "Secondary",
+      lifecycle: "suspended",
+      logsBinding: { ...sink.logsBinding, projectId: "project_two", branch: "dev" },
+    };
+    const pageRequests: unknown[] = [];
+    const f = fixture(signedIn, async (input, init) => {
+      const path = new URL(String(input)).pathname;
+      if (path === "/api/sinks/list") {
+        const request = JSON.parse(String(init?.body));
+        pageRequests.push(request);
+        return request.pageToken
+          ? Response.json({ sinks: [second] })
+          : Response.json({ sinks: [sink], nextPageToken: "next-page" });
+      }
+      if (path === `/api/sinks/${second.id}`) return Response.json(second);
+      if (path.endsWith("/logs/search")) {
+        return Response.json(logResponse([
+          row(path.includes(second.id) ? "second sink record" : "first sink record"),
+        ]));
+      }
+      return withSink(input);
+    });
+    show(f.runtime);
+    await screen.findByText("first sink record");
+    const picker = screen.getByRole("combobox", { name: "Sink" }) as HTMLSelectElement;
+    expect(picker.value).toBe(sink.id);
+    fireEvent.click(screen.getByRole("button", { name: "Load more sinks" }));
+    await screen.findByRole("option", { name: "Secondary" });
+    expect(picker.value).toBe(sink.id);
+    expect(screen.getByText("first sink record")).toBeTruthy();
+    expect(pageRequests).toEqual([{ pageSize: 50 }, { pageSize: 50, pageToken: "next-page" }]);
+    await selectSink(second.id);
+    await screen.findByText("second sink record");
+    expect(picker.value).toBe(second.id);
+    expect(screen.getByText("project_two / dev")).toBeTruthy();
+    expect(screen.getByText("suspended")).toBeTruthy();
+    expect(screen.queryByText("first sink record")).toBeNull();
   });
 
   it("retains a log snapshot and draft across views, and aborts hidden work", async () => {
@@ -176,9 +220,7 @@ describe("sink and logs workspace", () => {
     await screen.findByRole("heading", { name: "Explore logs" });
     act(() => f.emit({ status: "signed-out" }));
     expect(screen.queryByRole("heading", { name: "Explore logs" })).toBeNull();
-    expect(
-      screen.queryByRole("button", { name: /Production active/ }),
-    ).toBeNull();
+    expect(screen.queryByRole("combobox", { name: "Sink" })).toBeNull();
   });
 
   it("updates settings with the exact expected revision through the generated PATCH route", async () => {
@@ -202,7 +244,7 @@ describe("sink and logs workspace", () => {
       target: { value: "suspended" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
-    await screen.findByRole("heading", { name: "Production paused" });
+    await screen.findByRole("option", { name: "Production paused" });
     expect(updates).toEqual([
       {
         expectedRevision: "1",
@@ -258,6 +300,8 @@ describe("sink and logs workspace", () => {
     await screen.findByRole("heading", { name: "Sink management" });
     const setup = screen.getByText("Collector setup", { selector: "summary" });
     expect(setup.closest("details")?.open).toBe(true);
+    expect((screen.getByRole("combobox", { name: "Sink" }) as HTMLSelectElement).value)
+      .toBe(requests[0].id);
     expect(screen.queryByRole("heading", { name: "Explore logs" })).toBeNull();
     expect(requests).toHaveLength(2);
     expect(requests[1].id).toBe(requests[0].id);
@@ -353,7 +397,7 @@ describe("Collector producer origin", () => {
     ).toBe(true);
   });
 
-  it("copies the exact HTTPS audience and enabled stock Collector pipelines", async () => {
+  it("copies a JWT bearer grant for the exact sink and enabled Collector pipelines", async () => {
     const enabled = {
       ...sink,
       traces: {
@@ -365,12 +409,16 @@ describe("Collector producer origin", () => {
         binding: { ...sink.logsBinding, path: "points" },
       },
     };
-    const f = fixture(signedIn, async (input) => {
-      const path = new URL(String(input)).pathname;
-      if (path === "/api/sinks/list") return Response.json({ sinks: [enabled] });
-      if (path === `/api/sinks/${sink.id}`) return Response.json(enabled);
-      return withSink(input);
-    });
+    const f = fixture(
+      signedIn,
+      async (input) => {
+        const path = new URL(String(input)).pathname;
+        if (path === "/api/sinks/list") return Response.json({ sinks: [enabled] });
+        if (path === `/api/sinks/${sink.id}`) return Response.json(enabled);
+        return withSink(input);
+      },
+      { VITE_SPIRAL_AUTH_URL: "https://auth.example/spiral" },
+    );
     const writeText = vi.fn().mockResolvedValue(undefined);
     const previous = Object.getOwnPropertyDescriptor(navigator, "clipboard");
     Object.defineProperty(navigator, "clipboard", {
@@ -389,10 +437,27 @@ describe("Collector producer origin", () => {
       await screen.findByText("Configuration copied.");
       const config = document.querySelector(".collector-setup pre")!.textContent!;
       expect(writeText).toHaveBeenCalledExactlyOnceWith(config);
+      const sinkUrl = `https://ingest.example/sinks/${sink.id}`;
+      const tokenUrl = "https://auth.example/spiral/oauth/token";
+      expect(config).toContain(`endpoint: "${sinkUrl}"`);
+      expect(config).toContain(`resource: ["${sinkUrl}"]`);
+      expect(config).toContain(`token_url: "${tokenUrl}"`);
+      expect(config).toContain(`audience: "${tokenUrl}"`);
+      expect(config).toContain("authenticator: oauth2client/spiral");
+      expect(config).toContain("extensions: [oauth2client/spiral]");
+      expect(config).toContain("exporters: [otlp_http/o11y]");
       expect(config).toContain(
-        `endpoint: "https://ingest.example/sinks/${sink.id}"`,
+        "grant_type: urn:ietf:params:oauth:grant-type:jwt-bearer",
       );
-      expect(config).toContain("filename: /var/run/o11y-token/access.token");
+      expect(config).toContain('client_id: "work_producer"');
+      expect(config).toContain(
+        "client_certificate_key_file: /etc/otelcol/collector.pem",
+      );
+      expect(config).toContain(
+        'client_certificate_key_id: "${env:SPIRAL_WORKLOAD_KEY_ID}"',
+      );
+      expect(config).toContain("expiry_buffer: 10s");
+      expect(config).not.toContain("bearertokenauth");
       expect(config).toContain("compression: none");
       expect(config).toContain("sending_queue:\n      enabled: false");
       for (const signal of ["logs", "traces", "metrics"])

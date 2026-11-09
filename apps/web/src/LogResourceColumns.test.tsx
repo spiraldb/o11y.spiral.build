@@ -9,6 +9,7 @@ import {
   logResponse,
   platformResponse,
   resetRuntimeFixtures,
+  selectSink,
   show,
   openSinkView,
   signedIn,
@@ -329,10 +330,8 @@ it.each(["close", "sink", "session", "account"] as const)(
     if (action === "close")
       fireEvent.click(screen.getByText("Resource string columns"));
     if (action === "sink") {
-      fireEvent.click(
-        screen.getByRole("button", { name: /Other sink.*active/ }),
-      );
-      await screen.findByRole("heading", { name: "Other sink" });
+      await selectSink(other.id);
+      await screen.findByRole("heading", { name: "Explore logs" });
     }
     if (action === "session") act(() => f.emit({ status: "signed-out" }));
     if (action === "account")

@@ -16,6 +16,7 @@ import {
   logResponse,
   platformResponse,
   resetRuntimeFixtures,
+  selectSink,
   show,
   openSinkView,
   signedIn,
@@ -411,8 +412,8 @@ it("clears pending status across sink changes and sign-out without leaking old s
     screen.getByRole("button", { name: "Load evaluation status" }),
   );
   await waitFor(() => expect(signal).toBeDefined());
-  fireEvent.click(screen.getByRole("button", { name: /Other alert sink/ }));
-  await screen.findByRole("heading", { name: "Other alert sink" });
+  await selectSink(otherSink.id);
+  await screen.findByRole("heading", { name: "Explore logs" });
   await waitFor(() => expect(signal!.aborted).toBe(true));
   await act(async () => {
     late.resolve(Response.json(evaluation));

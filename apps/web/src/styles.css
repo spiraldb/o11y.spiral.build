@@ -221,15 +221,6 @@ footer {
   }
 }
 
-.sink-workspace {
-  display: grid;
-  grid-template-columns: 250px minmax(0, 1fr);
-  align-items: start;
-  gap: 24px;
-}
-.sink-sidebar {
-  padding: 18px;
-}
 .section-heading {
   display: flex;
   justify-content: space-between;
@@ -239,24 +230,6 @@ footer {
 }
 .section-heading h2 {
   margin: 0;
-}
-.sink-list {
-  padding: 0;
-  margin: 16px 0;
-  list-style: none;
-}
-.sink-list li {
-  margin-top: 6px;
-}
-.sink-choice {
-  width: 100%;
-  justify-content: space-between;
-  text-align: left;
-  overflow-wrap: anywhere;
-}
-.sink-state {
-  font-size: 11px;
-  opacity: 0.7;
 }
 .stack-form {
   display: grid;
@@ -398,10 +371,6 @@ dd {
   font-family: var(--sp-font-mono);
 }
 @media (max-width: 1100px) {
-  .sink-workspace {
-    grid-template-columns: 210px minmax(0, 1fr);
-    gap: 16px;
-  }
   .workspace {
     padding-left: 24px;
     padding-right: 24px;
@@ -411,20 +380,6 @@ dd {
   }
 }
 @media (max-width: 760px) {
-  .sink-workspace {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .sink-sidebar {
-    margin-bottom: 0;
-  }
-  .sink-list {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-  }
-  .sink-choice {
-    gap: 12px;
-  }
   .log-filters {
     grid-template-columns: minmax(0, 1fr);
   }

@@ -64,8 +64,10 @@ backfills and aligned enrichment remain separate capabilities.
 Each sink starts with logs; enabling traces provisions a stable spans Table in the same
 Project. Trace-ID and service/time searches return bounded committed spans, including explicit
 limits and missing-parent relationships. Native predicates precede result limits; no indexed
-lookup latency or physical scan-cost guarantee is claimed. A public SDK Workload-token helper
-feeds the stock Collector's bearer-file extension. Both the synthetic file-rotation test and
+lookup latency or physical scan-cost guarantee is claimed. The app's Collector setup uses the
+stock JWT bearer grant to obtain and refresh a Workload token for its sink. For older Collectors,
+a public SDK Workload-token helper feeds the bearer-file extension. Both the synthetic
+file-rotation test and
 [a live short-token renewal/trace publication test](docs/traces-runtime-qualification.md) pass.
 The latter keeps a stock Collector running beyond the original credential's expiry and verifies
 new non-empty exports through independent SDK reads.
@@ -137,8 +139,8 @@ No GCP deployment is authorized before Monday, 2026-11-09, and renewed login.
   nullable schema changes, real RowID patches, retained snapshots and conflict recovery.
   Its source-specific direct-writer proof is separate from configured promotions and physical
   raw-file preservation.
-- [Collector credential renewal](docs/collector-credentials.md): Workload tokens and stock
-  bearer-file auth, with explicit rotation and failure limits.
+- [Collector authentication](docs/collector-credentials.md) covers the stock JWT bearer grant
+  and legacy token-file renewal.
 - [Trace storage/search](docs/traces-storage.md): stable spans, typed protocol data and bounded
   native trace-ID or service/time predicates.
 - [Metrics storage](docs/storage-adapter.md#raw-metrics-points) and

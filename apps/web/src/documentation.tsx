@@ -67,7 +67,11 @@ export function Documentation({ brand }: { brand: ReactNode }) {
         <section id="sink">
           <h2>2. Create a named sink</h2>
           <ol>
-            <li>Select <strong>New sink</strong> under <strong>Telemetry sinks</strong>.</li>
+            <li>
+              With no sinks, the app opens <strong>Create a logs sink</strong>.
+              To add another sink, open <strong>Manage</strong> and select
+              {" "}<strong>New sink</strong>.
+            </li>
             <li>
               In <strong>Create a logs sink</strong>, enter a
               {" "}<strong>Sink name</strong> and choose an approved Project.
@@ -97,10 +101,9 @@ export function Documentation({ brand }: { brand: ReactNode }) {
         <section id="collector">
           <h2>3. Connect a producer and send telemetry</h2>
           <p>
-            The Collector uses a dedicated Spiral Workload credential. It does
-            not use your browser session, the application's signing key or its
-            installation credential. An administrator manages the Workload and
-            its private key in Spiral; this app does not create credentials.
+            The Collector uses a dedicated Spiral Workload credential.
+            An administrator registers the Workload's public key in Spiral.
+            The Collector needs the private key in its secret mount.
           </p>
           <ol>
             <li>
@@ -110,22 +113,19 @@ export function Documentation({ brand }: { brand: ReactNode }) {
               sink's <strong>Producer Workload IDs</strong> and save settings.
             </li>
             <li>
-              Run the <a href={`${branch}/docs/collector-credentials.md`}>Workload
-              token renewal helper</a> with that audience and your private key.
-              Wait for its first successful renewal. Supervise the helper so it
-              keeps the short-lived credential current.
+              Generate an RSA key in PEM format and register its public half
+              on the Workload in Spiral. Mount the private key read-only at
+              {" "}<code>/etc/otelcol/collector.pem</code>. Give the Collector's
+              user permission to read it.
             </li>
             <li>
-              Mount the helper's whole private token directory read-only at
-              <code> /var/run/o11y-token</code> in the Collector. Keep the
-              Workload private key outside the Collector. The Collector's user
-              needs permission to read the token file.
-            </li>
-            <li>
-              Select <strong>Copy Collector configuration</strong> and use the
-              configuration with a contrib OpenTelemetry Collector that includes
-              the <code>bearertokenauth</code> extension. Recopy it after enabling
-              another signal: the snippet includes only enabled pipelines.
+              Select <strong>Copy Collector configuration</strong> and use it
+              with OpenTelemetry Collector Contrib <code>v0.165.0</code>. Set
+              {" "}<code>SPIRAL_WORKLOAD_KEY_ID</code> in the Collector's
+              environment to the registered key ID. If the configuration
+              references <code>SPIRAL_WORKLOAD_ID</code>, set it to the allowed
+              Workload ID to use. Recopy the configuration after enabling
+              another signal so its pipeline is included.
             </li>
             <li>
               Point your instrumented service's OTLP exporter at the Collector.
@@ -145,12 +145,12 @@ export function Documentation({ brand }: { brand: ReactNode }) {
             loopback listener is not reachable from another host.
           </p>
           <p>
-            Keep TLS verification enabled. Mount the directory rather than just
-            the token file so atomic credential replacements remain visible.
-            Follow the <a href={`${branch}/docs/collector-credentials.md`}>credential
-            guide</a> for private file permissions, helper startup and an
-            existing retry or persistent-queue policy. Ambiguous retries can
-            produce duplicate observations.
+            Keep TLS verification enabled. The Collector's
+            {" "}<code>oauth2client</code> extension signs an assertion for
+            Spiral's token endpoint and requests a token for this sink. The
+            extension obtains a fresh token when needed. The
+            {" "}<a href={`${branch}/docs/collector-credentials.md`}>credential guide</a>
+            {" "}covers key registration, token exchange and older Collectors.
           </p>
           <p>
             Success means your emitted records appear in a search below. Check
@@ -241,10 +241,11 @@ export function Documentation({ brand }: { brand: ReactNode }) {
             </dd>
             <dt>The Collector reports unauthorized exports</dt>
             <dd>
-              Check the exact sink audience, allowed Workload ID, helper health
-              and token-directory mount. An invalid credential can cause a
-              permanent export rejection; fixing renewal does not replay data
-              already dropped by the Collector.
+              Check the exact sink resource, allowed Workload ID, registered
+              key ID and private key mount. Review the Collector's token
+              exchange errors. An invalid credential can cause a permanent
+              export rejection, and fixing it does not replay data the
+              Collector already dropped.
             </dd>
             <dt>A search returns no matches</dt>
             <dd>

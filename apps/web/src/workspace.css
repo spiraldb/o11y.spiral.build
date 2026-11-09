@@ -51,39 +51,38 @@
 .console-application .installation-active p {
   font-size: var(--sp-text-small);
 }
-.console-application .sink-workspace {
-  grid-template-columns: minmax(170px, 216px) minmax(0, 1fr);
-  gap: clamp(12px, 2vw, 24px);
-}
-.console-application .sink-sidebar {
-  background: transparent;
-  border-width: 0 1px 0 0;
-  border-radius: 0;
-  padding: 0 12px 0 0;
-  margin-bottom: 0;
-}
-.console-application .sink-sidebar h2 {
-  font-size: 14px;
-}
-.console-application .sink-sidebar .section-heading {
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-bottom: 8px;
-}
-.console-application .sink-list {
-  margin: 8px 0;
-}
 .sink-context {
   display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 8px 16px;
   margin-bottom: 8px;
 }
-.console-application .sink-context h1 {
-  margin: 0 0 2px;
-  font-size: clamp(19px, 2.4vw, 24px);
-  overflow-wrap: anywhere;
+.sink-context-title {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.sink-picker {
+  width: clamp(12rem, 26vw, 22rem);
+  max-width: 100%;
+  min-width: 0;
+}
+.sink-picker select {
+  width: 100%;
+  text-overflow: ellipsis;
+}
+.sink-context-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  min-width: 0;
+  min-height: 32px;
 }
 .sink-project {
   margin: 0;
@@ -99,6 +98,11 @@
   margin-bottom: 10px;
   border-bottom: 1px solid var(--sp-line);
 }
+.sink-management-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 8px;
+}
 .sink-management .sink-details h2 {
   margin-top: 0;
 }
@@ -109,20 +113,8 @@
 .sink-management .sink-details .inline-actions {
   margin-top: 8px;
 }
-@media (max-width: 760px) {
-  .console-application .sink-workspace {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .console-application .sink-sidebar {
-    border-width: 0 0 1px;
-    padding: 0 0 8px;
-  }
-  .console-application .sink-list {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-  .console-application .sink-list li {
-    margin-top: 0;
+@media (max-width: 520px) {
+  .sink-picker {
+    width: 100%;
   }
 }

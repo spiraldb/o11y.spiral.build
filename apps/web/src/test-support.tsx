@@ -165,3 +165,8 @@ export async function openSinkView(view: "Logs" | "Traces" | "Metrics" | "Manage
   const button = await screen.findByRole("button", { name: view });
   if (button.getAttribute("aria-pressed") !== "true") fireEvent.click(button);
 }
+
+export async function selectSink(id: string) {
+  const picker = await screen.findByRole("combobox", { name: "Sink" });
+  fireEvent.change(picker, { target: { value: id } });
+}
