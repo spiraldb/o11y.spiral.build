@@ -109,7 +109,7 @@ export function DocumentationLink() {
 function Footer() {
   return (
     <footer>
-      Built on Spiral · Open source observability · <DocumentationLink />
+      Built on Spiral · <DocumentationLink />
     </footer>
   );
 }
