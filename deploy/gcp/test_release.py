@@ -41,6 +41,8 @@ class FakeCloud:
             "traffic": [PREVIOUS.wire(), TAGGED.wire()],
             "latestReadyRevision": f"{CONFIG.name}/revisions/{PREVIOUS.revision}",
             "template": {
+                "client": "gcloud",
+                "clientVersion": "571.0.0",
                 "serviceAccount": "runtime@example.iam.gserviceaccount.com",
                 "containers": [
                     {
@@ -88,6 +90,7 @@ class FakeCloud:
         self.advance_etag()
         self.data["terminalCondition"]["state"] = release.SUCCEEDED
         self.data["latestReadyRevision"] = f"{CONFIG.name}/revisions/{CANDIDATE.revision}"
+        self.data["template"]["clientVersion"] = "572.0.0"
         for container in self.data["template"]["containers"]:
             container["image"] = {"backend": BACKEND, "web": WEB}[container["name"]]
         self.data["trafficStatuses"].append(status(release.Route(CANDIDATE.revision, 0, tag)))

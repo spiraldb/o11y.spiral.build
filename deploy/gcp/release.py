@@ -234,14 +234,14 @@ def runtime_config(config: Config, service: dict) -> dict:
         or not pinned_secret("O11Y_DATABASE_URL")
     ):
         raise ReleaseError("existing service does not match the configured runtime")
-    # The deploy command supplies only images. Compare the runtime inputs afterward, including
-    # secret references, without including them in logs or errors.
+    # gcloud stamps its client version on the revision. Compare runtime inputs, including
+    # secret references, without logging them.
     return {
         "template": {
             **{
                 key: value
                 for key, value in template.items()
-                if key not in {"containers", "revision"}
+                if key not in {"client", "clientVersion", "containers", "revision"}
             },
             "containers": {
                 name: {key: value for key, value in container.items() if key != "image"}
