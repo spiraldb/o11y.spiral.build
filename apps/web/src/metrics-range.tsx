@@ -211,12 +211,12 @@ export function MetricRangeExplorer({
     setRequestedName(next);
   };
   return (
-    <section className="panel" aria-labelledby="evaluated-metrics-heading">
+    <section className="signal-explorer panel" aria-labelledby="evaluated-metrics-heading">
       <div className="section-heading">
         <h2 id="evaluated-metrics-heading">Evaluate a metric range</h2>
         <span className="hint">Prometheus float64 · milliseconds</span>
       </div>
-      <form className="stack-form" onSubmit={load}>
+      <form className="explorer-filters log-filters range-definition" onSubmit={load}>
         <Field label="Raw metric name">
           <TextField
             value={name}
@@ -354,127 +354,136 @@ function RangeQuery({
     change();
   };
   return (
-    <>
-      <p>
-        <strong>{definition.metricName}</strong> · {definition.family} · unit{" "}
-        {definition.unit || "unspecified"}
-        {definition.aggregationTemporality
-          ? ` · ${definition.aggregationTemporality}`
-          : ""}
-        {definition.isMonotonic != null
-          ? definition.isMonotonic
-            ? " · monotonic"
-            : " · non-monotonic"
-          : ""}
-      </p>
-      <p className="hint">
-        Source resource service:{" "}
-        {serviceName === undefined
-          ? "All resource services"
-          : JSON.stringify(serviceName)}
-        . This selection applies before PromQL evaluation.
-      </p>
-      <details>
-        <summary>Definition snapshot and mapping</summary>
-        <Snapshot
-          tableId={definition.tableId}
-          versionId={definition.versionId}
-          engine={definition.engine}
-          mapping={definition.mapping}
-          protocolVersion={definition.protocolVersion}
-        />
-      </details>
-      <form className="stack-form" onSubmit={submit}>
-        <Field
-          label="Official metric alias"
-          hint="Returned by the official exporter mapping; choosing one resets the query."
-        >
-          <NativeSelect
-            value={alias}
-            onChange={(event) =>
-              edit(() => {
-                setAlias(event.target.value);
-                setQuery(aliasQuery(event.target.value));
-              })
-            }
-          >
-            {definition.aliases.map((name) => (
-              <option key={name} value={name}>
-                {name}
-              </option>
-            ))}
-          </NativeSelect>
-        </Field>
-        <Field
-          label="PromQL query (advanced)"
-          hint="Every selector must use an official alias of this one raw metric."
-        >
-          <TextField
-            mono
-            value={query}
-            onChange={(event) => edit(() => setQuery(event.target.value))}
-            required
-          />
-        </Field>
-        <div className="log-filters">
-          <Field label="Start milliseconds (inclusive)">
-            <TextField
-              mono
-              inputMode="numeric"
-              value={start}
-              onChange={(event) => edit(() => setStart(event.target.value))}
-              required
-            />
-          </Field>
-          <Field label="End milliseconds (inclusive)">
-            <TextField
-              mono
-              inputMode="numeric"
-              value={end}
-              onChange={(event) => edit(() => setEnd(event.target.value))}
-              required
-            />
-          </Field>
-          <Field label="Step milliseconds">
-            <TextField
-              mono
-              inputMode="numeric"
-              value={step}
-              onChange={(event) => edit(() => setStep(event.target.value))}
-              required
-            />
-          </Field>
-        </div>
-        <p className="hint">
-          Nonnegative signed-decimal millisecond bounds, at most 7 days and
-          10,000 evaluation steps. The backend deadline is 20 seconds. Evaluated
-          values use Prometheus float64 precision and can round raw int64
-          values; inspect Raw points for exact OTLP values.
+    <div className="range-query">
+      <div className="explorer-filters">
+        <p>
+          <strong>{definition.metricName}</strong> · {definition.family} · unit{" "}
+          {definition.unit || "unspecified"}
+          {definition.aggregationTemporality
+            ? ` · ${definition.aggregationTemporality}`
+            : ""}
+          {definition.isMonotonic != null
+            ? definition.isMonotonic
+              ? " · monotonic"
+              : " · non-monotonic"
+            : ""}
         </p>
-        {validation ? (
-          <Callout tone="error" title="Check range query">
-            {validation}
-          </Callout>
-        ) : null}
-        <Button type="submit" variant="primary">
-          Run evaluated range
-        </Button>
-      </form>
-      {!request ? (
-        <p>Choose a range and run the query. There is no automatic refresh.</p>
-      ) : results.isPending ? (
-        <p role="status">Evaluating metric range…</p>
-      ) : results.isError ? (
-        <Callout tone="error" title="Could not evaluate metric range">
-          <p>{evaluatedError(results.error)}</p>
-          <Button onClick={() => void results.refetch()}>
-            Retry evaluated range
+        <p className="hint">
+          Source resource service:{" "}
+          {serviceName === undefined
+            ? "All resource services"
+            : JSON.stringify(serviceName)}
+          . This selection applies before PromQL evaluation.
+        </p>
+        <details>
+          <summary>Definition snapshot and mapping</summary>
+          <Snapshot
+            tableId={definition.tableId}
+            versionId={definition.versionId}
+            engine={definition.engine}
+            mapping={definition.mapping}
+            protocolVersion={definition.protocolVersion}
+          />
+        </details>
+        <form className="stack-form" onSubmit={submit}>
+          <Field
+            label="Official metric alias"
+            hint="Returned by the official exporter mapping; choosing one resets the query."
+          >
+            <NativeSelect
+              value={alias}
+              onChange={(event) =>
+                edit(() => {
+                  setAlias(event.target.value);
+                  setQuery(aliasQuery(event.target.value));
+                })
+              }
+            >
+              {definition.aliases.map((name) => (
+                <option key={name} value={name}>
+                  {name}
+                </option>
+              ))}
+            </NativeSelect>
+          </Field>
+          <Field
+            label="PromQL query (advanced)"
+            hint="Every selector must use an official alias of this one raw metric."
+          >
+            <TextField
+              mono
+              value={query}
+              onChange={(event) => edit(() => setQuery(event.target.value))}
+              required
+            />
+          </Field>
+          <div className="log-filters">
+            <Field label="Start milliseconds (inclusive)">
+              <TextField
+                mono
+                inputMode="numeric"
+                value={start}
+                onChange={(event) => edit(() => setStart(event.target.value))}
+                required
+              />
+            </Field>
+            <Field label="End milliseconds (inclusive)">
+              <TextField
+                mono
+                inputMode="numeric"
+                value={end}
+                onChange={(event) => edit(() => setEnd(event.target.value))}
+                required
+              />
+            </Field>
+            <Field label="Step milliseconds">
+              <TextField
+                mono
+                inputMode="numeric"
+                value={step}
+                onChange={(event) => edit(() => setStep(event.target.value))}
+                required
+              />
+            </Field>
+          </div>
+          <p className="hint">
+            Nonnegative signed-decimal millisecond bounds, at most 7 days and
+            10,000 evaluation steps. The backend deadline is 20 seconds. Evaluated
+            values use Prometheus float64 precision and can round raw int64
+            values; inspect Raw points for exact OTLP values.
+          </p>
+          {validation ? (
+            <Callout tone="error" title="Check range query">
+              {validation}
+            </Callout>
+          ) : null}
+          <Button type="submit" variant="primary">
+            Run evaluated range
           </Button>
-        </Callout>
-      ) : results.data ? (
-        <RangeResult data={results.data} request={request} />
-      ) : null}
-    </>
+        </form>
+      </div>
+      <div
+        className="explorer-results"
+        role="region"
+        aria-label="Evaluated range results"
+        tabIndex={0}
+      >
+        {!request ? (
+          <p>Choose a range and run the query. There is no automatic refresh.</p>
+        ) : results.isPending ? (
+          <p role="status">Evaluating metric range…</p>
+        ) : results.isError ? (
+          <Callout tone="error" title="Could not evaluate metric range">
+            <p>{evaluatedError(results.error)}</p>
+            <Button onClick={() => void results.refetch()}>
+              Retry evaluated range
+            </Button>
+          </Callout>
+        ) : results.data ? (
+          <RangeResult data={results.data} request={request} />
+        ) : null}
+      </div>
+    </div>
   );
 }
 function Snapshot({

@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { useLocation } from "react-router";
 import { QueryClient } from "@tanstack/react-query";
 import { Button, Callout, Status } from "@spiraldb/react/controls";
 import { SignInButton } from "@spiraldb/react/sign-in-button";
@@ -12,6 +13,7 @@ import {
 
 import type { BrowserRuntime } from "./auth.ts";
 import { authMessage, errorMessage } from "./errors.ts";
+import { workspaceRoute } from "./routes.ts";
 import { SinkWorkspace } from "./sinks.tsx";
 
 export function Brand() {
@@ -132,6 +134,9 @@ function ConnectedApp({
   runtime: BrowserRuntime;
   callbackFailure?: unknown;
 }) {
+  const { pathname, search, hash } = useLocation();
+  const signInDestination =
+    workspaceRoute(pathname).kind === "unknown" ? "/" : pathname + search + hash;
   const auth = useAuth();
   const user = useUser();
   const installation = useInstallation();
@@ -146,7 +151,11 @@ function ConnectedApp({
     signedIn && !installation.isError &&
     installation.data?.installation?.status === "active";
   return (
-    <div className={signedIn ? "application console-application" : "application"}>
+    <div
+      className={
+        hasActiveInstallation ? "application console-application" : "application"
+      }
+    >
       <header className="masthead">
         <div className="console-brand-group">
           <Brand />
@@ -242,7 +251,7 @@ function ConnectedApp({
                 Sign in with Spiral. An Organization owner chooses the Projects
                 this Application can use.
               </p>
-              <SignInButton returnTo="/" />
+              <SignInButton returnTo={signInDestination} />
             </section>
           </>
         ) : (
@@ -273,7 +282,7 @@ function ConnectedApp({
           </>
         )}
       </main>
-      <Footer />
+      {hasActiveInstallation ? null : <Footer />}
     </div>
   );
 }

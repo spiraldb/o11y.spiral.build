@@ -413,7 +413,7 @@ it("clears pending status across sink changes and sign-out without leaking old s
   );
   await waitFor(() => expect(signal).toBeDefined());
   await selectSink(otherSink.id);
-  await screen.findByRole("heading", { name: "Explore logs" });
+  await waitFor(() => expect(window.location.pathname).toContain(otherSink.id));
   await waitFor(() => expect(signal!.aborted).toBe(true));
   await act(async () => {
     late.resolve(Response.json(evaluation));

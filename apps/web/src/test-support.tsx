@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { BrowserRouter } from "react-router";
 import { Theme } from "@spiraldb/react/theme";
 import { type AuthState } from "@spiraldb/sdk";
 import { vi } from "vitest";
@@ -148,7 +149,9 @@ export function fixture(
 export function show(runtime?: BrowserRuntime) {
   return render(
     <Theme appearance="dark">
-      <App runtime={runtime} />
+      <BrowserRouter>
+        <App runtime={runtime} />
+      </BrowserRouter>
     </Theme>,
   );
 }
@@ -162,8 +165,8 @@ export function deferred<T>() {
 
 /** Navigate through the same accessible controls used by the workspace. */
 export async function openSinkView(view: "Logs" | "Traces" | "Metrics" | "Manage") {
-  const button = await screen.findByRole("button", { name: view });
-  if (button.getAttribute("aria-pressed") !== "true") fireEvent.click(button);
+  const link = await screen.findByRole("link", { name: view });
+  if (link.getAttribute("aria-current") !== "page") fireEvent.click(link);
 }
 
 export async function selectSink(id: string) {

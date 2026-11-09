@@ -1,5 +1,6 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import { BrowserRouter } from "react-router";
 import { Theme } from "@spiraldb/react/theme";
 import "@spiraldb/react/styles.css";
 
@@ -62,11 +63,13 @@ async function start() {
   root.render(
     <StrictMode>
       <Theme appearance="dark" density="compact">
-        <App
-          runtime={runtime}
-          configurationError={configurationError}
-          callbackFailure={callbackFailure}
-        />
+        <BrowserRouter>
+          <App
+            runtime={runtime}
+            configurationError={configurationError}
+            callbackFailure={callbackFailure}
+          />
+        </BrowserRouter>
       </Theme>
     </StrictMode>,
   );

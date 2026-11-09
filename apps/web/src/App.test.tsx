@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { StrictMode } from "react";
+import { BrowserRouter } from "react-router";
 import {
   act,
   fireEvent,
@@ -13,6 +14,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { App } from "./App.tsx";
 import { finishRedirect } from "./auth.ts";
+import { sinkPath } from "./routes.ts";
 import {
   fixture,
   installation,
@@ -70,29 +72,53 @@ describe("browser-authenticated application", () => {
     expect(screen.getByText("Sign-in needs attention")).toBeTruthy();
   });
 
-  it("finishes a single-use callback through the SDK before StrictMode mounts", async () => {
+  it("returns to the requested workspace after completing a single-use callback", async () => {
     const f = fixture();
     window.history.replaceState(
       null,
       "",
       "/oauth/callback?state=opaque&code=one-use",
     );
+    const destination = sinkPath(sink.id, "Traces") + "?from=log#result";
     const callback = vi
       .spyOn(f.runtime.auth, "handleRedirect")
-      .mockResolvedValue({ returnTo: "/?service=checkout" });
+      .mockResolvedValue({ returnTo: destination });
     await finishRedirect(f.runtime, window.location, window.history);
     render(
       <StrictMode>
         <Theme appearance="dark">
-          <App runtime={f.runtime} />
+          <BrowserRouter>
+            <App runtime={f.runtime} />
+          </BrowserRouter>
         </Theme>
       </StrictMode>,
     );
     expect(callback).toHaveBeenCalledTimes(1);
-    expect(window.location.pathname + window.location.search).toBe(
-      "/?service=checkout",
+    const { pathname, search, hash } = window.location;
+    expect(pathname + search + hash).toBe(destination);
+  });
+
+  it("asks the SDK to return to the workspace link that prompted sign-in", async () => {
+    const destination = sinkPath(sink.id, "Metrics") + "?from=link#filters";
+    window.history.replaceState(null, "", destination);
+    const f = fixture();
+    show(f.runtime);
+    fireEvent.click(screen.getByRole("button", { name: "Sign in with Spiral" }));
+    await waitFor(() =>
+      expect(f.signIn).toHaveBeenCalledWith({ returnTo: destination }),
     );
   });
+
+  it.each(["https://other.example/setup", "/oauth/callback", "/unrecognized"])(
+    "falls back to home for an invalid callback destination %s",
+    async (returnTo) => {
+      const f = fixture();
+      window.history.replaceState(null, "", "/oauth/callback?state=opaque&code=one-use");
+      vi.spyOn(f.runtime.auth, "handleRedirect").mockResolvedValue({ returnTo });
+      await finishRedirect(f.runtime, window.location, window.history);
+      expect(window.location.pathname + window.location.search).toBe("/");
+    },
+  );
 
   it("uses verified installation setup links and the same delegated token for platform requests", async () => {
     const f = fixture(signedIn);
@@ -129,7 +155,9 @@ describe("browser-authenticated application", () => {
     );
     render(
       <Theme appearance="dark">
-        <App runtime={f.runtime} callbackFailure={failure} />
+        <BrowserRouter>
+          <App runtime={f.runtime} callbackFailure={failure} />
+        </BrowserRouter>
       </Theme>,
     );
     expect(screen.getByText("Spiral sign-in did not complete")).toBeTruthy();
@@ -148,7 +176,9 @@ describe("browser-authenticated application", () => {
     render(
       <StrictMode>
         <Theme appearance="dark">
-          <App runtime={f.runtime} />
+          <BrowserRouter>
+            <App runtime={f.runtime} />
+          </BrowserRouter>
         </Theme>
       </StrictMode>,
     );

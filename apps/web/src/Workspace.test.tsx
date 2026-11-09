@@ -50,6 +50,64 @@ describe("sink and logs workspace", () => {
     expect(JSON.parse(String(call[1]?.body)).limit).toBe(100);
   });
 
+  it("opens the linked sink while the picker loads and restores views from history", async () => {
+    const list = deferred<Response>();
+    const f = fixture(signedIn, (input) =>
+      String(input).endsWith("/api/sinks/list") ? list.promise : withSink(input),
+    );
+    const base = `/explore/${sink.id}`;
+    window.history.replaceState(null, "", `${base}/manage`);
+    const { unmount } = show(f.runtime);
+    const manage = await screen.findByRole("link", { name: "Manage" });
+    expect(manage.getAttribute("aria-current")).toBe("page");
+    expect(screen.getByRole("link", { name: "Logs" }).getAttribute("href"))
+      .toBe(`${base}/logs`);
+    await openSinkView("Logs");
+    await screen.findByRole("heading", { name: "Explore logs" });
+    expect(window.location.pathname).toBe(`${base}/logs`);
+    window.history.back();
+    await waitFor(() => expect(manage.getAttribute("aria-current")).toBe("page"));
+    expect(window.location.pathname).toBe(`${base}/manage`);
+    window.history.forward();
+    await screen.findByRole("heading", { name: "Explore logs" });
+    expect(window.location.pathname).toBe(`${base}/logs`);
+    await act(async () => list.resolve(Response.json({ sinks: [sink] })));
+    unmount();
+    show(f.runtime);
+    await screen.findByRole("heading", { name: "Explore logs" });
+    expect(window.location.pathname).toBe(`${base}/logs`);
+  });
+
+  it("offers a way back from an unknown route without requesting a sink", async () => {
+    window.history.replaceState(null, "", "/explore/not-a-sink/logs");
+    const f = fixture(signedIn, withSink);
+    show(f.runtime);
+    await screen.findByText("Page not found");
+    expect(f.request.mock.calls.some(([input]) =>
+      new URL(String(input)).pathname.startsWith("/api/sinks/"),
+    )).toBe(false);
+    fireEvent.click(screen.getByRole("link", { name: "Back to workspace" }));
+    await screen.findByRole("heading", { name: "Explore logs" });
+    expect(window.location.pathname).toBe(`/explore/${sink.id}/logs`);
+  });
+
+  it("keeps an unavailable deep link in place and does not query other sinks", async () => {
+    const unavailableId = "00000000-0000-4000-8000-000000000099";
+    const path = `/explore/${unavailableId}/logs`;
+    window.history.replaceState(null, "", path);
+    const f = fixture(signedIn, (input) =>
+      String(input).endsWith(`/api/sinks/${unavailableId}`)
+        ? Promise.resolve(Response.json({ errorName: "O11Y:NotFound" }, { status: 404 }))
+        : withSink(input),
+    );
+    show(f.runtime);
+    await screen.findByText("This resource is unavailable or you do not have access.");
+    expect(window.location.pathname).toBe(path);
+    expect(f.request.mock.calls.some(([input]) =>
+      String(input).endsWith("/logs/search"),
+    )).toBe(false);
+  });
+
   it("loads another sink page without changing the current investigation", async () => {
     const second = {
       ...sink,

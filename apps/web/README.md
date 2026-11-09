@@ -50,8 +50,9 @@ shows configuration guidance until a public HTTPS ingest address is supplied; si
 exploration remain available. Restart Vite or rebuild the static client after changing
 this build-time setting.
 
-The callback is completed once using the SDK before React effects mount. The response
-URL is removed before rendering, including after a failed exchange. `SpiralProvider`
+The callback is completed once using the SDK before React effects mount. A successful
+sign-in returns to the requested workspace route. The callback URL is removed before
+rendering, including after a failed exchange. `SpiralProvider`
 and its public hooks supply auth, profile, installation and authorized Project choices.
 Organization membership enumeration is first-party only, so Change Organization
 returns to Spiral's supported consent/sign-in flow rather than inventing a membership
@@ -74,6 +75,11 @@ and evaluation health are distinct; notification delivery is not available yet.
 The [metrics UI guide](../../docs/metrics-ui.md) describes official aliases, input
 scope, supported evaluation and chart limits. Create the first sink from the initial form.
 For additional sinks, open **Manage** and select **New sink**.
+
+The workspace uses browser routes under `/explore/{sink_id}/` for `logs`, `traces`,
+`metrics`, and `manage`. These links restore the sink and view on refresh and work
+with browser history. `/setup` opens the sink creation form. Serve these routes through
+the same static fallback as `/docs`. The `/sinks/` prefix belongs to Collector traffic.
 
 The generated **Collector setup** configuration targets OpenTelemetry Collector Contrib
 `v0.165.0`. Stock `oauth2client/spiral` signs a JWT bearer grant with a registered Workload RSA

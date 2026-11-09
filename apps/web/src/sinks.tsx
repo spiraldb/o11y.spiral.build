@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
+import { Link, Navigate, useLocation, useNavigate } from "react-router";
 import { continuationToken, type Objects } from "@o11y/api";
 import {
   Button,
@@ -28,6 +29,12 @@ import {
 import type { BrowserRuntime } from "./auth.ts";
 import { errorMessage } from "./errors.ts";
 import { ExplorationVisibility, useScopedQuery } from "./queries.ts";
+import {
+  sinkPath,
+  sinkViews,
+  useWorkspaceRoute,
+  type SinkView,
+} from "./routes.ts";
 import { TracesExplorer } from "./traces.tsx";
 import { LogsExplorer } from "./logs.tsx";
 import { AlertsExplorer } from "./alerts.tsx";
@@ -95,13 +102,19 @@ export function SinkWorkspace({
 }) {
   const scope = useSpiralQueryScope();
   const cache = useQueryClient();
-  const [selectedId, setSelectedId] = useState<string>();
-  const [creating, setCreating] = useState(false);
-  const [startWithCollector, setStartWithCollector] = useState(false);
+  const route = useWorkspaceRoute();
+  const { state } = useLocation();
+  const navigate = useNavigate();
+  const activeId = route.kind === "sink" ? route.sinkId : undefined;
+  const selected = useScopedQuery(
+    ["sink", activeId],
+    (signal) => runtime.api.getSink(activeId!, { signal }),
+    activeId !== undefined,
+  );
   const listKey = [...scope.key, "o11y", "sinks"];
   const list = useInfiniteQuery({
     queryKey: listKey,
-    enabled: scope.enabled,
+    enabled: scope.enabled && route.kind !== "unknown",
     initialPageParam: undefined as string | undefined,
     queryFn: ({ signal, pageParam }) =>
       scope.run(
@@ -116,32 +129,40 @@ export function SinkWorkspace({
       continuationToken(page.nextPageToken, previous),
   });
   const sinks = list.data?.pages.flatMap((page) => page.sinks) ?? [];
-  const activeId = selectedId ?? sinks[0]?.id;
-  const detailKey = [...scope.key, "o11y", "sink", activeId];
-  const selected = useScopedQuery(
-    ["sink", activeId],
-    (signal) => runtime.api.getSink(activeId!, { signal }),
-    activeId !== undefined,
-  );
   const saved = (sink: Sink) => {
     cache.setQueryData([...scope.key, "o11y", "sink", sink.id], sink);
     void cache.invalidateQueries({ queryKey: listKey });
-    setSelectedId(sink.id);
-    setCreating(false);
   };
+  if (route.kind === "home" && list.isSuccess) {
+    const firstSink = sinks[0];
+    return (
+      <Navigate
+        replace
+        to={firstSink ? sinkPath(firstSink.id, "Logs") : "/setup"}
+      />
+    );
+  }
+
   const currentSink = selected.isError ? undefined : selected.data;
-  const showCreate =
-    creating ||
-    (list.isSuccess && sinks.length === 0 && currentSink === undefined);
-  // A created sink can fall outside the pages already loaded in the picker.
-  const choices =
-    currentSink && !sinks.some((sink) => sink.id === currentSink.id)
+  // A directly opened sink can fall outside the pages loaded in the picker.
+  const choices = selected.isError
+    ? sinks.filter((sink) => sink.id !== activeId)
+    : currentSink && !sinks.some((sink) => sink.id === currentSink.id)
       ? [...sinks, currentSink]
       : sinks;
   const hasActiveChoice = choices.some((sink) => sink.id === activeId);
+  const setupOpenedFromSink = state?.setupOpenedFromSink === true;
+  const showInstallationAccess =
+    route.kind === "setup" ||
+    (route.kind === "home" && list.isError) ||
+    (route.kind === "sink" && selected.isError);
+  const cancelSetup = () => {
+    if (setupOpenedFromSink) navigate(-1);
+    else navigate("/", { replace: true });
+  };
   return (
     <div className="sink-console">
-      {!showCreate && (choices.length > 0 || activeId) ? (
+      {route.kind === "sink" ? (
         <header className="sink-context">
           <h1 className="sink-context-title">Telemetry workspace</h1>
           <div className="sink-picker">
@@ -149,13 +170,15 @@ export function SinkWorkspace({
               <NativeSelect
                 value={hasActiveChoice ? activeId : ""}
                 onChange={(event) => {
-                  setStartWithCollector(false);
-                  setSelectedId(event.currentTarget.value);
+                  const sinkId = event.currentTarget.value;
+                  if (sinkId) navigate(sinkPath(sinkId, route.view));
                 }}
               >
                 {!hasActiveChoice ? (
                   <option value="" disabled>
-                    Selected sink unavailable
+                    {selected.isPending
+                      ? "Loading sink…"
+                      : "Selected sink unavailable"}
                   </option>
                 ) : null}
                 {choices.map((sink) => (
@@ -189,82 +212,95 @@ export function SinkWorkspace({
           ) : null}
         </header>
       ) : null}
-      {list.isPending ? (
-        <p role="status">Loading sinks…</p>
-      ) : list.isError ? (
-        <Callout tone="error" title="Could not load sinks">
-          <p>{errorMessage(list.error)}</p>
-          <Button onClick={() => void list.refetch()}>Retry sink list</Button>
-        </Callout>
-      ) : null}
       <div className="sink-content">
-        {showCreate || !currentSink ? installationAccess : null}
-        {showCreate ? (
+        {showInstallationAccess ? installationAccess : null}
+        {route.kind !== "unknown" && list.isError ? (
+          <Callout tone="error" title="Could not load sinks">
+            <p>{errorMessage(list.error)}</p>
+            <Button onClick={() => void list.refetch()}>Retry sink list</Button>
+          </Callout>
+        ) : null}
+        {route.kind === "home" && list.isPending ? (
+          <p role="status">Loading sinks…</p>
+        ) : null}
+        {route.kind === "setup" ? (
           <CreateSink
             runtime={runtime}
             onSaved={(sink) => {
-              setStartWithCollector(true);
               saved(sink);
+              navigate(sinkPath(sink.id, "Manage"), {
+                replace: true,
+                state: { openCollector: true },
+              });
             }}
-            onCancel={choices.length ? () => setCreating(false) : undefined}
+            onCancel={
+              setupOpenedFromSink || sinks.length > 0 ? cancelSetup : undefined
+            }
           />
-        ) : activeId ? (
-          selected.isPending ? (
-            <p role="status">Loading sink…</p>
-          ) : selected.isError ? (
-            <Callout tone="error" title="Could not open sink">
-              <p>{errorMessage(selected.error)}</p>
-              <Button
-                onClick={() =>
-                  void cache.invalidateQueries({ queryKey: detailKey })
-                }
-              >
-                Retry sink
+        ) : null}
+        {route.kind === "sink" && selected.isPending ? (
+          <p role="status">Loading sink…</p>
+        ) : null}
+        {route.kind === "sink" && selected.isError ? (
+          <Callout tone="error" title="Could not open sink">
+            <p>{errorMessage(selected.error)}</p>
+            <div className="inline-actions">
+              <Button onClick={() => void selected.refetch()}>Retry sink</Button>
+              <Button asChild>
+                <Link to="/">Back to workspace</Link>
               </Button>
-            </Callout>
-          ) : selected.data ? (
-            <SelectedSink
-              key={selected.data.id}
-              sink={selected.data}
-              runtime={runtime}
-              startWithCollector={startWithCollector}
-              installationAccess={installationAccess}
-              onCreate={() => setCreating(true)}
-              onSaved={saved}
-              onReload={() => void selected.refetch()}
-            />
-          ) : null
+            </div>
+          </Callout>
+        ) : null}
+        {route.kind === "sink" && currentSink ? (
+          <SelectedSink
+            key={currentSink.id}
+            sink={currentSink}
+            runtime={runtime}
+            view={route.view}
+            openCollector={state?.openCollector === true}
+            installationAccess={installationAccess}
+            onSaved={saved}
+            onReload={() => void selected.refetch()}
+          />
+        ) : null}
+        {route.kind === "unknown" ? (
+          <Callout tone="error" title="Page not found">
+            <p>Open the workspace to choose a sink.</p>
+            <Button asChild>
+              <Link to="/">Back to workspace</Link>
+            </Button>
+          </Callout>
         ) : null}
       </div>
     </div>
   );
 }
 
-const sinkViews = ["Logs", "Traces", "Metrics", "Manage"] as const;
-type SinkView = (typeof sinkViews)[number];
-
 function SelectedSink({
   sink,
   runtime,
-  startWithCollector,
+  view,
+  openCollector,
   installationAccess,
-  onCreate,
   onSaved,
   onReload,
 }: {
   sink: Sink;
   runtime: BrowserRuntime;
-  startWithCollector: boolean;
+  view: SinkView;
+  openCollector: boolean;
   installationAccess: ReactNode;
-  onCreate: () => void;
   onSaved: (sink: Sink) => void;
   onReload: () => void;
 }) {
-  const [view, setView] = useState<SinkView>(
-    startWithCollector ? "Manage" : "Logs",
-  );
+  const navigate = useNavigate();
   const [visited, setVisited] = useState(() => new Set<SinkView>([view]));
-  const [openCollector, setOpenCollector] = useState(startWithCollector);
+  useEffect(() => {
+    setVisited((previous) =>
+      previous.has(view) ? previous : new Set(previous).add(view),
+    );
+  }, [view]);
   const [selectedLogs, setSelectedLogs] = useState<{
     invocation: string;
     context?: Omit<LogCorrelationSelection, "invocation">;
@@ -273,15 +309,10 @@ function SelectedSink({
     traceId: string;
     selection: number;
   }>();
-  const select = (next: SinkView) => {
-    setView(next);
-    setVisited((previous) =>
-      previous.has(next) ? previous : new Set([...previous, next]),
-    );
-  };
   const manage = (showCollector = false) => {
-    setOpenCollector(showCollector);
-    select("Manage");
+    navigate(sinkPath(sink.id, "Manage"), {
+      state: { openCollector: showCollector },
+    });
   };
   const trace = sink.traces
     ? (traceId: string) => {
@@ -289,12 +320,12 @@ function SelectedSink({
           traceId,
           selection: (previous?.selection ?? 0) + 1,
         }));
-        select("Traces");
+        navigate(sinkPath(sink.id, "Traces"));
       }
     : undefined;
   const logs = ({ invocation, ...context }: LogCorrelationSelection) => {
     setSelectedLogs({ invocation, context });
-    select("Logs");
+    navigate(sinkPath(sink.id, "Logs"));
   };
   return (
     <>
@@ -304,14 +335,18 @@ function SelectedSink({
             key={next}
             size="sm"
             variant={view === next ? "secondary" : "ghost"}
-            aria-pressed={view === next}
-            onClick={() => (next === "Manage" ? manage() : select(next))}
+            asChild
           >
-            {next}
+            <Link
+              to={sinkPath(sink.id, next)}
+              aria-current={view === next ? "page" : undefined}
+            >
+              {next}
+            </Link>
           </Button>
         ))}
       </nav>
-      {visited.has("Logs") ? (
+      {view === "Logs" || visited.has("Logs") ? (
         <ExplorationPanel isVisible={view === "Logs"}>
           <LogsExplorer
             key={selectedLogs?.invocation ?? "initial"}
@@ -333,7 +368,7 @@ function SelectedSink({
           />
         </ExplorationPanel>
       ) : null}
-      {visited.has("Traces") ? (
+      {view === "Traces" || visited.has("Traces") ? (
         <ExplorationPanel isVisible={view === "Traces"}>
           {sink.traces ? (
             <TracesExplorer
@@ -348,7 +383,7 @@ function SelectedSink({
           )}
         </ExplorationPanel>
       ) : null}
-      {visited.has("Metrics") ? (
+      {view === "Metrics" || visited.has("Metrics") ? (
         <ExplorationPanel isVisible={view === "Metrics"}>
           {sink.metrics ? (
             <Suspense fallback={<p role="status">Loading metric explorer…</p>}>
@@ -362,8 +397,10 @@ function SelectedSink({
       {view === "Manage" ? (
         <div className="sink-management">
           <div className="sink-management-actions">
-            <Button size="sm" variant="secondary" onClick={onCreate}>
-              New sink
+            <Button size="sm" variant="secondary" asChild>
+              <Link to="/setup" state={{ setupOpenedFromSink: true }}>
+                New sink
+              </Link>
             </Button>
           </div>
           <SinkDetails
@@ -396,7 +433,9 @@ function ExplorationPanel({
 }) {
   return (
     <ExplorationVisibility.Provider value={isVisible}>
-      <div hidden={!isVisible} inert={!isVisible}>{children}</div>
+      <div className="sink-exploration" hidden={!isVisible} inert={!isVisible}>
+        {children}
+      </div>
     </ExplorationVisibility.Provider>
   );
 }

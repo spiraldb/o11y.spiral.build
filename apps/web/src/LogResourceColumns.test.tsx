@@ -331,7 +331,9 @@ it.each(["close", "sink", "session", "account"] as const)(
       fireEvent.click(screen.getByText("Resource string columns"));
     if (action === "sink") {
       await selectSink(other.id);
-      await screen.findByRole("heading", { name: "Explore logs" });
+      await waitFor(() =>
+        expect(window.location.pathname).toBe(`/explore/${other.id}/manage`),
+      );
     }
     if (action === "session") act(() => f.emit({ status: "signed-out" }));
     if (action === "account")

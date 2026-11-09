@@ -190,12 +190,12 @@ function RawMetricsExplorer({
   const plot = useMemo(() => preparePlot(data?.points ?? [], key), [data, key]);
   if (!sink.metrics) return null;
   return (
-    <section className="panel" aria-labelledby="metrics-heading">
+    <section className="signal-explorer panel" aria-labelledby="metrics-heading">
       <div className="section-heading">
         <h2 id="metrics-heading">Explore metric points</h2>
         <span className="hint">Raw observations · stored order</span>
       </div>
-      <form className="log-filters" onSubmit={submit}>
+      <form className="explorer-filters log-filters" onSubmit={submit}>
         <Field label="Metric selector">
           <NativeSelect
             value={selectorMode}
@@ -264,146 +264,153 @@ function RawMetricsExplorer({
           Search points
         </Button>
       </form>
-      {validation ? (
-        <Callout tone="error" title="Check metric filters">
-          {validation}
-        </Callout>
-      ) : null}
-      {!request ? (
-        <p>
-          Enter a metric name to inspect its raw observations. This view does
-          not compute rates, delta totals or percentiles.
-        </p>
-      ) : results.isPending ? (
-        <p role="status">Searching committed metric points…</p>
-      ) : results.isError ? (
-        <Callout tone="error" title="Could not search metric points">
-          <p>{errorMessage(results.error)}</p>
-          <Button onClick={() => void results.refetch()}>
-            Retry metric search
-          </Button>
-        </Callout>
-      ) : data ? (
-        <>
-          <p role="status">
-            {data.points.length.toLocaleString()}{" "}
-            {data.points.length === 1 ? "point" : "points"}
-            {results.isFetching ? " · Refreshing…" : ""}
+      <div
+        className="explorer-results"
+        role="region"
+        aria-label="Metric search results"
+        tabIndex={0}
+      >
+        {validation ? (
+          <Callout tone="error" title="Check metric filters">
+            {validation}
+          </Callout>
+        ) : null}
+        {!request ? (
+          <p>
+            Enter a metric name to inspect its raw observations. This view does
+            not compute rates, delta totals or percentiles.
           </p>
-          <p className="query-window">
-            Observation/end time from {timestamp(request.startTimeUnixNano)} to{" "}
-            {timestamp(request.endTimeUnixNano)} (exclusive). Name and service
-            matching is exact and case sensitive.
-          </p>
-          {data.truncation ? (
-            <Callout title="Metric results are limited">
-              {data.truncation === "points"
-                ? "The point limit was reached."
-                : data.truncation === "response_bytes"
-                  ? "The response size limit was reached."
-                  : "A result bound was reached."}{" "}
-              Narrow the time window or filters to inspect more matching points.
-            </Callout>
-          ) : null}
-          {data.order !== "stored" ? (
-            <Callout title="Metric ordering">
-              The server reported an unrecognized ordering; no newest-first
-              order is implied.
-            </Callout>
-          ) : null}
-          <p className="hint">
-            One committed snapshot, not a live tail or complete stream.
-            Duplicate observations remain visible. Delta and cumulative points
-            are shown as recorded, without accumulation or rate conversion.
-          </p>
-          {data.points.length ? (
-            <>
-              <Field label="Plot series">
-                <NativeSelect
-                  value={key}
-                  onChange={(event) => setSelection(event.target.value)}
-                >
-                  {seriesKeys.map((seriesKey, index) => {
-                    const point = seriesByKey.get(seriesKey)!;
-                    return (
-                      <option key={seriesKey} value={seriesKey}>
-                        Series {index + 1} ·{" "}
-                        {point.serviceName ?? "Unknown service"} /{" "}
-                        {point.metricName}
-                      </option>
-                    );
-                  })}
-                </NativeSelect>
-              </Field>
-              <details>
-                <summary>Selected series key</summary>
-                <code style={{ overflowWrap: "anywhere" }}>{key}</code>
-              </details>
-              <p className="hint">
-                Single-series scatter plot: {plot.plotted} plotted,{" "}
-                {plot.omitted} omitted. Missing/stale observations, non-finite
-                values, values outside the safe chart range
-                (±9,007,199,254,740,991), unknown times and unsafe time offsets
-                are omitted. Raw values remain below.
-              </p>
-              {plot.plotted ? (
-                <div style={{ position: "relative", height: 280, minWidth: 0 }}>
-                  <ScatterPlot
-                    series={plot.series}
-                    label="Raw metric observations for selected series"
-                    xLabel={`Seconds since ${timestamp(plot.origin)}`}
-                    yLabel={seriesByKey.get(key)?.unit || "Recorded value"}
-                    legend={false}
-                  />
-                </div>
-              ) : (
-                <p>No plottable numeric observations in this series.</p>
-              )}
-              <div className="log-table-scroll">
-                <table className="log-table">
-                  <caption>
-                    Raw metric points in stored order. Histogram buckets,
-                    quantiles, exemplars and attributes remain in the customer
-                    Table; this view shows their scalar projection.
-                  </caption>
-                  <thead>
-                    <tr>
-                      <th scope="col">Observation time (UTC)</th>
-                      <th scope="col">Metric / service</th>
-                      <th scope="col">Value / count</th>
-                      <th scope="col">Semantics</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {data.points.map((point, index) => (
-                      <MetricRow
-                        key={`${data.versionId}:${index}`}
-                        point={point}
-                      />
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </>
-          ) : (
-            <p>
-              No committed points matched. Check the exact name, time window and
-              Collector metrics pipeline.
+        ) : results.isPending ? (
+          <p role="status">Searching committed metric points…</p>
+        ) : results.isError ? (
+          <Callout tone="error" title="Could not search metric points">
+            <p>{errorMessage(results.error)}</p>
+            <Button onClick={() => void results.refetch()}>
+              Retry metric search
+            </Button>
+          </Callout>
+        ) : data ? (
+          <>
+            <p role="status">
+              {data.points.length.toLocaleString()}{" "}
+              {data.points.length === 1 ? "point" : "points"}
+              {results.isFetching ? " · Refreshing…" : ""}
             </p>
-          )}
-          <details className="snapshot">
-            <summary>Metric snapshot details</summary>
-            <dl>
-              <dt>Table</dt>
-              <dd>{data.tableId}</dd>
-              <dt>Version</dt>
-              <dd>{data.versionId}</dd>
-              <dt>Order</dt>
-              <dd>{data.order}</dd>
-            </dl>
-          </details>
-        </>
-      ) : null}
+            <p className="query-window">
+              Observation/end time from {timestamp(request.startTimeUnixNano)} to{" "}
+              {timestamp(request.endTimeUnixNano)} (exclusive). Name and service
+              matching is exact and case sensitive.
+            </p>
+            {data.truncation ? (
+              <Callout title="Metric results are limited">
+                {data.truncation === "points"
+                  ? "The point limit was reached."
+                  : data.truncation === "response_bytes"
+                    ? "The response size limit was reached."
+                    : "A result bound was reached."}{" "}
+                Narrow the time window or filters to inspect more matching points.
+              </Callout>
+            ) : null}
+            {data.order !== "stored" ? (
+              <Callout title="Metric ordering">
+                The server reported an unrecognized ordering; no newest-first
+                order is implied.
+              </Callout>
+            ) : null}
+            <p className="hint">
+              One committed snapshot, not a live tail or complete stream.
+              Duplicate observations remain visible. Delta and cumulative points
+              are shown as recorded, without accumulation or rate conversion.
+            </p>
+            {data.points.length ? (
+              <>
+                <Field label="Plot series">
+                  <NativeSelect
+                    value={key}
+                    onChange={(event) => setSelection(event.target.value)}
+                  >
+                    {seriesKeys.map((seriesKey, index) => {
+                      const point = seriesByKey.get(seriesKey)!;
+                      return (
+                        <option key={seriesKey} value={seriesKey}>
+                          Series {index + 1} ·{" "}
+                          {point.serviceName ?? "Unknown service"} /{" "}
+                          {point.metricName}
+                        </option>
+                      );
+                    })}
+                  </NativeSelect>
+                </Field>
+                <details>
+                  <summary>Selected series key</summary>
+                  <code style={{ overflowWrap: "anywhere" }}>{key}</code>
+                </details>
+                <p className="hint">
+                  Single-series scatter plot: {plot.plotted} plotted,{" "}
+                  {plot.omitted} omitted. Missing/stale observations, non-finite
+                  values, values outside the safe chart range
+                  (±9,007,199,254,740,991), unknown times and unsafe time offsets
+                  are omitted. Raw values remain below.
+                </p>
+                {plot.plotted ? (
+                  <div style={{ position: "relative", height: 280, minWidth: 0 }}>
+                    <ScatterPlot
+                      series={plot.series}
+                      label="Raw metric observations for selected series"
+                      xLabel={`Seconds since ${timestamp(plot.origin)}`}
+                      yLabel={seriesByKey.get(key)?.unit || "Recorded value"}
+                      legend={false}
+                    />
+                  </div>
+                ) : (
+                  <p>No plottable numeric observations in this series.</p>
+                )}
+                <div className="log-table-scroll">
+                  <table className="log-table">
+                    <caption>
+                      Raw metric points in stored order. Histogram buckets,
+                      quantiles, exemplars and attributes remain in the customer
+                      Table; this view shows their scalar projection.
+                    </caption>
+                    <thead>
+                      <tr>
+                        <th scope="col">Observation time (UTC)</th>
+                        <th scope="col">Metric / service</th>
+                        <th scope="col">Value / count</th>
+                        <th scope="col">Semantics</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {data.points.map((point, index) => (
+                        <MetricRow
+                          key={`${data.versionId}:${index}`}
+                          point={point}
+                        />
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            ) : (
+              <p>
+                No committed points matched. Check the exact name, time window and
+                Collector metrics pipeline.
+              </p>
+            )}
+            <details className="snapshot">
+              <summary>Metric snapshot details</summary>
+              <dl>
+                <dt>Table</dt>
+                <dd>{data.tableId}</dd>
+                <dt>Version</dt>
+                <dd>{data.versionId}</dd>
+                <dt>Order</dt>
+                <dd>{data.order}</dd>
+              </dl>
+            </details>
+          </>
+        ) : null}
+      </div>
     </section>
   );
 }
@@ -517,23 +524,25 @@ export function MetricsExplorer({
   if (!sink.metrics) return null;
   return (
     <>
-      <div className="panel">
-        <Field label="Metric view">
-          <NativeSelect
-            value={mode}
-            onChange={(event) => setMode(event.target.value as "raw" | "range")}
-          >
-            <option value="raw">Raw points</option>
-            <option value="range">Evaluated range</option>
-          </NativeSelect>
-        </Field>
+      <div className="metrics-tools">
+        <div className="panel">
+          <Field label="Metric view">
+            <NativeSelect
+              value={mode}
+              onChange={(event) => setMode(event.target.value as "raw" | "range")}
+            >
+              <option value="raw">Raw points</option>
+              <option value="range">Evaluated range</option>
+            </NativeSelect>
+          </Field>
+        </div>
+        <MetricDiscovery
+          key={sink.id}
+          sink={sink}
+          runtime={runtime}
+          onSelect={setSelectedMetric}
+        />
       </div>
-      <MetricDiscovery
-        key={sink.id}
-        sink={sink}
-        runtime={runtime}
-        onSelect={setSelectedMetric}
-      />
       {mode === "raw" ? (
         <RawMetricsExplorer
           key={`${sink.id}:${selectedMetric?.invocation ?? ""}`}

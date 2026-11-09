@@ -89,8 +89,16 @@ def smoke(backend_image: str, web_image: str) -> None:
         assert get(port(web), "/api/nonexistent")[0] == 404
         status, index = get(port(web), "/")
         assert status == 200 and b'<div id="root"></div>' in index
-        for path in ("/oauth/callback", "/docs", "/docs/"):
+        sink_id = "00000000-0000-4000-8000-000000000001"
+        for path in (
+            "/oauth/callback",
+            "/docs",
+            "/docs/",
+            "/setup",
+            f"/explore/{sink_id}/logs",
+        ):
             assert get(port(web), path) == (200, index)
+        assert get(port(web), f"/sinks/{sink_id}/v1/logs")[0] == 404
         assert get(port(web), "/assets/not-present.js")[0] == 404
         for asset in re.findall(rb'(?:src|href)="(/assets/[^\"]+)"', index):
             assert get(port(web), asset.decode())[0] == 200

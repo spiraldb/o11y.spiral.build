@@ -37,8 +37,8 @@ export function Documentation({ brand }: { brand: ReactNode }) {
           <ol>
             <li>Open the app and select <strong>Sign in with Spiral</strong>.</li>
             <li>
-              Check the Organization shown after sign-in. To use another one,
-              select <strong>Change Organization</strong> and complete Spiral's
+              To use a different Organization, select
+              {" "}<strong>Change Organization</strong> and complete Spiral's
               sign-in and consent flow.
             </li>
             <li>
@@ -77,9 +77,10 @@ export function Documentation({ brand }: { brand: ReactNode }) {
               {" "}<strong>Sink name</strong> and choose an approved Project.
             </li>
             <li>
-              Enter your producer's <strong>Producer Workload IDs</strong>,
-              separated by spaces or commas, or leave them empty until the next
-              step. An empty list admits no producers.
+              Enter your producer's Workload ID in
+              {" "}<strong>Producer Workload ID</strong>, or leave the field
+              empty until the next step. Separate multiple IDs with spaces or
+              commas. An empty field admits no producers.
             </li>
             <li>Select <strong>Create sink</strong>.</li>
           </ol>
@@ -110,7 +111,7 @@ export function Documentation({ brand }: { brand: ReactNode }) {
               In <strong>Manage</strong>, open <strong>Collector setup</strong>.
               In Spiral, configure the producer Workload for the exact HTTPS
               audience displayed there. Add its <code>work_</code> ID to the
-              sink's <strong>Producer Workload IDs</strong> and save settings.
+              sink's <strong>Producer Workload ID</strong> field and save settings.
             </li>
             <li>
               Generate an RSA key in PEM format and register its public half
@@ -161,6 +162,10 @@ export function Documentation({ brand }: { brand: ReactNode }) {
 
         <section id="explore">
           <h2>4. Explore your data</h2>
+          <p>
+            Copy the browser URL to share a link to the selected sink and view.
+            The recipient signs in with Spiral and needs access to the sink.
+          </p>
           <h3>Logs</h3>
           <p>
             Select <strong>Logs</strong> and choose a <strong>Time window</strong>.

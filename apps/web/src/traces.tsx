@@ -119,12 +119,12 @@ export function TracesExplorer({
   if (!sink.traces) return null;
   const data = results.data;
   return (
-    <section className="panel" aria-labelledby="traces-heading">
+    <section className="signal-explorer panel" aria-labelledby="traces-heading">
       <div className="section-heading">
         <h2 id="traces-heading">Explore traces</h2>
         <span className="hint">Committed spans · stored order</span>
       </div>
-      <form className="log-filters" onSubmit={submit}>
+      <form className="explorer-filters log-filters" onSubmit={submit}>
         <Field label="Trace search">
           <NativeSelect
             value={mode}
@@ -181,102 +181,109 @@ export function TracesExplorer({
           {mode === "id" ? "Find trace" : "Search spans"}
         </Button>
       </form>
-      {validation ? (
-        <Callout tone="error" title="Check trace filters">
-          {validation}
-        </Callout>
-      ) : null}
-      {!request ? (
-        <p>
-          Search by service and span start time, or open a trace ID from a log.
-        </p>
-      ) : results.isPending ? (
-        <p role="status">Searching committed spans…</p>
-      ) : results.isError ? (
-        <Callout tone="error" title="Could not search traces">
-          <p>{errorMessage(results.error)}</p>
-          <Button onClick={() => void results.refetch()}>
-            Retry trace search
-          </Button>
-        </Callout>
-      ) : data ? (
-        <>
-          <p role="status">
-            {data.spans.length.toLocaleString()} spans
-            {results.isFetching ? " · Refreshing…" : ""}
+      <div
+        className="explorer-results"
+        role="region"
+        aria-label="Trace search results"
+        tabIndex={0}
+      >
+        {validation ? (
+          <Callout tone="error" title="Check trace filters">
+            {validation}
+          </Callout>
+        ) : null}
+        {!request ? (
+          <p>
+            Search by service and span start time, or open a trace ID from a log.
           </p>
-          {request.mode === "window" ? (
+        ) : results.isPending ? (
+          <p role="status">Searching committed spans…</p>
+        ) : results.isError ? (
+          <Callout tone="error" title="Could not search traces">
+            <p>{errorMessage(results.error)}</p>
+            <Button onClick={() => void results.refetch()}>
+              Retry trace search
+            </Button>
+          </Callout>
+        ) : data ? (
+          <>
+            <p role="status">
+              {data.spans.length.toLocaleString()} spans
+              {results.isFetching ? " · Refreshing…" : ""}
+            </p>
+            {request.mode === "window" ? (
+              <p className="hint">
+                Span start time from{" "}
+                {timestamp(request.request.startTimeUnixNano)} to{" "}
+                {timestamp(request.request.endTimeUnixNano)} (exclusive).
+              </p>
+            ) : null}
+            {data.truncation ? (
+              <Callout title="Span results are limited">
+                {data.truncation === "spans"
+                  ? "The span limit was reached."
+                  : "The response size limit was reached."}{" "}
+                Narrow the search or increase the span limit to inspect more data.
+              </Callout>
+            ) : null}
             <p className="hint">
-              Span start time from{" "}
-              {timestamp(request.request.startTimeUnixNano)} to{" "}
-              {timestamp(request.request.endTimeUnixNano)} (exclusive).
+              Late spans may arrive after this snapshot. Sampling and missing
+              parents can leave gaps. Duplicate spans are retained.
             </p>
-          ) : null}
-          {data.truncation ? (
-            <Callout title="Span results are limited">
-              {data.truncation === "spans"
-                ? "The span limit was reached."
-                : "The response size limit was reached."}{" "}
-              Narrow the search or increase the span limit to inspect more data.
-            </Callout>
-          ) : null}
-          <p className="hint">
-            Late spans may arrive after this snapshot. Sampling and missing
-            parents can leave gaps. Duplicate spans are retained.
-          </p>
-          {request.mode === "id" && onLogsSelected ? (
-            <CorrelationLink
-              candidate={logsForTrace(
-                data.spans,
-                request.request.traceId,
-                data.truncation,
-              )}
-              label="Logs for trace"
-              onSelect={onLogsSelected}
-            />
-          ) : null}
-          {request.mode === "id" && data.spans.length ? (
-            <TraceWaterfall
-              key={`${data.tableId}:${data.versionId}:${request.request.traceId}:${request.request.limit}:${results.dataUpdatedAt}`}
-              spans={data.spans}
-              traceId={request.request.traceId}
-              truncation={data.truncation}
-            />
-          ) : null}
-          {data.spans.length ? (
-            <SpanTable
-              spans={data.spans}
-              lookup={request.mode === "id"}
-              onLogsSelected={onLogsSelected}
-              onTrace={(value) => {
-                setId(value);
-                setMode("id");
-                setInvocation(crypto.randomUUID());
-                setRequest({
-                  mode: "id",
-                  request: { traceId: value, limit: request.request.limit },
-                });
-              }}
-            />
-          ) : (
-            <p>
-              No committed spans matched. Check the time window, trace ID and
-              Collector traces pipeline.
-            </p>
-          )}
-          <details className="snapshot">
-            <summary>Trace snapshot details</summary>
-            <dl>
-              <dt>Table</dt>
-              <dd>{data.tableId}</dd>
-              <dt>Version</dt>
-              <dd>{data.versionId}</dd>
-              <dt>Order</dt>
-              <dd>{data.order}</dd>
-            </dl>
-          </details>
-        </>
-      ) : null}
+            {request.mode === "id" && onLogsSelected ? (
+              <CorrelationLink
+                candidate={logsForTrace(
+                  data.spans,
+                  request.request.traceId,
+                  data.truncation,
+                )}
+                label="Logs for trace"
+                onSelect={onLogsSelected}
+              />
+            ) : null}
+            {request.mode === "id" && data.spans.length ? (
+              <TraceWaterfall
+                key={`${data.tableId}:${data.versionId}:${request.request.traceId}:${request.request.limit}:${results.dataUpdatedAt}`}
+                spans={data.spans}
+                traceId={request.request.traceId}
+                truncation={data.truncation}
+              />
+            ) : null}
+            {data.spans.length ? (
+              <SpanTable
+                spans={data.spans}
+                lookup={request.mode === "id"}
+                onLogsSelected={onLogsSelected}
+                onTrace={(value) => {
+                  setId(value);
+                  setMode("id");
+                  setInvocation(crypto.randomUUID());
+                  setRequest({
+                    mode: "id",
+                    request: { traceId: value, limit: request.request.limit },
+                  });
+                }}
+              />
+            ) : (
+              <p>
+                No committed spans matched. Check the time window, trace ID and
+                Collector traces pipeline.
+              </p>
+            )}
+            <details className="snapshot">
+              <summary>Trace snapshot details</summary>
+              <dl>
+                <dt>Table</dt>
+                <dd>{data.tableId}</dd>
+                <dt>Version</dt>
+                <dd>{data.versionId}</dd>
+                <dt>Order</dt>
+                <dd>{data.order}</dd>
+              </dl>
+            </details>
+          </>
+        ) : null}
+      </div>
     </section>
   );
 }

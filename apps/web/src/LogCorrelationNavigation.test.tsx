@@ -417,9 +417,10 @@ it.each([
       await selectSink(sink.id);
     } else {
       await openSinkView("Manage");
-      fireEvent.click(screen.getByRole("button", { name: "New sink" }));
+      fireEvent.click(screen.getByRole("link", { name: "New sink" }));
       await screen.findByRole("button", { name: "Create sink" });
       fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      await openSinkView("Logs");
     }
     await screen.findByRole("heading", { name: "Explore logs" });
     await waitFor(() =>

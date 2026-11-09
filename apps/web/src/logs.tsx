@@ -320,14 +320,21 @@ export function LogsExplorer({
     trigger?.focus();
   };
   return (
-    <section className="log-explorer" aria-labelledby="logs-heading">
+    <section
+      className="signal-explorer log-explorer"
+      aria-labelledby="logs-heading"
+    >
       <div className="section-heading log-explorer-heading">
         <h2 id="logs-heading" ref={heading} tabIndex={-1}>
           Explore logs
         </h2>
         <span className="hint">Committed logs</span>
       </div>
-      <form className="log-search-form" onSubmit={submit} noValidate>
+      <form
+        className="explorer-filters log-search-form"
+        onSubmit={submit}
+        noValidate
+      >
         <div className="log-search-primary">
           <Field label="Body contains">
             <TextField
@@ -583,273 +590,280 @@ export function LogsExplorer({
           </details>
         </div>
       </form>
-      {validation ? (
-        <Callout tone="error" title="Check search filters">
-          {validation}
-        </Callout>
-      ) : null}
-      {timeWindow ? (
-        <Callout
-          title={
-            windowContext === "import"
-              ? "Imported time window"
-              : "Correlation time window"
-          }
-        >
-          Log time from{" "}
-          {windowBound(timeWindow.startTimeUnixNano)} to{" "}
-          {windowBound(timeWindow.endTimeUnixNano)} (exclusive).
-          {windowContext === "correlation"
-            ? " One minute of padding is included where supported."
-            : " These are the saved fixed bounds."}
-          {correlationNotes.map((note, index) => (
-            <p key={index}>{note}</p>
-          ))}
-          <details>
-            <summary>Exact time bounds</summary>
-            <dl>
-              <dt>Start nanoseconds</dt>
-              <dd>{timeWindow.startTimeUnixNano}</dd>
-              <dt>Exclusive end nanoseconds</dt>
-              <dd>{timeWindow.endTimeUnixNano}</dd>
-            </dl>
-          </details>
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={clearCorrelation}
+      <div
+        className="explorer-results"
+        role="region"
+        aria-label="Log search output"
+        tabIndex={0}
+      >
+        {validation ? (
+          <Callout tone="error" title="Check search filters">
+            {validation}
+          </Callout>
+        ) : null}
+        {timeWindow ? (
+          <Callout
+            title={
+              windowContext === "import"
+                ? "Imported time window"
+                : "Correlation time window"
+            }
           >
-            {windowContext === "import"
-              ? "Clear imported window and use presets"
-              : "Clear correlation and use presets"}
-          </Button>
-        </Callout>
-      ) : null}
-      {!selection ? (
-        <p className="log-search-draft">Filters changed. Search logs to apply them.</p>
-      ) : null}
-      {!selection ? null : results.isPending ? (
-        <p role="status">Searching committed logs…</p>
-      ) : results.isError ? (
-        <Callout tone="error" title="Could not search logs">
-          <p>{errorMessage(results.error)}</p>
-          <Button onClick={() => void results.refetch()}>Retry search</Button>
-        </Callout>
-      ) : data ? (
-        <>
-          <div className="log-result-status" role="status">
-            <strong>
-              {data.rows.length.toLocaleString()}{" "}
-              {data.rows.length === 1 ? "row" : "rows"} returned
-            </strong>
-            <span>{compactLogWindow(selection.request)}</span>
-            <span>Limit {selection.request.limit?.toLocaleString()}</span>
-            {data.order === "stored" ? <span>Stored order</span> : null}
-            {results.isFetching ? <span>Refreshing…</span> : null}
-            {data.truncation ? (
-              <span className="log-result-limit">
-                {data.truncation === "rows"
-                  ? "The row limit was reached."
-                  : data.truncation === "response_bytes"
-                    ? "The response size limit was reached."
-                    : "A result bound was reached."}{" "}
-                Narrow the window or filters.
-              </span>
-            ) : null}
-          </div>
-          {data.order !== "stored" ? (
-            <Callout title="Result ordering">
-              The server reported an unrecognized ordering. No newest-first
-              order is implied.
-            </Callout>
-          ) : null}
-          {data.rows.length === 0 ? (
-            <div className="empty-logs">
-              <h3>{data.truncation ? "No rows returned" : "No logs matched"}</h3>
-              <p>
-                Broaden the time window or filters, or check that your Collector
-                is sending logs to this sink.
-              </p>
-              {onManage ? (
-                <Button type="button" size="sm" onClick={onManage}>
-                  Open Collector setup
-                </Button>
-              ) : null}
-            </div>
-          ) : (
-            <div
-              className="log-results"
-              data-inspecting={inspectedRow !== undefined}
+            Log time from{" "}
+            {windowBound(timeWindow.startTimeUnixNano)} to{" "}
+            {windowBound(timeWindow.endTimeUnixNano)} (exclusive).
+            {windowContext === "correlation"
+              ? " One minute of padding is included where supported."
+              : " These are the saved fixed bounds."}
+            {correlationNotes.map((note, index) => (
+              <p key={index}>{note}</p>
+            ))}
+            <details>
+              <summary>Exact time bounds</summary>
+              <dl>
+                <dt>Start nanoseconds</dt>
+                <dd>{timeWindow.startTimeUnixNano}</dd>
+                <dt>Exclusive end nanoseconds</dt>
+                <dd>{timeWindow.endTimeUnixNano}</dd>
+              </dl>
+            </details>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={clearCorrelation}
             >
-              <div
-                className="log-table-scroll log-result-list"
-                role="region"
-                aria-label="Log results"
-                tabIndex={0}
-              >
-                <table className="log-table log-result-table" role="table">
-                  <caption>
-                    {data.order === "stored"
-                      ? "Rows use stored order from one committed snapshot."
-                      : "Rows come from one committed snapshot."}
-                  </caption>
-                  <colgroup>
-                    <col className="log-col-time" />
-                    <col className="log-col-severity" />
-                    <col className="log-col-service" />
-                    <col />
-                  </colgroup>
-                  <thead role="rowgroup">
-                    <tr role="row">
-                      <th scope="col">Log time (UTC)</th>
-                      <th scope="col">Severity</th>
-                      <th scope="col">Service</th>
-                      <th scope="col">Message</th>
-                    </tr>
-                  </thead>
-                  <tbody role="rowgroup">
-                    {data.rows.map((row, index) => (
-                      <LogRow
-                        key={`${selection.invocation}:${data.versionId}:${index}`}
-                        row={row}
-                        index={index}
-                        isSelected={inspectedIndex === index}
-                        onSelect={(trigger) => {
-                          if (inspectedIndex === index) {
-                            closeRecord();
-                            return;
-                          }
-                          recordTrigger.current = trigger;
-                          setSelectedRecord({
-                            invocation: selection.invocation,
-                            versionId: data.versionId,
-                            index,
-                          });
-                        }}
-                      />
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-              {inspectedRow && inspectedIndex !== undefined ? (
-                <aside
-                  className="log-record-inspector"
-                  id="log-record-inspector"
-                  aria-labelledby="log-record-heading"
-                  onKeyDown={(event) => {
-                    if (event.key === "Escape") {
-                      event.stopPropagation();
-                      closeRecord();
-                    }
-                  }}
-                >
-                  <div className="log-inspector-heading">
-                    <div>
-                      <h3 id="log-record-heading" ref={recordHeading} tabIndex={-1}>
-                        Record details
-                      </h3>
-                      <p className="hint">
-                        Row {inspectedIndex + 1} of {data.rows.length} returned
-                      </p>
-                    </div>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      aria-label="Close record details"
-                      onClick={closeRecord}
-                    >
-                      Close
-                    </Button>
-                  </div>
-                  <LogRecordDetails
-                    row={inspectedRow}
-                    resourceColumns={data.resourceColumns}
-                    onTraceSelected={onTraceSelected}
-                  />
-                </aside>
+              {windowContext === "import"
+                ? "Clear imported window and use presets"
+                : "Clear correlation and use presets"}
+            </Button>
+          </Callout>
+        ) : null}
+        {!selection ? (
+          <p className="log-search-draft">Filters changed. Search logs to apply them.</p>
+        ) : null}
+        {!selection ? null : results.isPending ? (
+          <p role="status">Searching committed logs…</p>
+        ) : results.isError ? (
+          <Callout tone="error" title="Could not search logs">
+            <p>{errorMessage(results.error)}</p>
+            <Button onClick={() => void results.refetch()}>Retry search</Button>
+          </Callout>
+        ) : data ? (
+          <>
+            <div className="log-result-status" role="status">
+              <strong>
+                {data.rows.length.toLocaleString()}{" "}
+                {data.rows.length === 1 ? "row" : "rows"} returned
+              </strong>
+              <span>{compactLogWindow(selection.request)}</span>
+              <span>Limit {selection.request.limit?.toLocaleString()}</span>
+              {data.order === "stored" ? <span>Stored order</span> : null}
+              {results.isFetching ? <span>Refreshing…</span> : null}
+              {data.truncation ? (
+                <span className="log-result-limit">
+                  {data.truncation === "rows"
+                    ? "The row limit was reached."
+                    : data.truncation === "response_bytes"
+                      ? "The response size limit was reached."
+                      : "A result bound was reached."}{" "}
+                  Narrow the window or filters.
+                </span>
               ) : null}
             </div>
-          )}
-          <details className="snapshot">
-            <summary>Snapshot details</summary>
-            <p className="hint">
-              Log time uses event time when available, otherwise observed time,
-              then ingestion time. Records with all three times unknown are
-              outside time-window searches.
-            </p>
-            <dl>
-              <dt>Start (inclusive)</dt>
-              <dd>{windowBound(selection.request.startTimeUnixNano)}</dd>
-              <dt>End (exclusive)</dt>
-              <dd>{windowBound(selection.request.endTimeUnixNano)}</dd>
-              <dt>Row limit</dt>
-              <dd>{selection.request.limit}</dd>
-              {selection.request.bodyContains != null ? (
-                <>
-                  <dt>Body contains</dt>
-                  <dd>{JSON.stringify(selection.request.bodyContains)}</dd>
-                </>
-              ) : null}
-              {selection.request.serviceName != null ? (
-                <>
-                  <dt>Exact service</dt>
-                  <dd>{JSON.stringify(selection.request.serviceName)}</dd>
-                </>
-              ) : null}
-              {selection.request.minimumSeverity ? (
-                <>
-                  <dt>Minimum severity</dt>
-                  <dd>{severityLabel(selection.request.minimumSeverity)}</dd>
-                </>
-              ) : null}
-              {selection.request.traceId ? (
-                <>
-                  <dt>Trace ID</dt>
-                  <dd>{selection.request.traceId}</dd>
-                </>
-              ) : null}
-              {selection.request.spanId ? (
-                <>
-                  <dt>Span ID</dt>
-                  <dd>{selection.request.spanId}</dd>
-                </>
-              ) : null}
-              {selection.request.resourceFilters?.map((filter) => (
-                <div key={filter.columnName} className="log-snapshot-filter">
-                  <dt>{filter.columnName}</dt>
-                  <dd>{JSON.stringify(filter.value)}</dd>
+            {data.order !== "stored" ? (
+              <Callout title="Result ordering">
+                The server reported an unrecognized ordering. No newest-first
+                order is implied.
+              </Callout>
+            ) : null}
+            {data.rows.length === 0 ? (
+              <div className="empty-logs">
+                <h3>{data.truncation ? "No rows returned" : "No logs matched"}</h3>
+                <p>
+                  Broaden the time window or filters, or check that your Collector
+                  is sending logs to this sink.
+                </p>
+                {onManage ? (
+                  <Button type="button" size="sm" onClick={onManage}>
+                    Open Collector setup
+                  </Button>
+                ) : null}
+              </div>
+            ) : (
+              <div
+                className="log-results"
+                data-inspecting={inspectedRow !== undefined}
+              >
+                <div
+                  className="log-table-scroll log-result-list"
+                  role="region"
+                  aria-label="Log results"
+                  tabIndex={0}
+                >
+                  <table className="log-table log-result-table" role="table">
+                    <caption>
+                      {data.order === "stored"
+                        ? "Rows use stored order from one committed snapshot."
+                        : "Rows come from one committed snapshot."}
+                    </caption>
+                    <colgroup>
+                      <col className="log-col-time" />
+                      <col className="log-col-severity" />
+                      <col className="log-col-service" />
+                      <col />
+                    </colgroup>
+                    <thead role="rowgroup">
+                      <tr role="row">
+                        <th scope="col">Log time (UTC)</th>
+                        <th scope="col">Severity</th>
+                        <th scope="col">Service</th>
+                        <th scope="col">Message</th>
+                      </tr>
+                    </thead>
+                    <tbody role="rowgroup">
+                      {data.rows.map((row, index) => (
+                        <LogRow
+                          key={`${selection.invocation}:${data.versionId}:${index}`}
+                          row={row}
+                          index={index}
+                          isSelected={inspectedIndex === index}
+                          onSelect={(trigger) => {
+                            if (inspectedIndex === index) {
+                              closeRecord();
+                              return;
+                            }
+                            recordTrigger.current = trigger;
+                            setSelectedRecord({
+                              invocation: selection.invocation,
+                              versionId: data.versionId,
+                              index,
+                            });
+                          }}
+                        />
+                      ))}
+                    </tbody>
+                  </table>
                 </div>
-              ))}
-              <dt>Table</dt>
-              <dd>{data.tableId}</dd>
-              <dt>Version</dt>
-              <dd>{data.versionId}</dd>
-              <dt>Order</dt>
-              <dd>{data.order}</dd>
-              <dt>Selected configuration revision</dt>
-              <dd>{data.sinkRevision}</dd>
-              <dt>Resource column definitions</dt>
-              <dd>
-                {data.resourceColumns.length ? (
-                  <ul>
-                    {data.resourceColumns.map((column) => (
-                      <li key={column.columnName}>
-                        {column.columnName}:{" "}
-                        <code style={{ whiteSpace: "pre-wrap" }}>
-                          {JSON.stringify(column.attributeKey)}
-                        </code>
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  "None"
-                )}
-              </dd>
-            </dl>
-          </details>
-        </>
-      ) : null}
+                {inspectedRow && inspectedIndex !== undefined ? (
+                  <aside
+                    className="log-record-inspector"
+                    id="log-record-inspector"
+                    aria-labelledby="log-record-heading"
+                    onKeyDown={(event) => {
+                      if (event.key === "Escape") {
+                        event.stopPropagation();
+                        closeRecord();
+                      }
+                    }}
+                  >
+                    <div className="log-inspector-heading">
+                      <div>
+                        <h3 id="log-record-heading" ref={recordHeading} tabIndex={-1}>
+                          Record details
+                        </h3>
+                        <p className="hint">
+                          Row {inspectedIndex + 1} of {data.rows.length} returned
+                        </p>
+                      </div>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        aria-label="Close record details"
+                        onClick={closeRecord}
+                      >
+                        Close
+                      </Button>
+                    </div>
+                    <LogRecordDetails
+                      row={inspectedRow}
+                      resourceColumns={data.resourceColumns}
+                      onTraceSelected={onTraceSelected}
+                    />
+                  </aside>
+                ) : null}
+              </div>
+            )}
+            <details className="snapshot">
+              <summary>Snapshot details</summary>
+              <p className="hint">
+                Log time uses event time when available, otherwise observed time,
+                then ingestion time. Records with all three times unknown are
+                outside time-window searches.
+              </p>
+              <dl>
+                <dt>Start (inclusive)</dt>
+                <dd>{windowBound(selection.request.startTimeUnixNano)}</dd>
+                <dt>End (exclusive)</dt>
+                <dd>{windowBound(selection.request.endTimeUnixNano)}</dd>
+                <dt>Row limit</dt>
+                <dd>{selection.request.limit}</dd>
+                {selection.request.bodyContains != null ? (
+                  <>
+                    <dt>Body contains</dt>
+                    <dd>{JSON.stringify(selection.request.bodyContains)}</dd>
+                  </>
+                ) : null}
+                {selection.request.serviceName != null ? (
+                  <>
+                    <dt>Exact service</dt>
+                    <dd>{JSON.stringify(selection.request.serviceName)}</dd>
+                  </>
+                ) : null}
+                {selection.request.minimumSeverity ? (
+                  <>
+                    <dt>Minimum severity</dt>
+                    <dd>{severityLabel(selection.request.minimumSeverity)}</dd>
+                  </>
+                ) : null}
+                {selection.request.traceId ? (
+                  <>
+                    <dt>Trace ID</dt>
+                    <dd>{selection.request.traceId}</dd>
+                  </>
+                ) : null}
+                {selection.request.spanId ? (
+                  <>
+                    <dt>Span ID</dt>
+                    <dd>{selection.request.spanId}</dd>
+                  </>
+                ) : null}
+                {selection.request.resourceFilters?.map((filter) => (
+                  <div key={filter.columnName} className="log-snapshot-filter">
+                    <dt>{filter.columnName}</dt>
+                    <dd>{JSON.stringify(filter.value)}</dd>
+                  </div>
+                ))}
+                <dt>Table</dt>
+                <dd>{data.tableId}</dd>
+                <dt>Version</dt>
+                <dd>{data.versionId}</dd>
+                <dt>Order</dt>
+                <dd>{data.order}</dd>
+                <dt>Selected configuration revision</dt>
+                <dd>{data.sinkRevision}</dd>
+                <dt>Resource column definitions</dt>
+                <dd>
+                  {data.resourceColumns.length ? (
+                    <ul>
+                      {data.resourceColumns.map((column) => (
+                        <li key={column.columnName}>
+                          {column.columnName}:{" "}
+                          <code style={{ whiteSpace: "pre-wrap" }}>
+                            {JSON.stringify(column.attributeKey)}
+                          </code>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    "None"
+                  )}
+                </dd>
+              </dl>
+            </details>
+          </>
+        ) : null}
+      </div>
     </section>
   );
 }

@@ -2,6 +2,8 @@ import { AuthError, BrowserAuth, Client } from "@spiraldb/sdk";
 import { withHttpPolicy } from "@spiraldb/sdk/http";
 import { O11yClient } from "@o11y/api";
 
+import { workspaceRoute } from "./routes.ts";
+
 export interface WebEnvironment {
   VITE_SPIRAL_CLIENT_ID?: string;
   VITE_SPIRAL_API_URL?: string;
@@ -125,7 +127,7 @@ export async function finishRedirect(
     const target = new URL(returnTo, location.origin);
     if (
       target.origin === location.origin &&
-      target.pathname !== "/oauth/callback"
+      workspaceRoute(target.pathname).kind !== "unknown"
     ) {
       destination = target.pathname + target.search + target.hash;
     }
