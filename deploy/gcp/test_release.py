@@ -12,6 +12,7 @@ ORIGIN = "https://o11y.spiral.build"
 REGISTRY = "us-east4-docker.pkg.dev/spiral-o11y/o11y"
 BACKEND = f"{REGISTRY}/backend@sha256:{'1' * 64}"
 WEB = f"{REGISTRY}/web@sha256:{'2' * 64}"
+PROXY = f"gcr.io/cloud-sql-connectors/cloud-sql-proxy@sha256:{'3' * 64}"
 PREVIOUS = release.Route("o11y-00001-before", 100, "stable")
 CANDIDATE = release.Route("o11y-c-aaaaaaaa-000001", 100)
 TAGGED = release.Route("o11y-00000-tagged", 0, "keep")
@@ -81,6 +82,11 @@ class FakeCloud:
         self.version += 1
         self.data["etag"] = str(self.version)
 
+    def add_proxy(self, **overrides):
+        proxy = {"name": "cloud-sql", "image": PROXY, "args": ["--port=5432"], **overrides}
+        self.data["template"]["containers"].append(proxy)
+        return proxy
+
     def service(self, *, allow_failed=False):
         assert allow_failed or self.data["terminalCondition"]["state"] == release.SUCCEEDED
         return copy.deepcopy(self.data)
@@ -92,7 +98,8 @@ class FakeCloud:
         self.data["latestReadyRevision"] = f"{CONFIG.name}/revisions/{CANDIDATE.revision}"
         self.data["template"]["clientVersion"] = "572.0.0"
         for container in self.data["template"]["containers"]:
-            container["image"] = {"backend": BACKEND, "web": WEB}[container["name"]]
+            if container["name"] in {"backend", "web"}:
+                container["image"] = {"backend": BACKEND, "web": WEB}[container["name"]]
         self.data["trafficStatuses"].append(status(release.Route(CANDIDATE.revision, 0, tag)))
 
     def set_traffic(self, snapshot, traffic):
@@ -139,6 +146,49 @@ class ReleaseTest(unittest.TestCase):
             cloud.updates,
             [tuple(sorted((CANDIDATE, release.Route(PREVIOUS.revision, 0, "stable"), TAGGED)))],
         )
+
+    def test_success_preserves_the_existing_cloud_sql_sidecar(self):
+        cloud = FakeCloud()
+        proxy = copy.deepcopy(cloud.add_proxy())
+        self.run_release(cloud, [SHA, SHA], lambda _origin: b"docs")
+        self.assertEqual(cloud.data["template"]["containers"][-1], proxy)
+        self.assertEqual(
+            release.serving(release.routes(CONFIG, cloud.service())), CANDIDATE.revision
+        )
+
+    def test_invalid_existing_sidecar_is_rejected_before_staging(self):
+        for overrides in (
+            {"name": "unexpected"},
+            {"name": "web"},
+            {"image": "gcr.io/cloud-sql-connectors/cloud-sql-proxy:latest"},
+            {"ports": [{"containerPort": 5432}]},
+        ):
+            with self.subTest(overrides=overrides):
+                cloud = FakeCloud()
+                cloud.add_proxy(**overrides)
+                with self.assertRaises(release.ReleaseError):
+                    self.run_release(cloud, [], self.fail)
+                self.assertEqual(cloud.staged, [])
+
+    def test_changed_sidecar_digest_or_settings_cannot_promote(self):
+        for changes in ({"image": PROXY.replace("3" * 64, "4" * 64)}, {"args": ["--port=5433"]}):
+            with self.subTest(changes=changes):
+                cloud = FakeCloud()
+                proxy = cloud.add_proxy()
+                stage = cloud.stage
+
+                def stage_with_drift(tag, stage=stage, proxy=proxy, changes=changes):
+                    stage(tag)
+                    proxy.update(changes)
+
+                with (
+                    patch.object(cloud, "stage", side_effect=stage_with_drift),
+                    self.assertRaisesRegex(
+                        release.ReleaseError, "staged service or traffic changed"
+                    ),
+                ):
+                    self.run_release(cloud, [SHA], self.fail)
+                self.assertEqual(cloud.updates, [])
 
     def test_failed_candidate_smoke_leaves_previous_traffic(self):
         cloud = FakeCloud()

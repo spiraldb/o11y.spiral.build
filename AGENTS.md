@@ -45,11 +45,13 @@ Preserve these instructions in issue/PR handoffs:
 - Local Cargo/uv source dependencies are authorized during development. Pin the Spiral source;
   migrate to released dependencies before claiming a standalone release. Linux builds must not
   consume macOS native artifacts or assume a host symlink is in the build context.
-- The standard telemetry path is OTel SDKs -> stock Collector -> OTLP. Following the user
-  clarification on 2026-11-07, a separate backend broker is optional; existing JetStream
-  profiles are qualification experiments. Do not require broker-specific clients or select
-  a production broker merely because its local harness exists. Backend acknowledgment must
-  still follow qualified durable append/publication.
+- The standard telemetry path is OTel SDKs -> stock Collector -> OTLP. The hosted smoke
+  test keeps synchronous publication before acknowledgment. Before sustained internal
+  mirroring, qualify the one-canary logs pilot with one shared GCP Pub/Sub topic and pull
+  subscription as specified in Epic #1. The pilot acknowledges OTLP after Pub/Sub acceptance
+  and acknowledges Pub/Sub after Catalog publication. Keep the Spiral writer independent
+  of Pub/Sub and defer a pluggable broker API. Existing JetStream profiles are qualification
+  experiments.
 - Table maintenance belongs to Table policies. Do not build an app compaction/maintenance
   scheduler or give an app first-party Task permissions.
 - Schema evolution and cheap column appends are first-class. Enrichments use additional Tables

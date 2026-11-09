@@ -200,9 +200,22 @@ def runtime_config(config: Config, service: dict) -> dict:
     """Validate the prepared runtime and compare its inputs across image replacement."""
     template = service["template"]
     containers = {container["name"]: container for container in template["containers"]}
-    if len(template["containers"]) != 2 or containers.keys() != {"backend", "web"}:
-        raise ReleaseError("expected the configured backend and web containers")
+    if len(containers) != len(template["containers"]) or containers.keys() - {"cloud-sql"} != {
+        "backend",
+        "web",
+    }:
+        raise ReleaseError("expected backend and web containers with an optional cloud-sql sidecar")
     backend, web = containers["backend"], containers["web"]
+    if (cloud_sql := containers.get("cloud-sql")) is not None:
+        image = cloud_sql.get("image")
+        if (
+            cloud_sql.get("ports")
+            or not isinstance(image, str)
+            or not re.fullmatch(r"[^@\s]+@sha256:[a-f0-9]{64}", image)
+        ):
+            raise ReleaseError(
+                "cloud-sql sidecar must have a pinned image digest and no ingress ports"
+            )
 
     def settings(container: dict) -> dict:
         values = container.get("env", [])
@@ -244,7 +257,11 @@ def runtime_config(config: Config, service: dict) -> dict:
                 if key not in {"client", "clientVersion", "containers", "revision"}
             },
             "containers": {
-                name: {key: value for key, value in container.items() if key != "image"}
+                name: {
+                    key: value
+                    for key, value in container.items()
+                    if key != "image" or name == "cloud-sql"
+                }
                 for name, container in containers.items()
             },
         },
@@ -464,7 +481,9 @@ def release(config: Config, cloud: CloudRun) -> None:
     ):
         raise ReleaseError("tag does not name the newly ready revision")
     images = {
-        container["name"]: container["image"] for container in candidate["template"]["containers"]
+        container["name"]: container["image"]
+        for container in candidate["template"]["containers"]
+        if container["name"] != "cloud-sql"
     }
     if images != {"backend": config.backend_image, "web": config.web_image}:
         raise ReleaseError("staged revision does not contain the exact image pair")

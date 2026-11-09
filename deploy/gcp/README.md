@@ -1,8 +1,9 @@
 # Deploy o11y to Cloud Run
 
-The V0 service uses a single Cloud Run revision for both the nginx web container and the
-Rust backend. Spiral owns Application sign-in, installation and producer credentials,
-and the Tables that hold telemetry. PostgreSQL holds o11y configuration and state.
+The V0 service runs the nginx web container and Rust backend in one Cloud Run revision.
+It can also run a pinned Cloud SQL Auth Proxy sidecar. Spiral owns Application sign-in,
+installation and producer credentials, and the Tables that hold telemetry. PostgreSQL holds
+o11y configuration and state.
 
 ## Prepare the first service
 
@@ -16,13 +17,13 @@ and the Tables that hold telemetry. PostgreSQL holds o11y configuration and stat
    Registry repository. Use the resolved image digests for the first revision.
 3. Create the Cloud Run service with the runtime settings below. Give the runtime service
    account Secret Manager access on the two secrets and Cloud SQL Client access where
-   required. For Cloud SQL, enable its Admin API, use the second-generation execution
-   environment, and attach the instance's `/cloudsql` volume to `backend`.
+   required. For Cloud SQL, enable its Admin API. Use the managed socket mounted on
+   `backend` or configure the loopback Auth Proxy described below.
    [Connect Cloud Run to Cloud SQL](https://docs.cloud.google.com/sql/docs/postgres/connect-run).
-4. Initialize the database with this image's committed migrations by starting the first
-   backend with `O11Y_DATABASE_MIGRATIONS=apply`. Once it is ready, deploy the same image
-   pair with `O11Y_DATABASE_MIGRATIONS=verify`. Send 100% of traffic to that exact
-   revision. Check the canonical origin's `/api/readiness` and `/docs`, then install the
+4. Initialize the database with this image's committed migrations in a private backend
+   startup with `O11Y_DATABASE_MIGRATIONS=apply`. Stage the same image pair with
+   `O11Y_DATABASE_MIGRATIONS=verify` and confirm readiness. Pin traffic to that exact revision
+   and enable public ingress. Check the canonical origin's `/api/readiness` and `/docs`, then install the
    Application in a test organization and confirm a stock Collector's OTLP HTTP/protobuf
    export appears in Logs. The nginx ingress forwards OTLP HTTP/protobuf to the backend.
 
@@ -38,8 +39,17 @@ separate Pub/Sub gate in the [o11y epic](https://github.com/spiraldb/o11y.spiral
 | Sidecar | `backend`, with `O11Y_BIND=0.0.0.0:8081` and an HTTP startup probe on port `8081` at `/api/readiness` |
 | Spiral configuration | `O11Y_APP_CLIENT_ID`, `O11Y_PUBLIC_ORIGIN`, `O11Y_PLATFORM_API_URL` and `O11Y_PLATFORM_AUTH_URL` matching the browser build. Set `O11Y_SCANDAL_URL` if the stack uses a different query endpoint. |
 | Backend secrets | Pinned Secret Manager versions for `O11Y_APP_JWK_JSON` and `O11Y_DATABASE_URL` |
-| Database transport | `host=/cloudsql/PROJECT:REGION:INSTANCE dbname=o11y user=o11y password=REDACTED` in the DSN secret. The managed connector encrypts the remote connection. |
+| Database transport | Set `host=/cloudsql/PROJECT:REGION:INSTANCE` for the managed socket or `host=127.0.0.1 port=5432` for the proxy. Store the database name, user and password with it in the DSN secret. Both connectors encrypt the remote connection. |
 | Database startup | `O11Y_DATABASE_MIGRATIONS=verify` after initialization |
+
+For the explicit proxy, add a container named `cloud-sql` with a digest-pinned official
+Cloud SQL Auth Proxy image and no ingress port. Pass the instance connection name and
+`--address=127.0.0.1 --port=5432 --health-check --http-address=0.0.0.0 --http-port=9090`.
+Configure an HTTP startup probe on port `9090` at `/startup` and make `backend` depend on
+`cloud-sql`. Give the runtime service account Cloud SQL Client access. The proxy uses that
+identity to connect to Cloud SQL, while the backend reads the database login from Secret Manager.
+Automatic releases preserve the proxy's image and settings.
+[Cloud SQL Auth Proxy](https://github.com/GoogleCloudPlatform/cloud-sql-proxy).
 
 The canonical origin and candidate traffic-tag URLs must be reachable over HTTPS by GitHub
 Actions without Cloud Run IAM credentials. The app enforces Spiral authorization on its
