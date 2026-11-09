@@ -75,6 +75,11 @@ main.splash {
   line-height: 1.45;
 }
 
+/* The footer follows the splash's centered column. */
+.application:has(> main.splash) > footer {
+  text-align: center;
+}
+
 /* The docs site's theme switch, in the masthead outside the console. */
 .theme-switch {
   display: inline-flex;

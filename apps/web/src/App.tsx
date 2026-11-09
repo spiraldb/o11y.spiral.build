@@ -45,8 +45,8 @@ export function App({
         <header className="masthead">
           <Brand />
           <div className="account-actions">
-            <ThemeSwitch />
             <DocumentationLink />
+            <ThemeSwitch />
           </div>
         </header>
         <Splash
@@ -180,8 +180,8 @@ function ConnectedApp({
       <header className="masthead">
         <Brand />
         <div className="account-actions">
-          {auth.status === "signed-in" ? null : <ThemeSwitch />}
           <DocumentationLink />
+          {auth.status === "signed-in" ? null : <ThemeSwitch />}
           {auth.status === "signed-in" ? (
             <>
               <span className="account-name">
