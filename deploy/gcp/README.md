@@ -121,10 +121,17 @@ against Git history.
 Leave the qualification branch managed by CI. If a run stops after qualification but before
 a deployment job queues, rerun that workflow to queue the latest qualified source.
 
-The job builds and smoke-tests both images, then stages their digests in a tagged revision
-with zero service traffic. It checks the tagged revision's database readiness and docs before
-switching traffic. If the public-origin smoke fails, it restores the prior exact revision
-provided no other actor has changed the service.
+When changes are limited to `apps/web/index.html` and files under `apps/web/src/` or
+`apps/web/public/`, the job can reuse the exact Linux/amd64 backend digest from the revision
+serving 100% of traffic. It requires the reviewed backend build recipe and compares the pinned
+source with the build commit recorded in the image. Changes outside those paths or an
+unverifiable serving image or provenance require both images to be built.
+
+The job always builds web and smoke-tests the pair before publishing. It rechecks any reused
+backend against the serving revision before staging the pair in a tagged revision with zero
+service traffic. It checks the tagged revision's database readiness and docs before switching
+traffic. If the public-origin smoke fails, it restores the prior exact revision provided no
+other actor has changed the service.
 
 Run schema changes as a separate maintenance operation with a database backup and a compatible
 recovery plan. An automatic release whose migration ledger differs fails candidate startup

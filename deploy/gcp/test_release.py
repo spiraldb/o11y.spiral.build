@@ -1,6 +1,7 @@
 """Exercise revision routing and failure recovery without GCP or GitHub."""
 
 import copy
+import json
 import unittest
 from unittest.mock import patch
 
@@ -8,10 +9,11 @@ import release
 
 SHA = "a" * 40
 OLDER_SHA = "b" * 40
+BUILD_SHA = "c" * 40
 ORIGIN = "https://o11y.spiral.build"
 REGISTRY = "us-east4-docker.pkg.dev/spiral-o11y/o11y"
-BACKEND = f"{REGISTRY}/backend@sha256:{'1' * 64}"
-WEB = f"{REGISTRY}/web@sha256:{'2' * 64}"
+BACKEND = f"{REGISTRY}/o11y-backend@sha256:{'1' * 64}"
+WEB = f"{REGISTRY}/o11y-web@sha256:{'2' * 64}"
 PROXY = f"gcr.io/cloud-sql-connectors/cloud-sql-proxy@sha256:{'3' * 64}"
 PREVIOUS = release.Route("o11y-00001-before", 100, "stable")
 CANDIDATE = release.Route("o11y-c-aaaaaaaa-000001", 100)
@@ -46,6 +48,7 @@ class FakeCloud:
         self.version = 1
         self.source_sha = OLDER_SHA
         self.staged_source_sha = None
+        self.serving_backend = BACKEND
         self.data = {
             "name": CONFIG.name,
             "uid": "approved-service",
@@ -113,7 +116,10 @@ class FakeCloud:
         if name == CANDIDATE.revision and self.staged:
             return {"labels": {release.RELEASE_SHA_LABEL: self.staged_source_sha}}
         assert name == PREVIOUS.revision, "source must come from the revision serving traffic"
-        return {"labels": {release.RELEASE_SHA_LABEL: self.source_sha}}
+        return {
+            "labels": {release.RELEASE_SHA_LABEL: self.source_sha},
+            "containers": [{"name": "backend", "image": self.serving_backend}],
+        }
 
     def stage(self, tag):
         self.staged.append(tag)
@@ -138,15 +144,127 @@ class FakeCloud:
         return self.service()
 
 
+class BackendReuseTest(unittest.TestCase):
+    def test_reuses_the_pulled_digest_across_successive_web_releases(self):
+        self.assertEqual(self.reuse(), BACKEND)
+        self.assertIn(
+            ["git", "merge-base", "--is-ancestor", BUILD_SHA, OLDER_SHA],
+            [args.args[0] for args in self.run.call_args_list],
+        )
+        self.assertIn(
+            ["git", "diff", "--no-renames", "--name-only", "-z", BUILD_SHA, SHA, "--"],
+            [args.args[0] for args in self.run.call_args_list],
+        )
+        login = next(call for call in self.run.call_args_list if "login" in call.args[0])
+        self.assertEqual(
+            login.args[0][3:],
+            [
+                "login",
+                "--username",
+                "oauth2accesstoken",
+                "--password-stdin",
+                "us-east4-docker.pkg.dev",
+            ],
+        )
+        self.assertEqual(login.kwargs, {"stdin": b"fixture-token\n"})
+        pull = next(call for call in self.run.call_args_list if "pull" in call.args[0])
+        self.assertEqual(pull.args[0][3:], ["pull", "--platform", "linux/amd64", BACKEND])
+
+    def test_requires_an_exact_serving_digest(self):
+        for image in (
+            "",
+            f"{REGISTRY}/o11y-backend:latest",
+            WEB,
+            BACKEND.replace(REGISTRY, "other"),
+        ):
+            with self.subTest(image=image):
+                self.assertEqual(self.reuse(image=image), "")
+                self.run.assert_not_called()
+
+    def test_reuses_backend_for_the_web_entry_page_and_public_assets(self):
+        changes = b"apps/web/index.html\0apps/web/public/icons/favicon.svg\0"
+        self.assertEqual(self.reuse(changes=changes, build_changes=changes), BACKEND)
+
+    def test_falls_back_for_changes_outside_web_source_or_unknown_build_recipe(self):
+        for options in (
+            {"changes": b""},
+            {"changes": b"apps/web/src/view.tsx\0crates/migrations/001.sql\0"},
+            {"changes": b"apps/web/src/view.tsx\0toolchains/spiral-source.json\0"},
+            {"failure": "verify the reviewed backend build recipe"},
+        ):
+            with self.subTest(options=options):
+                self.assertEqual(self.reuse(**options), "")
+                self.assertFalse(any("pull" in call.args[0] for call in self.run.call_args_list))
+
+    def test_falls_back_when_a_web_change_includes_a_file_outside_the_allowlist(self):
+        for path in (
+            b"apps/web/index.html.backup",
+            b"apps/web/publicity/asset.svg",
+            b"apps/web/package.json",
+            b"apps/web/vite.config.ts",
+            b"apps/sibling/src/index.html",
+            b"package-lock.json",
+            b"packages/api/index.ts",
+            b"contracts/o11y.yaml",
+            b"deploy/container/default.conf.template",
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(self.reuse(changes=b"apps/web/index.html\0" + path + b"\0"), "")
+                self.assertFalse(any("pull" in call.args[0] for call in self.run.call_args_list))
+
+    def test_falls_back_for_invalid_image_provenance_or_unavailable_digest(self):
+        for options in (
+            {"architecture": "arm64"},
+            {"build_sha": ""},
+            {"build_sha": "abc123"},
+            {"build_changes": b"crates/o11y/src/main.rs\0apps/web/src/view.tsx\0"},
+            {"failure": "verify backend build ancestry"},
+            {"failure": "pull serving backend"},
+        ):
+            with self.subTest(options=options):
+                self.assertEqual(self.reuse(**options), "")
+
+    def reuse(
+        self,
+        *,
+        image=BACKEND,
+        architecture="amd64",
+        build_sha=BUILD_SHA,
+        changes=b"apps/web/src/view.tsx\0",
+        build_changes=b"apps/web/src/view.tsx\0",
+        failure=None,
+    ):
+        def command(args, _timeout, stage, **_kwargs):
+            if stage == failure:
+                raise release.ReleaseError(stage)
+            if stage == "inspect release changes":
+                return build_changes if BUILD_SHA in args else changes
+            if stage == "inspect serving backend":
+                return json.dumps(
+                    [
+                        {
+                            "Os": "linux",
+                            "Architecture": architecture,
+                            "Config": {"Labels": {release.IMAGE_REVISION_LABEL: build_sha}},
+                        }
+                    ]
+                ).encode()
+            return b""
+
+        revision = {"containers": [{"name": "backend", "image": image}]}
+        with patch.object(release, "command", side_effect=command) as self.run:
+            return release.reuse_backend(CONFIG, OLDER_SHA, revision, REGISTRY, "fixture-token")
+
+
 class ReleaseTest(unittest.TestCase):
-    def run_release(self, cloud, probe, *, ancestry_error=None):
+    def run_release(self, cloud, probe, *, ancestry_error=None, reused_backend_revision=""):
         with (
             patch.object(release, "command", return_value=b"", side_effect=ancestry_error) as git,
             patch.object(release, "smoke", side_effect=probe),
             patch.object(release.secrets, "token_hex", return_value="000001"),
             patch.object(release.sys, "stdout"),
         ):
-            release.release(CONFIG, cloud)
+            release.release(CONFIG, cloud, reused_backend_revision=reused_backend_revision)
         return git
 
     def test_already_serving_source_smokes_origin_and_skips_staging(self):
@@ -184,13 +302,9 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(cloud.updates, [])
 
     def test_legacy_source_resolves_the_revision_name_to_a_full_commit(self):
-        cloud = FakeCloud()
-        with (
-            patch.object(cloud, "revision", return_value={}),
-            patch.object(release, "command", return_value=(OLDER_SHA + "\n").encode()) as git,
-        ):
+        with patch.object(release, "command", return_value=(OLDER_SHA + "\n").encode()) as git:
             self.assertEqual(
-                release.revision_source(CONFIG, cloud, "o11y-c-bbbbbbbb-000001"), OLDER_SHA
+                release.revision_source(CONFIG, "o11y-c-bbbbbbbb-000001", {}), OLDER_SHA
             )
         git.assert_called_once_with(
             ["git", "rev-parse", "--verify", "bbbbbbbb^{commit}"],
@@ -238,6 +352,34 @@ class ReleaseTest(unittest.TestCase):
             cloud.updates,
             [tuple(sorted((CANDIDATE, release.Route(PREVIOUS.revision, 0, "stable"), TAGGED)))],
         )
+
+    def test_reused_backend_must_still_belong_to_the_serving_revision(self):
+        for revision, image in ((PREVIOUS.revision, WEB), (TAGGED.revision, BACKEND)):
+            with self.subTest(revision=revision, image=image):
+                cloud = FakeCloud()
+                cloud.serving_backend = image
+                with self.assertRaisesRegex(release.ReleaseError, "changed after image reuse"):
+                    self.run_release(cloud, self.fail, reused_backend_revision=revision)
+                self.assertEqual(cloud.staged, [])
+
+    def test_reused_backend_can_promote_with_a_new_web_image(self):
+        cloud = FakeCloud()
+        self.run_release(cloud, lambda _origin: b"docs", reused_backend_revision=PREVIOUS.revision)
+        self.assertEqual(
+            release.serving(release.routes(CONFIG, cloud.service())), CANDIDATE.revision
+        )
+
+    def test_reused_backend_rechecks_service_state_immediately_before_staging(self):
+        cloud = FakeCloud()
+        previous = cloud.service()
+        cloud.advance_etag()
+        current = cloud.service()
+        with (
+            patch.object(cloud, "service", side_effect=[previous, current]),
+            self.assertRaisesRegex(release.ReleaseError, "changed after image reuse"),
+        ):
+            self.run_release(cloud, self.fail, reused_backend_revision=PREVIOUS.revision)
+        self.assertEqual(cloud.staged, [])
 
     def test_success_preserves_the_existing_cloud_sql_sidecar(self):
         cloud = FakeCloud()
