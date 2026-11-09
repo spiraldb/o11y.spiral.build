@@ -264,10 +264,6 @@
   }
 }
 @media (max-width: 640px) {
-  .console-application .brand strong {
-    display: inline;
-    margin: 0 0 0 4px;
-  }
   .console-application .account-actions {
     gap: 6px;
   }

@@ -16,14 +16,13 @@ import { authMessage, errorMessage } from "./errors.ts";
 import { workspaceRoute } from "./routes.ts";
 import type { ConsoleAccount } from "./shell.tsx";
 import { SinkWorkspace } from "./sinks.tsx";
-import { Wordmark } from "./wordmark.tsx";
+import { Splash, ThemeSwitch } from "./splash.tsx";
+import { Lockup } from "./wordmark.tsx";
 
 export function Brand() {
   return (
     <a className="brand" href="/" aria-label="Spiral Observability home">
-      <Wordmark height={22} />
-      <span className="brand-rule" aria-hidden="true" />
-      <strong>Observability</strong>
+      <Lockup product="Observability" size={20} />
     </a>
   );
 }
@@ -47,32 +46,20 @@ export function App({
           <Brand />
           <div className="account-actions">
             <DocumentationLink />
-            <Status tone="idle">Setup needed</Status>
+            <ThemeSwitch />
           </div>
         </header>
-        <main className="welcome">
-          <span className="eyebrow">
-            Your telemetry. Your Spiral Organization.
-          </span>
-          <h1>
-            A connected view of
-            <br />
-            your systems.
-          </h1>
-          <p className="introduction">
-            Explore logs stored in your own Spiral Projects.
-          </p>
-          <section className="connect-card">
-            <h2>Connect your Organization</h2>
-            <p>
-              {configurationError ??
-                "Sign-in is not configured for this deployment."}
-            </p>
+        <Splash
+          action={
             <Button variant="primary" disabled>
               Sign in with Spiral
             </Button>
-          </section>
-        </main>
+          }
+          note={
+            configurationError ??
+            "Sign-in is not configured for this deployment."
+          }
+        />
         <Footer />
       </div>
     );
@@ -140,7 +127,6 @@ function ConnectedApp({
   const user = useUser();
   const installation = useInstallation();
   const [actionError, setActionError] = useState<string>();
-  const busy = auth.status === "restoring";
   const identity = useMemo(
     () => user.data?.name ?? user.data?.email,
     [user.data],
@@ -195,6 +181,7 @@ function ConnectedApp({
         <Brand />
         <div className="account-actions">
           <DocumentationLink />
+          {auth.status === "signed-in" ? null : <ThemeSwitch />}
           {auth.status === "signed-in" ? (
             <>
               <span className="account-name">
@@ -207,73 +194,50 @@ function ConnectedApp({
                 Sign out
               </Button>
             </>
-          ) : (
-            <Status tone="idle">
-              {busy
-                ? "Restoring session"
-                : auth.status === "error"
-                  ? "Session needs attention"
-                  : "Signed out"}
-            </Status>
-          )}
+          ) : null}
         </div>
       </header>
-      <main className={auth.status === "signed-in" ? "workspace" : "welcome"}>
-        {notices}
-        {auth.status !== "signed-in" ? (
-          <>
-            <span className="eyebrow">
-              Your telemetry. Your Spiral Organization.
-            </span>
-            <h1>
-              A connected view of
-              <br />
-              your systems.
-            </h1>
-            <p className="introduction">
-              Connect an Organization, choose a logs sink, and explore your
-              telemetry.
-            </p>
-            {auth.status === "error" ? (
-              <Callout tone="error" title="Sign-in needs attention">
-                {authMessage(auth.error)}
-              </Callout>
-            ) : null}
-            <section className="connect-card">
-              <h2>Connect your Organization</h2>
-              <p>
-                Sign in with Spiral. An Organization owner chooses the Projects
-                this Application can use.
-              </p>
-              <SignInButton returnTo={signInDestination} />
-            </section>
-          </>
-        ) : (
-          <>
-            <div className="workspace-heading">
-              <h1>Organization access</h1>
-              <Status tone="idle">
-                {installation.isPending
-                  ? "Checking access"
-                  : (installation.data?.installation?.status ??
-                    "Installation needed")}
-              </Status>
-            </div>
-            {installation.isPending ? (
-              <p role="status">Checking your Application installation…</p>
-            ) : installation.isError ? (
-              <Callout tone="error" title="Could not check installation">
-                <p>{errorMessage(installation.error)}</p>
-                <Button onClick={() => void installation.refetch()}>
-                  Try again
-                </Button>
-              </Callout>
-            ) : (
-              <InstallationAccess runtime={runtime} />
-            )}
-          </>
-        )}
-      </main>
+      {auth.status !== "signed-in" ? (
+        <Splash
+          notices={
+            <>
+              {notices}
+              {auth.status === "error" ? (
+                <Callout tone="error" title="Sign-in needs attention">
+                  {authMessage(auth.error)}
+                </Callout>
+              ) : null}
+            </>
+          }
+          action={<SignInButton returnTo={signInDestination} />}
+          note="An Organization owner approves the app and the Projects it can use."
+        />
+      ) : (
+        <main className="workspace">
+          {notices}
+          <div className="workspace-heading">
+            <h1>Organization access</h1>
+            <Status tone="idle">
+              {installation.isPending
+                ? "Checking access"
+                : (installation.data?.installation?.status ??
+                  "Installation needed")}
+            </Status>
+          </div>
+          {installation.isPending ? (
+            <p role="status">Checking your Application installation…</p>
+          ) : installation.isError ? (
+            <Callout tone="error" title="Could not check installation">
+              <p>{errorMessage(installation.error)}</p>
+              <Button onClick={() => void installation.refetch()}>
+                Try again
+              </Button>
+            </Callout>
+          ) : (
+            <InstallationAccess runtime={runtime} />
+          )}
+        </main>
+      )}
       <Footer />
     </div>
   );

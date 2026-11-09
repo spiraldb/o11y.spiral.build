@@ -45,33 +45,13 @@ a {
 }
 .brand {
   display: inline-flex;
-  align-items: center;
-  gap: 12px;
-  font-size: 16px;
-  color: var(--sp-ink-muted);
-}
-.brand .wordmark {
-  color: var(--sp-ink);
-}
-.brand strong {
-  color: var(--sp-ink-body);
-  font-weight: 500;
-}
-.brand-rule {
-  width: 1px;
-  height: 18px;
-  background: var(--sp-edge);
+  border-radius: var(--sp-radius);
 }
 main {
   width: min(100%, 1020px);
   padding: 104px 44px 80px;
   margin: 0 auto;
   flex: 1;
-}
-.eyebrow {
-  color: var(--sp-accent-ink);
-  font-size: var(--sp-text-small);
-  letter-spacing: 0.035em;
 }
 h1 {
   color: var(--sp-ink);
@@ -82,42 +62,11 @@ h1 {
   letter-spacing: -0.045em;
   margin: 26px 0;
 }
-.introduction {
-  color: var(--sp-ink-muted);
-  font-size: var(--sp-text-heading);
-  line-height: 1.65;
-  max-width: 550px;
-}
-.connect-card {
-  margin-top: 54px;
-  padding: 28px;
-  display: grid;
-  grid-template-columns: 1fr auto;
-  column-gap: 30px;
-  border: 1px solid var(--sp-line-raised);
-  border-radius: var(--sp-radius);
-  background: var(--sp-surface-raised);
-}
 h2 {
   color: var(--sp-ink);
   margin: 0 0 10px;
   font-size: var(--sp-text-heading);
   font-weight: 600;
-}
-.connect-card p {
-  margin: 0;
-  color: var(--sp-ink-muted);
-  font-size: var(--sp-text-body);
-  line-height: 1.6;
-}
-.connect-action {
-  align-self: center;
-}
-.connect-card .connection-note {
-  grid-column: 1 / -1;
-  font-size: var(--sp-text-caption);
-  color: var(--sp-ink-muted);
-  margin-top: 20px;
 }
 footer {
   padding: 22px 44px;
@@ -128,36 +77,17 @@ footer {
 
 @media (max-width: 640px) {
   .masthead {
-    padding: 20px;
+    padding: 16px;
     flex-wrap: wrap;
-  }
-  .brand strong {
-    display: block;
-    margin-left: 0;
-    margin-top: 2px;
   }
   main {
     padding: 64px 20px;
   }
-  .connect-card {
-    grid-template-columns: 1fr;
-    padding: 22px;
-    gap: 22px;
-  }
-  .connect-action {
-    justify-self: start;
-  }
-  .connect-card .connection-note {
-    margin-top: 0;
-  }
   footer {
-    padding: 22px 20px;
+    padding: 22px 16px;
   }
 }
 
-.welcome {
-  padding-top: 86px;
-}
 .account-actions,
 .inline-actions {
   display: flex;
@@ -215,12 +145,6 @@ footer {
 }
 .panel h2 {
   font-size: 19px;
-}
-.connect-card {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 18px;
 }
 @media (max-width: 760px) {
   .installation-card,

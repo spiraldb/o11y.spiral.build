@@ -1,4 +1,7 @@
 // The Spiral wordmark, from the Spiral Design System. The first three paths are the glyph.
+import type { CSSProperties, ReactNode } from "react";
+
+import "./wordmark.css";
 
 const glyph = [
   "M18.5481 13.0664C16.8796 11.8528 14.2221 11.1865 10.4235 11.1865C7.11397 11.1865 4.78572 10.7888 3.50341 9.85404C2.5773 9.17905 2.16437 8.23971 2.16437 6.80831C2.16437 6.2875 2.34501 5.77101 2.70171 5.27336C3.0803 4.74491 3.66014 4.24141 4.37863 3.81728C5.14624 3.36414 6.04741 3.08275 7.05723 2.83061C8.12099 2.56499 9.25344 2.4304 10.4235 2.4304C11.5936 2.4304 12.7261 2.56499 13.7899 2.83061C14.7997 3.08275 15.7008 3.36414 16.4684 3.81728C17.1872 4.24166 17.767 4.74517 18.1456 5.27336C18.5021 5.77101 18.683 6.2875 18.683 6.80831H20.7438C20.7438 5.8481 20.4334 4.9281 19.821 4.07323C19.2692 3.30283 18.4937 2.61969 17.5164 2.04266C15.6052 0.914277 13.0864 0.292969 10.4235 0.292969C7.76072 0.292969 5.2419 0.914277 3.33091 2.04266C2.35366 2.61969 1.57817 3.30283 1.02632 4.07323C0.413915 4.92785 0.103516 5.8481 0.103516 6.80831C0.103516 8.90605 0.818453 10.4471 2.28929 11.5193C3.95476 12.7334 6.61555 13.3997 10.4235 13.3997C13.7247 13.3997 16.0502 13.7976 17.3358 14.7327C18.2672 15.4102 18.6827 16.3493 18.6827 17.7776C18.6827 18.2984 18.5021 18.8149 18.1454 19.3126C17.7668 19.841 17.1869 20.3445 16.4682 20.7687C15.7006 21.2218 14.7994 21.5032 13.7896 21.7553C12.7258 22.0209 11.5934 22.1555 10.4233 22.1555C9.25318 22.1555 8.12073 22.0209 7.05698 21.7553C6.04716 21.5032 5.14598 21.2218 4.37838 20.7687C3.65963 20.3443 3.07979 19.8408 2.70146 19.3126C2.34501 18.8149 2.16411 18.2984 2.16411 17.7776H0.103516C0.103516 18.7378 0.413915 19.6578 1.02632 20.5127C1.57817 21.2831 2.35366 21.9662 3.33091 22.5433C5.2419 23.6714 7.76072 24.293 10.4235 24.293C13.0864 24.293 15.6052 23.6717 17.5162 22.5433C18.4934 21.9662 19.2689 21.2831 19.8208 20.5127C20.4332 19.6581 20.7436 18.7378 20.7436 17.7776C20.7436 15.6817 20.0256 14.1406 18.5481 13.0659V13.0664Z",
@@ -49,5 +52,31 @@ export function Glyph({ size = 20 }: { size?: number }) {
         <path key={d.slice(0, 16)} d={d} />
       ))}
     </svg>
+  );
+}
+
+/**
+ * The product lockup: the wordmark, a rule, and the product name in Inter at the wordmark's
+ * height, so the name's x-height matches the lettering's. Everything sits on the lettering's
+ * baseline (75.3% down the wordmark), and the rule runs from that baseline to the ascender.
+ */
+export function Lockup({
+  product,
+  size = 18,
+  children,
+}: {
+  product: string;
+  /** Wordmark height in px; the product name uses the same number as its font size. */
+  size?: number;
+  /** Extra marks that replace the lockup in tight layouts, such as the collapsed sidebar's glyph. */
+  children?: ReactNode;
+}) {
+  return (
+    <span className="lockup" style={{ "--lockup-size": `${size}px` } as CSSProperties}>
+      <Wordmark height={size} />
+      <span className="lockup-rule" aria-hidden="true" />
+      <span className="lockup-product">{product}</span>
+      {children}
+    </span>
   );
 }
