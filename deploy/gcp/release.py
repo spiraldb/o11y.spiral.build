@@ -350,7 +350,7 @@ class CloudRun:
             "no-traffic deployment",
         )
 
-    def set_traffic(self, snapshot: dict, traffic: tuple[Route, ...]) -> None:
+    def set_traffic(self, snapshot: dict, traffic: tuple[Route, ...]) -> dict:
         # The v1 update keeps the existing template and uses resourceVersion for concurrency.
         config = self.config
         url = (
@@ -377,9 +377,11 @@ class CloudRun:
             if observed["uid"] != snapshot["uid"] or observed_generation > generation:
                 raise ReleaseError("service changed during Cloud Run traffic reconciliation")
             if observed_generation == generation and not observed.get("reconciling"):
-                if observed.get("terminalCondition", {}).get("state") != SUCCEEDED:
+                if not observed.get("etag") or (
+                    observed.get("terminalCondition", {}).get("state") != SUCCEEDED
+                ):
                     raise ReleaseError("Cloud Run traffic reconciliation failed")
-                return
+                return observed
             time.sleep(1)
         raise ReleaseError("Cloud Run traffic reconciliation timed out")
 
@@ -558,28 +560,47 @@ def release(config: Config, cloud: CloudRun) -> None:
             )
         )
     )
-    cloud.set_traffic(current, promoted_routes)
-    promoted = cloud.service()
-    if promoted["uid"] != previous["uid"] or routes(config, promoted) != promoted_routes:
-        raise ReleaseError("promotion did not establish the exact candidate traffic")
+    promoted = None
     try:
+        observed = cloud.set_traffic(current, promoted_routes)
+        if observed["uid"] != previous["uid"] or routes(config, observed) != promoted_routes:
+            raise ReleaseError("promotion did not establish the exact candidate traffic")
+        promoted = observed
         if smoke(config.origin) != candidate_docs:
             raise ReleaseError("origin served a different documentation shell")
-    except ReleaseError:
-        current = cloud.service()
+    except ReleaseError as error:
+        try:
+            current = cloud.service()
+        except ReleaseError:
+            raise ReleaseError(
+                f"{error}. Could not verify Cloud Run traffic before rollback."
+            ) from None
+        if promoted is None and (current["uid"], current["etag"]) == (
+            candidate["uid"],
+            candidate["etag"],
+        ):
+            raise
+        # If the promotion response was lost, accept only the generation immediately after staging.
+        is_expected_promotion = (
+            current["etag"] == promoted["etag"]
+            if promoted is not None
+            else (
+                int(current["generation"]) == int(candidate["generation"]) + 1
+                and current["template"] == candidate["template"]
+                and runtime_config(config, current) == previous_runtime
+            )
+        )
         if (
-            current["uid"] != promoted["uid"]
-            or current["etag"] != promoted["etag"]
+            current["uid"] != candidate["uid"]
+            or not is_expected_promotion
             or routes(config, current) != promoted_routes
         ):
-            raise ReleaseError("origin smoke failed and traffic changed before rollback") from None
+            raise ReleaseError(f"{error}. Cloud Run traffic changed before rollback.") from None
         cloud.set_traffic(current, previous_routes)
         restored = cloud.service()
         if restored["uid"] != previous["uid"] or routes(config, restored) != previous_routes:
-            raise ReleaseError(
-                "origin smoke failed and rollback did not restore exact traffic"
-            ) from None
-        raise ReleaseError("origin smoke failed. Restored the prior exact revision.") from None
+            raise ReleaseError(f"{error}. Rollback did not restore exact traffic.") from None
+        raise ReleaseError(f"{error}. Restored the prior exact revision.") from None
     current = cloud.service()
     if current["uid"] != promoted["uid"] or current["etag"] != promoted["etag"]:
         raise ReleaseError("service changed during origin smoke")
