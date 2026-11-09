@@ -44,7 +44,8 @@ struct Fixture {
 }
 impl Fixture {
     async fn new(signal: Signal, target: SchemaRef, schema_status: u16) -> Self {
-        let server = MockServer::start().await;
+        // SDK usage reporting can outlive the client. Keep it off pooled fixture listeners.
+        let server = MockServer::builder().start().await;
         let table = Uuid::new_v4();
         let version = Uuid::now_v7();
         let next = Uuid::now_v7();
@@ -416,7 +417,12 @@ async fn snapshot_mismatch_precedes_any_schema_or_write_requests_for_all_signals
         let mut fixture = Fixture::new(signal.clone(), schema, 200).await;
         fixture.snapshot.installation.installation_id = ClientId::from("inst_foreign");
         assert_eq!(fixture.publish(&signal).await, Err(StorageError::NotFound));
-        assert!(fixture.server.received_requests().await.unwrap().is_empty());
+        let requests = fixture.server.received_requests().await.unwrap();
+        assert!(
+            requests.is_empty(),
+            "unexpected request paths for {signal:?}: {:?}",
+            requests.iter().map(|r| r.url.path()).collect::<Vec<_>>()
+        );
     }
 }
 
