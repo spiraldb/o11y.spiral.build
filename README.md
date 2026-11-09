@@ -3,6 +3,10 @@
 One observability application installed into a Spiral Organization, with customer-owned
 telemetry, configurable sinks and a native operating experience.
 
+[Open Observability](https://o11y.spiral.build) or read the
+[user guide](https://o11y.spiral.build/docs) to install the Application, create a logs sink,
+connect a stock OpenTelemetry Collector, and explore committed logs.
+
 The clean-sheet implementation is tracked in
 [Epic #1](https://github.com/spiraldb/o11y.spiral.build/issues/1).
 It replaces [the prototype epic](https://github.com/spiraldb/spiraldb/issues/9790).
@@ -40,9 +44,15 @@ stock Collector publication, credential renewal and backend restart through publ
 Real-service checks cover stock Collector -> authenticated intake -> Table publication ->
 independent SDK reads, plus native time/service/severity/sink and literal text filters before
 limits. A sparse record beyond 300 earlier rows is returned with a one-row limit. These checks
-use an explicit installation fixture; human browser OAuth and live delegated-user exploration
-remain separate qualification. Browser rendering has not been checked in the current locked
-and browser-disabled environment.
+use an explicit installation fixture. A separate hosted test verified browser sign-in,
+delegated sink creation, and signed-in search for a log sent by a stock Collector.
+[Hosted smoke and release evidence](https://github.com/spiraldb/o11y.spiral.build/issues/22)
+
+Most sinks publish synchronously before acknowledging intake. One hosted logs pilot can
+acknowledge after Pub/Sub accepts the batch. Its writer groups compatible requests and
+acknowledges Pub/Sub after Catalog publication. The
+[pilot results](https://github.com/spiraldb/o11y.spiral.build/issues/25) cover restart recovery
+and bounded sample traffic.
 
 The sink's [resource string column editor](docs/log-resource-columns-ui.md) configures exact
 resource attributes as native nullable columns for future accepted log requests. Definitions
@@ -54,7 +64,7 @@ limits, including empty strings. Expandable values distinguish nulls from quoted
 show each row's admitting revision beside the selected mapping revision. These source-level
 checks are complemented by the [configured resource data-path proof](docs/resource-runtime-qualification.md):
 seeded mappings pass stock Collector publication and independent installation reads/search.
-Positive delegated-human configuration and query remain unqualified.
+The resource-column editor's delegated browser flow remains a separate qualification.
 
 Writers [adapt to supported nullable column additions](docs/storage-adapter.md#appending-after-nullable-schema-additions)
 on the exact destination Table version, retaining existing native arrays and filling new
@@ -87,8 +97,7 @@ Optional [bounded metric evaluation](docs/metrics-evaluation.md) now connects th
 generated delegated APIs and the public Spiral time-series UI. It supports one explicit raw
 metric with gauge/cumulative sum/classic histogram semantics; unsupported data and exceeded
 budgets fail explicitly. Raw all-family exploration remains available. Rollups, wider Prometheus
-compatibility, tail/pagination, production deployment and operational qualification remain under
-the epic's tasks. No capacity or production availability claim is made.
+compatibility, tail/pagination, and sustained operating limits remain under the epic's tasks.
 
 [Metric alert rules](docs/alert-rules.md) add revisioned definitions, delegated instant previews,
 durable pending/firing/resolved state and a separate bounded installation-authorized worker.
@@ -111,16 +120,16 @@ commands are in [the development reference](docs/development.md). Configure the 
 [the runtime guide](docs/runtime.md), [metric alert rules](docs/alert-rules.md) and browser settings
 in [the web guide](apps/web/README.md).
 
-Development may use a pinned local Spiral checkout through `.upstream/spiraldb`.
-This is an explicit source dependency, not a released SDK. Container builds need a matching
-Linux source build or released artifact. Portable source-build Dockerfiles and owned
-health/static smoke commands are in [the container guide](deploy/container/README.md).
+The web preview and its checks run with public npm dependencies. The Rust backend and
+contract generation currently need the pinned Spiral checkout linked through
+`.upstream/spiraldb`. Portable Linux source-build Dockerfiles and health/static smoke
+commands are in [the container guide](deploy/container/README.md).
 
 Orb Docker is available for integration testing. The platform's temporary local stack is
 started from the selected Spiral source checkout with `./spiraldb/local_up.sh --local`.
 New app integration orchestration belongs under `deploy/local/`.
 
-No GCP deployment is authorized before Monday, 2026-11-09, and renewed login.
+The hosted service uses the [Cloud Run release workflow](deploy/gcp/README.md).
 
 ## Backend development references
 
