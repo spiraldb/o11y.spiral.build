@@ -42,7 +42,7 @@ The separate `o11y rules-worker` process requires that setting and complete runt
 it uses its own query host and renewable installation authority for [durable metric alerts](alert-rules.md).
 
 Changing any runtime setting requires restart. Merely setting an optional endpoint or
-input-rate policy without the required configuration fails closed.
+policy without the required configuration fails closed.
 
 ## Input byte-rate policy
 
@@ -77,19 +77,25 @@ and authoritative Spiral metering remain separate work.
 
 ## Database and runtime boundaries
 
-This implementation supports plaintext PostgreSQL only on literal loopback,
-localhost or an absolute Unix socket path. All supplied hosts/hostaddrs must satisfy
-that restriction; a remote DSN or `sslmode=require` is rejected. This is a local
-or colocated/proxy deployment limitation, not production PostgreSQL TLS support.
-The host owns the connected driver's lifecycle and the runtime initializes committed
-state migrations once. Request-scoped installation handles reuse that connection.
-PostgreSQL disconnects surface as opaque request failures; no DSN or SDK response
-body is logged. Connection setup and complete runtime initialization have bounds. Server-side
-statement/lock limits are 20s/5s during migration and 1500ms/500ms for ordinary database and
-standalone directory operations. They allow queued work to recover when a caller drops a
-blocked query future; a queued rollback alone cannot cancel that SQL. Host request/job deadlines
-remain in effect, and a timed-out mutation can still have an uncertain result requiring its
-ordinary revision-safe retry.
+Use one authoritative PostgreSQL endpoint at a literal loopback address, localhost,
+or an absolute Unix socket path. The runtime rejects multi-host and remote DSNs and
+`sslmode=require`. To connect to a remote database, use a local proxy that handles
+the authenticated, encrypted connection.
+
+The runtime checks and applies committed migrations before serving requests. Sink and
+rule operations share one pool per process. Set `O11Y_DATABASE_POOL_SIZE` to a value
+from 1 to 16 to override the default of 4. Include every app replica, rules worker,
+and overlap during a rollout when sizing the database connection budget.
+
+Pool checkout has a two-second deadline. When a connection dies, later checkouts can
+replace it once PostgreSQL is reachable. A request that loses its connection or times
+out while waiting for a slot returns the ordinary unavailable error. The pool replaces
+connections without replaying SQL operations.
+
+PostgreSQL statement and lock limits are 20s and 5s during migration and 1500ms and
+500ms on every ordinary session. They apply even when a caller drops its query future.
+Host request and job deadlines still apply. If the connection is lost during a commit,
+the caller can use the operation's normal revision or idempotency checks when retrying.
 
 The operator app's renewable SDK credential source exchanges into installation
 clients with the SDK's public trusted-issuer flow. The runtime shares a redirect-

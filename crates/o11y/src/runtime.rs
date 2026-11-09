@@ -9,6 +9,7 @@ use std::fs::File;
 use std::future::Future;
 use std::io::Read as _;
 use std::net::IpAddr;
+use std::num::NonZeroUsize;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
@@ -20,6 +21,7 @@ use axum::body::{Body, to_bytes};
 use axum::extract::Request;
 use axum::middleware::{self, Next};
 use axum::response::Response;
+use deadpool_postgres::{Manager, ManagerConfig, RecyclingMethod};
 use futures::future::BoxFuture;
 use o11y_api::objects::O11yError;
 use o11y_api::server::router as api_router;
@@ -57,11 +59,14 @@ use crate::control::ControlPlane;
 const DEADLINE: Duration = Duration::from_secs(30);
 const CACHE_CAPACITY: usize = 128;
 const API_BODY_LIMIT: usize = 1024 * 1024;
-const RUNTIME_KEYS: [&str; 9] = [
+const DEFAULT_DATABASE_POOL_SIZE: NonZeroUsize = NonZeroUsize::new(4).unwrap();
+const MAX_DATABASE_POOL_SIZE: usize = 16;
+const RUNTIME_KEYS: [&str; 10] = [
     "O11Y_APP_CLIENT_ID",
     "O11Y_PUBLIC_ORIGIN",
     "O11Y_APP_JWK_FILE",
     "O11Y_DATABASE_URL",
+    "O11Y_DATABASE_POOL_SIZE",
     "O11Y_PLATFORM_API_URL",
     "O11Y_PLATFORM_AUTH_URL",
     "O11Y_SCANDAL_URL",
@@ -89,6 +94,7 @@ struct RuntimeConfig {
     origin: String,
     key_file: PathBuf,
     database: PostgresConfig,
+    database_pool_size: NonZeroUsize,
     api: Url,
     auth: Url,
     scandal: Url,
@@ -141,6 +147,14 @@ impl RuntimeConfig {
         database
             .ssl_mode(SslMode::Disable)
             .connect_timeout(Duration::from_secs(10));
+        let database_pool_size = match values.get("O11Y_DATABASE_POOL_SIZE") {
+            Some(value) => value
+                .to_str()
+                .and_then(|value| value.parse::<NonZeroUsize>().ok())
+                .filter(|size| size.get() <= MAX_DATABASE_POOL_SIZE)
+                .ok_or(RuntimeError::Configuration)?,
+            None => DEFAULT_DATABASE_POOL_SIZE,
+        };
         let endpoint = |name, default| match values.get(name) {
             Some(value) => service_url(value.to_str().ok_or(RuntimeError::Configuration)?),
             None => service_url(default),
@@ -173,6 +187,7 @@ impl RuntimeConfig {
             origin,
             key_file: PathBuf::from(required("O11Y_APP_JWK_FILE")?),
             database,
+            database_pool_size,
             api: endpoint("O11Y_PLATFORM_API_URL", "https://api.spiraldb.dev")?,
             auth: endpoint("O11Y_PLATFORM_AUTH_URL", "https://auth.spiraldb.com")?,
             scandal: endpoint("O11Y_SCANDAL_URL", "https://scandal.spiraldb.dev")?,
@@ -203,8 +218,12 @@ fn service_url(value: &str) -> Result<Url, RuntimeError> {
     Ok(url)
 }
 fn require_local_database(database: &PostgresConfig) -> Result<(), RuntimeError> {
+    let endpoint_count = database
+        .get_hosts()
+        .len()
+        .max(database.get_hostaddrs().len());
     if database.get_ssl_mode() == SslMode::Require
-        || (database.get_hosts().is_empty() && database.get_hostaddrs().is_empty())
+        || endpoint_count != 1
         || database
             .get_hostaddrs()
             .iter()
@@ -537,15 +556,14 @@ async fn connect_runtime(
     if info.id != config.application_id.as_str() || info.status != ApplicationStatus::Active {
         return Err(RuntimeError::Platform);
     }
-    let (client, connection) = config
-        .database
-        .connect(NoTls)
-        .await
-        .map_err(|_| RuntimeError::Database)?;
-    tokio::spawn(async move {
-        let _ = connection.await;
-    });
-    let database = PostgresSinkDatabase::open(client)
+    let manager = Manager::from_config(
+        config.database.clone(),
+        NoTls,
+        ManagerConfig {
+            recycling_method: RecyclingMethod::Verified,
+        },
+    );
+    let database = PostgresSinkDatabase::open_pool(manager, config.database_pool_size)
         .await
         .map_err(|_| RuntimeError::Database)?;
     let clients = Arc::new(InstallationClients {

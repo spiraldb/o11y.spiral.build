@@ -16,19 +16,19 @@ pub use directory::PostgresSinkDirectory;
 pub use rules::{PostgresRuleDirectory, PostgresRuleStore, RuleClaim, RuleStatus};
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::num::NonZeroUsize;
 
+use deadpool_postgres::Manager;
 use futures::future::BoxFuture;
 use o11y_model::{
     CurrentSink, DomainError, InstallationScope, ResourceStringPromotion, Signal, SinkId,
     SinkLifecycle, SinkReference, SinkRepository, SinkRevision, SinkSnapshot,
 };
 use serde::{Deserialize, Serialize};
-use session::{Policy, configure};
+use session::{Connections, Policy, configure};
 use sha2::{Digest, Sha256};
 use spiral::ResourceAddress;
 use spiral::catalog_types::{ProjectBranchName, ProjectId};
-use tokio::sync::Mutex;
 use tokio_postgres::{Client, Row, Transaction};
 
 /// Display name and lifecycle accompanying a retained immutable configuration revision.
@@ -96,22 +96,21 @@ impl TableBinding {
     }
 }
 
-/// Migrated database connection shared by cheap installation-scoped handles.
-/// The host owns its driver, TLS and lifetime. One connection serializes operations;
-/// use a database instance per connection when the deployment needs more concurrency.
-/// Session statement/lock limits are 20s/5s during migration and 1500ms/500ms afterward.
+/// Migrated database shared by cheap installation-scoped handles.
+/// A single host-owned client serializes operations. A pool checks out one connection
+/// per operation and replaces failed connections for later operations.
+/// Session statement/lock limits are 20s/5s during migration and 1500ms/500ms for operations.
 /// These server limits let queued work recover when a caller drops a blocked query future;
 /// they do not replace the host's whole-operation deadline.
 #[derive(Clone)]
 pub struct PostgresSinkDatabase {
-    client: Arc<Mutex<Client>>,
+    connections: Connections,
 }
 
-/// One installation-scoped store. Supply a TLS-configured connected PostgreSQL client in
-/// production; the adapter does not choose transport security or store connection secrets.
+/// One installation-scoped store. The host supplies the PostgreSQL transport.
 #[derive(Clone)]
 pub struct PostgresSinkStore {
-    client: Arc<Mutex<Client>>,
+    connections: Connections,
     scope: InstallationScope,
 }
 
@@ -137,7 +136,23 @@ fn database_error(error: tokio_postgres::Error) -> DomainError {
 impl PostgresSinkDatabase {
     /// Run checksum-verified committed migrations under a transaction advisory lock.
     /// A database role must have schema privileges on first installation/upgrade.
-    pub async fn open(mut client: Client) -> Result<Self, DomainError> {
+    pub async fn open(client: Client) -> Result<Self, DomainError> {
+        Self::open_connections(Connections::single(client)).await
+    }
+
+    /// Open a bounded pool and run the same startup migrations as [`Self::open`].
+    /// Configure the manager for the same database and verified connection recycling.
+    /// A two-second checkout limit includes queueing, connection setup, and verification.
+    /// Only checkout can replace a connection. Failed operations are returned to the caller.
+    pub async fn open_pool(
+        manager: Manager,
+        max_connections: NonZeroUsize,
+    ) -> Result<Self, DomainError> {
+        Self::open_connections(Connections::pool(manager, max_connections)?).await
+    }
+
+    async fn open_connections(connections: Connections) -> Result<Self, DomainError> {
+        let mut client = connections.checkout().await?;
         configure(&client, Policy::Migration).await?;
         let tx = client.transaction().await.map_err(database_error)?;
         tx.batch_execute("SET LOCAL synchronous_commit = on")
@@ -187,35 +202,34 @@ impl PostgresSinkDatabase {
         }
         tx.commit().await.map_err(database_error)?;
         configure(&client, Policy::Operation).await?;
-        Ok(Self {
-            client: Arc::new(Mutex::new(client)),
-        })
+        drop(client);
+        Ok(Self { connections })
     }
 
     /// Select a scope without opening a connection, querying, or rerunning migrations.
     pub fn installation(&self, scope: InstallationScope) -> PostgresSinkStore {
         PostgresSinkStore {
-            client: Arc::clone(&self.client),
+            connections: self.connections.clone(),
             scope,
         }
     }
 
     /// Trusted global scheduler directory. This handle is not user authorization.
     pub fn rule_directory(&self) -> PostgresRuleDirectory {
-        PostgresRuleDirectory::from_shared(Arc::clone(&self.client))
+        PostgresRuleDirectory::from_shared(self.connections.clone())
     }
 
-    /// Trusted global ingress lookup on the same migrated connection, not tenant authority.
+    /// Trusted global ingress lookup on the same migrated database, not tenant authority.
     pub fn directory(&self) -> PostgresSinkDirectory {
-        PostgresSinkDirectory::from_shared(Arc::clone(&self.client))
+        PostgresSinkDirectory::from_shared(self.connections.clone())
     }
 }
 
 impl PostgresSinkStore {
-    /// Cheap rule store sharing this connection and actual-parent installation scope.
+    /// Cheap rule store sharing this database and actual-parent installation scope.
     /// Persistence never substitutes for current delegated authorization at the host.
     pub fn rules(&self) -> PostgresRuleStore {
-        PostgresRuleStore::from_shared(Arc::clone(&self.client), self.scope.clone())
+        PostgresRuleStore::from_shared(self.connections.clone(), self.scope.clone())
     }
 
     /// Compatibility wrapper for a host that owns one connection for this scope.
@@ -239,7 +253,7 @@ impl PostgresSinkStore {
         if value.sink.snapshot.reference.revision.0.0 != 1 {
             return Err(DomainError::Invalid);
         }
-        let mut client = self.client.lock().await;
+        let mut client = self.connections.checkout().await?;
         let tx = client.transaction().await.map_err(database_error)?;
         tx.batch_execute("SET LOCAL synchronous_commit = on")
             .await
@@ -297,7 +311,7 @@ impl PostgresSinkStore {
         let reference = &value.sink.snapshot.reference;
         let expected = reference.revision.0.0 as i64;
         let next = expected.checked_add(1).ok_or(DomainError::Invalid)?;
-        let mut client = self.client.lock().await;
+        let mut client = self.connections.checkout().await?;
         let tx = client.transaction().await.map_err(database_error)?;
         tx.batch_execute("SET LOCAL synchronous_commit = on")
             .await
@@ -350,7 +364,7 @@ impl PostgresSinkStore {
 
     /// List current configurations in this installation, including inactive sinks.
     pub async fn list(&self) -> Result<Vec<NamedSink>, DomainError> {
-        let client = self.client.lock().await;
+        let client = self.connections.checkout().await?;
         let rows = client
             .query(
                 "SELECT s.sink_id, r.revision, r.codec_version, r.payload
@@ -385,7 +399,7 @@ impl PostgresSinkStore {
         }
         let after = after.map(|id| id.0);
         let limit = i64::from(limit);
-        let client = self.client.lock().await;
+        let client = self.connections.checkout().await?;
         let rows = client
             .query(
                 "SELECT s.sink_id, r.revision, r.codec_version, r.payload
@@ -411,7 +425,7 @@ impl PostgresSinkStore {
 
     /// Read the current named configuration within this installation.
     pub async fn named(&self, id: SinkId) -> Result<NamedSink, DomainError> {
-        let client = self.client.lock().await;
+        let client = self.connections.checkout().await?;
         let row = client
             .query_opt(
                 "SELECT r.revision, r.codec_version, r.payload
@@ -436,7 +450,7 @@ impl PostgresSinkStore {
 
     /// Export every retained revision and current pointers in one consistent database snapshot.
     pub async fn export(&self) -> Result<Vec<u8>, DomainError> {
-        let client = self.client.lock().await;
+        let client = self.connections.checkout().await?;
         let rows = client
             .query(
                 "SELECT s.sink_id, s.current_revision, r.revision, r.codec_version, r.payload
@@ -505,7 +519,7 @@ impl PostgresSinkStore {
                 return Err(DomainError::Invalid);
             }
         }
-        let mut client = self.client.lock().await;
+        let mut client = self.connections.checkout().await?;
         let tx = client.transaction().await.map_err(database_error)?;
         tx.batch_execute("SET LOCAL synchronous_commit = on")
             .await
@@ -581,7 +595,7 @@ impl SinkRepository for PostgresSinkStore {
         Box::pin(async move {
             let revision =
                 i64::try_from(reference.revision.0.0).map_err(|_| DomainError::Invalid)?;
-            let client = self.client.lock().await;
+            let client = self.connections.checkout().await?;
             let row = client
                 .query_opt(
                     "SELECT r.revision, r.codec_version, r.payload

@@ -18,6 +18,7 @@ spiral-contract.workspace = true
 tokio = { workspace = true, features = ["sync", "time"] }
 
 arrow-array = "59.2"
+deadpool-postgres.workspace = true
 futures.workspace = true
 o11y-auth = { path = "../o11y-auth" }
 o11y-model = { path = "../o11y-model" }

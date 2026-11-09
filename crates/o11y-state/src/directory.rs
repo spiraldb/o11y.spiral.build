@@ -1,15 +1,12 @@
-use std::sync::Arc;
-
 use futures::future::BoxFuture;
 use o11y_model::{
     ClientId, CurrentSink, DomainError, InstallationScope, OrgId, SinkId, SinkReference,
     SinkRepository, SinkSnapshot,
 };
 use sha2::{Digest, Sha256};
-use tokio::sync::Mutex;
 use tokio_postgres::{Client, Row};
 
-use crate::session::{Policy, configure};
+use crate::session::{Connections, Policy, configure};
 use crate::{MIGRATIONS, NamedSink, database_error, decode_row};
 
 /// Read-only, app-wide directory for trusted producer ingress and internal replay routing.
@@ -19,12 +16,11 @@ use crate::{MIGRATIONS, NamedSink, database_error, decode_row};
 /// current installation admission. Browser reads require delegated user ∩ installation checks
 /// and the scoped store; never expose this directory as an anonymous API.
 ///
-/// Can share the migrated database connection, or use a separate SELECT-only connection.
-/// Operations serialize through the same transaction mutex as scoped stores when shared.
+/// Can share the migrated database's connections, or use a separate SELECT-only connection.
 /// No configuration writes, exports, tenant creation or migrations are available here.
 #[derive(Clone)]
 pub struct PostgresSinkDirectory {
-    client: Arc<Mutex<Client>>,
+    connections: Connections,
 }
 
 impl PostgresSinkDirectory {
@@ -52,16 +48,16 @@ impl PostgresSinkDirectory {
             }
         }
         Ok(Self {
-            client: Arc::new(Mutex::new(client)),
+            connections: Connections::single(client),
         })
     }
-    pub(crate) fn from_shared(client: Arc<Mutex<Client>>) -> Self {
-        Self { client }
+    pub(crate) fn from_shared(connections: Connections) -> Self {
+        Self { connections }
     }
 
     /// Trusted app-wide named lookup. It is not user/resource authorization.
     pub async fn named(&self, sink: SinkId) -> Result<NamedSink, DomainError> {
-        let client = self.client.lock().await;
+        let client = self.connections.checkout().await?;
         let row = client
             .query_opt(
                 "SELECT r.revision, r.codec_version, r.payload,
@@ -81,7 +77,7 @@ impl PostgresSinkDirectory {
     /// Does not consult the current pointer or imply current installation authority.
     pub async fn retained_named(&self, reference: SinkReference) -> Result<NamedSink, DomainError> {
         let revision = i64::try_from(reference.revision.0.0).map_err(|_| DomainError::Invalid)?;
-        let client = self.client.lock().await;
+        let client = self.connections.checkout().await?;
         let row = client
             .query_opt(
                 "SELECT r.revision, r.codec_version, r.payload,
@@ -151,7 +147,7 @@ mod tests {
         let directory = PostgresSinkDirectory::open(db.client().await)
             .await
             .unwrap();
-        let client = directory.client.lock().await;
+        let client = directory.connections.checkout().await.unwrap();
         for (setting, expected) in [("statement_timeout", "1500ms"), ("lock_timeout", "500ms")] {
             let row = client
                 .query_one("SELECT current_setting($1)", &[&setting])

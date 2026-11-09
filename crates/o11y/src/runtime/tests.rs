@@ -103,10 +103,12 @@ fn absent_partial_and_invalid_configuration_fail_closed() {
 }
 
 #[test]
-fn plaintext_database_is_restricted_to_loopback_or_unix_socket() {
+fn plaintext_database_requires_one_loopback_endpoint_or_unix_socket() {
     for dsn in [
         "host=database.example user=local",
         "host=127.0.0.1 hostaddr=203.0.113.1",
+        "host=127.0.0.1,127.0.0.1 port=5432,5433 load_balance_hosts=random",
+        "hostaddr=127.0.0.1,127.0.0.2 user=local",
         "host=127.0.0.1 sslmode=require",
         "user=local",
     ] {
@@ -118,6 +120,7 @@ fn plaintext_database_is_restricted_to_loopback_or_unix_socket() {
         "host=localhost user=local",
         "host=::1 user=local",
         "hostaddr=127.0.0.1 user=local",
+        "host=localhost hostaddr=127.0.0.1 user=local",
     ] {
         let mut values = configured();
         values.insert("O11Y_DATABASE_URL", dsn.into());
@@ -128,6 +131,26 @@ fn plaintext_database_is_restricted_to_loopback_or_unix_socket() {
         let mut values = configured();
         values.insert("O11Y_DATABASE_URL", "host=/private/tmp user=local".into());
         assert!(config(&values).unwrap().is_some());
+    }
+}
+
+#[test]
+fn database_pool_size_defaults_and_rejects_unbounded_or_invalid_values() {
+    let mut values = configured();
+    assert_eq!(
+        config(&values).unwrap().unwrap().database_pool_size.get(),
+        4
+    );
+    for (value, expected) in [("1", 1), ("16", 16)] {
+        values.insert("O11Y_DATABASE_POOL_SIZE", value.into());
+        assert_eq!(
+            config(&values).unwrap().unwrap().database_pool_size.get(),
+            expected
+        );
+    }
+    for value in ["", "0", "17", "10000000000", "four"] {
+        values.insert("O11Y_DATABASE_POOL_SIZE", value.into());
+        assert!(matches!(config(&values), Err(RuntimeError::Configuration)));
     }
 }
 

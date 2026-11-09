@@ -9,6 +9,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+deadpool-postgres.workspace = true
 o11y-rules = { path = "../o11y-rules" }
 futures.workspace = true
 o11y-model = { path = "../o11y-model" }

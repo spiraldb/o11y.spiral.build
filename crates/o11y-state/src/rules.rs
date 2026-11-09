@@ -4,20 +4,17 @@
 //! Rule definitions and sink history remain retained after soft deletion. Migration 004 is
 //! forward-only: binaries supporting only migrations 001–003 reject its ledger rather than
 //! reading unknown state. The cap counts all nondeleted rules, including disabled definitions.
-use std::{
-    fmt::{self, Debug, Formatter},
-    sync::Arc,
-};
+use std::fmt::{self, Debug, Formatter};
 
 use o11y_model::{ClientId, DomainError, InstallationScope, OrgId, Signal, SinkId};
 use o11y_rules::{
     EvaluationFailure, EvaluationInput, EvaluationOutcome, EvaluationState, MAX_RULES_PER_SINK,
     RuleDefinition, RuleError, RuleSpec, apply_evaluation,
 };
-use tokio::sync::Mutex;
 use tokio_postgres::{Client, Row, Transaction};
 use uuid::Uuid;
 
+use crate::session::Connections;
 use crate::{NamedSink, database_error, decode_row};
 
 const MAX_STATE_BYTES: usize = 2 * 1024 * 1024;
@@ -60,13 +57,13 @@ impl Debug for RuleClaim {
 /// Installation-scoped rule persistence. The host independently checks current user authority.
 #[derive(Clone)]
 pub struct PostgresRuleStore {
-    client: Arc<Mutex<Client>>,
+    connections: Connections,
     scope: InstallationScope,
 }
 /// Trusted app-wide scheduler; never expose it as a public resource API.
 #[derive(Clone)]
 pub struct PostgresRuleDirectory {
-    client: Arc<Mutex<Client>>,
+    connections: Connections,
 }
 struct StoredRule {
     rule: RuleDefinition,
@@ -250,8 +247,8 @@ fn next_due(now: i64, spec: &RuleSpec) -> Result<i64, DomainError> {
         .ok_or(DomainError::Unavailable)
 }
 impl PostgresRuleStore {
-    pub(crate) fn from_shared(client: Arc<Mutex<Client>>, scope: InstallationScope) -> Self {
-        Self { client, scope }
+    pub(crate) fn from_shared(connections: Connections, scope: InstallationScope) -> Self {
+        Self { connections, scope }
     }
     /// Create/retry revision one. IDs belonging to another parent/scope or tombstones cannot be adopted.
     pub async fn create(
@@ -267,7 +264,7 @@ impl PostgresRuleStore {
             spec,
         };
         rule.validate().map_err(invalid_rule)?;
-        let mut client = self.client.lock().await;
+        let mut client = self.connections.checkout().await?;
         let tx = begin(&mut client).await?;
         parent(&tx, sink_id, Some(&self.scope), true).await?;
         // The parent lock serializes the cap check, including independent database connections.
@@ -312,7 +309,7 @@ impl PostgresRuleStore {
         Ok(rule)
     }
     pub async fn get(&self, id: Uuid) -> Result<RuleDefinition, DomainError> {
-        let mut c = self.client.lock().await;
+        let mut c = self.connections.checkout().await?;
         let tx = begin(&mut c).await?;
         let row = read_identity(&tx, id, &self.scope, false).await?;
         if row.deleted {
@@ -322,7 +319,7 @@ impl PostgresRuleStore {
     }
     /// Bounded nondeleted definitions, including disabled rules, in stable UUID order.
     pub async fn list_for_sink(&self, sink_id: Uuid) -> Result<Vec<RuleDefinition>, DomainError> {
-        let mut c = self.client.lock().await;
+        let mut c = self.connections.checkout().await?;
         let tx = begin(&mut c).await?;
         parent(&tx, sink_id, Some(&self.scope), false).await?;
         let sql = format!(
@@ -346,7 +343,7 @@ impl PostgresRuleStore {
         if expected_revision == 0 || expected_revision >= i64::MAX as u64 {
             return Err(DomainError::Invalid);
         }
-        let mut c = self.client.lock().await;
+        let mut c = self.connections.checkout().await?;
         let tx = begin(&mut c).await?;
         let old = read_identity(&tx, id, &self.scope, true).await?;
         if old.deleted {
@@ -379,7 +376,7 @@ impl PostgresRuleStore {
         if expected_revision == 0 || expected_revision > i64::MAX as u64 {
             return Err(DomainError::Invalid);
         }
-        let mut c = self.client.lock().await;
+        let mut c = self.connections.checkout().await?;
         let tx = begin(&mut c).await?;
         let row = read_identity(&tx, id, &self.scope, true).await?;
         if row.rule.revision != expected_revision {
@@ -389,7 +386,7 @@ impl PostgresRuleStore {
         tx.commit().await.map_err(database_error)
     }
     pub async fn status(&self, id: Uuid) -> Result<RuleStatus, DomainError> {
-        let mut c = self.client.lock().await;
+        let mut c = self.connections.checkout().await?;
         let tx = begin(&mut c).await?;
         let row = read_rule(&tx, id, Some(&self.scope), false).await?;
         if row.deleted {
@@ -399,8 +396,8 @@ impl PostgresRuleStore {
     }
 }
 impl PostgresRuleDirectory {
-    pub(crate) fn from_shared(client: Arc<Mutex<Client>>) -> Self {
-        Self { client }
+    pub(crate) fn from_shared(connections: Connections) -> Self {
+        Self { connections }
     }
     /// Claim one latest due slot with a fixed sixty-second lease. Busy installation skips
     /// are process-local admission hints, never authorization or a durable pause mechanism.
@@ -418,7 +415,7 @@ impl PostgresRuleDirectory {
             .iter()
             .map(|v| v.as_str().to_owned())
             .collect::<Vec<_>>();
-        let mut c = self.client.lock().await;
+        let mut c = self.connections.checkout().await?;
         let tx = begin(&mut c).await?;
         let clock = now(&tx).await?;
         let row=tx.query_opt("SELECT r.rule_id,r.next_evaluation_at_ms FROM o11y_state_rules r JOIN o11y_state_sinks s USING(sink_id) JOIN o11y_state_rule_revisions d ON d.rule_id=r.rule_id AND d.revision=r.current_revision WHERE NOT r.is_deleted AND d.is_enabled AND r.next_evaluation_at_ms<=$1 AND (r.lease_token IS NULL OR r.lease_until_ms<=$1) AND NOT(s.installation_id=ANY($2::text[])) ORDER BY r.next_evaluation_at_ms,r.rule_id FOR UPDATE OF r SKIP LOCKED LIMIT 1",&[&clock,&skips]).await.map_err(database_error)?;
@@ -467,7 +464,7 @@ impl PostgresRuleDirectory {
         outcome: EvaluationOutcome,
     ) -> Result<RuleStatus, DomainError> {
         claim.rule.validate().map_err(invalid_rule)?;
-        let mut c = self.client.lock().await;
+        let mut c = self.connections.checkout().await?;
         let tx = begin(&mut c).await?;
         let row = read_rule(&tx, claim.rule.id, None, true)
             .await

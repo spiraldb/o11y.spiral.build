@@ -10,6 +10,9 @@ pub(crate) struct Database {
 }
 impl Database {
     pub(crate) async fn start() -> Self {
+        Self::start_with_binding("127.0.0.1::5432").await
+    }
+    pub(crate) async fn start_with_binding(binding: &str) -> Self {
         let name = format!("o11y-state-test-{}", Uuid::new_v4());
         let output = Command::new("docker")
             .args([
@@ -23,7 +26,7 @@ impl Database {
                 "-e",
                 "POSTGRES_PASSWORD=local-only-test",
                 "-p",
-                "127.0.0.1::5432",
+                binding,
                 "postgres:17.6-alpine",
             ])
             .output()
@@ -38,7 +41,7 @@ impl Database {
             port: String::new(),
         };
         let output = Command::new("docker")
-            .args(["port", &db.container_id, "5432/tcp"])
+            .args(["port", db.container_id(), "5432/tcp"])
             .output()
             .unwrap();
         assert!(
@@ -64,7 +67,10 @@ impl Database {
         }
         panic!("isolated PostgreSQL did not start");
     }
-    fn dsn(&self) -> String {
+    pub(crate) fn container_id(&self) -> &str {
+        &self.container_id
+    }
+    pub(crate) fn dsn(&self) -> String {
         format!(
             "host=127.0.0.1 port={} user=postgres password=local-only-test dbname=postgres",
             self.port
