@@ -30,7 +30,7 @@ use wiremock::{
 };
 
 use crate::{
-    SpiralLogsWriter, SpiralMetricsWriter, SpiralTracesWriter, StorageError, logs_schema,
+    LogWrite, SpiralLogsWriter, SpiralMetricsWriter, SpiralTracesWriter, StorageError, logs_schema,
     metrics_schema, resource_string_column, traces_schema,
 };
 
@@ -44,7 +44,8 @@ struct Fixture {
 }
 impl Fixture {
     async fn new(signal: Signal, target: SchemaRef, schema_status: u16) -> Self {
-        let server = MockServer::start().await;
+        // SDK usage reporting can outlive the client. Keep it off pooled fixture listeners.
+        let server = MockServer::builder().start().await;
         let table = Uuid::new_v4();
         let version = Uuid::now_v7();
         let next = Uuid::now_v7();
@@ -416,7 +417,12 @@ async fn snapshot_mismatch_precedes_any_schema_or_write_requests_for_all_signals
         let mut fixture = Fixture::new(signal.clone(), schema, 200).await;
         fixture.snapshot.installation.installation_id = ClientId::from("inst_foreign");
         assert_eq!(fixture.publish(&signal).await, Err(StorageError::NotFound));
-        assert!(fixture.server.received_requests().await.unwrap().is_empty());
+        let requests = fixture.server.received_requests().await.unwrap();
+        assert!(
+            requests.is_empty(),
+            "unexpected request paths for {signal:?}: {:?}",
+            requests.iter().map(|r| r.url.path()).collect::<Vec<_>>()
+        );
     }
 }
 
@@ -436,7 +442,7 @@ async fn temporary_schema_failure_exhausts_public_sdk_retry_without_writing() {
 }
 
 #[tokio::test]
-async fn configured_resource_promotion_uses_exact_schema_and_processor_before_publication() {
+async fn grouped_logs_with_configured_promotion_use_one_append_and_catalog_publication() {
     let definitions = vec![ResourceStringPromotion {
         column_name: "attr_service".into(),
         attribute_key: "service.name".into(),
@@ -457,7 +463,22 @@ async fn configured_resource_promotion_uses_exact_schema_and_processor_before_pu
     .with_resource_promotions(definitions.clone())
     .unwrap();
     let logs = Logs::decode(include_bytes!("../../../../fixtures/otel/logs.pb").to_vec()).unwrap();
-    writer.publish(&fixture.snapshot, &logs).await.unwrap();
+    writer
+        .publish_batch(
+            &fixture.snapshot,
+            &[
+                LogWrite {
+                    logs: &logs,
+                    accepted_at_unix_nanos: 41,
+                },
+                LogWrite {
+                    logs: &logs,
+                    accepted_at_unix_nanos: 42,
+                },
+            ],
+        )
+        .await
+        .unwrap();
     let requests = fixture.server.received_requests().await.unwrap();
     assert_eq!(
         requests

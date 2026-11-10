@@ -7,15 +7,15 @@ use spiral::{CallError, Client, Error};
 
 use crate::{AdmissionError, InstallationAdmission, InstallationPermit, now};
 
-/// A live gate for one installation's explicitly configured SDK connection.
+/// A live gate for installations owned by the configured Application.
 ///
-/// The host supplies a Client with renewable installation credentials and configured
-/// platform endpoints. This provider never discovers credentials, impersonates the
-/// producer, or substitutes app/user authority. Every call checks live installation
-/// metadata without a local cache. This is admission for synchronous intake, not
-/// destination authorization: the installation-authenticated SDK write must enforce
-/// current Table/Project grants before mutation, and intake acknowledges after publish.
-/// Construct one provider per installation; multiple sinks share that installation.
+/// The host supplies a Client with renewable Application credentials and configured
+/// platform endpoints. Every call checks live installation metadata, including while
+/// the installation cannot obtain its own credentials. Intake and buffered replay
+/// check this gate without caching the result.
+/// The installation-authenticated SDK write separately enforces current Table and
+/// Project grants before mutation.
+#[derive(Clone)]
 pub struct SpiralInstallationAdmission {
     client: Client,
     application_id: ClientId,
@@ -32,8 +32,9 @@ impl SpiralInstallationAdmission {
         snapshot.validate().map_err(|_| AdmissionError::NotFound)?;
         let installation = self
             .client
-            .installations()
+            .applications()
             .current()
+            .installation(snapshot.installation.installation_id.as_str())
             .get()
             .await
             .map_err(sdk_error)?
@@ -53,6 +54,7 @@ impl SpiralInstallationAdmission {
             .ok_or(AdmissionError::Unavailable)?;
         Ok(InstallationPermit {
             scope: snapshot.installation.clone(),
+            approved: installation.approved,
             expires_at_unix_nanos,
         })
     }

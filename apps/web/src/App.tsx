@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { useLocation } from "react-router";
 import { QueryClient } from "@tanstack/react-query";
 import { Button, Callout, Status } from "@spiraldb/react/controls";
@@ -14,17 +14,16 @@ import {
 import type { BrowserRuntime } from "./auth.ts";
 import { authMessage, errorMessage } from "./errors.ts";
 import { workspaceRoute } from "./routes.ts";
+import type { ConsoleAccount } from "./shell.tsx";
 import { SinkWorkspace } from "./sinks.tsx";
+import { LoadingScreen } from "./loading-screen.tsx";
+import { Splash, ThemeSwitch } from "./splash.tsx";
+import { Lockup } from "./wordmark.tsx";
 
 export function Brand() {
   return (
     <a className="brand" href="/" aria-label="Spiral Observability home">
-      <span className="brand-mark" aria-hidden="true">
-        S
-      </span>
-      <span>
-        Spiral <strong>Observability</strong>
-      </span>
+      <Lockup product="Observability" size={20} />
     </a>
   );
 }
@@ -48,32 +47,20 @@ export function App({
           <Brand />
           <div className="account-actions">
             <DocumentationLink />
-            <Status tone="idle">Setup needed</Status>
+            <ThemeSwitch />
           </div>
         </header>
-        <main className="welcome">
-          <span className="eyebrow">
-            Your telemetry. Your Spiral Organization.
-          </span>
-          <h1>
-            A connected view of
-            <br />
-            your systems.
-          </h1>
-          <p className="introduction">
-            Explore logs stored in your own Spiral Projects.
-          </p>
-          <section className="connect-card">
-            <h2>Connect your Organization</h2>
-            <p>
-              {configurationError ??
-                "Sign-in is not configured for this deployment."}
-            </p>
+        <Splash
+          action={
             <Button variant="primary" disabled>
               Sign in with Spiral
             </Button>
-          </section>
-        </main>
+          }
+          note={
+            configurationError ??
+            "Sign-in is not configured for this deployment."
+          }
+        />
         <Footer />
       </div>
     );
@@ -122,7 +109,7 @@ export function DocumentationLink() {
 function Footer() {
   return (
     <footer>
-      Built on Spiral · Open source observability · <DocumentationLink />
+      Built on Spiral · <DocumentationLink />
     </footer>
   );
 }
@@ -141,7 +128,6 @@ function ConnectedApp({
   const user = useUser();
   const installation = useInstallation();
   const [actionError, setActionError] = useState<string>();
-  const busy = auth.status === "restoring";
   const identity = useMemo(
     () => user.data?.name ?? user.data?.email,
     [user.data],
@@ -150,144 +136,124 @@ function ConnectedApp({
   const hasActiveInstallation =
     signedIn && !installation.isError &&
     installation.data?.installation?.status === "active";
+  const changeOrganization = () => {
+    setActionError(undefined);
+    void auth
+      .signIn({ prompt: "consent", returnTo: "/" })
+      .catch(() => setActionError("Could not open Spiral sign-in. Try again."));
+  };
+  const signOut = () => {
+    setActionError(undefined);
+    void auth
+      .signOut()
+      .catch(() => setActionError("Could not finish signing out. Try again."));
+  };
+  const notices = (
+    <>
+      {callbackFailure && auth.status !== "error" ? (
+        <Callout tone="error" title="Spiral sign-in did not complete">
+          {authMessage(callbackFailure)}
+        </Callout>
+      ) : null}
+      {actionError ? (
+        <Callout tone="error" title="Account action failed">
+          {actionError}
+        </Callout>
+      ) : null}
+    </>
+  );
+  // A saved session restores quietly: no splash or access page until its state is known.
+  if (
+    auth.status === "restoring" ||
+    (signedIn && installation.isPending && !callbackFailure && !actionError)
+  )
+    return <LoadingScreen />;
+  if (hasActiveInstallation)
+    return (
+      <div className="application console-application">
+        <InstallationAccess
+          runtime={runtime}
+          notices={callbackFailure || actionError ? notices : undefined}
+          account={{
+            identity,
+            onChangeOrganization: changeOrganization,
+            onSignOut: signOut,
+          }}
+        />
+      </div>
+    );
   return (
-    <div
-      className={
-        hasActiveInstallation ? "application console-application" : "application"
-      }
-    >
+    <div className="application">
       <header className="masthead">
-        <div className="console-brand-group">
-          <Brand />
-          {hasActiveInstallation ? (
-            <div className="console-organization">
-              <Status tone="ok">Installed</Status>
-            </div>
-          ) : null}
-        </div>
+        <Brand />
         <div className="account-actions">
           <DocumentationLink />
+          {auth.status === "signed-in" ? null : <ThemeSwitch />}
           {auth.status === "signed-in" ? (
             <>
               <span className="account-name">
                 {identity ?? "Signed in with Spiral"}
               </span>
-              <Button
-                size="sm"
-                onClick={() => {
-                  setActionError(undefined);
-                  void auth
-                    .signIn({ prompt: "consent", returnTo: "/" })
-                    .catch(() =>
-                      setActionError(
-                        "Could not open Spiral sign-in. Try again.",
-                      ),
-                    );
-                }}
-              >
+              <Button size="sm" onClick={changeOrganization}>
                 Change Organization
               </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={() => {
-                  setActionError(undefined);
-                  void auth
-                    .signOut()
-                    .catch(() =>
-                      setActionError(
-                        "Could not finish signing out. Try again.",
-                      ),
-                    );
-                }}
-              >
+              <Button size="sm" variant="ghost" onClick={signOut}>
                 Sign out
               </Button>
             </>
-          ) : (
-            <Status tone="idle">
-              {busy
-                ? "Restoring session"
-                : auth.status === "error"
-                  ? "Session needs attention"
-                  : "Signed out"}
-            </Status>
-          )}
+          ) : null}
         </div>
       </header>
-      <main className={auth.status === "signed-in" ? "workspace" : "welcome"}>
-        {callbackFailure && auth.status !== "error" ? (
-          <Callout tone="error" title="Spiral sign-in did not complete">
-            {authMessage(callbackFailure)}
-          </Callout>
-        ) : null}
-        {actionError ? (
-          <Callout tone="error" title="Account action failed">
-            {actionError}
-          </Callout>
-        ) : null}
-        {auth.status !== "signed-in" ? (
-          <>
-            <span className="eyebrow">
-              Your telemetry. Your Spiral Organization.
-            </span>
-            <h1>
-              A connected view of
-              <br />
-              your systems.
-            </h1>
-            <p className="introduction">
-              Connect an Organization, choose a logs sink, and explore your
-              telemetry.
-            </p>
-            {auth.status === "error" ? (
-              <Callout tone="error" title="Sign-in needs attention">
-                {authMessage(auth.error)}
-              </Callout>
-            ) : null}
-            <section className="connect-card">
-              <h2>Connect your Organization</h2>
-              <p>
-                Sign in with Spiral. An Organization owner chooses the Projects
-                this Application can use.
-              </p>
-              <SignInButton returnTo={signInDestination} />
-            </section>
-          </>
-        ) : (
-          <>
-            {!hasActiveInstallation ? (
-              <div className="workspace-heading">
-                <h1>Organization access</h1>
-                <Status tone="idle">
-                  {installation.isPending
-                    ? "Checking access"
-                    : (installation.data?.installation?.status ??
-                      "Installation needed")}
-                </Status>
-              </div>
-            ) : null}
-            {installation.isPending ? (
-              <p role="status">Checking your Application installation…</p>
-            ) : installation.isError ? (
-              <Callout tone="error" title="Could not check installation">
-                <p>{errorMessage(installation.error)}</p>
-                <Button onClick={() => void installation.refetch()}>
-                  Try again
-                </Button>
-              </Callout>
-            ) : (
-              <InstallationAccess runtime={runtime} />
-            )}
-          </>
-        )}
-      </main>
-      {hasActiveInstallation ? null : <Footer />}
+      {auth.status !== "signed-in" ? (
+        <Splash
+          notices={
+            <>
+              {notices}
+              {auth.status === "error" ? (
+                <Callout tone="error" title="Sign-in needs attention">
+                  {authMessage(auth.error)}
+                </Callout>
+              ) : null}
+            </>
+          }
+          action={<SignInButton returnTo={signInDestination} />}
+          note="An Organization owner approves the app and the Projects it can use."
+        />
+      ) : (
+        <main className="workspace">
+          {notices}
+          <div className="workspace-heading">
+            <h1>Organization access</h1>
+            <Status tone="idle">
+              {installation.data?.installation?.status ?? "Installation needed"}
+            </Status>
+          </div>
+          {installation.isError ? (
+            <Callout tone="error" title="Could not check installation">
+              <p>{errorMessage(installation.error)}</p>
+              <Button onClick={() => void installation.refetch()}>
+                Try again
+              </Button>
+            </Callout>
+          ) : (
+            <InstallationAccess runtime={runtime} />
+          )}
+        </main>
+      )}
+      <Footer />
     </div>
   );
 }
 
-function InstallationAccess({ runtime }: { runtime: BrowserRuntime }) {
+function InstallationAccess({
+  runtime,
+  account,
+  notices,
+}: {
+  runtime: BrowserRuntime;
+  account?: ConsoleAccount;
+  notices?: ReactNode;
+}) {
   const installation = useInstallation();
   const scope = useSpiralQueryScope();
   const summary = installation.data?.installation;
@@ -341,6 +307,8 @@ function InstallationAccess({ runtime }: { runtime: BrowserRuntime }) {
       key={JSON.stringify(scope.key)}
       runtime={runtime}
       installationAccess={access}
+      account={account}
+      notices={notices}
     />
   ) : access;
 }

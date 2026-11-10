@@ -21,7 +21,10 @@ use spiral::{Client, Error as SdkError};
 use spiral_contract::call::CallError;
 use uuid::Uuid;
 
-use crate::{SpiralLogsWriter, StorageError, logs_schema, project_logs, storage_error};
+use crate::{
+    LogWrite, LogWriteSize, MAX_LOG_WRITES, SpiralLogsWriter, StorageError, log_write_size,
+    logs_schema, project_log_writes, project_logs, storage_error,
+};
 
 fn snapshot() -> SinkSnapshot {
     SinkSnapshot {
@@ -276,6 +279,7 @@ fn invalid_targets_and_repeated_context_amplification_fail_before_io() {
     };
     let amplified = request(vec![LogRecord::default(); 20], Some(resource), None);
     assert!(amplified.raw().len() < 2 * 1024 * 1024);
+    assert_eq!(log_write_size(&amplified), Err(StorageError::Invalid));
     assert!(matches!(
         project_logs(&amplified, &snapshot, 1),
         Err(StorageError::Invalid)
@@ -285,6 +289,67 @@ fn invalid_targets_and_repeated_context_amplification_fail_before_io() {
         project_logs(&too_many, &snapshot, 1),
         Err(StorageError::Invalid)
     ));
+}
+
+#[test]
+fn grouped_writes_charge_total_bytes_rows_and_context_before_projection() {
+    let snapshot = snapshot();
+    let empty = Logs::decode(vec![]).unwrap();
+    let empties = [LogWrite {
+        logs: &empty,
+        accepted_at_unix_nanos: 1,
+    }; MAX_LOG_WRITES + 1];
+    assert_eq!(
+        project_log_writes(&empties, &snapshot),
+        Err(StorageError::Invalid)
+    );
+
+    let many_rows = request(vec![LogRecord::default(); 5_001], None, None);
+    let raw_only = request(
+        vec![],
+        Some(Resource {
+            attributes: vec![KeyValue {
+                value: Some(value(Value::BytesValue(vec![0; 8 * 1024 * 1024]))),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }),
+        None,
+    );
+    let repeated_context = request(
+        vec![LogRecord::default(); 9],
+        None,
+        Some(InstrumentationScope {
+            name: "s".repeat(1024 * 1024),
+            ..Default::default()
+        }),
+    );
+    assert_eq!(log_write_size(&raw_only).unwrap().projected_bytes, 0);
+    let repeated_size = log_write_size(&repeated_context).unwrap();
+    assert_eq!(repeated_size.rows, 9);
+    assert!(repeated_size.projected_bytes > repeated_size.raw_bytes * 8);
+    for logs in [&many_rows, &raw_only, &repeated_context] {
+        let size = log_write_size(logs).unwrap();
+        assert_eq!(size.checked_add(size), Err(StorageError::Invalid));
+        assert_eq!(
+            project_log_writes(
+                &[LogWrite {
+                    logs,
+                    accepted_at_unix_nanos: 1,
+                }; 2],
+                &snapshot,
+            ),
+            Err(StorageError::Invalid)
+        );
+    }
+    assert_eq!(
+        LogWriteSize {
+            raw_bytes: usize::MAX,
+            ..LogWriteSize::default()
+        }
+        .checked_add(log_write_size(&raw_only).unwrap()),
+        Err(StorageError::Invalid)
+    );
 }
 
 #[test]

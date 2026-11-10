@@ -17,20 +17,14 @@ export function LogResourceColumns({
   runtime: BrowserRuntime;
   onRevisionSaved: () => void;
 }) {
-  const [expanded, setExpanded] = useState(false);
   return (
-    <section className="panel">
-      <details onToggle={(event) => setExpanded(event.currentTarget.open)}>
-        <summary>Resource string columns</summary>
-        {expanded ? (
-          <ColumnEditor
-            sink={sink}
-            runtime={runtime}
-            onRevisionSaved={onRevisionSaved}
-          />
-        ) : null}
-      </details>
-    </section>
+    <div className="settings-section-body">
+      <ColumnEditor
+        sink={sink}
+        runtime={runtime}
+        onRevisionSaved={onRevisionSaved}
+      />
+    </div>
   );
 }
 
@@ -145,10 +139,6 @@ function ColumnEditor({
   };
   return (
     <>
-      <p>
-        Add a native string column from an exact resource attribute key. This
-        applies to future accepted requests; existing data is not backfilled.
-      </p>
       <p className="hint">
         Missing or non-string values become null; empty strings stay empty.
         Original OTLP fields remain retained. In-flight requests can still use

@@ -27,25 +27,29 @@ no allow-all implementation, historical-token fallback or admission cache.
 Offline JWT verification alone cannot detect uninstall or suspension.
 `SpiralInstallationAdmission` supplies the live implementation through the public
 SDK. Construct it with an explicitly configured SDK `Client` holding renewable
-installation credentials and the expected Application client ID. The host owns
-credential provisioning and renewal; the provider never searches the environment
-or substitutes app, user or producer authority. Use one provider per installation,
-shared by its sinks.
+credentials for the owning Application and its expected client ID. The host
+owns credential provisioning and renewal.
 
-Every request performs one live generated-client operation:
-`installations().current().get()` must return the exact active installation,
-Organization and Application. This endpoint requires installation authority.
-A missing/denied/inactive installation is opaque NotFound. HTTP 401/403/404 also
-maps to NotFound; transport/protocol failures, throttling and server errors map to
-Unavailable without upstream diagnostic text.
+Every request reads the installation by ID through the authenticated
+Application's generated client. This metadata read works during suspension
+and checks the exact installation, Organization, Application and active
+status. A missing, denied or inactive installation returns the same opaque
+NotFound response. Transport and protocol failures, throttling and server
+errors return Unavailable with no upstream diagnostic text. Project and Table
+operations use the installation's own credentials.
 
-This check admits the producer to synchronous intake; it does not authorize
-resource writes or asynchronous durable acceptance. The writer uses renewable
-installation authority, and actual Table append/version registration and Catalog
-publication enforce current destination permissions before their effects. Intake
-acknowledges only after publication succeeds. There is no Project-ID fallback or
-broader identity. A generic Authz permission batch is unnecessary here: its
-registered-resource ID namespace is not assumed to contain every native Table UUID.
+This check gates producer admission on both intake paths. Synchronous intake
+acknowledges after Catalog publication. For the configured buffered logs sink,
+intake checks that the approved grant covers the destination Project and the
+`catalog:read`, `catalog:write`, `tables:read` and `tables:write` scopes before
+submitting the batch to Pub/Sub. Intake acknowledges after Pub/Sub accepts it.
+
+On replay, the writer checks the current sink lifecycle, installation binding
+and approved grant for the retained destination. Spiral checks authorization
+on the actual Table and Catalog operations under the installation credential.
+Pub/Sub is acknowledged only after publication. If the installation is
+suspended or its approved grant is narrowed, accepted messages remain eligible
+for redelivery within the subscription's retention period.
 
 The permit has a five-second immediate-use freshness window from completion of
 the installation check. It records recent admission, not a promise that credentials
@@ -68,13 +72,13 @@ A configuration change during admission can advance current state while the
 returned checked revision remains unchanged and retained. This is no distributed
 transaction or fence against revocation racing an already admitted request.
 
-The SDK caches JWKS for five minutes and rate-limits unknown-key refresh to ten
-seconds. This cache is signing-key state, not installation revocation state.
-Key removal can remain effective only after that SDK cache expires; deployment
-must accept that bound or obtain upstream support for a stricter policy.
-Installation revocation is checked fresh, but no preflight check can fence a
-platform change racing an already authorized request. Intake must coordinate
-snapshot retention with durable acceptance as documented in domain-contracts.
+The SDK caches the issuer's JWKS for five minutes and rate-limits unknown-key
+refresh to ten seconds. Removing a Workload key stops new grants signed with
+that key. To stop requests using already-issued producer tokens, remove the
+Workload from the current sink allowlist or suspend the installation. Current
+authorization is checked at admission and replay. An operation already past
+its authority check can race a policy change. Coordinate snapshot retention
+with durable acceptance as described in [domain contracts](domain-contracts.md).
 
 HTTP adapters must read bearer values only from Authorization, never query
 parameters, and must not log raw headers, JWTs, claims or SDK error messages.

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import { focusManager, onlineManager } from "@tanstack/react-query";
 import type { Objects } from "@o11y/api";
@@ -15,6 +15,7 @@ import {
   openSinkView,
   signedIn,
   sink,
+  openSinkMenu,
 } from "./test-support.tsx";
 const trace = "1234567890abcdef1234567890abcdef",
   spanId = "1234567890abcdef";
@@ -64,10 +65,7 @@ afterEach(() => {
 });
 async function lookup() {
   await openSinkView("Traces");
-  await screen.findByLabelText("Trace search");
-  fireEvent.change(screen.getByLabelText("Trace search"), {
-    target: { value: "id" },
-  });
+  await screen.findByLabelText("Trace ID");
   fireEvent.change(screen.getByLabelText("Trace ID"), {
     target: { value: trace },
   });
@@ -128,7 +126,7 @@ it("navigates across services with exact span-derived time and fresh repeated re
     traceId: trace,
     startTimeUnixNano: "1699999940000000000",
     endTimeUnixNano: "1700000060000000011",
-    limit: 100,
+    limit: 2_000,
   });
   expect(new Headers(call[1]?.headers).get("authorization")).toBe(
     "Bearer delegated-user-token",
@@ -216,12 +214,16 @@ it("preserves exact whitespace and present-empty span service constraints with a
   expect(
     screen.getByPlaceholderText("Exact empty service name"),
   ).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Use all services" }));
+  fireEvent.click(
+    screen.getByRole("button", { name: "Remove service.name filter" }),
+  );
   fireEvent.click(screen.getByRole("button", { name: "Search logs" }));
   await waitFor(() =>
     expect(body(logCalls(f).at(-1)!)).not.toHaveProperty("serviceName"),
   );
-  expect(screen.queryByRole("button", { name: "Use all services" })).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: "Remove service.name filter" }),
+  ).toBeNull();
 });
 it("retires correlated reads on edits, validates IDs and clears fixed windows back to presets", async () => {
   const late = deferred<Response>();
@@ -309,7 +311,11 @@ it("does not navigate unsupported MAX timestamps and forwards manually entered n
   fireEvent.click(screen.getByRole("button", { name: "Logs for trace" }));
   expect(logCalls(f)).toHaveLength(before);
   await openSinkView("Logs");
-  fireEvent.click(screen.getByText("Advanced filters"));
+  fireEvent.click(
+    within(document.querySelector<HTMLElement>(".log-explorer")!).getByText(
+      "Filter",
+    ),
+  );
   fireEvent.change(screen.getByLabelText("Log trace ID"), {
     target: { value: trace.toUpperCase() },
   });
@@ -406,18 +412,27 @@ it.each([
       });
       expect(screen.getByText("Correlation time window")).toBeTruthy();
     }
-    await act(async () => {
-      await Promise.resolve();
-    });
-    // Retiring a navigation event must not remount or silently fetch preset logs.
-    expect(logCalls(f)).toHaveLength(correlatedCount);
+    // Clearing or editing runs one search for the preset or edited filters; leaving runs none.
+    const searched = retire === "leave" ? 0 : 1;
+    await waitFor(() =>
+      expect(logCalls(f)).toHaveLength(correlatedCount + searched),
+    );
+    if (retire === "clear")
+      expect(body(logCalls(f).at(-1)!)).not.toHaveProperty("traceId");
+    if (retire === "edit")
+      expect(body(logCalls(f).at(-1)!)).toMatchObject({
+        traceId: trace,
+        bodyContains: "edited draft",
+      });
+    const retiredCount = logCalls(f).length;
     if (remount === "switch sinks") {
       await selectSink(other.id);
       await screen.findByRole("heading", { name: "Explore logs" });
       await selectSink(sink.id);
     } else {
-      await openSinkView("Manage");
-      fireEvent.click(screen.getByRole("link", { name: "New sink" }));
+      fireEvent.click(
+        within(await openSinkMenu()).getByRole("menuitem", { name: "New sink" }),
+      );
       await screen.findByRole("button", { name: "Create sink" });
       fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
       await openSinkView("Logs");
@@ -425,7 +440,7 @@ it.each([
     await screen.findByRole("heading", { name: "Explore logs" });
     await waitFor(() =>
       expect(logCalls(f).length).toBe(
-        correlatedCount + (remount === "switch sinks" ? 2 : 1),
+        retiredCount + (remount === "switch sinks" ? 2 : 1),
       ),
     );
     const request = body(logCalls(f).at(-1)!);
@@ -440,7 +455,9 @@ it.each([
     expect(
       (screen.getByLabelText("Time window") as HTMLSelectElement).value,
     ).toBe("60");
-    expect(logCalls(f).filter((call) => body(call).traceId)).toHaveLength(1);
+    expect(logCalls(f).filter((call) => body(call).traceId)).toHaveLength(
+      retire === "edit" ? 2 : 1,
+    );
   },
 );
 

@@ -13,6 +13,7 @@ o11y-rules = { path = "../o11y-rules" }
 o11y-admission = { path = "../o11y-admission" }
 async-trait.workspace = true
 axum.workspace = true
+bytes.workspace = true
 o11y-api.workspace = true
 spiral-contract.workspace = true
 tokio = { workspace = true, features = ["sync", "time"] }
@@ -20,6 +21,9 @@ tokio = { workspace = true, features = ["sync", "time"] }
 arrow-array = "59.2"
 deadpool-postgres.workspace = true
 futures.workspace = true
+google-cloud-auth = { version = "1.18.0", default-features = false }
+google-cloud-gax = { version = "1.15.0", default-features = false }
+google-cloud-pubsub = { version = "1.7.0", default-features = false }
 o11y-auth = { path = "../o11y-auth" }
 o11y-model = { path = "../o11y-model" }
 o11y-state = { path = "../o11y-state" }
@@ -28,6 +32,7 @@ o11y-query = { path = "../o11y-query" }
 o11y-ingest = { path = "../o11y-ingest" }
 o11y-telemetry = { path = "../o11y-telemetry" }
 parking_lot = "0.12"
+prost = "0.14"
 reqwest-middleware.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -44,7 +49,6 @@ url = "2"
 uuid.workspace = true
 
 [dev-dependencies]
-prost = "0.14"
 reqwest.workspace = true
 vortex-array = { git = "https://github.com/vortex-data/vortex.git", rev = "7d003295d19d3ba14cbf22e3cc556f656851c2a4" }
 wiremock = "0.6"

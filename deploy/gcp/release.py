@@ -8,6 +8,7 @@ import re
 import secrets
 import subprocess
 import sys
+import tempfile
 import time
 from contextlib import suppress
 from dataclasses import dataclass
@@ -15,7 +16,16 @@ from urllib.error import URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-DEVELOP_REF = "https://api.github.com/repos/spiraldb/o11y.spiral.build/git/ref/heads/develop"
+RELEASE_SHA_LABEL = "o11y-release-sha"
+IMAGE_REVISION_LABEL = "org.opencontainers.image.revision"
+# This recipe copies no web inputs. Review the boundary again if the recipe changes.
+REVIEWED_BACKEND_RECIPE = "ee35c4ebe3061184d07a17fbc7f739dec5933660"
+BACKEND_RECIPE_PATHS = (
+    ".dockerignore",
+    "deploy/container/backend.Dockerfile",
+    "deploy/container/backend.Dockerfile.dockerignore",
+    "deploy/container/prepare_spiral_context.py",
+)
 RUN_API = "https://run.googleapis.com/v2/"
 REVISION_TARGET = "TRAFFIC_TARGET_ALLOCATION_TYPE_REVISION"
 MAX_RESPONSE = 1024 * 1024
@@ -32,10 +42,12 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def command(args: list[str], deadline: float, stage: str) -> bytes:
+def command(args: list[str], deadline: float, stage: str, *, stdin: bytes | None = None) -> bytes:
     env = {key: value for key, value in os.environ.items() if key != "GITHUB_TOKEN"}
     try:
-        result = subprocess.run(args, capture_output=True, timeout=deadline, check=False, env=env)
+        result = subprocess.run(
+            args, input=stdin, capture_output=True, timeout=deadline, check=False, env=env
+        )
     except (OSError, subprocess.TimeoutExpired):
         raise ReleaseError(f"{stage} failed or timed out") from None
     if result.returncode:
@@ -84,16 +96,16 @@ class Config:
     web_image: str
 
     @classmethod
-    def read(cls) -> Config:
+    def read(cls, *, require_images: bool = True) -> Config:
         config = cls(
             project=os.environ["GCP_PROJECT"],
             region=os.environ["GCP_REGION"],
             service=os.environ["GCP_CLOUD_RUN_SERVICE"],
-            sha=os.environ["GITHUB_SHA"],
+            sha=os.environ["O11Y_RELEASE_SHA"],
             origin=https_origin(os.environ["O11Y_PUBLIC_ORIGIN"]),
             client_id=os.environ["O11Y_APP_CLIENT_ID"],
-            backend_image=os.environ["O11Y_BACKEND_IMAGE"],
-            web_image=os.environ["O11Y_WEB_IMAGE"],
+            backend_image=os.environ["O11Y_BACKEND_IMAGE"] if require_images else "",
+            web_image=os.environ["O11Y_WEB_IMAGE"] if require_images else "",
         )
         if not all(
             re.fullmatch(pattern, value)
@@ -106,6 +118,8 @@ class Config:
             )
         ):
             raise ReleaseError("invalid release target or commit")
+        if not require_images:
+            return config
         registry = re.escape(f"{config.region}-docker.pkg.dev/{config.project}/")
         image_ref = registry + r"[a-z0-9][a-z0-9._-]*/[a-z0-9][a-z0-9._/-]*@sha256:[a-f0-9]{64}"
         if config.backend_image == config.web_image or not all(
@@ -254,7 +268,12 @@ def runtime_config(config: Config, service: dict) -> dict:
             **{
                 key: value
                 for key, value in template.items()
-                if key not in {"client", "clientVersion", "containers", "revision"}
+                if key not in {"client", "clientVersion", "containers", "labels", "revision"}
+            },
+            "labels": {
+                key: value
+                for key, value in template.get("labels", {}).items()
+                if key != RELEASE_SHA_LABEL
             },
             "containers": {
                 name: {
@@ -309,6 +328,15 @@ class CloudRun:
             raise ReleaseError("expected an existing, reconciled Cloud Run service")
         return service
 
+    def revision(self, name: str) -> dict:
+        config = self.config
+        revision = self.request(
+            f"{config.name}/revisions/{name}", "serving Cloud Run revision read"
+        )
+        if config.revision(revision["name"]) != name:
+            raise ReleaseError("unexpected serving Cloud Run revision")
+        return revision
+
     def stage(self, tag: str) -> None:
         config = self.config
         command(
@@ -323,6 +351,7 @@ class CloudRun:
                 "--no-traffic",
                 f"--tag={tag}",
                 f"--revision-suffix={tag}",
+                f"--update-labels={RELEASE_SHA_LABEL}={config.sha}",
                 "--container=backend",
                 f"--image={config.backend_image}",
                 "--container=web",
@@ -333,7 +362,7 @@ class CloudRun:
             "no-traffic deployment",
         )
 
-    def set_traffic(self, snapshot: dict, traffic: tuple[Route, ...]) -> None:
+    def set_traffic(self, snapshot: dict, traffic: tuple[Route, ...]) -> dict:
         # The v1 update keeps the existing template and uses resourceVersion for concurrency.
         config = self.config
         url = (
@@ -360,24 +389,137 @@ class CloudRun:
             if observed["uid"] != snapshot["uid"] or observed_generation > generation:
                 raise ReleaseError("service changed during Cloud Run traffic reconciliation")
             if observed_generation == generation and not observed.get("reconciling"):
-                if observed.get("terminalCondition", {}).get("state") != SUCCEEDED:
+                if not observed.get("etag") or (
+                    observed.get("terminalCondition", {}).get("state") != SUCCEEDED
+                ):
                     raise ReleaseError("Cloud Run traffic reconciliation failed")
-                return
+                return observed
             time.sleep(1)
         raise ReleaseError("Cloud Run traffic reconciliation timed out")
 
 
-def develop_tip() -> str:
-    token = os.environ["GITHUB_TOKEN"]
-    if not token or any(char.isspace() for char in token):
-        raise ReleaseError("invalid GitHub read credential")
-    response = json_request(DEVELOP_REF, token, "develop tip lookup")
-    if response.get("ref") != "refs/heads/develop" or response["object"]["type"] != "commit":
-        raise ReleaseError("unexpected develop ref response")
-    sha = response["object"]["sha"]
-    if not re.fullmatch(r"[a-f0-9]{40}", sha):
-        raise ReleaseError("invalid develop tip")
+def revision_source(config: Config, name: str, revision: dict) -> str:
+    sha = revision.get("labels", {}).get(RELEASE_SHA_LABEL)
+    if sha is None:
+        # Existing releases recorded the source prefix in the immutable revision name.
+        match = re.fullmatch(rf"{re.escape(config.service)}-c-([a-f0-9]{{8}})-[a-f0-9]{{6}}", name)
+        if not match:
+            raise ReleaseError("serving revision has no release source")
+        sha = (
+            command(
+                ["git", "rev-parse", "--verify", match[1] + "^{commit}"],
+                10,
+                "resolve legacy serving revision source",
+            )
+            .decode()
+            .strip()
+        )
+    if not isinstance(sha, str) or not re.fullmatch(r"[a-f0-9]{40}", sha):
+        raise ReleaseError("invalid serving revision source")
     return sha
+
+
+def needs_release(config: Config, previous_sha: str) -> bool:
+    if previous_sha == config.sha:
+        smoke(config.origin)
+        sys.stdout.write("The qualified source is already serving and passed origin smoke.\n")
+        return False
+    command(
+        ["git", "merge-base", "--is-ancestor", previous_sha, config.sha],
+        10,
+        "forward release ancestry check",
+    )
+    return True
+
+
+def revision_backend_image(revision: dict) -> str:
+    images = [
+        container.get("image")
+        for container in revision.get("containers", [])
+        if container.get("name") == "backend"
+    ]
+    return images[0] if len(images) == 1 and isinstance(images[0], str) else ""
+
+
+def only_web_source_changed(before: str, after: str) -> bool:
+    # Report both paths when a file moves across the reuse boundary.
+    changed = command(
+        ["git", "diff", "--no-renames", "--name-only", "-z", before, after, "--"],
+        10,
+        "inspect release changes",
+    )
+    return bool(changed) and all(
+        path == b"apps/web/index.html" or path.startswith((b"apps/web/src/", b"apps/web/public/"))
+        for path in changed.removesuffix(b"\0").split(b"\0")
+    )
+
+
+def reuse_backend(
+    config: Config, serving_sha: str, revision: dict, registry: str, token: str
+) -> str:
+    if not token or not re.fullmatch(
+        re.escape(f"{config.region}-docker.pkg.dev/{config.project}/") + r"[a-z0-9-]+", registry
+    ):
+        return ""
+    try:
+        image = revision_backend_image(revision)
+        if not re.fullmatch(re.escape(f"{registry}/o11y-backend@sha256:") + r"[a-f0-9]{64}", image):
+            return ""
+        if not only_web_source_changed(serving_sha, config.sha):
+            return ""
+        command(
+            [
+                "git",
+                "diff",
+                "--quiet",
+                REVIEWED_BACKEND_RECIPE,
+                config.sha,
+                "--",
+                *BACKEND_RECIPE_PATHS,
+            ],
+            10,
+            "verify the reviewed backend build recipe",
+        )
+
+        host = registry.split("/", 1)[0]
+        with tempfile.TemporaryDirectory() as docker_config:
+            docker = ["docker", "--config", docker_config]
+            try:
+                command(
+                    [*docker, "login", "--username", "oauth2accesstoken", "--password-stdin", host],
+                    20,
+                    "Artifact Registry login",
+                    stdin=(token + "\n").encode(),
+                )
+                command(
+                    [*docker, "pull", "--platform", "linux/amd64", image],
+                    120,
+                    "pull serving backend",
+                )
+            finally:
+                with suppress(ReleaseError):
+                    command([*docker, "logout", host], 10, "Artifact Registry logout")
+
+        (metadata,) = json.loads(
+            command(["docker", "image", "inspect", image], 10, "inspect serving backend")
+        )
+        build_sha = metadata["Config"]["Labels"][IMAGE_REVISION_LABEL]
+        if (metadata["Os"], metadata["Architecture"]) != ("linux", "amd64") or not re.fullmatch(
+            r"[a-f0-9]{40}", build_sha
+        ):
+            return ""
+        if build_sha != serving_sha:
+            command(
+                ["git", "merge-base", "--is-ancestor", build_sha, serving_sha],
+                10,
+                "verify backend build ancestry",
+            )
+            if not only_web_source_changed(build_sha, config.sha):
+                return ""
+        return image
+    except (ReleaseError, AttributeError, KeyError, OSError, TypeError, ValueError):
+        # A reuse miss only changes which backend is used for the required paired smoke.
+        return ""
 
 
 def smoke(origin: str) -> bytes:
@@ -440,12 +582,14 @@ def clean_candidate(cloud: CloudRun, candidate: dict, previous: tuple[Route, ...
     return "Candidate tag cleanup skipped because the service changed."
 
 
-def release(config: Config, cloud: CloudRun) -> None:
+def release(config: Config, cloud: CloudRun, *, reused_backend_revision: str = "") -> None:
     previous = cloud.service(allow_failed=True)
     previous_routes = routes(config, previous)
     previous_runtime = runtime_config(config, previous)
-    if develop_tip() != config.sha:
-        sys.stdout.write("Superseded before staging.\n")
+    previous_revision = serving(previous_routes)
+    if not needs_release(
+        config, revision_source(config, previous_revision, cloud.revision(previous_revision))
+    ):
         return
 
     clean_routes = (
@@ -468,9 +612,17 @@ def release(config: Config, cloud: CloudRun) -> None:
             raise ReleaseError("could not confirm cleanup of the prior failed candidate tag")
         previous = cleaned
         previous_routes = clean_routes
-        if develop_tip() != config.sha:
-            sys.stdout.write("Superseded before staging.\n")
-            return
+
+    if reused_backend_revision:
+        current = cloud.service(allow_failed=True)
+        if (
+            current["uid"] != previous["uid"]
+            or current["etag"] != previous["etag"]
+            or serving(routes(config, current)) != reused_backend_revision
+            or revision_backend_image(cloud.revision(reused_backend_revision))
+            != config.backend_image
+        ):
+            raise ReleaseError("serving revision or backend changed after image reuse preflight")
 
     tag = f"c-{config.sha[:8]}-{secrets.token_hex(3)}"
     cloud.stage(tag)
@@ -503,6 +655,8 @@ def release(config: Config, cloud: CloudRun) -> None:
     if not tagged_origin.startswith(f"https://{tag}---") or not tagged_origin.endswith(".run.app"):
         raise ReleaseError("unexpected Cloud Run traffic tag URL")
     try:
+        if cloud.revision(revision).get("labels", {}).get(RELEASE_SHA_LABEL) != config.sha:
+            raise ReleaseError("staged revision does not have the exact release source")
         candidate_docs = smoke(tagged_origin)
     except ReleaseError as error:
         raise ReleaseError(
@@ -512,10 +666,6 @@ def release(config: Config, cloud: CloudRun) -> None:
     current = cloud.service()
     if current["uid"] != candidate["uid"] or current["etag"] != candidate["etag"]:
         raise ReleaseError("service changed during candidate smoke")
-    if develop_tip() != config.sha:
-        cleanup = clean_candidate(cloud, candidate, previous_routes)
-        sys.stdout.write(f"Superseded before promotion. {cleanup}\n")
-        return
 
     promoted_routes = tuple(
         sorted(
@@ -525,28 +675,47 @@ def release(config: Config, cloud: CloudRun) -> None:
             )
         )
     )
-    cloud.set_traffic(current, promoted_routes)
-    promoted = cloud.service()
-    if promoted["uid"] != previous["uid"] or routes(config, promoted) != promoted_routes:
-        raise ReleaseError("promotion did not establish the exact candidate traffic")
+    promoted = None
     try:
+        observed = cloud.set_traffic(current, promoted_routes)
+        if observed["uid"] != previous["uid"] or routes(config, observed) != promoted_routes:
+            raise ReleaseError("promotion did not establish the exact candidate traffic")
+        promoted = observed
         if smoke(config.origin) != candidate_docs:
             raise ReleaseError("origin served a different documentation shell")
-    except ReleaseError:
-        current = cloud.service()
+    except ReleaseError as error:
+        try:
+            current = cloud.service()
+        except ReleaseError:
+            raise ReleaseError(
+                f"{error}. Could not verify Cloud Run traffic before rollback."
+            ) from None
+        if promoted is None and (current["uid"], current["etag"]) == (
+            candidate["uid"],
+            candidate["etag"],
+        ):
+            raise
+        # If the promotion response was lost, accept only the generation immediately after staging.
+        is_expected_promotion = (
+            current["etag"] == promoted["etag"]
+            if promoted is not None
+            else (
+                int(current["generation"]) == int(candidate["generation"]) + 1
+                and current["template"] == candidate["template"]
+                and runtime_config(config, current) == previous_runtime
+            )
+        )
         if (
-            current["uid"] != promoted["uid"]
-            or current["etag"] != promoted["etag"]
+            current["uid"] != candidate["uid"]
+            or not is_expected_promotion
             or routes(config, current) != promoted_routes
         ):
-            raise ReleaseError("origin smoke failed and traffic changed before rollback") from None
+            raise ReleaseError(f"{error}. Cloud Run traffic changed before rollback.") from None
         cloud.set_traffic(current, previous_routes)
         restored = cloud.service()
         if restored["uid"] != previous["uid"] or routes(config, restored) != previous_routes:
-            raise ReleaseError(
-                "origin smoke failed and rollback did not restore exact traffic"
-            ) from None
-        raise ReleaseError("origin smoke failed. Restored the prior exact revision.") from None
+            raise ReleaseError(f"{error}. Rollback did not restore exact traffic.") from None
+        raise ReleaseError(f"{error}. Restored the prior exact revision.") from None
     current = cloud.service()
     if current["uid"] != promoted["uid"] or current["etag"] != promoted["etag"]:
         raise ReleaseError("service changed during origin smoke")
@@ -555,8 +724,40 @@ def release(config: Config, cloud: CloudRun) -> None:
 
 def main() -> int:
     try:
-        config = Config.read()
-        release(config, CloudRun(config))
+        args = sys.argv[1:]
+        if args == ["preflight"]:
+            config = Config.read(require_images=False)
+            cloud = CloudRun(config)
+            service = cloud.service(allow_failed=True)
+            runtime_config(config, service)
+            name = serving(routes(config, service))
+            revision = cloud.revision(name)
+            sha = revision_source(config, name, revision)
+            needed = needs_release(config, sha)
+            backend = (
+                reuse_backend(
+                    config,
+                    sha,
+                    revision,
+                    os.environ.get("GCP_ARTIFACT_REGISTRY", ""),
+                    os.environ.get("CLOUDSDK_AUTH_ACCESS_TOKEN", ""),
+                )
+                if needed
+                else ""
+            )
+            with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+                output.write(f"deploy={str(needed).lower()}\n")
+                if backend:
+                    output.write(f"backend={backend}\nbackend_revision={name}\n")
+        elif not args:
+            config = Config.read()
+            release(
+                config,
+                CloudRun(config),
+                reused_backend_revision=os.environ.get("O11Y_REUSED_BACKEND_REVISION", ""),
+            )
+        else:
+            raise ReleaseError("usage: release.py [preflight]")
         return 0
     except ReleaseError as error:
         sys.stderr.write(f"Release stopped. {error}\n")

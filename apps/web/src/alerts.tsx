@@ -5,7 +5,9 @@ import { useSpiralQueryScope } from "@spiraldb/react/spiral";
 
 import type { BrowserRuntime } from "./auth.ts";
 import { errorMessage } from "./errors.ts";
+import { Link } from "react-router";
 import { RuleEditor } from "./alert-editor.tsx";
+import { sinkPath } from "./routes.ts";
 import { explicitQueryPolicy, useScopedQuery } from "./queries.ts";
 
 type Rule = Objects.O11yAlertRule;
@@ -33,25 +35,22 @@ function ScopedAlerts({
   sink: Objects.O11ySink;
   runtime: BrowserRuntime;
 }) {
-  const [expanded, setExpanded] = useState(false);
   return (
-    <section className="panel alert-panel">
-      <details onToggle={(event) => setExpanded(event.currentTarget.open)}>
-        <summary>Metric alerts</summary>
-        <p>
-          Save a PromQL vector condition and inspect its evaluation state.
-          Notifications are not available yet; no messages are sent.
-        </p>
+    <div className="settings-section-body">
+      <div className="alert-panel">
         {!sink.metrics ? (
           <Callout tone="info" title="Enable metrics first">
-            Enable metrics in the sink settings above to configure metric
-            alerts.
+            Enable metrics under{" "}
+            <Link className="sp-link" to={sinkPath(sink.id, "Manage")}>
+              General
+            </Link>{" "}
+            to configure metric alerts.
           </Callout>
-        ) : expanded ? (
+        ) : (
           <RuleWorkspace sink={sink} runtime={runtime} />
-        ) : null}
-      </details>
-    </section>
+        )}
+      </div>
+    </div>
   );
 }
 function RuleWorkspace({

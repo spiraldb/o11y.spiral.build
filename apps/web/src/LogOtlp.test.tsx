@@ -125,7 +125,7 @@ it("loads the selected committed row only when its OTLP tab is activated", async
   expect(load).toHaveBeenCalledTimes(1);
 });
 
-it.each(["row", "filters", "view", "tab", "session"])(
+it.each(["row", "keyboard", "filters", "search", "view", "tab", "session"])(
   "cancels in-flight OTLP and discards late results after changing %s",
   async (change) => {
     const late = deferred<Response>();
@@ -137,6 +137,13 @@ it.each(["row", "filters", "view", "tab", "session"])(
     const signal = load.mock.calls[0]![0]?.signal;
     expect(signal?.aborted).toBe(false);
     if (change === "row") await selectRow(2);
+    if (change === "keyboard") {
+      const inspector = screen.getByRole("complementary", { name: "Record details" });
+      fireEvent.keyDown(within(inspector).getByRole("tab", { name: "OTLP" }), { key: "j" });
+      expect(within(inspector).getByText("Row 2 of 2 returned")).toBeTruthy();
+      expect(within(inspector).getByRole("tab", { name: "Summary", selected: true })).toBeTruthy();
+    }
+    if (change === "search") fireEvent.click(screen.getByRole("button", { name: "Search logs" }));
     if (change === "filters") {
       fireEvent.change(screen.getByLabelText("Body contains"), { target: { value: "edited" } });
     }

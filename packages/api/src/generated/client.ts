@@ -148,6 +148,11 @@ export class O11yClient extends RawClient {
     return this.request<Types.O11ySearchTracesResponse>("POST", `/api/sinks/${encodePathSegment(String(sinkId))}/traces/search`, request, { ...options, authenticated: true });
   }
 
+  /** POST /api/sinks/{sink_id}/logs/summary. */
+  summarizeLogs(sinkId: Types.O11ySinkId, request: Types.O11ySummarizeLogsRequest, options: CallOptions = {}): Promise<Types.O11ySummarizeLogsResponse> {
+    return this.request<Types.O11ySummarizeLogsResponse>("POST", `/api/sinks/${encodePathSegment(String(sinkId))}/logs/summary`, request, { ...options, authenticated: true });
+  }
+
   /** PATCH /api/alert-rules/{rule_id}. */
   updateAlertRule(ruleId: Types.O11yAlertRuleId, request: Types.O11yUpdateAlertRuleRequest, options: CallOptions = {}): Promise<Types.O11yAlertRule> {
     return this.request<Types.O11yAlertRule>("PATCH", `/api/alert-rules/${encodePathSegment(String(ruleId))}`, request, { ...options, authenticated: true });

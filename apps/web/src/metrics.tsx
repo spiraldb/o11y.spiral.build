@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from "react";
+import { useId, useMemo, useRef, useState, type FormEvent } from "react";
 import type { Objects } from "@o11y/api";
 import {
   Button,
@@ -11,6 +11,10 @@ import { ScatterPlot, type PlotSeries } from "@spiraldb/react/charts";
 import type { BrowserRuntime } from "./auth.ts";
 import { errorMessage } from "./errors.ts";
 import { timestamp } from "./logs.tsx";
+import { compactTime } from "./log-table.tsx";
+import "./metrics.css";
+import { QueryField, TimeRange, type QueryToken } from "./query-bar.tsx";
+import { PageActions } from "./shell.tsx";
 import { explicitQueryPolicy, useScopedQuery } from "./queries.ts";
 
 import { doubleText, plotValue } from "./metric-values.ts";
@@ -135,6 +139,8 @@ function RawMetricsExplorer({
 }) {
   const [name, setName] = useState(initialName);
   const [selectorMode, setSelectorMode] = useState<"name" | "series">("name");
+  const formId = useId();
+  const filterMenu = useRef<HTMLDetailsElement>(null);
   const [minutes, setMinutes] = useState(initialMinutes);
   const [service, setService] = useState(initialService);
   const [limit, setLimit] = useState("200");
@@ -188,217 +194,310 @@ function RawMetricsExplorer({
     ? selection
     : (seriesKeys[0] ?? "");
   const plot = useMemo(() => preparePlot(data?.points ?? [], key), [data, key]);
+  const openFilters = () => {
+    if (filterMenu.current) filterMenu.current.open = true;
+  };
+  const tokens: QueryToken[] = [];
+  if (selectorMode === "series")
+    tokens.push({
+      id: "selector",
+      name: "match",
+      operator: "",
+      value: "series key",
+      clear: () => edit(() => setSelectorMode("name")),
+    });
+  if (service)
+    tokens.push({
+      id: "service",
+      name: "service.name",
+      operator: "=",
+      value: service,
+      clear: () => edit(() => setService("")),
+    });
+  if (limit !== "200")
+    tokens.push({
+      id: "limit",
+      name: "limit",
+      operator: "",
+      value: limit,
+      clear: () => edit(() => setLimit("200")),
+    });
   if (!sink.metrics) return null;
   return (
-    <section className="signal-explorer panel" aria-labelledby="metrics-heading">
-      <div className="section-heading">
-        <h2 id="metrics-heading">Explore metric points</h2>
-        <span className="hint">Raw observations · stored order</span>
-      </div>
-      <form className="explorer-filters log-filters" onSubmit={submit}>
-        <Field label="Metric selector">
-          <NativeSelect
-            value={selectorMode}
-            onChange={(event) =>
-              edit(() =>
-                setSelectorMode(event.target.value as "name" | "series"),
-              )
+    <section
+      className="signal-explorer metrics-pane"
+      aria-labelledby="metrics-heading"
+    >
+      <h2 id="metrics-heading" className="sr-only">
+        Explore metric points
+      </h2>
+      <form id={formId} className="query-row" onSubmit={submit} noValidate>
+        <QueryField tokens={tokens} onEdit={openFilters}>
+          <input
+            aria-label={
+              selectorMode === "name" ? "Exact metric name" : "Exact series key"
             }
-          >
-            <option value="name">Exact metric name</option>
-            <option value="series">Exact series key</option>
-          </NativeSelect>
-        </Field>
-        <Field
-          label={
-            selectorMode === "name" ? "Exact metric name" : "Exact series key"
-          }
-          hint={
-            selectorMode === "series"
-              ? "Versioned canonical bytes in lowercase hex, up to 64 KiB decoded. Copy the full key from point details."
-              : undefined
-          }
-        >
-          <TextField
+            title={
+              selectorMode === "series"
+                ? "Versioned canonical bytes in lowercase hex, up to 64 KiB decoded. Copy the full key from point details."
+                : "Exact and case sensitive."
+            }
             value={name}
             onChange={(event) => edit(() => setName(event.target.value))}
             placeholder={
               selectorMode === "name"
-                ? "http.server.request.duration"
-                : "Canonical lowercase hex key"
+                ? "Exact metric name, such as http.server.request.duration"
+                : "Canonical lowercase hex series key"
             }
-            required
+            spellCheck={false}
           />
-        </Field>
-        <Field label="Metric time window">
-          <NativeSelect
-            value={minutes}
-            onChange={(event) => edit(() => setMinutes(event.target.value))}
-          >
-            <option value="15">Last 15 minutes</option>
-            <option value="60">Last hour</option>
-            <option value="360">Last 6 hours</option>
-            <option value="1440">Last 24 hours</option>
-            <option value="10080">Last 7 days</option>
-          </NativeSelect>
-        </Field>
-        <Field label="Metric service name">
-          <TextField
-            value={service}
-            onChange={(event) => edit(() => setService(event.target.value))}
-            placeholder="All services"
-          />
-        </Field>
-        <Field label="Point limit">
-          <TextField
-            type="number"
-            min={1}
-            max={1000}
-            step={1}
-            value={limit}
-            onChange={(event) => edit(() => setLimit(event.target.value))}
-            required
-          />
-        </Field>
-        <Button type="submit" variant="primary">
-          Search points
-        </Button>
+        </QueryField>
+        <details className="log-menu log-menu-end" ref={filterMenu}>
+          <summary>
+            <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+              <path d="M8 3.5v9M3.5 8h9" />
+            </svg>
+            Filter
+          </summary>
+          <div className="log-menu-panel">
+            <div className="log-advanced-grid">
+              <Field label="Match by">
+                <NativeSelect
+                  aria-label="Metric selector"
+                  value={selectorMode}
+                  onChange={(event) =>
+                    edit(() =>
+                      setSelectorMode(event.target.value as "name" | "series"),
+                    )
+                  }
+                >
+                  <option value="name">Exact metric name</option>
+                  <option value="series">Exact series key</option>
+                </NativeSelect>
+              </Field>
+              <Field
+                label="Service name"
+                hint="Exact and case sensitive. Whitespace is preserved."
+              >
+                <TextField
+                  mono
+                  aria-label="Metric service name"
+                  value={service}
+                  onChange={(event) =>
+                    edit(() => setService(event.target.value))
+                  }
+                  placeholder="All services"
+                  spellCheck={false}
+                />
+              </Field>
+              <Field label="Point limit">
+                <TextField
+                  type="number"
+                  min={1}
+                  max={1000}
+                  step={1}
+                  value={limit}
+                  onChange={(event) => edit(() => setLimit(event.target.value))}
+                />
+              </Field>
+            </div>
+          </div>
+        </details>
+        <PageActions>
+          <TimeRange>
+            <select
+              aria-label="Metric time window"
+              value={minutes}
+              onChange={(event) => edit(() => setMinutes(event.target.value))}
+            >
+              <option value="15">Last 15 minutes</option>
+              <option value="60">Last hour</option>
+              <option value="360">Last 6 hours</option>
+              <option value="1440">Last 24 hours</option>
+              <option value="10080">Last 7 days</option>
+            </select>
+          </TimeRange>
+          <Button type="submit" form={formId} variant="primary">
+            Search points
+          </Button>
+        </PageActions>
       </form>
+      {validation ? (
+        <div className="log-notices">
+          <Callout tone="error" title="Check metric filters">
+            {validation}
+          </Callout>
+        </div>
+      ) : null}
       <div
-        className="explorer-results"
+        className="metrics-results"
         role="region"
         aria-label="Metric search results"
         tabIndex={0}
       >
-        {validation ? (
-          <Callout tone="error" title="Check metric filters">
-            {validation}
-          </Callout>
-        ) : null}
         {!request ? (
-          <p>
-            Enter a metric name to inspect its raw observations. This view does
-            not compute rates, delta totals or percentiles.
+          <p className="trace-empty">
+            Pick a metric or enter its exact name to inspect raw observations.
+            This view does not compute rates, delta totals or percentiles; use
+            Evaluated range for PromQL.
           </p>
         ) : results.isPending ? (
-          <p role="status">Searching committed metric points…</p>
+          <p className="trace-empty" role="status">
+            Searching committed metric points…
+          </p>
         ) : results.isError ? (
-          <Callout tone="error" title="Could not search metric points">
-            <p>{errorMessage(results.error)}</p>
-            <Button onClick={() => void results.refetch()}>
-              Retry metric search
-            </Button>
-          </Callout>
+          <div className="trace-pane-status">
+            <Callout tone="error" title="Could not search metric points">
+              <p>{errorMessage(results.error)}</p>
+              <Button onClick={() => void results.refetch()}>
+                Retry metric search
+              </Button>
+            </Callout>
+          </div>
         ) : data ? (
           <>
-            <p role="status">
-              {data.points.length.toLocaleString()}{" "}
-              {data.points.length === 1 ? "point" : "points"}
-              {results.isFetching ? " · Refreshing…" : ""}
-            </p>
-            <p className="query-window">
-              Observation/end time from {timestamp(request.startTimeUnixNano)} to{" "}
-              {timestamp(request.endTimeUnixNano)} (exclusive). Name and service
-              matching is exact and case sensitive.
-            </p>
-            {data.truncation ? (
-              <Callout title="Metric results are limited">
-                {data.truncation === "points"
-                  ? "The point limit was reached."
-                  : data.truncation === "response_bytes"
-                    ? "The response size limit was reached."
-                    : "A result bound was reached."}{" "}
-                Narrow the time window or filters to inspect more matching points.
-              </Callout>
-            ) : null}
+            <div className="log-toolbar">
+              <strong role="status">
+                {data.points.length.toLocaleString()}{" "}
+                {data.points.length === 1 ? "point" : "points"}
+                {results.isFetching ? " · Refreshing…" : ""}
+              </strong>
+              {data.truncation ? (
+                <span className="log-result-limit">
+                  {data.truncation === "points"
+                    ? "The point limit was reached."
+                    : data.truncation === "response_bytes"
+                      ? "The response size limit was reached."
+                      : "A result bound was reached."}{" "}
+                  Narrow the time window or filters.
+                </span>
+              ) : null}
+              <span className="topbar-grow" />
+              {data.order === "stored" ? <span>Stored order</span> : null}
+            </div>
             {data.order !== "stored" ? (
-              <Callout title="Metric ordering">
-                The server reported an unrecognized ordering; no newest-first
-                order is implied.
-              </Callout>
+              <div className="log-notices">
+                <Callout title="Metric ordering">
+                  The server reported an unrecognized ordering; no newest-first
+                  order is implied.
+                </Callout>
+              </div>
             ) : null}
-            <p className="hint">
-              One committed snapshot, not a live tail or complete stream.
-              Duplicate observations remain visible. Delta and cumulative points
-              are shown as recorded, without accumulation or rate conversion.
-            </p>
             {data.points.length ? (
               <>
-                <Field label="Plot series">
-                  <NativeSelect
-                    value={key}
-                    onChange={(event) => setSelection(event.target.value)}
-                  >
-                    {seriesKeys.map((seriesKey, index) => {
-                      const point = seriesByKey.get(seriesKey)!;
-                      return (
-                        <option key={seriesKey} value={seriesKey}>
-                          Series {index + 1} ·{" "}
-                          {point.serviceName ?? "Unknown service"} /{" "}
-                          {point.metricName}
-                        </option>
-                      );
-                    })}
-                  </NativeSelect>
-                </Field>
-                <details>
-                  <summary>Selected series key</summary>
-                  <code style={{ overflowWrap: "anywhere" }}>{key}</code>
-                </details>
-                <p className="hint">
-                  Single-series scatter plot: {plot.plotted} plotted,{" "}
-                  {plot.omitted} omitted. Missing/stale observations, non-finite
-                  values, values outside the safe chart range
-                  (±9,007,199,254,740,991), unknown times and unsafe time offsets
-                  are omitted. Raw values remain below.
-                </p>
-                {plot.plotted ? (
-                  <div style={{ position: "relative", height: 280, minWidth: 0 }}>
-                    <ScatterPlot
-                      series={plot.series}
-                      label="Raw metric observations for selected series"
-                      xLabel={`Seconds since ${timestamp(plot.origin)}`}
-                      yLabel={seriesByKey.get(key)?.unit || "Recorded value"}
-                      legend={false}
-                    />
+                <div className="metrics-chart">
+                  <div className="metrics-chart-head">
+                    <label className="log-query-field metrics-series-picker">
+                      <span className="log-query-key" aria-hidden="true">
+                        series
+                      </span>
+                      <select
+                        aria-label="Plot series"
+                        value={key}
+                        onChange={(event) => setSelection(event.target.value)}
+                      >
+                        {seriesKeys.map((seriesKey, index) => {
+                          const point = seriesByKey.get(seriesKey)!;
+                          return (
+                            <option key={seriesKey} value={seriesKey}>
+                              Series {index + 1} ·{" "}
+                              {point.serviceName ?? "Unknown service"} /{" "}
+                              {point.metricName}
+                            </option>
+                          );
+                        })}
+                      </select>
+                    </label>
+                    <span>
+                      {plot.plotted} plotted, {plot.omitted} omitted ·{" "}
+                      {seriesKeys.length.toLocaleString()} series
+                      returned
+                    </span>
+                    <span className="topbar-grow" />
+                    <details className="log-menu log-menu-end">
+                      <summary>About this plot</summary>
+                      <div className="log-menu-panel">
+                        <p>
+                          Single-series scatter of raw observations.
+                          Missing/stale observations, non-finite values, values
+                          outside the safe chart range (±9,007,199,254,740,991),
+                          unknown times and unsafe time offsets are omitted.
+                          Raw values remain in the table.
+                        </p>
+                        <p>Selected series key</p>
+                        <code className="metrics-series-key">{key}</code>
+                      </div>
+                    </details>
                   </div>
-                ) : (
-                  <p>No plottable numeric observations in this series.</p>
-                )}
-                <div className="log-table-scroll">
-                  <table className="log-table">
-                    <caption>
-                      Raw metric points in stored order. Histogram buckets,
-                      quantiles, exemplars and attributes remain in the customer
-                      Table; this view shows their scalar projection.
-                    </caption>
-                    <thead>
-                      <tr>
-                        <th scope="col">Observation time (UTC)</th>
-                        <th scope="col">Metric / service</th>
-                        <th scope="col">Value / count</th>
-                        <th scope="col">Semantics</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {data.points.map((point, index) => (
-                        <MetricRow
-                          key={`${data.versionId}:${index}`}
-                          point={point}
-                        />
-                      ))}
-                    </tbody>
-                  </table>
+                  {plot.plotted ? (
+                    <div className="metrics-plot">
+                      <ScatterPlot
+                        series={plot.series}
+                        label="Raw metric observations for selected series"
+                        xLabel={`Seconds since ${timestamp(plot.origin)}`}
+                        yLabel={seriesByKey.get(key)?.unit || "Recorded value"}
+                        legend={false}
+                      />
+                    </div>
+                  ) : (
+                    <p className="trace-empty">
+                      No plottable numeric observations in this series.
+                    </p>
+                  )}
                 </div>
+                <table className="data-table">
+                  <caption>
+                    Raw metric points in stored order. Histogram buckets,
+                    quantiles, exemplars and attributes remain in the customer
+                    Table; this view shows their scalar projection.
+                  </caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">Observation time (UTC)</th>
+                      <th scope="col">Metric / service</th>
+                      <th scope="col">Value / count</th>
+                      <th scope="col">Semantics</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {data.points.map((point, index) => (
+                      <MetricRow
+                        key={`${data.versionId}:${index}`}
+                        point={point}
+                      />
+                    ))}
+                  </tbody>
+                </table>
               </>
             ) : (
-              <p>
-                No committed points matched. Check the exact name, time window and
-                Collector metrics pipeline.
+              <p className="trace-empty">
+                No committed points matched. Check the exact name, time window
+                and Collector metrics pipeline.
               </p>
             )}
-            <details className="snapshot">
-              <summary>Metric snapshot details</summary>
+          </>
+        ) : null}
+      </div>
+      {data && request ? (
+        <footer className="log-statusbar">
+          <span>
+            {compactTime(request.startTimeUnixNano)} →{" "}
+            {compactTime(request.endTimeUnixNano)} UTC
+          </span>
+          <span>Exact, case-sensitive name and service</span>
+          <span>Table version {data.versionId.slice(0, 8)}</span>
+          <span className="topbar-grow" />
+          <details className="snapshot">
+            <summary>Snapshot details</summary>
+            <div className="log-menu-panel log-menu-up log-menu-end">
+              <p className="hint">
+                Observation/end time from {timestamp(request.startTimeUnixNano)}{" "}
+                to {timestamp(request.endTimeUnixNano)} (exclusive). One
+                committed snapshot, not a live tail or complete stream.
+                Duplicate observations remain visible. Delta and cumulative
+                points are shown as recorded, without accumulation or rate
+                conversion.
+              </p>
               <dl>
                 <dt>Table</dt>
                 <dd>{data.tableId}</dd>
@@ -407,10 +506,10 @@ function RawMetricsExplorer({
                 <dt>Order</dt>
                 <dd>{data.order}</dd>
               </dl>
-            </details>
-          </>
-        ) : null}
-      </div>
+            </div>
+          </details>
+        </footer>
+      ) : null}
     </section>
   );
 }
@@ -427,11 +526,14 @@ function MetricRow({ point }: { point: Point }) {
           : `Unspecified (${point.aggregationTemporality})`;
   return (
     <tr>
-      <td className="log-time">{timestamp(point.timeUnixNano)}</td>
+      <td className="trace-mono" title={`${point.timeUnixNano} ns`}>
+        {compactTime(point.timeUnixNano)}
+      </td>
       <td>
-        <strong>{point.metricName}</strong>
-        <div>{point.serviceName ?? "Unknown service"}</div>
-        <span className="hint">{point.unit || "No unit"}</span>
+        <strong className="trace-operation">{point.metricName}</strong>{" "}
+        <span className="trace-service">
+          {point.serviceName ?? "Unknown service"} · {point.unit || "No unit"}
+        </span>
       </td>
       <td>
         {missing ? (
@@ -445,7 +547,7 @@ function MetricRow({ point }: { point: Point }) {
         ) : (
           "No numeric value"
         )}
-        <details>
+        <details className="trace-span-ids">
           <summary>Point details</summary>
           <dl>
             <dt>Series key</dt>
@@ -495,16 +597,13 @@ function MetricRow({ point }: { point: Point }) {
           </dl>
         </details>
       </td>
-      <td>
-        {point.family}
-        <div>{temporal}</div>
-        <div>
-          {point.isMonotonic == null
-            ? "Monotonicity not applicable"
-            : point.isMonotonic
-              ? "Monotonic"
-              : "Non-monotonic"}
-        </div>
+      <td className="trace-service">
+        {point.family} · <span>{temporal}</span> ·{" "}
+        {point.isMonotonic == null
+          ? "Monotonicity not applicable"
+          : point.isMonotonic
+            ? "Monotonic"
+            : "Non-monotonic"}
       </td>
     </tr>
   );
@@ -523,46 +622,55 @@ export function MetricsExplorer({
     useState<DiscoveredMetricSelection>();
   if (!sink.metrics) return null;
   return (
-    <>
-      <div className="metrics-tools">
-        <div className="panel">
-          <Field label="Metric view">
-            <NativeSelect
+    <div className="metrics-explorer">
+      <MetricDiscovery
+        key={sink.id}
+        sink={sink}
+        runtime={runtime}
+        onSelect={setSelectedMetric}
+      />
+      <div className="metrics-main">
+        <div className="metrics-modebar">
+          <label className="log-query-field">
+            <span className="log-query-key" aria-hidden="true">
+              view
+            </span>
+            <select
+              aria-label="Metric view"
               value={mode}
               onChange={(event) => setMode(event.target.value as "raw" | "range")}
             >
               <option value="raw">Raw points</option>
               <option value="range">Evaluated range</option>
-            </NativeSelect>
-          </Field>
+            </select>
+          </label>
+          <span>
+            {mode === "raw"
+              ? "Exact OTLP observations from one committed snapshot"
+              : "PromQL over official exporter aliases · Prometheus float64"}
+          </span>
         </div>
-        <MetricDiscovery
-          key={sink.id}
-          sink={sink}
-          runtime={runtime}
-          onSelect={setSelectedMetric}
-        />
+        {mode === "raw" ? (
+          <RawMetricsExplorer
+            key={`${sink.id}:${selectedMetric?.invocation ?? ""}`}
+            sink={sink}
+            runtime={runtime}
+            initialName={selectedMetric?.metricName}
+            initialService={selectedMetric?.serviceName}
+            initialMinutes={selectedMetric?.minutes}
+          />
+        ) : (
+          <MetricRangeExplorer
+            key={`${sink.id}:${selectedMetric?.invocation ?? ""}`}
+            sink={sink}
+            runtime={runtime}
+            initialName={selectedMetric?.metricName}
+            initialService={selectedMetric?.serviceName}
+            initialStart={selectedMetric?.startTimeUnixMillis}
+            initialEnd={selectedMetric?.endTimeUnixMillis}
+          />
+        )}
       </div>
-      {mode === "raw" ? (
-        <RawMetricsExplorer
-          key={`${sink.id}:${selectedMetric?.invocation ?? ""}`}
-          sink={sink}
-          runtime={runtime}
-          initialName={selectedMetric?.metricName}
-          initialService={selectedMetric?.serviceName}
-          initialMinutes={selectedMetric?.minutes}
-        />
-      ) : (
-        <MetricRangeExplorer
-          key={`${sink.id}:${selectedMetric?.invocation ?? ""}`}
-          sink={sink}
-          runtime={runtime}
-          initialName={selectedMetric?.metricName}
-          initialService={selectedMetric?.serviceName}
-          initialStart={selectedMetric?.startTimeUnixMillis}
-          initialEnd={selectedMetric?.endTimeUnixMillis}
-        />
-      )}
-    </>
+    </div>
   );
 }

@@ -21,7 +21,7 @@ use crate::{StorageError, storage_error};
 mod detail;
 pub use detail::{LogDetail, LogDetailError, read_log_detail};
 
-const MAX_ROWS: usize = 1_000;
+const MAX_ROWS: usize = 2_000;
 const MAX_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 const RESPONSE_OVERHEAD: usize = 4096;
 const ROW_ID_COLUMN: &str = "__o11y_log_row_id";
@@ -316,6 +316,24 @@ fn scan_options(
     sink: &SinkId,
     promotions: &[ResourceStringPromotion],
 ) -> Result<ScanOptions, DomainError> {
+    Ok(ScanOptions {
+        columns: Some(
+            COLUMNS
+                .iter()
+                .map(|v| v.to_string())
+                .chain(promotions.iter().map(|v| v.column_name.clone()))
+                .collect(),
+        ),
+        filter: Some(log_filter(request, sink)?),
+        limit: Some(request.max_rows as u64 + 1),
+        batch_rows: Some(128),
+        row_id_column: Some(ROW_ID_COLUMN.into()),
+        ..Default::default()
+    })
+}
+
+/// Native predicates shared by search and summary, so both select exactly the same records.
+fn log_filter(request: &SearchLogsRequest, sink: &SinkId) -> Result<Expression, DomainError> {
     let known_time_in_window = |field: &str| {
         and(
             gt(col(field), lit(0_u64)),
@@ -395,20 +413,7 @@ fn scan_options(
         .map_err(|_| DomainError::Invalid)?;
         filter = filter.and(&predicate).map_err(|_| DomainError::Invalid)?;
     }
-    Ok(ScanOptions {
-        columns: Some(
-            COLUMNS
-                .iter()
-                .map(|v| v.to_string())
-                .chain(promotions.iter().map(|v| v.column_name.clone()))
-                .collect(),
-        ),
-        filter: Some(filter),
-        limit: Some(request.max_rows as u64 + 1),
-        batch_rows: Some(128),
-        row_id_column: Some(ROW_ID_COLUMN.into()),
-        ..Default::default()
-    })
+    Ok(filter)
 }
 
 fn validate_filter_membership(
@@ -582,6 +587,12 @@ impl<'a> LogBatch<'a> {
         })
     }
 }
+
+mod summary;
+pub use summary::{
+    LogFacetCounts, LogSeverityCounts, LogSummary, LogSummaryLimit, MAX_SUMMARY_BUCKETS,
+    MAX_SUMMARY_ROWS, SummarizeLogsRequest,
+};
 
 #[cfg(test)]
 mod tests;

@@ -3,6 +3,7 @@ import { screen, within, fireEvent } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import { bestLogTime } from "./log-time.ts";
 import { timestamp } from "./logs.tsx";
+import { compactTime } from "./log-table.tsx";
 import {
   fixture,
   logResponse,
@@ -90,7 +91,7 @@ it("shows each best-time source and exact nanoseconds while retaining all raw ti
   show(f.runtime);
   await screen.findByText("event source");
   expect(
-    screen.getByRole("columnheader", { name: "Log time (UTC)" }),
+    screen.getByRole("columnheader", { name: /^Log time \(UTC\)/ }),
   ).toBeTruthy();
   for (let i = 0; i < rows.length; i++) {
     const record = rows[i]!;
@@ -98,11 +99,16 @@ it("shows each best-time source and exact nanoseconds while retaining all raw ti
       name: new RegExp(`^Inspect log row ${i + 1}:`),
     });
     const tr = trigger.closest("tr")!;
-    const time = within(tr).getAllByRole("cell")[0]!;
+    const time = within(tr).getAllByRole("gridcell")[0]!;
     const best = bestLogTime(record);
     if (best.kind === "known") {
-      expect(within(time).getByText(timestamp(best.unixNano))).toBeTruthy();
-      expect(within(time).getByText(best.source)).toBeTruthy();
+      // Milliseconds in the row; the exact source and nanoseconds on the cell.
+      expect(time.textContent).toContain(compactTime(best.unixNano));
+      expect(
+        within(time).getByTitle(`${best.source} time · ${best.unixNano} ns`),
+      ).toBeTruthy();
+      if (best.source !== "Event")
+        expect(within(time).getByText(best.source.toLowerCase())).toBeTruthy();
     } else {
       expect(time.textContent).toBe("Unknown time");
     }

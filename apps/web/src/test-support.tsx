@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { BrowserRouter } from "react-router";
 import { Theme } from "@spiraldb/react/theme";
 import { type AuthState } from "@spiraldb/sdk";
@@ -89,9 +89,27 @@ export function logResponse(
     truncation,
   };
 }
+export function summaryResponse(
+  matched = 0,
+): Objects.O11ySummarizeLogsResponse {
+  const none = { unspecified: 0, trace: 0, debug: 0, info: 0, warn: 0, error: 0, fatal: 0 };
+  return {
+    sinkRevision: "1",
+    tableId: sink.logsTableId,
+    versionId: "00000000-0000-4000-8000-000000000003",
+    bucketWidthNanos: "60000000000",
+    buckets: [],
+    severities: { ...none, error: matched },
+    services: { values: [], otherCount: 0, complete: true },
+    resourceFacets: [],
+    matchedRows: matched,
+  };
+}
 export async function platformResponse(
   input: RequestInfo | URL,
 ): Promise<Response> {
+  if (String(input).endsWith("/logs/summary"))
+    return Response.json(summaryResponse());
   if (String(input).endsWith("/userinfo"))
     return Response.json({ sub: "user_one", name: "Alex" });
   if (new URL(String(input)).pathname === "/api/apps/user/installation")
@@ -167,11 +185,44 @@ export function deferred<T>() {
 
 /** Navigate through the same accessible controls used by the workspace. */
 export async function openSinkView(view: "Logs" | "Traces" | "Metrics" | "Manage") {
-  const link = await screen.findByRole("link", { name: view });
+  const link = await screen.findByRole("link", {
+    name: view === "Manage" ? "Settings" : view,
+  });
   if (link.getAttribute("aria-current") !== "page") fireEvent.click(link);
 }
 
+/** Open a sub-page of the selected sink's Settings by its section link. */
+export async function openSettingsSection(
+  label: "General" | "Collector" | "Resource columns" | "Alerts",
+) {
+  await openSinkView("Manage");
+  const nav = await screen.findByRole("navigation", { name: "Settings sections" });
+  const link = within(nav).getByRole("link", { name: label });
+  if (link.getAttribute("aria-current") !== "page") fireEvent.click(link);
+}
+
+/** Open the account menu at the foot of the sidebar. */
+export async function openAccountMenu() {
+  const trigger = await screen.findByRole("button", {
+    name: "Account, theme and help",
+  });
+  fireEvent.keyDown(trigger, { key: "Enter" });
+  return screen.findByRole("menu");
+}
+
+/** Open the sink menu at the top of the sidebar. */
+export async function openSinkMenu() {
+  const trigger = await screen.findByRole("button", { name: /^Sink: / });
+  fireEvent.keyDown(trigger, { key: "Enter" });
+  return screen.findByRole("menu");
+}
+
 export async function selectSink(id: string) {
-  const picker = await screen.findByRole("combobox", { name: "Sink" });
-  fireEvent.change(picker, { target: { value: id } });
+  const menu = await openSinkMenu();
+  const item = await waitFor(() => {
+    const found = menu.querySelector<HTMLElement>(`[data-sink-id="${id}"]`);
+    if (!found) throw new Error(`Sink ${id} is not in the sink menu.`);
+    return found;
+  });
+  fireEvent.click(item);
 }

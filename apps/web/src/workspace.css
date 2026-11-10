@@ -210,16 +210,6 @@
   justify-content: flex-end;
   margin-bottom: 8px;
 }
-.sink-management .sink-details h2 {
-  margin-top: 0;
-}
-.sink-management .sink-details h3 {
-  font-size: var(--sp-text-small);
-  margin: 22px 0 8px;
-}
-.sink-management .sink-details .inline-actions {
-  margin-top: 8px;
-}
 @media (max-width: 520px) {
   .sink-context {
     gap: 4px 12px;
@@ -274,14 +264,49 @@
   }
 }
 @media (max-width: 640px) {
-  .console-application .brand strong {
-    display: inline;
-    margin: 0 0 0 4px;
-  }
   .console-application .account-actions {
     gap: 6px;
   }
   .console-application .account-actions .sp-button {
     padding-inline: 8px;
   }
+}
+
+/* Dense data tables shared by the signal explorers. */
+.data-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.data-table caption {
+  padding: 8px 10px 4px;
+  color: var(--sp-ink-muted);
+  font-size: 11px;
+  text-align: left;
+}
+.data-table th {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  padding: 0 10px;
+  height: 26px;
+  border-bottom: 1px solid var(--sp-line);
+  background: var(--sp-surface);
+  color: var(--sp-ink-muted);
+  font-size: 11px;
+  font-weight: 500;
+  text-align: left;
+  white-space: nowrap;
+}
+.data-table td {
+  padding: 3px 10px;
+  border-bottom: 1px solid var(--sp-line);
+  color: var(--sp-ink-body);
+  vertical-align: top;
+}
+.data-table tbody tr:hover {
+  background: var(--sp-row-hover);
+}
+.data-table tr[aria-current="true"] {
+  background: var(--sp-accent-soft);
 }

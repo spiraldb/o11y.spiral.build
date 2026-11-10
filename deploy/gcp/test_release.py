@@ -1,6 +1,7 @@
 """Exercise revision routing and failure recovery without GCP or GitHub."""
 
 import copy
+import json
 import unittest
 from unittest.mock import patch
 
@@ -8,10 +9,11 @@ import release
 
 SHA = "a" * 40
 OLDER_SHA = "b" * 40
+BUILD_SHA = "c" * 40
 ORIGIN = "https://o11y.spiral.build"
 REGISTRY = "us-east4-docker.pkg.dev/spiral-o11y/o11y"
-BACKEND = f"{REGISTRY}/backend@sha256:{'1' * 64}"
-WEB = f"{REGISTRY}/web@sha256:{'2' * 64}"
+BACKEND = f"{REGISTRY}/o11y-backend@sha256:{'1' * 64}"
+WEB = f"{REGISTRY}/o11y-web@sha256:{'2' * 64}"
 PROXY = f"gcr.io/cloud-sql-connectors/cloud-sql-proxy@sha256:{'3' * 64}"
 PREVIOUS = release.Route("o11y-00001-before", 100, "stable")
 CANDIDATE = release.Route("o11y-c-aaaaaaaa-000001", 100)
@@ -44,10 +46,14 @@ class FakeCloud:
         self.staged = []
         self.updates = []
         self.version = 1
+        self.source_sha = OLDER_SHA
+        self.staged_source_sha = None
+        self.serving_backend = BACKEND
         self.data = {
             "name": CONFIG.name,
             "uid": "approved-service",
             "etag": "1",
+            "generation": "1",
             "terminalCondition": {"state": "CONDITION_SUCCEEDED"},
             "trafficStatuses": [status(PREVIOUS), status(TAGGED)],
             "traffic": [v2_target(PREVIOUS), v2_target(TAGGED)],
@@ -93,6 +99,10 @@ class FakeCloud:
         self.version += 1
         self.data["etag"] = str(self.version)
 
+    def advance_generation(self):
+        self.advance_etag()
+        self.data["generation"] = str(int(self.data["generation"]) + 1)
+
     def add_proxy(self, **overrides):
         proxy = {"name": "cloud-sql", "image": PROXY, "args": ["--port=5432"], **overrides}
         self.data["template"]["containers"].append(proxy)
@@ -102,12 +112,23 @@ class FakeCloud:
         assert allow_failed or self.data["terminalCondition"]["state"] == release.SUCCEEDED
         return copy.deepcopy(self.data)
 
+    def revision(self, name):
+        if name == CANDIDATE.revision and self.staged:
+            return {"labels": {release.RELEASE_SHA_LABEL: self.staged_source_sha}}
+        assert name == PREVIOUS.revision, "source must come from the revision serving traffic"
+        return {
+            "labels": {release.RELEASE_SHA_LABEL: self.source_sha},
+            "containers": [{"name": "backend", "image": self.serving_backend}],
+        }
+
     def stage(self, tag):
         self.staged.append(tag)
-        self.advance_etag()
+        self.staged_source_sha = SHA
+        self.advance_generation()
         self.data["terminalCondition"]["state"] = release.SUCCEEDED
         self.data["latestReadyRevision"] = f"{CONFIG.name}/revisions/{CANDIDATE.revision}"
         self.data["template"]["clientVersion"] = "572.0.0"
+        self.data["template"].setdefault("labels", {})[release.RELEASE_SHA_LABEL] = SHA
         for container in self.data["template"]["containers"]:
             if container["name"] in {"backend", "web"}:
                 container["image"] = {"backend": BACKEND, "web": WEB}[container["name"]]
@@ -116,52 +137,254 @@ class FakeCloud:
     def set_traffic(self, snapshot, traffic):
         assert snapshot["etag"] == self.data["etag"], "traffic must use the observed etag"
         self.updates.append(traffic)
-        self.advance_etag()
+        self.advance_generation()
         self.data["trafficStatuses"] = [status(route) for route in traffic]
         self.data["traffic"] = [v2_target(route) for route in traffic]
+        self.data["terminalCondition"]["state"] = release.SUCCEEDED
+        return self.service()
+
+
+class BackendReuseTest(unittest.TestCase):
+    def test_reuses_the_pulled_digest_across_successive_web_releases(self):
+        self.assertEqual(self.reuse(), BACKEND)
+        self.assertIn(
+            ["git", "merge-base", "--is-ancestor", BUILD_SHA, OLDER_SHA],
+            [args.args[0] for args in self.run.call_args_list],
+        )
+        self.assertIn(
+            ["git", "diff", "--no-renames", "--name-only", "-z", BUILD_SHA, SHA, "--"],
+            [args.args[0] for args in self.run.call_args_list],
+        )
+        login = next(call for call in self.run.call_args_list if "login" in call.args[0])
+        self.assertEqual(
+            login.args[0][3:],
+            [
+                "login",
+                "--username",
+                "oauth2accesstoken",
+                "--password-stdin",
+                "us-east4-docker.pkg.dev",
+            ],
+        )
+        self.assertEqual(login.kwargs, {"stdin": b"fixture-token\n"})
+        pull = next(call for call in self.run.call_args_list if "pull" in call.args[0])
+        self.assertEqual(pull.args[0][3:], ["pull", "--platform", "linux/amd64", BACKEND])
+
+    def test_requires_an_exact_serving_digest(self):
+        for image in (
+            "",
+            f"{REGISTRY}/o11y-backend:latest",
+            WEB,
+            BACKEND.replace(REGISTRY, "other"),
+        ):
+            with self.subTest(image=image):
+                self.assertEqual(self.reuse(image=image), "")
+                self.run.assert_not_called()
+
+    def test_reuses_backend_for_the_web_entry_page_and_public_assets(self):
+        changes = b"apps/web/index.html\0apps/web/public/icons/favicon.svg\0"
+        self.assertEqual(self.reuse(changes=changes, build_changes=changes), BACKEND)
+
+    def test_falls_back_for_changes_outside_web_source_or_unknown_build_recipe(self):
+        for options in (
+            {"changes": b""},
+            {"changes": b"apps/web/src/view.tsx\0crates/migrations/001.sql\0"},
+            {"changes": b"apps/web/src/view.tsx\0toolchains/spiral-source.json\0"},
+            {"failure": "verify the reviewed backend build recipe"},
+        ):
+            with self.subTest(options=options):
+                self.assertEqual(self.reuse(**options), "")
+                self.assertFalse(any("pull" in call.args[0] for call in self.run.call_args_list))
+
+    def test_falls_back_when_a_web_change_includes_a_file_outside_the_allowlist(self):
+        for path in (
+            b"apps/web/index.html.backup",
+            b"apps/web/publicity/asset.svg",
+            b"apps/web/package.json",
+            b"apps/web/vite.config.ts",
+            b"apps/sibling/src/index.html",
+            b"package-lock.json",
+            b"packages/api/index.ts",
+            b"contracts/o11y.yaml",
+            b"deploy/container/default.conf.template",
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(self.reuse(changes=b"apps/web/index.html\0" + path + b"\0"), "")
+                self.assertFalse(any("pull" in call.args[0] for call in self.run.call_args_list))
+
+    def test_falls_back_for_invalid_image_provenance_or_unavailable_digest(self):
+        for options in (
+            {"architecture": "arm64"},
+            {"build_sha": ""},
+            {"build_sha": "abc123"},
+            {"build_changes": b"crates/o11y/src/main.rs\0apps/web/src/view.tsx\0"},
+            {"failure": "verify backend build ancestry"},
+            {"failure": "pull serving backend"},
+        ):
+            with self.subTest(options=options):
+                self.assertEqual(self.reuse(**options), "")
+
+    def reuse(
+        self,
+        *,
+        image=BACKEND,
+        architecture="amd64",
+        build_sha=BUILD_SHA,
+        changes=b"apps/web/src/view.tsx\0",
+        build_changes=b"apps/web/src/view.tsx\0",
+        failure=None,
+    ):
+        def command(args, _timeout, stage, **_kwargs):
+            if stage == failure:
+                raise release.ReleaseError(stage)
+            if stage == "inspect release changes":
+                return build_changes if BUILD_SHA in args else changes
+            if stage == "inspect serving backend":
+                return json.dumps(
+                    [
+                        {
+                            "Os": "linux",
+                            "Architecture": architecture,
+                            "Config": {"Labels": {release.IMAGE_REVISION_LABEL: build_sha}},
+                        }
+                    ]
+                ).encode()
+            return b""
+
+        revision = {"containers": [{"name": "backend", "image": image}]}
+        with patch.object(release, "command", side_effect=command) as self.run:
+            return release.reuse_backend(CONFIG, OLDER_SHA, revision, REGISTRY, "fixture-token")
 
 
 class ReleaseTest(unittest.TestCase):
-    def run_release(self, cloud, tips, probe):
+    def run_release(self, cloud, probe, *, ancestry_error=None, reused_backend_revision=""):
         with (
-            patch.object(release, "develop_tip", side_effect=tips),
+            patch.object(release, "command", return_value=b"", side_effect=ancestry_error) as git,
             patch.object(release, "smoke", side_effect=probe),
             patch.object(release.secrets, "token_hex", return_value="000001"),
             patch.object(release.sys, "stdout"),
         ):
-            release.release(CONFIG, cloud)
+            release.release(CONFIG, cloud, reused_backend_revision=reused_backend_revision)
+        return git
 
-    def test_superseded_before_staging_has_no_mutations(self):
+    def test_already_serving_source_smokes_origin_and_skips_staging(self):
         cloud = FakeCloud()
-        self.run_release(cloud, [OLDER_SHA], self.fail)
+        cloud.source_sha = SHA
+        origins = []
+        git = self.run_release(cloud, origins.append)
+        git.assert_not_called()
+        self.assertEqual(origins, [ORIGIN])
         self.assertEqual(cloud.staged, [])
         self.assertEqual(cloud.updates, [])
 
-    def test_superseded_after_smoke_cannot_promote(self):
+    def test_already_serving_source_surfaces_a_failed_origin_smoke(self):
         cloud = FakeCloud()
-        origins = []
-        self.run_release(cloud, [SHA, OLDER_SHA], origins.append)
-        self.assertEqual(len(cloud.staged), 1)
-        self.assertEqual(origins, [f"https://{cloud.staged[0]}---o11y-example.a.run.app"])
-        self.assertEqual(cloud.updates, [tuple(sorted((PREVIOUS, TAGGED)))])
-        self.assertEqual(
-            release.serving(release.routes(CONFIG, cloud.service())), PREVIOUS.revision
+        cloud.source_sha = SHA
+
+        def unhealthy(origin):
+            self.assertEqual(origin, ORIGIN)
+            raise release.ReleaseError("unhealthy origin")
+
+        with self.assertRaisesRegex(release.ReleaseError, "unhealthy origin"):
+            self.run_release(cloud, unhealthy)
+        self.assertEqual(cloud.staged, [])
+        self.assertEqual(cloud.updates, [])
+
+    def test_non_forward_candidate_never_stages(self):
+        cloud = FakeCloud()
+        with self.assertRaisesRegex(release.ReleaseError, "forward release ancestry check"):
+            self.run_release(
+                cloud,
+                self.fail,
+                ancestry_error=release.ReleaseError("forward release ancestry check failed"),
+            )
+        self.assertEqual(cloud.staged, [])
+        self.assertEqual(cloud.updates, [])
+
+    def test_legacy_source_resolves_the_revision_name_to_a_full_commit(self):
+        with patch.object(release, "command", return_value=(OLDER_SHA + "\n").encode()) as git:
+            self.assertEqual(
+                release.revision_source(CONFIG, "o11y-c-bbbbbbbb-000001", {}), OLDER_SHA
+            )
+        git.assert_called_once_with(
+            ["git", "rev-parse", "--verify", "bbbbbbbb^{commit}"],
+            10,
+            "resolve legacy serving revision source",
         )
+
+    def test_unrecognized_serving_source_refuses_automatic_release(self):
+        cloud = FakeCloud()
+        with (
+            patch.object(cloud, "revision", return_value={}),
+            self.assertRaisesRegex(release.ReleaseError, "serving revision has no release source"),
+        ):
+            self.run_release(cloud, self.fail)
+        self.assertEqual(cloud.staged, [])
+
+    def test_staged_revision_must_have_the_exact_source_label(self):
+        cloud = FakeCloud()
+        stage = cloud.stage
+
+        def stage_with_wrong_source(tag):
+            stage(tag)
+            cloud.staged_source_sha = OLDER_SHA
+
+        with (
+            patch.object(cloud, "stage", side_effect=stage_with_wrong_source),
+            self.assertRaisesRegex(
+                release.ReleaseError, "staged revision does not have the exact release source"
+            ),
+        ):
+            self.run_release(cloud, self.fail)
+        self.assertEqual(cloud.updates, [tuple(sorted((PREVIOUS, TAGGED)))])
 
     def test_success_promotes_exact_pair_and_preserves_other_tags(self):
         cloud = FakeCloud()
         origins = []
-        self.run_release(cloud, [SHA, SHA], origins.append)
+        git = self.run_release(cloud, origins.append)
+        git.assert_called_once_with(
+            ["git", "merge-base", "--is-ancestor", OLDER_SHA, SHA],
+            10,
+            "forward release ancestry check",
+        )
         self.assertEqual(origins, [f"https://{cloud.staged[0]}---o11y-example.a.run.app", ORIGIN])
         self.assertEqual(
             cloud.updates,
             [tuple(sorted((CANDIDATE, release.Route(PREVIOUS.revision, 0, "stable"), TAGGED)))],
         )
 
+    def test_reused_backend_must_still_belong_to_the_serving_revision(self):
+        for revision, image in ((PREVIOUS.revision, WEB), (TAGGED.revision, BACKEND)):
+            with self.subTest(revision=revision, image=image):
+                cloud = FakeCloud()
+                cloud.serving_backend = image
+                with self.assertRaisesRegex(release.ReleaseError, "changed after image reuse"):
+                    self.run_release(cloud, self.fail, reused_backend_revision=revision)
+                self.assertEqual(cloud.staged, [])
+
+    def test_reused_backend_can_promote_with_a_new_web_image(self):
+        cloud = FakeCloud()
+        self.run_release(cloud, lambda _origin: b"docs", reused_backend_revision=PREVIOUS.revision)
+        self.assertEqual(
+            release.serving(release.routes(CONFIG, cloud.service())), CANDIDATE.revision
+        )
+
+    def test_reused_backend_rechecks_service_state_immediately_before_staging(self):
+        cloud = FakeCloud()
+        previous = cloud.service()
+        cloud.advance_etag()
+        current = cloud.service()
+        with (
+            patch.object(cloud, "service", side_effect=[previous, current]),
+            self.assertRaisesRegex(release.ReleaseError, "changed after image reuse"),
+        ):
+            self.run_release(cloud, self.fail, reused_backend_revision=PREVIOUS.revision)
+        self.assertEqual(cloud.staged, [])
+
     def test_success_preserves_the_existing_cloud_sql_sidecar(self):
         cloud = FakeCloud()
         proxy = copy.deepcopy(cloud.add_proxy())
-        self.run_release(cloud, [SHA, SHA], lambda _origin: b"docs")
+        self.run_release(cloud, lambda _origin: b"docs")
         self.assertEqual(cloud.data["template"]["containers"][-1], proxy)
         self.assertEqual(
             release.serving(release.routes(CONFIG, cloud.service())), CANDIDATE.revision
@@ -178,7 +401,7 @@ class ReleaseTest(unittest.TestCase):
                 cloud = FakeCloud()
                 cloud.add_proxy(**overrides)
                 with self.assertRaises(release.ReleaseError):
-                    self.run_release(cloud, [], self.fail)
+                    self.run_release(cloud, self.fail)
                 self.assertEqual(cloud.staged, [])
 
     def test_changed_sidecar_digest_or_settings_cannot_promote(self):
@@ -198,7 +421,7 @@ class ReleaseTest(unittest.TestCase):
                         release.ReleaseError, "staged service or traffic changed"
                     ),
                 ):
-                    self.run_release(cloud, [SHA], self.fail)
+                    self.run_release(cloud, self.fail)
                 self.assertEqual(cloud.updates, [])
 
     def test_failed_candidate_smoke_leaves_previous_traffic(self):
@@ -208,7 +431,7 @@ class ReleaseTest(unittest.TestCase):
             raise release.ReleaseError("unhealthy candidate")
 
         with self.assertRaisesRegex(release.ReleaseError, "Removed the zero-traffic candidate tag"):
-            self.run_release(cloud, [SHA], probe)
+            self.run_release(cloud, probe)
         self.assertEqual(cloud.updates, [tuple(sorted((PREVIOUS, TAGGED)))])
 
     def test_failed_candidate_smoke_never_overwrites_concurrent_traffic(self):
@@ -219,7 +442,7 @@ class ReleaseTest(unittest.TestCase):
             raise release.ReleaseError("unhealthy candidate")
 
         with self.assertRaisesRegex(release.ReleaseError, "cleanup skipped"):
-            self.run_release(cloud, [SHA], probe)
+            self.run_release(cloud, probe)
         self.assertEqual(cloud.updates, [])
 
     def test_a_failed_zero_traffic_stage_can_be_replaced(self):
@@ -232,7 +455,7 @@ class ReleaseTest(unittest.TestCase):
                 cloud.data["traffic"].append(v2_target(failed))
                 if observed_tag:
                     cloud.data["trafficStatuses"].append(status(failed))
-                self.run_release(cloud, [SHA, SHA, SHA], lambda _origin: b"docs")
+                self.run_release(cloud, lambda _origin: b"docs")
                 self.assertEqual(cloud.updates[0], tuple(sorted((PREVIOUS, TAGGED))))
                 self.assertEqual(
                     release.serving(release.routes(CONFIG, cloud.service())), CANDIDATE.revision
@@ -243,9 +466,77 @@ class ReleaseTest(unittest.TestCase):
         cloud.data["terminalCondition"]["state"] = release.FAILED
         cloud.data["traffic"] = [v2_target(CANDIDATE)]
         with self.assertRaisesRegex(release.ReleaseError, "desired traffic differs"):
-            self.run_release(cloud, [SHA], self.fail)
+            self.run_release(cloud, self.fail)
         self.assertEqual(cloud.staged, [])
         self.assertEqual(cloud.updates, [])
+
+    def test_ambiguous_promotion_restores_exact_prior_traffic(self):
+        cloud = FakeCloud()
+        set_traffic = cloud.set_traffic
+        origins = []
+
+        def apply_then_lose_response(snapshot, traffic):
+            observed = set_traffic(snapshot, traffic)
+            if CANDIDATE in traffic:
+                raise release.ReleaseError("Cloud Run traffic reconciliation request failed")
+            return observed
+
+        with (
+            patch.object(cloud, "set_traffic", side_effect=apply_then_lose_response),
+            self.assertRaisesRegex(
+                release.ReleaseError,
+                "reconciliation request failed.*Restored the prior exact revision",
+            ),
+        ):
+            self.run_release(cloud, origins.append)
+        self.assertNotIn(ORIGIN, origins)
+        self.assertEqual(len(cloud.updates), 2)
+        self.assertEqual(release.routes(CONFIG, cloud.service()), tuple(sorted((PREVIOUS, TAGGED))))
+
+    def test_ambiguous_promotion_does_not_overwrite_a_competing_update(self):
+        competing = release.Route("o11y-c-cccccccc-000001", 100)
+        for change in ("routes", "later_scaling", "same_generation_template"):
+            with self.subTest(change=change):
+                cloud = FakeCloud()
+                set_traffic = cloud.set_traffic
+
+                def promote_then_change_service(
+                    snapshot,
+                    traffic,
+                    *,
+                    set_traffic=set_traffic,
+                    cloud=cloud,
+                    change=change,
+                ):
+                    set_traffic(snapshot, (competing,) if change == "routes" else traffic)
+                    if change == "later_scaling":
+                        cloud.data["scaling"] = {"minInstanceCount": 1}
+                        cloud.advance_generation()
+                    if change == "same_generation_template":
+                        cloud.data["template"]["timeout"] = "45s"
+                    raise release.ReleaseError("Cloud Run traffic reconciliation request failed")
+
+                with (
+                    patch.object(cloud, "set_traffic", side_effect=promote_then_change_service),
+                    self.assertRaisesRegex(release.ReleaseError, "traffic changed before rollback"),
+                ):
+                    self.run_release(cloud, lambda _origin: b"docs")
+                self.assertEqual(len(cloud.updates), 1)
+                self.assertEqual(release.routes(CONFIG, cloud.service()), cloud.updates[-1])
+
+    def test_promotion_failure_before_traffic_change_preserves_the_original_error(self):
+        cloud = FakeCloud()
+        error = release.ReleaseError("conditional Cloud Run traffic update failed")
+        with (
+            patch.object(cloud, "set_traffic", side_effect=error),
+            self.assertRaises(release.ReleaseError) as failure,
+        ):
+            self.run_release(cloud, lambda _origin: b"docs")
+        self.assertIs(failure.exception, error)
+        self.assertEqual(cloud.updates, [])
+        self.assertEqual(
+            release.serving(release.routes(CONFIG, cloud.service())), PREVIOUS.revision
+        )
 
     def test_failed_origin_smoke_restores_exact_prior_traffic(self):
         cloud = FakeCloud()
@@ -255,7 +546,7 @@ class ReleaseTest(unittest.TestCase):
                 raise release.ReleaseError("unhealthy origin")
 
         with self.assertRaisesRegex(release.ReleaseError, "Restored the prior exact revision"):
-            self.run_release(cloud, [SHA, SHA], probe)
+            self.run_release(cloud, probe)
         self.assertEqual(len(cloud.updates), 2)
         self.assertEqual(cloud.updates[-1], tuple(sorted((PREVIOUS, TAGGED))))
 
@@ -268,14 +559,31 @@ class ReleaseTest(unittest.TestCase):
                 raise release.ReleaseError("unhealthy origin")
 
         with self.assertRaisesRegex(release.ReleaseError, "traffic changed before rollback"):
-            self.run_release(cloud, [SHA, SHA], probe)
+            self.run_release(cloud, probe)
+        self.assertEqual(len(cloud.updates), 1)
+
+    def test_promotion_receipt_does_not_adopt_a_later_service_update(self):
+        cloud = FakeCloud()
+        set_traffic = cloud.set_traffic
+
+        def promote_then_change_scaling(snapshot, traffic):
+            observed = set_traffic(snapshot, traffic)
+            cloud.data["scaling"] = {"minInstanceCount": 1}
+            cloud.advance_generation()
+            return observed
+
+        with (
+            patch.object(cloud, "set_traffic", side_effect=promote_then_change_scaling),
+            self.assertRaisesRegex(release.ReleaseError, "traffic changed before rollback"),
+        ):
+            self.run_release(cloud, lambda origin: origin.encode())
         self.assertEqual(len(cloud.updates), 1)
 
     def test_wrong_existing_configuration_stops_before_mutation(self):
         cloud = FakeCloud()
         cloud.data["template"]["containers"][0]["env"] = []
         with self.assertRaisesRegex(release.ReleaseError, "does not match the configured runtime"):
-            self.run_release(cloud, [], self.fail)
+            self.run_release(cloud, self.fail)
         self.assertEqual(cloud.staged, [])
 
     def test_candidate_startup_must_use_verify_only_migrations(self):
@@ -285,7 +593,7 @@ class ReleaseTest(unittest.TestCase):
             "apply"
         )
         with self.assertRaisesRegex(release.ReleaseError, "O11Y_DATABASE_MIGRATIONS=verify"):
-            self.run_release(cloud, [], self.fail)
+            self.run_release(cloud, self.fail)
         self.assertEqual(cloud.staged, [])
 
     def test_backend_must_match_the_build_application_and_pinned_secrets(self):
@@ -303,7 +611,7 @@ class ReleaseTest(unittest.TestCase):
                 with self.assertRaisesRegex(
                     release.ReleaseError, "does not match the configured runtime"
                 ):
-                    self.run_release(cloud, [], self.fail)
+                    self.run_release(cloud, self.fail)
                 self.assertEqual(cloud.staged, [])
 
     def test_traffic_replacement_preserves_the_template_and_resource_version(self):
@@ -322,13 +630,15 @@ class ReleaseTest(unittest.TestCase):
         observed = {
             "uid": "fixture",
             "generation": "8",
+            "etag": "reconciled",
             "terminalCondition": {"state": release.SUCCEEDED},
         }
         with (
             patch.object(cloud, "admin_request", side_effect=[service, updated]) as admin,
             patch.object(cloud, "request", return_value=observed) as read,
         ):
-            cloud.set_traffic({"uid": "fixture", "generation": "7"}, (PREVIOUS,))
+            receipt = cloud.set_traffic({"uid": "fixture", "generation": "7"}, (PREVIOUS,))
+        self.assertEqual(receipt, observed)
         admin.assert_any_call(url, "Cloud Run traffic state read")
         admin.assert_called_with(
             url,
@@ -367,6 +677,7 @@ class ReleaseTest(unittest.TestCase):
                 "--no-traffic",
                 "--tag=c-aaaaaaaa-000001",
                 "--revision-suffix=c-aaaaaaaa-000001",
+                f"--update-labels={release.RELEASE_SHA_LABEL}={SHA}",
                 "--container=backend",
                 f"--image={BACKEND}",
                 "--container=web",

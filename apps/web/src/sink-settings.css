@@ -1,0 +1,477 @@
+/* Settings: a section list beside one sub-page, as in Studio's settings. */
+.settings-layout {
+  display: grid;
+  grid-template-columns: 184px minmax(0, 1fr);
+  align-items: start;
+  gap: 40px;
+}
+.settings-nav {
+  position: sticky;
+  top: 0;
+  display: grid;
+  gap: 2px;
+}
+.settings-nav-sink {
+  display: grid;
+  justify-items: start;
+  gap: 4px;
+  margin-bottom: 8px;
+  padding: 0 10px 12px;
+  border-bottom: 1px solid var(--sp-line);
+}
+.settings-nav-sink strong {
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--sp-ink);
+  font-size: var(--sp-text-small);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.settings-nav a {
+  padding: 6px 10px;
+  border-radius: var(--sp-radius);
+  color: var(--sp-ink-muted);
+  font-size: var(--sp-text-small);
+  text-decoration: none;
+}
+.settings-nav a:hover {
+  background: var(--sidebar-hover);
+  color: var(--sp-ink);
+}
+.settings-nav a[aria-current="page"] {
+  background: var(--sidebar-current);
+  color: var(--sp-ink);
+  font-weight: 500;
+}
+.settings-nav a:focus-visible {
+  outline: 2px solid var(--sp-accent-ink);
+  outline-offset: -2px;
+}
+.settings-content {
+  display: grid;
+  gap: 32px;
+  min-width: 0;
+  max-width: 760px;
+}
+.settings-page-header h2 {
+  margin: 0 0 6px;
+  color: var(--sp-ink);
+  font-size: 20px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+}
+.settings-page-header p {
+  max-width: 72ch;
+  margin: 0;
+  color: var(--sp-ink-muted);
+  font-size: var(--sp-text-small);
+  line-height: 1.5;
+}
+@media (max-width: 900px) {
+  .settings-layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 20px;
+  }
+  .settings-nav {
+    position: static;
+    display: flex;
+    flex-wrap: wrap;
+  }
+  .settings-nav-sink {
+    flex-basis: 100%;
+    grid-auto-flow: column;
+    align-items: center;
+    justify-content: start;
+    gap: 10px;
+  }
+}
+.settings-section {
+  display: grid;
+  gap: 12px;
+}
+.settings-section-intro h3 {
+  margin: 0 0 4px;
+  color: var(--sp-ink);
+  font-size: 15px;
+  font-weight: 500;
+}
+.settings-section-intro p {
+  max-width: 72ch;
+  margin: 0;
+  color: var(--sp-ink-muted);
+  font-size: var(--sp-text-small);
+  line-height: 1.5;
+}
+.settings-section-body {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.settings-section-body .hint {
+  margin: 0;
+}
+
+/* A bordered list of rows: what each row is on the left, its action or state on the right. */
+.settings-list {
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--sp-edge);
+  border-radius: var(--sp-radius);
+  background: var(--sp-surface-raised);
+  list-style: none;
+}
+.settings-list-item {
+  display: flex;
+  align-items: center;
+  gap: 12px 16px;
+  padding: 12px 16px;
+}
+.settings-list-item + .settings-list-item {
+  border-top: 1px solid var(--sp-line-raised);
+}
+.settings-list-main {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+}
+.settings-list-main strong {
+  color: var(--sp-ink);
+  font-size: var(--sp-text-small);
+  font-weight: 500;
+}
+.settings-list-main span {
+  color: var(--sp-ink-muted);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.settings-list-main code {
+  color: var(--sp-ink-body);
+  font-family: var(--sp-font-mono);
+  font-size: 11px;
+}
+.settings-list-action {
+  flex: none;
+  font-size: 12px;
+}
+.settings-form {
+  display: grid;
+  gap: 14px;
+  max-width: 32rem;
+}
+
+/* Collector setup: a numbered guide. */
+.collector-setup {
+  font-size: 12px;
+}
+.collector-lede {
+  max-width: 46rem;
+  margin: 0 0 12px;
+  color: var(--sp-ink-muted);
+  line-height: 1.5;
+}
+.setup-steps {
+  display: grid;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: setup;
+}
+.setup-steps > li {
+  position: relative;
+  margin: 0;
+  padding: 0 0 18px 36px;
+  counter-increment: setup;
+}
+.setup-steps > li::before {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: grid;
+  width: 22px;
+  height: 22px;
+  place-items: center;
+  border: 1px solid var(--sp-edge);
+  border-radius: 50%;
+  color: var(--sp-ink);
+  content: counter(setup);
+  font-size: 11px;
+}
+.setup-steps > li:not(:last-child)::after {
+  position: absolute;
+  top: 26px;
+  bottom: 4px;
+  left: 11px;
+  width: 1px;
+  background: var(--sp-line);
+  content: "";
+}
+.setup-steps h4 {
+  margin: 2px 0 6px;
+  color: var(--sp-ink);
+  font-size: 13px;
+  font-weight: 500;
+}
+.setup-steps p {
+  max-width: 46rem;
+  margin: 0 0 8px;
+  color: var(--sp-ink-body);
+  line-height: 1.5;
+}
+.setup-steps code,
+.setup-facts code {
+  font-family: var(--sp-font-mono);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.setup-value {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--sp-line);
+  border-radius: var(--sp-radius);
+  background: var(--sp-surface-shade);
+}
+.setup-value code {
+  flex: 1;
+  min-width: 0;
+}
+.setup-code {
+  max-height: 22rem;
+  margin: 0 0 8px;
+  padding: 10px 12px;
+  font-size: 11px;
+  line-height: 1.55;
+}
+.copy-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--sp-ink-muted);
+  font-size: 11px;
+}
+.setup-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 14px;
+  margin: 0 0 10px;
+}
+.setup-facts dt {
+  color: var(--sp-ink-muted);
+}
+.setup-facts dd {
+  margin: 0;
+}
+.setup-tabs {
+  display: inline-flex;
+  margin-bottom: -1px;
+  overflow: hidden;
+  border: 1px solid var(--sp-line);
+  border-bottom: 0;
+  border-radius: var(--sp-radius) var(--sp-radius) 0 0;
+}
+.setup-tabs button {
+  height: 26px;
+  padding: 0 12px;
+  border: 0;
+  background: none;
+  color: var(--sp-ink-muted);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.setup-tabs button[aria-pressed="true"] {
+  background: var(--sp-surface-raised);
+  color: var(--sp-ink);
+}
+.setup-tabs + .setup-code {
+  border-top-left-radius: 0;
+}
+.data-arrival ul {
+  display: grid;
+  gap: 0;
+  margin: 0 0 10px;
+  padding: 0;
+  border: 1px solid var(--sp-line);
+  border-radius: var(--sp-radius);
+  list-style: none;
+}
+.arrival-row {
+  display: grid;
+  grid-template-columns: 16px 5rem minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+}
+.arrival-row + .arrival-row {
+  border-top: 1px solid var(--sp-line);
+}
+.arrival-row strong {
+  color: var(--sp-ink);
+  font-weight: 500;
+}
+.arrival-status {
+  color: var(--sp-ink-muted);
+}
+.arrival-mark {
+  color: var(--sp-ink-faint);
+  text-align: center;
+}
+.arrival-row[data-found] .arrival-mark,
+.arrival-row[data-found] .arrival-status {
+  color: var(--log-ok);
+}
+
+/* Create-sink guide. */
+.setup-guide {
+  display: grid;
+  gap: 18px;
+  max-width: 46rem;
+}
+.setup-guide-header h2 {
+  margin: 0 0 6px;
+  color: var(--sp-ink);
+  font-size: 20px;
+  font-weight: 500;
+}
+.setup-guide-header p {
+  margin: 0;
+  color: var(--sp-ink-muted);
+  line-height: 1.5;
+}
+.setup-guide-header .setup-eyebrow {
+  margin-bottom: 4px;
+  color: var(--sp-accent-ink);
+  font-size: 12px;
+}
+.setup-progress {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--sp-ink-faint);
+  font-size: 12px;
+}
+.setup-progress li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.setup-progress li span {
+  display: grid;
+  width: 18px;
+  height: 18px;
+  place-items: center;
+  border: 1px solid var(--sp-edge);
+  border-radius: 50%;
+  font-size: 10px;
+}
+.setup-progress li[aria-current="step"] {
+  color: var(--sp-ink);
+}
+.setup-progress li[aria-current="step"] span {
+  border-color: var(--sp-accent);
+  background: var(--sp-accent-soft);
+}
+.setup-card {
+  display: grid;
+  gap: 14px;
+  padding: 18px;
+  border: 1px solid var(--sp-line);
+  border-radius: var(--sp-radius);
+  background: var(--sp-surface-shade);
+}
+.setup-card h3 {
+  margin: 0;
+  color: var(--sp-ink);
+  font-size: 14px;
+  font-weight: 500;
+}
+.setup-card .hint {
+  margin: 0;
+}
+.setup-signals {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.setup-signals legend {
+  margin-bottom: 6px;
+  color: var(--sp-ink-body);
+  font-size: 12px;
+}
+.setup-signals label {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  color: var(--sp-ink-muted);
+  font-size: 12px;
+}
+.setup-signals strong {
+  margin-right: 4px;
+  color: var(--sp-ink);
+  font-weight: 500;
+}
+
+@media (max-width: 640px) {
+  .settings-list-item {
+    flex-wrap: wrap;
+  }
+}
+
+/* The settings layout is centred in the console, like a Studio document page. */
+.sink-management > .settings-layout {
+  max-width: 984px;
+  margin-inline: auto;
+}
+
+/* Resource columns and alerts reuse the settings section; keep their prose and forms readable. */
+.settings-section-body > p,
+.alert-panel > p {
+  max-width: 72ch;
+  margin: 0;
+  color: var(--sp-ink-muted);
+  font-size: var(--sp-text-small);
+  line-height: 1.5;
+}
+.settings-section-body .stack-form {
+  max-width: 32rem;
+}
+.settings-section-body > .sp-button {
+  justify-self: start;
+}
+.alert-panel {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.alert-panel p {
+  margin: 0;
+}
+
+/* Application access sits at the end as a bordered row. */
+.settings-layout .settings-content > .installation-card {
+  margin: 0 auto;
+  padding: 16px;
+  border: 1px solid var(--sp-edge);
+  border-radius: var(--sp-radius);
+  background: var(--sp-surface-raised);
+}
+.settings-layout .settings-content > .installation-card h2 {
+  margin: 0 0 4px;
+  font-size: 14px;
+  font-weight: 500;
+}
+.settings-layout .settings-content > .installation-card p {
+  font-size: var(--sp-text-small);
+}

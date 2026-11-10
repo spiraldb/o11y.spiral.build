@@ -18,7 +18,8 @@ use o11y_api::objects::{
     PreviewAlertRuleResponse, QueryMetricInstantRequest, QueryMetricInstantResponse,
     QueryMetricRangeRequest, QueryMetricRangeResponse, SearchLogsRequest, SearchLogsResponse,
     SearchMetricPointsRequest, SearchMetricPointsResponse, SearchTracesRequest,
-    SearchTracesResponse, Sink, SinkId, SinkPage, UpdateAlertRuleRequest, UpdateSinkRequest,
+    SearchTracesResponse, Sink, SinkId, SinkPage, SummarizeLogsRequest, SummarizeLogsResponse,
+    UpdateAlertRuleRequest, UpdateSinkRequest,
 };
 use o11y_api::server;
 use spiral_contract::auth::AuthHeader;
@@ -201,6 +202,14 @@ impl O11yApi for Application {
         _: SinkId,
         _: SearchLogsRequest,
     ) -> Result<SearchLogsResponse, CallError<O11yError>> {
+        Err(O11yError::Unavailable {}.into())
+    }
+    async fn summarize_logs(
+        &self,
+        _: AuthHeader,
+        _: SinkId,
+        _: SummarizeLogsRequest,
+    ) -> Result<SummarizeLogsResponse, CallError<O11yError>> {
         Err(O11yError::Unavailable {}.into())
     }
     async fn update_sink(

@@ -1,5 +1,9 @@
 //! Explicit configured composition. No personal credentials or placeholder ingestion success.
 mod byte_rates;
+mod pubsub_config;
+mod pubsub_message;
+mod pubsub_transport;
+mod pubsub_worker;
 mod rules;
 
 use std::borrow::Cow;
@@ -28,20 +32,25 @@ use o11y_api::objects::O11yError;
 use o11y_api::server::router as api_router;
 use o11y_auth::{
     AdmissionError, AuthenticatedSink, DelegatedAuthenticator, InstallationAdmission,
-    InstallationPermit, ProducerAuthenticator, SpiralInstallationAdmission,
+    ProducerAuthenticator, SpiralInstallationAdmission,
 };
 use o11y_ingest::{
     IntakeLimits, LogsPublisher, MetricsPublisher, PublishError, TracesPublisher,
     all_signals_router as intake_router,
 };
-use o11y_model::{ClientId, DomainError, ResourceStringPromotion, Signal, SinkSnapshot, TableId};
+use o11y_model::{
+    ClientId, DomainError, ResourceStringPromotion, Signal, SinkId, SinkLifecycle, SinkRepository,
+    SinkSnapshot, TableId,
+};
 use o11y_query::QueryHost;
 use o11y_state::{LogsBinding, NamedSink, PostgresSinkDatabase, PostgresSinkDirectory};
-use o11y_storage::{SpiralLogsWriter, SpiralMetricsWriter, SpiralTracesWriter, StorageError};
+use o11y_storage::{
+    LogWrite, SpiralLogsWriter, SpiralMetricsWriter, SpiralTracesWriter, StorageError,
+};
 use o11y_telemetry::{Logs, Metrics, Traces};
 use parking_lot::Mutex;
 use reqwest_middleware::ClientWithMiddleware;
-use spiral::api::apps::objects::ApplicationStatus;
+use spiral::api::apps::objects::{ApplicationStatus, InstallationGrant};
 use spiral::auth::{
     AppTokenVerifier, CredentialChain, PrivateKeyCredentials, PrivateKeyJwtProvider, TokenSource,
 };
@@ -57,12 +66,17 @@ use url::{Host as UrlHost, Url};
 
 use crate::control::ControlPlane;
 
+use self::pubsub_config::Role as PubSubRole;
+use self::pubsub_message::QueuedLogs;
+use self::pubsub_transport::{PubSubPublisher, PubSubSubscriber, TransportError};
+
 const DEADLINE: Duration = Duration::from_secs(30);
 const CACHE_CAPACITY: usize = 128;
 const API_BODY_LIMIT: usize = 1024 * 1024;
 const MAX_PRIVATE_KEY_BYTES: usize = 64 * 1024;
 const DEFAULT_DATABASE_POOL_SIZE: NonZeroUsize = NonZeroUsize::new(4).unwrap();
 const MAX_DATABASE_POOL_SIZE: usize = 16;
+const MAX_PILOT_PUBLISHES: usize = 4;
 const RUNTIME_KEYS: [&str; 12] = [
     "O11Y_APP_CLIENT_ID",
     "O11Y_PUBLIC_ORIGIN",
@@ -91,6 +105,8 @@ pub enum RuntimeError {
     Platform,
     #[error("runtime initialization deadline exceeded")]
     Deadline,
+    #[error("runtime Pub/Sub could not be initialized")]
+    PubSub,
 }
 
 enum ApplicationKey {
@@ -124,13 +140,14 @@ struct RuntimeConfig {
     scandal: Url,
     prometheus_worker: Option<PathBuf>,
     intake_limits: IntakeLimits,
+    pubsub: Option<pubsub_config::Config>,
 }
 impl RuntimeConfig {
     fn read(
         mut lookup: impl FnMut(&str) -> Option<OsString>,
     ) -> Result<Option<Self>, RuntimeError> {
         let mut values = HashMap::new();
-        for name in RUNTIME_KEYS {
+        for name in RUNTIME_KEYS.into_iter().chain(pubsub_config::KEYS) {
             if let Some(value) = lookup(name) {
                 values.insert(name, value);
             }
@@ -228,6 +245,7 @@ impl RuntimeConfig {
             application_id: ClientId::from(application_id),
             prometheus_worker,
             intake_limits: byte_rates::intake_limits(values.get("O11Y_INTAKE_BYTE_RATE_LIMITS"))?,
+            pubsub: pubsub_config::Config::read(&values)?,
             origin,
             application_key,
             database,
@@ -311,7 +329,7 @@ fn private_key(path: &Path) -> Result<String, RuntimeError> {
 }
 
 struct InstallationClients {
-    application_id: ClientId,
+    admission: SpiralInstallationAdmission,
     api: Url,
     auth: Url,
     scandal: Url,
@@ -350,23 +368,6 @@ impl InstallationClients {
         };
         drop(evicted);
         Ok(selected)
-    }
-}
-struct DynamicInstallationAdmission(Arc<InstallationClients>);
-impl InstallationAdmission for DynamicInstallationAdmission {
-    fn current<'a>(
-        &'a self,
-        snapshot: &'a SinkSnapshot,
-    ) -> BoxFuture<'a, Result<InstallationPermit, AdmissionError>> {
-        Box::pin(async move {
-            let client = self
-                .0
-                .client(&snapshot.installation.installation_id)
-                .map_err(|_| AdmissionError::Unavailable)?;
-            SpiralInstallationAdmission::new(client, self.0.application_id.clone())
-                .current(snapshot)
-                .await
-        })
     }
 }
 #[derive(Clone)]
@@ -415,21 +416,182 @@ impl DynamicPublisher {
             .directory
             .retained_named(snapshot.reference.clone())
             .await
-            .map_err(|error| match error {
-                DomainError::NotFound => PublishError::NotFound,
-                _ => PublishError::Unavailable,
-            })?;
+            .map_err(directory_error)?;
         let target = checked_target(snapshot, retained, signal)?;
+        Ok((self.project(snapshot, &target)?, target))
+    }
+
+    fn project(
+        &self,
+        snapshot: &SinkSnapshot,
+        target: &SignalTarget,
+    ) -> Result<Project, PublishError> {
         let client = self
             .clients
             .client(&snapshot.installation.installation_id)
             .map_err(|_| PublishError::Unavailable)?;
-        let project = client
+        client
             .project(&target.binding.project_id)
-            .map_err(|_| PublishError::NotFound)?;
-        Ok((project, target))
+            .map_err(|_| PublishError::NotFound)
+    }
+
+    async fn publish_queued(&self, batch: &[QueuedLogs]) -> Result<(), PublishError> {
+        let first = batch.first().ok_or(PublishError::Invalid)?;
+        let reference = &first.envelope.sink;
+        let retained = self
+            .directory
+            .retained_named(reference.clone())
+            .await
+            .map_err(directory_error)?;
+        let snapshot = retained.sink.snapshot.clone();
+        let target = checked_target(&snapshot, retained, Signal::Logs)?;
+        for entry in batch {
+            entry
+                .envelope
+                .validate(&snapshot)
+                .map_err(|_| PublishError::Invalid)?;
+        }
+        let current = self
+            .directory
+            .current(reference.id.clone())
+            .await
+            .map_err(directory_error)?;
+        if current.lifecycle != SinkLifecycle::Active
+            || current.snapshot.installation != snapshot.installation
+        {
+            return Err(PublishError::NotFound);
+        }
+        let permit =
+            self.clients
+                .admission
+                .current(&snapshot)
+                .await
+                .map_err(|error| match error {
+                    AdmissionError::NotFound | AdmissionError::Unauthorized => {
+                        PublishError::NotFound
+                    }
+                    _ => PublishError::Unavailable,
+                })?;
+        check_buffered_logs_grant(permit.approved.as_ref(), &target.binding.project_id)?;
+        let project = self.project(&snapshot, &target)?;
+        let writes: Vec<_> = batch
+            .iter()
+            .map(|entry| LogWrite {
+                logs: &entry.logs,
+                accepted_at_unix_nanos: entry.envelope.accepted_at_unix_nanos,
+            })
+            .collect();
+        logs_writer(&snapshot, project, target)?
+            .publish_batch(&snapshot, &writes)
+            .await
+            .map_err(publish_error)
     }
 }
+
+fn directory_error(error: DomainError) -> PublishError {
+    match error {
+        DomainError::NotFound => PublishError::NotFound,
+        _ => PublishError::Unavailable,
+    }
+}
+
+fn logs_writer(
+    snapshot: &SinkSnapshot,
+    project: Project,
+    target: SignalTarget,
+) -> Result<SpiralLogsWriter, PublishError> {
+    SpiralLogsWriter::new(
+        project,
+        target.binding.branch,
+        target.binding.path,
+        snapshot.installation.clone(),
+        target.table_id,
+    )
+    .and_then(|writer| writer.with_resource_promotions(target.log_resource_columns))
+    .map_err(publish_error)
+}
+
+// The writer resolves the Catalog binding and Table schema, appends a Table
+// version, and publishes the new Catalog head.
+const BUFFERED_LOGS_SCOPES: [&str; 4] = [
+    "catalog:read",
+    "catalog:write",
+    "tables:read",
+    "tables:write",
+];
+
+fn check_buffered_logs_grant(
+    approved: Option<&InstallationGrant>,
+    project_id: &str,
+) -> Result<(), PublishError> {
+    let Some(grant) = approved else {
+        return Err(PublishError::NotFound);
+    };
+    let allows_project =
+        grant.projects.all || grant.projects.project_ids.iter().any(|id| id == project_id);
+    let allows_publication = BUFFERED_LOGS_SCOPES
+        .iter()
+        .all(|&required| grant.scopes.iter().any(|scope| scope == required));
+    if !allows_project || !allows_publication {
+        return Err(PublishError::NotFound);
+    }
+    Ok(())
+}
+
+struct BufferedLogs {
+    sink_id: SinkId,
+    publisher: PubSubPublisher,
+}
+
+struct LogsIntake {
+    writer: DynamicPublisher,
+    buffer: Option<BufferedLogs>,
+}
+
+impl LogsPublisher for LogsIntake {
+    fn publish(
+        &self,
+        sink: AuthenticatedSink,
+        logs: Logs,
+    ) -> BoxFuture<'_, Result<(), PublishError>> {
+        let Some(buffer) = self
+            .buffer
+            .as_ref()
+            .filter(|buffer| buffer.sink_id == sink.snapshot().reference.id)
+        else {
+            return LogsPublisher::publish(&self.writer, sink, logs);
+        };
+        Box::pin(async move {
+            let snapshot = sink.snapshot();
+            let retained = self
+                .writer
+                .directory
+                .retained_named(snapshot.reference.clone())
+                .await
+                .map_err(directory_error)?;
+            let target = checked_target(snapshot, retained, Signal::Logs)?;
+            check_buffered_logs_grant(sink.approved_grant(), &target.binding.project_id)?;
+            // Start the pilot with a dedicated base-schema sink. Reject before broker
+            // acceptance so an unsupported processor cannot leave an undrainable batch.
+            if !target.log_resource_columns.is_empty() {
+                return Err(PublishError::Invalid);
+            }
+            if let Some(message) = pubsub_message::encode(&sink, logs)? {
+                buffer
+                    .publisher
+                    .publish(message)
+                    .await
+                    .map_err(|error| match error {
+                        TransportError::InvalidPayload => PublishError::Invalid,
+                        TransportError::Publish => PublishError::Ambiguous,
+                        _ => PublishError::Unavailable,
+                    })?;
+            }
+            Ok(())
+        })
+    }
+}
+
 impl LogsPublisher for DynamicPublisher {
     fn publish(
         &self,
@@ -439,17 +601,7 @@ impl LogsPublisher for DynamicPublisher {
         Box::pin(async move {
             let snapshot = sink.snapshot();
             let (project, target) = self.target(snapshot, Signal::Logs).await?;
-            let writer = SpiralLogsWriter::new(
-                project,
-                target.binding.branch,
-                target.binding.path,
-                snapshot.installation.clone(),
-                target.table_id,
-            )
-            .map_err(publish_error)?;
-            writer
-                .with_resource_promotions(target.log_resource_columns)
-                .map_err(publish_error)?
+            logs_writer(snapshot, project, target)?
                 .publish(snapshot, &logs)
                 .await
                 .map_err(publish_error)
@@ -556,6 +708,9 @@ pub async fn run_configured_rules_worker(
 ) -> Result<(), RuntimeError> {
     let config =
         RuntimeConfig::read(|name| env::var_os(name))?.ok_or(RuntimeError::Configuration)?;
+    if config.pubsub.is_some() {
+        return Err(RuntimeError::Configuration);
+    }
     let worker = config
         .prometheus_worker
         .as_ref()
@@ -566,6 +721,41 @@ pub async fn run_configured_rules_worker(
         .await
         .map_err(|_| RuntimeError::Deadline)??;
     rules::run(database.rule_directory(), clients, host, shutdown).await;
+    Ok(())
+}
+
+/// Consume the logs pilot subscription with separate subscriber credentials and the
+/// ordinary renewable Spiral installation writer. Startup requires explicit role config.
+pub async fn run_configured_logs_worker(
+    shutdown: impl Future<Output = ()> + Send,
+) -> Result<(), RuntimeError> {
+    let config =
+        RuntimeConfig::read(|name| env::var_os(name))?.ok_or(RuntimeError::Configuration)?;
+    let pubsub = config.pubsub.as_ref().ok_or(RuntimeError::Configuration)?;
+    let PubSubRole::Subscribe { subscription } = &pubsub.role else {
+        return Err(RuntimeError::Configuration);
+    };
+    let http = default_http_client().map_err(|_| RuntimeError::Platform)?;
+    let startup = async {
+        let (database, clients) = connect_runtime(&config, http).await?;
+        let subscriber = PubSubSubscriber::build(
+            subscription,
+            pubsub.emulator.as_deref(),
+            pubsub_worker::MAX_OUTSTANDING_MESSAGES,
+            pubsub_worker::MAX_OUTSTANDING_BYTES,
+        )
+        .await
+        .map_err(|_| RuntimeError::PubSub)?;
+        let publisher = DynamicPublisher {
+            directory: database.directory(),
+            clients,
+        };
+        Ok((subscriber, publisher))
+    };
+    let (subscriber, publisher) = timeout(DEADLINE, startup)
+        .await
+        .map_err(|_| RuntimeError::Deadline)??;
+    pubsub_worker::run(subscriber, publisher, pubsub.sink_id.clone(), shutdown).await;
     Ok(())
 }
 
@@ -618,7 +808,7 @@ async fn connect_runtime(
     }
     .map_err(|_| RuntimeError::Database)?;
     let clients = Arc::new(InstallationClients {
-        application_id: config.application_id.clone(),
+        admission: SpiralInstallationAdmission::new(application, config.application_id.clone()),
         api: config.api.clone(),
         auth: config.auth.clone(),
         scandal: config.scandal.clone(),
@@ -637,6 +827,22 @@ async fn build_with_http(
     config: RuntimeConfig,
     http: ClientWithMiddleware,
 ) -> Result<Router, RuntimeError> {
+    let buffer = match config.pubsub.as_ref() {
+        None => None,
+        Some(pubsub) => {
+            let PubSubRole::Publish { topic } = &pubsub.role else {
+                return Err(RuntimeError::Configuration);
+            };
+            let publisher =
+                PubSubPublisher::build(topic, pubsub.emulator.as_deref(), MAX_PILOT_PUBLISHES)
+                    .await
+                    .map_err(|_| RuntimeError::PubSub)?;
+            Some(BufferedLogs {
+                sink_id: pubsub.sink_id.clone(),
+                publisher,
+            })
+        }
+    };
     let (database, clients) = connect_runtime(&config, http.clone()).await?;
     let directory = database.directory();
     let delegated = DelegatedAuthenticator::new(
@@ -650,7 +856,7 @@ async fn build_with_http(
         &config.origin,
         AppTokenVerifier::new(http, &config.origin, config.auth),
         directory.clone(),
-        DynamicInstallationAdmission(Arc::clone(&clients)),
+        clients.admission.clone(),
     )
     .map_err(|_| RuntimeError::Configuration)?;
     let mut control = ControlPlane::new(delegated, database);
@@ -662,7 +868,10 @@ async fn build_with_http(
     let publisher = DynamicPublisher { directory, clients };
     let intake = intake_router(
         producer,
-        publisher.clone(),
+        LogsIntake {
+            writer: publisher.clone(),
+            buffer,
+        },
         publisher.clone(),
         publisher,
         config.intake_limits,

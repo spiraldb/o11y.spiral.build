@@ -3,6 +3,10 @@
 One observability application installed into a Spiral Organization, with customer-owned
 telemetry, configurable sinks and a native operating experience.
 
+[Open Observability](https://o11y.spiral.build) or read the
+[user guide](https://o11y.spiral.build/docs) to install the Application, create a logs sink,
+connect a stock OpenTelemetry Collector, and explore committed logs.
+
 The clean-sheet implementation is tracked in
 [Epic #1](https://github.com/spiraldb/o11y.spiral.build/issues/1).
 It replaces [the prototype epic](https://github.com/spiraldb/spiraldb/issues/9790).
@@ -40,9 +44,15 @@ stock Collector publication, credential renewal and backend restart through publ
 Real-service checks cover stock Collector -> authenticated intake -> Table publication ->
 independent SDK reads, plus native time/service/severity/sink and literal text filters before
 limits. A sparse record beyond 300 earlier rows is returned with a one-row limit. These checks
-use an explicit installation fixture; human browser OAuth and live delegated-user exploration
-remain separate qualification. Browser rendering has not been checked in the current locked
-and browser-disabled environment.
+use an explicit installation fixture. A separate hosted test verified browser sign-in,
+delegated sink creation, and signed-in search for a log sent by a stock Collector.
+[Hosted smoke and release evidence](https://github.com/spiraldb/o11y.spiral.build/issues/22)
+
+Most sinks publish synchronously before acknowledging intake. One hosted logs pilot can
+acknowledge after Pub/Sub accepts the batch. Its writer groups compatible requests and
+acknowledges Pub/Sub after Catalog publication. The
+[pilot results](https://github.com/spiraldb/o11y.spiral.build/issues/25) cover restart recovery
+and bounded sample traffic.
 
 The sink's [resource string column editor](docs/log-resource-columns-ui.md) configures exact
 resource attributes as native nullable columns for future accepted log requests. Definitions
@@ -54,7 +64,7 @@ limits, including empty strings. Expandable values distinguish nulls from quoted
 show each row's admitting revision beside the selected mapping revision. These source-level
 checks are complemented by the [configured resource data-path proof](docs/resource-runtime-qualification.md):
 seeded mappings pass stock Collector publication and independent installation reads/search.
-Positive delegated-human configuration and query remain unqualified.
+The resource-column editor's delegated browser flow remains a separate qualification.
 
 Writers [adapt to supported nullable column additions](docs/storage-adapter.md#appending-after-nullable-schema-additions)
 on the exact destination Table version, retaining existing native arrays and filling new
@@ -64,13 +74,11 @@ backfills and aligned enrichment remain separate capabilities.
 Each sink starts with logs; enabling traces provisions a stable spans Table in the same
 Project. Trace-ID and service/time searches return bounded committed spans, including explicit
 limits and missing-parent relationships. Native predicates precede result limits; no indexed
-lookup latency or physical scan-cost guarantee is claimed. The app's Collector setup uses the
-stock JWT bearer grant to obtain and refresh a Workload token for its sink. For older Collectors,
-a public SDK Workload-token helper feeds the bearer-file extension. Both the synthetic
-file-rotation test and
-[a live short-token renewal/trace publication test](docs/traces-runtime-qualification.md) pass.
-The latter keeps a stock Collector running beyond the original credential's expiry and verifies
-new non-empty exports through independent SDK reads.
+lookup latency or physical scan-cost guarantee is claimed. The app's Collector setup uses
+stock Contrib 0.165.0 and its JWT bearer grant to obtain and renew a Workload token for
+the exact sink. The [historical trace publication proof](docs/traces-runtime-qualification.md)
+records renewal with the earlier token-file fixture and independent SDK reads of new exports
+after the original credential expired.
 
 Enabling metrics adds one stable points Table for all names, series and five OTLP point
 families. Native fields include exact numeric types, timestamps, identity and typed histogram
@@ -87,8 +95,7 @@ Optional [bounded metric evaluation](docs/metrics-evaluation.md) now connects th
 generated delegated APIs and the public Spiral time-series UI. It supports one explicit raw
 metric with gauge/cumulative sum/classic histogram semantics; unsupported data and exceeded
 budgets fail explicitly. Raw all-family exploration remains available. Rollups, wider Prometheus
-compatibility, tail/pagination, production deployment and operational qualification remain under
-the epic's tasks. No capacity or production availability claim is made.
+compatibility, tail/pagination, and sustained operating limits remain under the epic's tasks.
 
 [Metric alert rules](docs/alert-rules.md) add revisioned definitions, delegated instant previews,
 durable pending/firing/resolved state and a separate bounded installation-authorized worker.
@@ -111,16 +118,16 @@ commands are in [the development reference](docs/development.md). Configure the 
 [the runtime guide](docs/runtime.md), [metric alert rules](docs/alert-rules.md) and browser settings
 in [the web guide](apps/web/README.md).
 
-Development may use a pinned local Spiral checkout through `.upstream/spiraldb`.
-This is an explicit source dependency, not a released SDK. Container builds need a matching
-Linux source build or released artifact. Portable source-build Dockerfiles and owned
-health/static smoke commands are in [the container guide](deploy/container/README.md).
+The web preview and its checks run with public npm dependencies. The Rust backend and
+contract generation currently need the pinned Spiral checkout linked through
+`.upstream/spiraldb`. Portable Linux source-build Dockerfiles and health/static smoke
+commands are in [the container guide](deploy/container/README.md).
 
 Orb Docker is available for integration testing. The platform's temporary local stack is
 started from the selected Spiral source checkout with `./spiraldb/local_up.sh --local`.
 New app integration orchestration belongs under `deploy/local/`.
 
-No GCP deployment is authorized before Monday, 2026-11-09, and renewed login.
+The hosted service uses the [Cloud Run release workflow](deploy/gcp/README.md).
 
 ## Backend development references
 
@@ -140,7 +147,7 @@ No GCP deployment is authorized before Monday, 2026-11-09, and renewed login.
   Its source-specific direct-writer proof is separate from configured promotions and physical
   raw-file preservation.
 - [Collector authentication](docs/collector-credentials.md) covers the stock JWT bearer grant
-  and legacy token-file renewal.
+  and renewal.
 - [Trace storage/search](docs/traces-storage.md): stable spans, typed protocol data and bounded
   native trace-ID or service/time predicates.
 - [Metrics storage](docs/storage-adapter.md#raw-metrics-points) and

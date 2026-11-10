@@ -1,5 +1,6 @@
 //! Delegated resource API implementation. Generated contracts own every wire object.
 mod log_columns;
+mod log_summary;
 use std::ops::Deref;
 use std::time::{Duration, Instant};
 
@@ -20,8 +21,8 @@ use o11y_api::objects::{
     QueryMetricInstantResponse, QueryMetricRangeRequest, QueryMetricRangeResponse,
     SearchLogsRequest, SearchLogsResponse, SearchMetricPointsRequest, SearchMetricPointsResponse,
     SearchTracesRequest, SearchTracesResponse, Sink, SinkId, SinkLifecycle as WireLifecycle,
-    SinkPage, SpanRow, TraceDestination, TraceOrder, TraceTruncation, UpdateAlertRuleRequest,
-    UpdateSinkRequest,
+    SinkPage, SpanRow, SummarizeLogsRequest, SummarizeLogsResponse, TraceDestination, TraceOrder,
+    TraceTruncation, UpdateAlertRuleRequest, UpdateSinkRequest,
 };
 use o11y_auth::{DelegatedAuthError, DelegatedAuthenticator, DelegatedContext};
 use o11y_model::{
@@ -36,8 +37,8 @@ use o11y_storage::{
     ResourceStringFilter, SearchLogsRequest as DomainSearchRequest,
     SearchMetricsRequest as DomainMetricRequest, SearchMetricsResult,
     SearchTracesRequest as DomainTraceRequest, SpiralLogsSearcher, SpiralMetricsSearcher,
-    SpiralTracesSearcher, TraceSearchLimit, TraceSelection, logs_schema, metrics_schema,
-    read_log_detail, traces_schema,
+    SpiralTracesSearcher, SummarizeLogsRequest as DomainSummaryRequest, TraceSearchLimit,
+    TraceSelection, logs_schema, metrics_schema, read_log_detail, traces_schema,
 };
 use spiral::api::scandal::objects::ScandalError;
 use spiral::{Error as SdkError, PublishError, ScanOptions, Table};
@@ -813,6 +814,44 @@ impl ControlPlane {
         .await
         .map_err(|_| domain_error(DomainError::DeadlineExceeded))?
     }
+    async fn summarize_logs_inner(
+        &self,
+        auth_header: AuthHeader,
+        sink_id: SinkId,
+        request: SummarizeLogsRequest,
+    ) -> ControlResult<SummarizeLogsResponse> {
+        let request = log_summary::request(request)?;
+        timeout_at(request.deadline.into(), async {
+            let mut context = self.context(&auth_header).await?;
+            let (named, _) = self.load(&context, sink_id).await?;
+            context.admit_sink(&named.sink.snapshot.reference.id)?;
+            let (binding, destination) = configuration(&named, Signal::Logs)?;
+            let project = context
+                .client()
+                .map_err(auth_error)?
+                .project(&binding.project_id)
+                .map_err(|_| unavailable())?;
+            let summary = SpiralLogsSearcher::new(
+                project,
+                binding.branch.clone(),
+                binding.path.clone(),
+                context.require_installation().map_err(auth_error)?.clone(),
+                destination.table_id.clone(),
+            )
+            .map_err(domain_error)?
+            .with_resource_promotions(named.log_resource_columns.clone())
+            .map_err(domain_error)?
+            .summarize(&named.sink.snapshot, request)
+            .await
+            .map_err(domain_error)?;
+            Ok(log_summary::response(
+                named.sink.snapshot.reference.revision.clone(),
+                summary,
+            ))
+        })
+        .await
+        .map_err(|_| domain_error(DomainError::DeadlineExceeded))?
+    }
 }
 
 #[async_trait]
@@ -1062,6 +1101,16 @@ impl O11yApi for ControlPlane {
         request: SearchLogsRequest,
     ) -> ApiResult<SearchLogsResponse> {
         self.search_logs_inner(auth, id, request)
+            .await
+            .map_err(Into::into)
+    }
+    async fn summarize_logs(
+        &self,
+        auth: AuthHeader,
+        id: SinkId,
+        request: SummarizeLogsRequest,
+    ) -> ApiResult<SummarizeLogsResponse> {
+        self.summarize_logs_inner(auth, id, request)
             .await
             .map_err(Into::into)
     }

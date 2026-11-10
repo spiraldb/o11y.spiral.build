@@ -24,32 +24,14 @@ or custom Collector is needed. Producer Workload, installation, Organization,
 allowlist, current lifecycle and live installation checks are shared across protocols.
 The requested signal must be configured in the checked snapshot.
 
-A stock Collector can use these exporter settings with the
-[renewable credential file](../../docs/collector-credentials.md):
-
-```yaml
-extensions:
-  bearertokenauth/o11y:
-    filename: /var/run/o11y-token/access.token
-exporters:
-  otlp/o11y:
-    endpoint: YOUR_APP_HOST:443
-    auth:
-      authenticator: bearertokenauth/o11y
-    compression: none
-  otlphttp/o11y:
-    endpoint: https://YOUR_APP_ORIGIN/sinks/SINK_UUID
-    auth:
-      authenticator: bearertokenauth/o11y
-    compression: none
-service:
-  extensions: [bearertokenauth/o11y]
-```
-
-Choose one exporter in each enabled logs/traces/metrics pipeline and configure its
-bounded queue and retry policy. The public host must support HTTP/2 for gRPC and enforce TLS,
-raw connection/header limits and header-read timeouts. Local generated-client tests
-use HTTP/2 on loopback. The library does not implement TLS or provision identities.
+Use [the stock Collector JWT bearer recipe](../../docs/collector-credentials.md)
+to configure the Workload and its exact sink audience. For gRPC export to the app,
+use the stock OTLP gRPC exporter at `YOUR_APP_HOST:443` with the same
+`oauth2client/spiral` authenticator and HTTPS sink resource. Choose the exporter
+and bounded queue and retry policy for each enabled signal. The public host must
+support HTTP/2 for gRPC and enforce TLS, raw connection/header limits and
+header-read timeouts. Local generated-client tests use HTTP/2 on loopback.
+The library does not implement TLS or provision identities.
 
 All composed protocols share the configured concurrent-request bound (default 16),
 message byte bound (default 1 MiB) and full request deadline (default 30 seconds).

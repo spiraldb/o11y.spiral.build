@@ -7,6 +7,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { Theme } from "@spiraldb/react/theme";
 import { AuthError } from "@spiraldb/sdk";
@@ -19,6 +20,7 @@ import {
   fixture,
   installation,
   logResponse,
+  openAccountMenu,
   openSinkView,
   platformResponse,
   resetRuntimeFixtures,
@@ -48,14 +50,9 @@ describe("browser-authenticated application", () => {
   it("uses SDK sign-in, waits during restore, and offers recovery after auth failure", async () => {
     const f = fixture({ status: "restoring" });
     show(f.runtime);
-    expect(screen.getByText("Restoring session")).toBeTruthy();
-    expect(
-      (
-        screen.getByRole("button", {
-          name: /Sign in with Spiral/,
-        }) as HTMLButtonElement
-      ).disabled,
-    ).toBe(true);
+    // A restoring session waits on a loading screen, not the signed-out splash.
+    expect(screen.getByText("Loading Spiral Observability…")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Sign in with Spiral/ })).toBeNull();
     act(() => f.emit({ status: "signed-out" }));
     fireEvent.click(
       screen.getByRole("button", { name: /Sign in with Spiral/ }),
@@ -132,10 +129,12 @@ describe("browser-authenticated application", () => {
     expect(new Headers(calls[0][1]?.headers).get("authorization")).toBe(
       "Bearer delegated-user-token",
     );
-    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    fireEvent.click(
+      within(await openAccountMenu()).getByRole("menuitem", { name: "Sign out" }),
+    );
     await waitFor(() => expect(f.signOut).toHaveBeenCalledOnce());
     expect(screen.queryByRole("link", { name: "Configure access" })).toBeNull();
-    expect(screen.getByText("Signed out")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Sign in with Spiral/ })).toBeTruthy();
   });
 
   it("reports a failed callback even when the SDK retains an existing session", async () => {
@@ -224,7 +223,7 @@ describe("browser-authenticated application", () => {
       await pending;
     });
     expect(screen.queryByRole("link", { name: "Configure access" })).toBeNull();
-    expect(screen.getByText("Signed out")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Sign in with Spiral/ })).toBeTruthy();
   });
 
   it("shows installation failures without inventing setup or tenant data", async () => {

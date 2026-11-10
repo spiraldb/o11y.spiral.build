@@ -100,6 +100,7 @@ impl Fixture {
         })));
         let installation = Installation(Arc::new(Mutex::new(Ok(InstallationPermit {
             scope,
+            approved: None,
             expires_at_unix_nanos: now().unwrap() + 600_000_000_000,
         }))));
         let verifier = AppTokenVerifier::new(
@@ -250,6 +251,7 @@ async fn fresh_lifecycle_and_installation_admission_conceal_denials() {
     let scope = f.repo.0.lock().unwrap().snapshot.installation.clone();
     *f.installation.0.lock().unwrap() = Ok(InstallationPermit {
         scope,
+        approved: None,
         expires_at_unix_nanos: 1,
     });
     assert_eq!(f.check(&claims).await, Err(AdmissionError::NotFound));
@@ -321,6 +323,7 @@ impl InstallationAdmission for UpdatingInstallation {
             current.snapshot.destinations[0].table_id = TableId(Uuid::new_v4());
             Ok(InstallationPermit {
                 scope: snapshot.installation.clone(),
+                approved: None,
                 expires_at_unix_nanos: now()? + 60_000_000_000,
             })
         })
@@ -366,11 +369,14 @@ async fn admission_preserves_checked_snapshot_when_current_changes_during_gate()
     assert_ne!(admitted.snapshot().destinations, newer.destinations);
 }
 
+const FIXTURE_INSTALLATION_PATH: &str = "/api/apps/self/installations/inst_fixture";
+const FIXTURE_APPLICATION_BEARER: &str = "local-application-fixture";
+
 fn live_provider(server: &MockServer) -> SpiralInstallationAdmission {
     SpiralInstallationAdmission::new(
         spiral::Client::builder()
             .api_url(server.uri())
-            .bearer_token("local-installation-fixture")
+            .bearer_token(FIXTURE_APPLICATION_BEARER)
             .build()
             .unwrap(),
         ClientId::from("client_o11y"),
@@ -382,7 +388,7 @@ fn installation_details(snapshot: &SinkSnapshot) -> InstallationDetails {
             all: false,
             project_ids: vec![],
         },
-        scopes: vec!["table:write".into()],
+        scopes: vec!["tables:write".into()],
     };
     InstallationDetails {
         api_url: "https://api.example".into(),
@@ -399,9 +405,13 @@ fn installation_details(snapshot: &SinkSnapshot) -> InstallationDetails {
 }
 async fn mount_installation(server: &MockServer, details: InstallationDetails) {
     Mock::given(method("GET"))
-        .and(path("/api/apps/installation"))
-        .and(header("authorization", "Bearer local-installation-fixture"))
+        .and(path(FIXTURE_INSTALLATION_PATH))
+        .and(header(
+            "authorization",
+            format!("Bearer {FIXTURE_APPLICATION_BEARER}"),
+        ))
         .respond_with(ResponseTemplate::new(200).set_body_json(details))
+        .expect(1)
         .mount(server)
         .await;
 }
@@ -416,10 +426,18 @@ async fn live_provider_uses_generated_clients_and_rechecks_revocation() {
     snapshot.destinations.push(metrics);
     let server = MockServer::start().await;
     let provider = live_provider(&server);
-    mount_installation(&server, installation_details(&snapshot)).await;
+    let mut active = installation_details(&snapshot);
+    active
+        .installation
+        .requested
+        .scopes
+        .push("catalog:write".into());
+    let approved = active.installation.approved.clone();
+    mount_installation(&server, active).await;
     let before = now().unwrap();
     let permit = provider.current(&snapshot).await.unwrap();
     assert_eq!(permit.scope, snapshot.installation);
+    assert_eq!(permit.approved, approved);
     assert!(permit.expires_at_unix_nanos >= before + 5_000_000_000);
     assert!(permit.expires_at_unix_nanos <= now().unwrap() + 5_000_000_000);
     assert_eq!(server.received_requests().await.unwrap().len(), 1);
@@ -468,7 +486,7 @@ async fn live_provider_maps_missing_denied_and_dependency_failures_without_detai
     for status in [401, 403, 404, 429, 500, 503] {
         server.reset().await;
         Mock::given(method("GET"))
-            .and(path("/api/apps/installation"))
+            .and(path(FIXTURE_INSTALLATION_PATH))
             .respond_with(
                 ResponseTemplate::new(status).set_body_string("sensitive upstream diagnostic"),
             )

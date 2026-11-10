@@ -59,7 +59,7 @@ afterEach(() => {
   focusManager.setFocused(undefined);
 });
 
-it("imports relative filters without querying, preserves exact empty service, and reevaluates time only on Search", async () => {
+it("imports relative filters and searches them at once, preserving exact empty service and reevaluating time", async () => {
   const f = fixture(signedIn, base);
   show(f.runtime);
   await open();
@@ -76,15 +76,12 @@ it("imports relative filters without querying, preserves exact empty service, an
     ).value,
   );
   await screen.findByText(/View imported/);
-  expect(calls(f)).toHaveLength(count);
-  expect(screen.queryByText("current rows")).toBeNull();
   expect(
     (screen.getByLabelText("Time window") as HTMLSelectElement).value,
   ).toBe("15");
   expect(
     screen.getByPlaceholderText("Exact empty service name"),
   ).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Search logs" }));
   await waitFor(() => expect(calls(f)).toHaveLength(count + 1));
   expect(request(f)).toMatchObject({
     serviceName: "",
@@ -102,7 +99,7 @@ it("imports relative filters without querying, preserves exact empty service, an
   );
 });
 
-it("imports fixed exact bounds as a draft, aborting an old query and ignoring its late rows", async () => {
+it("imports fixed exact bounds, aborting an old query, ignoring its late rows and searching the bounds", async () => {
   const late = deferred<Response>();
   let signal: AbortSignal | undefined;
   const f = fixture(signedIn, async (input, init) => {
@@ -131,15 +128,14 @@ it("imports fixed exact bounds as a draft, aborting an old query and ignoring it
   );
   await screen.findByText(/View imported/);
   expect(signal!.aborted).toBe(true);
-  expect(calls(f)).toHaveLength(1);
-  expect(screen.getByText("Imported time window")).toBeTruthy();
-  expect(screen.getByText("18446744073709551613")).toBeTruthy();
+  expect(
+    (screen.getByLabelText("Time window") as HTMLSelectElement).title,
+  ).toContain("(18446744073709551613–18446744073709551615 ns)");
   await act(async () => {
     late.resolve(Response.json(logResponse([row("retired rows")])));
     await late.promise;
   });
   expect(screen.queryByText("retired rows")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Search logs" }));
   await waitFor(() => expect(calls(f)).toHaveLength(2));
   expect(request(f)).toMatchObject({
     startTimeUnixNano: "18446744073709551613",
@@ -254,6 +250,10 @@ it("drops imported state when current sink permission is lost and does not reviv
     ).value,
   );
   await screen.findByText(/View imported/);
+  await waitFor(() =>
+    expect(calls(f).some((call) => JSON.parse(String(call[1]?.body)).traceId)).toBe(true),
+  );
+  const importedCalls = calls(f).length;
   denied = true;
   await act(async () => {
     focusManager.setFocused(false);
@@ -271,7 +271,9 @@ it("drops imported state when current sink permission is lost and does not reviv
     (screen.getByLabelText("Log trace ID") as HTMLInputElement).value,
   ).toBe("");
   expect(
-    calls(f).every((call) => !JSON.parse(String(call[1]?.body)).traceId),
+    calls(f)
+      .slice(importedCalls)
+      .every((call) => !JSON.parse(String(call[1]?.body)).traceId),
   ).toBe(true);
 });
 
@@ -310,7 +312,7 @@ it("downloads only a validated allowlisted view and refuses an invalid draft", a
   expect(JSON.parse(text)).toEqual({
     schemaVersion: 2,
     sinkId: sink.id,
-    filters: { minimumSeverity: 0, bodyContains: "saved literal", limit: 100 },
+    filters: { minimumSeverity: 0, bodyContains: "saved literal", limit: 2_000 },
     time: { kind: "relative", minutes: 60 },
   });
   expect(text).not.toMatch(

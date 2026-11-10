@@ -20,6 +20,7 @@ use reqwest::{Request as OutboundRequest, Response as OutboundResponse};
 use reqwest_middleware::{
     ClientBuilder as HttpClientBuilder, Middleware, Next as HttpNext, Result as HttpResult,
 };
+use spiral::api::apps::objects::InstallationProjects;
 #[cfg(unix)]
 use spiral::api::apps::objects::{Application as PlatformApplication, ApplicationConfiguration};
 #[cfg(unix)]
@@ -286,7 +287,14 @@ async fn retained_resource_mapping_projects_old_snapshot_against_new_additive_sc
     let publisher = DynamicPublisher {
         directory: database.directory(),
         clients: Arc::new(InstallationClients {
-            application_id: ClientId::from("client_runtime"),
+            admission: SpiralInstallationAdmission::new(
+                Client::builder()
+                    .api_url(platform.uri())
+                    .bearer_token("test-credential-never-sent")
+                    .build()
+                    .unwrap(),
+                ClientId::from("client_runtime"),
+            ),
             api: platform.uri().parse().unwrap(),
             auth: platform.uri().parse().unwrap(),
             scandal: platform.uri().parse().unwrap(),
@@ -451,9 +459,55 @@ async fn retained_resource_mapping_projects_old_snapshot_against_new_additive_sc
 }
 
 #[test]
+fn buffered_logs_require_the_destination_and_every_publication_scope() {
+    let mut grant = InstallationGrant {
+        projects: InstallationProjects {
+            all: false,
+            project_ids: vec!["logs-project".into()],
+        },
+        scopes: [
+            "catalog:read",
+            "catalog:write",
+            "tables:read",
+            "tables:write",
+        ]
+        .map(String::from)
+        .to_vec(),
+    };
+    assert!(check_buffered_logs_grant(Some(&grant), "logs-project").is_ok());
+    assert!(matches!(
+        check_buffered_logs_grant(Some(&grant), "different-project"),
+        Err(PublishError::NotFound)
+    ));
+    assert!(matches!(
+        check_buffered_logs_grant(None, "logs-project"),
+        Err(PublishError::NotFound)
+    ));
+
+    grant.projects.all = true;
+    grant.projects.project_ids.clear();
+    assert!(check_buffered_logs_grant(Some(&grant), "different-project").is_ok());
+    for removed_scope in grant.scopes.clone() {
+        let mut narrowed = grant.clone();
+        narrowed.scopes.retain(|scope| *scope != removed_scope);
+        assert!(matches!(
+            check_buffered_logs_grant(Some(&narrowed), "logs-project"),
+            Err(PublishError::NotFound)
+        ));
+    }
+}
+
+#[test]
 fn renewable_client_cache_is_bounded_without_caching_admission() {
     let cache = InstallationClients {
-        application_id: ClientId::from("client_runtime"),
+        admission: SpiralInstallationAdmission::new(
+            Client::builder()
+                .api_url("https://api.example")
+                .bearer_token("test-credential-never-sent")
+                .build()
+                .unwrap(),
+            ClientId::from("client_runtime"),
+        ),
         api: Url::parse("https://api.example").unwrap(),
         auth: Url::parse("https://auth.example").unwrap(),
         scandal: Url::parse("https://scandal.example").unwrap(),
@@ -528,15 +582,8 @@ fn key_file_permissions_are_checked_before_private_content_is_used() {
 struct ApplicationKeyFixture(PathBuf);
 
 #[cfg(unix)]
-fn fixture_application_jwk() -> String {
-    // Published upstream test fixture.
-    let source = include_str!(
-        "../../../../.upstream/spiraldb/lang/rust/spiral-auth/src/providers/testdata/rsa-private.jwk.json"
-    );
-    let mut key: serde_json::Value = serde_json::from_str(source).unwrap();
-    key["kid"] = "runtime-test-only".into();
-    serde_json::to_string(&key).unwrap()
-}
+// Generated with Node's crypto.generateKeyPairSync for these tests. Never registered with Spiral.
+const APPLICATION_TEST_JWK: &str = include_str!("testdata/application-test-only.jwk.json");
 
 #[cfg(unix)]
 impl ApplicationKeyFixture {
@@ -549,8 +596,7 @@ impl ApplicationKeyFixture {
             .open(&path)
             .unwrap();
         let fixture = Self(path);
-        file.write_all(fixture_application_jwk().as_bytes())
-            .unwrap();
+        file.write_all(APPLICATION_TEST_JWK.as_bytes()).unwrap();
         fixture
     }
 }
@@ -569,7 +615,7 @@ async fn configured_readiness_tracks_database_fault_without_platform_requests() 
     let platform = MockServer::start().await;
     let mut values = configured();
     values.remove("O11Y_APP_JWK_FILE");
-    values.insert("O11Y_APP_JWK_JSON", fixture_application_jwk().into());
+    values.insert("O11Y_APP_JWK_JSON", APPLICATION_TEST_JWK.into());
     values.insert("O11Y_DATABASE_URL", pg.dsn().into());
     for name in [
         "O11Y_PLATFORM_API_URL",

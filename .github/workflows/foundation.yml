@@ -2,10 +2,20 @@ name: Application foundation
 
 on:
   push:
+    branches:
+      - develop
+      - feat/installed-observability
+    tags:
+      - '**'
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('foundation-pr-{0}', github.event.pull_request.number) || format('foundation-run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   web-and-scripts:
@@ -38,10 +48,29 @@ jobs:
       CARGO_PROFILE_TEST_DEBUG: "0"
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && '2' || '1' }}
+          persist-credentials: false
+      - name: Detect changes confined to web source
+        if: github.event_name == 'pull_request'
+        id: diff
+        run: |
+          # Compare the tested merge commit with its base. Treat moves across
+          # the web boundary as a deletion plus an addition. Fall back to the
+          # full checks if the merge or diff is unavailable.
+          if git rev-parse --verify --quiet HEAD^2 >/dev/null &&
+            git diff --quiet --no-renames HEAD^1 HEAD -- . \
+              ':(top,exclude)apps/web/src/**' ':(top,exclude)apps/web/public/**' \
+              ':(top,exclude)apps/web/index.html'; then
+            printf 'ui_only=true\n' >> "$GITHUB_OUTPUT"
+            echo 'Rust and contract checks are skipped because the merge changes only web source or static assets.' >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Read pinned Spiral revision
+        if: steps.diff.outputs.ui_only != 'true'
         id: source
         run: python3 -c 'import json, os; print("revision=" + json.load(open("toolchains/spiral-source.json"))["revision"], file=open(os.environ["GITHUB_OUTPUT"], "a"))'
       - name: Require access to the private development source
+        if: steps.diff.outputs.ui_only != 'true'
         env:
           SPIRAL_SOURCE_READ_TOKEN: ${{ secrets.SPIRAL_SOURCE_READ_TOKEN }}
         run: |
@@ -50,35 +79,49 @@ jobs:
             exit 1
           fi
       - name: Check out private development source
+        if: steps.diff.outputs.ui_only != 'true'
         uses: actions/checkout@v4
         with:
           repository: spiraldb/spiraldb
           ref: ${{ steps.source.outputs.revision }}
           path: .upstream/spiraldb
           token: ${{ secrets.SPIRAL_SOURCE_READ_TOKEN }}
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@master
+        if: steps.diff.outputs.ui_only != 'true'
         with:
           toolchain: nightly-2026-10-23
           components: rustfmt, clippy
       - uses: actions/setup-node@v4
+        if: steps.diff.outputs.ui_only != 'true'
         with:
           node-version-file: .node-version
       - uses: astral-sh/setup-uv@v6
+        if: steps.diff.outputs.ui_only != 'true'
       - name: Check contract bindings
+        if: steps.diff.outputs.ui_only != 'true'
         run: python3 scripts/contracts.py --check
       - uses: actions/setup-go@v6
+        if: steps.diff.outputs.ui_only != 'true'
         with:
           go-version: '1.27.3'
           cache-dependency-path: adapters/prometheus/go.sum
       - name: Check Rust
+        if: steps.diff.outputs.ui_only != 'true'
         run: |
           cargo fmt --check
           cargo test --locked --workspace --all-targets
           cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: Qualify the buffered logs worker against the Pub/Sub emulator
+        if: steps.diff.outputs.ui_only != 'true'
+        run: deploy/local/pubsub-qualification.sh
       - name: Check Rust host against the real reference evaluator
+        if: steps.diff.outputs.ui_only != 'true'
         run: |
           (cd adapters/prometheus && go build -mod=readonly -o "$RUNNER_TEMP/o11y-prometheus" .)
-          O11Y_TEST_PROMETHEUS_WORKER="$RUNNER_TEMP/o11y-prometheus" cargo test --locked -p o11y-query real_worker -- --ignored
+          # Match the earlier workspace feature set so Cargo reuses the test binaries.
+          O11Y_TEST_PROMETHEUS_WORKER="$RUNNER_TEMP/o11y-prometheus" \
+            cargo test --locked --workspace --lib real_worker -- --ignored
 
   local-dependencies:
     runs-on: ubuntu-latest
@@ -129,7 +172,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
-      - name: Qualify live stock Collector token-file rotation
+      - name: Qualify stock Collector JWT bearer grant and renewal
         run: uv run --script scripts/collector_credential_qualification.py
 
   prometheus-worker:
@@ -163,24 +206,18 @@ jobs:
       - prometheus-worker
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    outputs:
-      current: ${{ steps.tip.outputs.current }}
+    permissions:
+      contents: write
     steps:
-      # A late older CI run must not replace the current release waiting to deploy.
-      - name: Check develop before joining the deployment queue
-        id: tip
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          tip=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/develop" --jq '.object.sha')
-          if [[ "$tip" == "$GITHUB_SHA" ]]; then
-            printf 'current=true\n' >> "$GITHUB_OUTPUT"
-          else
-            echo 'A newer develop commit is available. Skipping this release.'
-          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - name: Record the latest qualified develop commit
+        run: bash deploy/gcp/qualify.sh "$GITHUB_SHA"
 
   deploy-gcp:
-    if: needs.release-candidate.outputs.current == 'true'
+    if: github.repository == 'spiraldb/o11y.spiral.build' && github.event_name == 'push' && github.ref == 'refs/heads/develop'
     needs: release-candidate
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -194,27 +231,56 @@ jobs:
     defaults:
       run:
         shell: bash
+    env:
+      GCP_PROJECT: ${{ vars.GCP_PROJECT }}
+      GCP_REGION: ${{ vars.GCP_REGION }}
+      GCP_CLOUD_RUN_SERVICE: ${{ vars.GCP_CLOUD_RUN_SERVICE }}
+      O11Y_PUBLIC_ORIGIN: ${{ vars.O11Y_PUBLIC_ORIGIN }}
+      O11Y_APP_CLIENT_ID: ${{ vars.O11Y_APP_CLIENT_ID }}
     steps:
+      # This job is a wake-up. A replacement pending job reads the same shared ref.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ github.sha }}
-      - name: Check the current develop tip
-        id: current
+          ref: refs/heads/o11y-qualified-develop
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Pin the qualified develop commit
         run: |
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          tip=$(git ls-remote --exit-code origin refs/heads/develop | cut -f1)
-          if [[ "$tip" == "$GITHUB_SHA" ]]; then
-            printf 'deploy=true\n' >> "$GITHUB_OUTPUT"
-          else
-            echo 'A newer develop commit is available. Skipping this release.'
+          ledger_files=$(git ls-tree HEAD)
+          sha=$(git show -s --format=%B HEAD)
+          if [[ -n "$ledger_files" || ! "$sha" =~ ^[a-f0-9]{40}$ ]] ||
+             ! git merge-base --is-ancestor "$sha" refs/remotes/origin/develop; then
+            echo '::error::Expected an empty qualification record naming a commit on develop.'
+            exit 1
           fi
+          git checkout --detach "$sha"
+          printf 'O11Y_RELEASE_SHA=%s\n' "$sha" >> "$GITHUB_ENV"
+          printf 'Pinned qualified develop commit %s.\n' "$sha"
+      - name: Authenticate for rollout preflight
+        id: preflight-auth
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        with:
+          project_id: ${{ vars.GCP_PROJECT }}
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
+          token_format: access_token
+          create_credentials_file: false
+          export_environment_variables: false
+      - name: Set up gcloud
+        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3
+      - name: Check rollout and pull a reusable backend
+        id: preflight
+        env:
+          CLOUDSDK_AUTH_ACCESS_TOKEN: ${{ steps.preflight-auth.outputs.access_token }}
+          GCP_ARTIFACT_REGISTRY: ${{ vars.GCP_ARTIFACT_REGISTRY }}
+        run: python3 deploy/gcp/release.py preflight
       - name: Read pinned Spiral revision
-        if: steps.current.outputs.deploy == 'true'
+        if: steps.preflight.outputs.deploy == 'true' && steps.preflight.outputs.backend == ''
         id: source
         run: |
           python3 -c 'import json, os; print("revision=" + json.load(open("toolchains/spiral-source.json"))["revision"], file=open(os.environ["GITHUB_OUTPUT"], "a"))'
       - name: Check out private development source
-        if: steps.current.outputs.deploy == 'true'
+        if: steps.preflight.outputs.deploy == 'true' && steps.preflight.outputs.backend == ''
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: spiraldb/spiraldb
@@ -222,27 +288,15 @@ jobs:
           path: .upstream/spiraldb
           token: ${{ secrets.SPIRAL_SOURCE_READ_TOKEN }}
           persist-credentials: false
-      - name: Build and smoke-test both Linux images
-        if: steps.current.outputs.deploy == 'true'
-        id: tested
+      - name: Prepare and smoke-test the Linux image pair
+        if: steps.preflight.outputs.deploy == 'true'
         env:
-          GCP_PROJECT: ${{ vars.GCP_PROJECT }}
-          GCP_REGION: ${{ vars.GCP_REGION }}
-          GCP_CLOUD_RUN_SERVICE: ${{ vars.GCP_CLOUD_RUN_SERVICE }}
           GCP_ARTIFACT_REGISTRY: ${{ vars.GCP_ARTIFACT_REGISTRY }}
-          GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
-          GCP_DEPLOY_SERVICE_ACCOUNT: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
-          O11Y_PUBLIC_ORIGIN: ${{ vars.O11Y_PUBLIC_ORIGIN }}
-          O11Y_APP_CLIENT_ID: ${{ vars.O11Y_APP_CLIENT_ID }}
           O11Y_PLATFORM_API_URL: ${{ vars.O11Y_PLATFORM_API_URL }}
           O11Y_PLATFORM_AUTH_URL: ${{ vars.O11Y_PLATFORM_AUTH_URL }}
           O11Y_PLATFORM_RESOURCE_URL: ${{ vars.O11Y_PLATFORM_RESOURCE_URL }}
+          O11Y_REUSED_BACKEND: ${{ steps.preflight.outputs.backend }}
         run: |
-          : "${GCP_PROJECT:?Set GCP_PROJECT in the gcp environment}"
-          : "${GCP_REGION:?Set GCP_REGION in the gcp environment}"
-          : "${GCP_CLOUD_RUN_SERVICE:?Set GCP_CLOUD_RUN_SERVICE in the gcp environment}"
-          : "${GCP_WORKLOAD_IDENTITY_PROVIDER:?Set GCP_WORKLOAD_IDENTITY_PROVIDER in the gcp environment}"
-          : "${GCP_DEPLOY_SERVICE_ACCOUNT:?Set GCP_DEPLOY_SERVICE_ACCOUNT in the gcp environment}"
           if [[ ! "$GCP_ARTIFACT_REGISTRY" =~ ^[a-z0-9-]+-docker\.pkg\.dev/[a-z0-9-]+/[a-z0-9-]+$ ]]; then
             echo '::error::Set GCP_ARTIFACT_REGISTRY to LOCATION-docker.pkg.dev/PROJECT/REPOSITORY.'
             exit 1
@@ -251,72 +305,62 @@ jobs:
             echo '::error::Use an Artifact Registry repository in the target project and region.'
             exit 1
           fi
-          : "${O11Y_PUBLIC_ORIGIN:?Set O11Y_PUBLIC_ORIGIN in the gcp environment}"
-          : "${O11Y_APP_CLIENT_ID:?Set O11Y_APP_CLIENT_ID in the gcp environment}"
           : "${O11Y_PLATFORM_API_URL:?Set O11Y_PLATFORM_API_URL in the gcp environment}"
           : "${O11Y_PLATFORM_AUTH_URL:?Set O11Y_PLATFORM_AUTH_URL in the gcp environment}"
           : "${O11Y_PLATFORM_RESOURCE_URL:?Set O11Y_PLATFORM_RESOURCE_URL in the gcp environment}"
-          spiral_context="$RUNNER_TEMP/spiral-linux-source"
-          python3 deploy/container/prepare_spiral_context.py .upstream/spiraldb "$spiral_context"
-          backend="o11y-backend:$GITHUB_SHA"
-          web="o11y-web:$GITHUB_SHA"
-          docker buildx build --load --platform linux/amd64 \
-            --build-context "spiral-source=$spiral_context" \
-            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
-            -f deploy/container/backend.Dockerfile -t "$backend" .
+          backend="$O11Y_REUSED_BACKEND"
+          if [[ -z "$backend" ]]; then
+            spiral_context="$RUNNER_TEMP/spiral-linux-source"
+            python3 deploy/container/prepare_spiral_context.py .upstream/spiraldb "$spiral_context"
+            backend="o11y-backend:$O11Y_RELEASE_SHA"
+            docker buildx build --load --platform linux/amd64 \
+              --build-context "spiral-source=$spiral_context" \
+              --label "org.opencontainers.image.revision=$O11Y_RELEASE_SHA" \
+              -f deploy/container/backend.Dockerfile -t "$backend" .
+            docker run --rm --network none --entrypoint /bin/sh "$backend" \
+              -ec 'test ! -e /usr/local/bin/o11y-renew-collector-token'
+          else
+            printf 'Reusing serving backend %s.\n' "$backend"
+          fi
+          web="o11y-web:$O11Y_RELEASE_SHA"
           docker buildx build --load --platform linux/amd64 \
             --build-arg "VITE_SPIRAL_CLIENT_ID=$O11Y_APP_CLIENT_ID" \
             --build-arg "VITE_SPIRAL_API_URL=$O11Y_PLATFORM_API_URL" \
             --build-arg "VITE_SPIRAL_AUTH_URL=$O11Y_PLATFORM_AUTH_URL" \
             --build-arg "VITE_SPIRAL_RESOURCE_URL=$O11Y_PLATFORM_RESOURCE_URL" \
             --build-arg "VITE_O11Y_ORIGIN=$O11Y_PUBLIC_ORIGIN" \
-            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.revision=$O11Y_RELEASE_SHA" \
             -f deploy/container/web.Dockerfile -t "$web" .
           python3 deploy/container/smoke.py --backend "$backend" --web "$web"
-          tip=$(git ls-remote --exit-code origin refs/heads/develop | cut -f1)
-          if [[ "$tip" == "$GITHUB_SHA" ]]; then
-            printf 'deploy=true\n' >> "$GITHUB_OUTPUT"
-          else
-            echo 'A newer develop commit arrived during the build. Skipping publication.'
-          fi
-      - name: Authenticate to Google Cloud
-        if: steps.tested.outputs.deploy == 'true'
+      - name: Refresh Google Cloud authentication after the build
+        if: steps.preflight.outputs.deploy == 'true'
         uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
         with:
           project_id: ${{ vars.GCP_PROJECT }}
           workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
           service_account: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
-      - name: Set up gcloud
-        if: steps.tested.outputs.deploy == 'true'
-        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3
       - name: Publish and resolve the image pair
-        if: steps.tested.outputs.deploy == 'true'
+        if: steps.preflight.outputs.deploy == 'true'
         id: images
         env:
           GCP_ARTIFACT_REGISTRY: ${{ vars.GCP_ARTIFACT_REGISTRY }}
+          O11Y_REUSED_BACKEND: ${{ steps.preflight.outputs.backend }}
         run: |
           gcloud auth configure-docker "${GCP_ARTIFACT_REGISTRY%%/*}" --quiet
           for image in backend web; do
-            repository="$GCP_ARTIFACT_REGISTRY/o11y-$image"
-            tag="$repository:$GITHUB_SHA"
-            docker tag "o11y-$image:$GITHUB_SHA" "$tag"
-            docker push "$tag"
-            digest=$(docker buildx imagetools inspect "$tag" --format '{{.Manifest.Digest}}')
-            if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-              echo '::error::Artifact Registry did not return an immutable image digest.'
-              exit 1
+            if [[ "$image" == backend && -n "$O11Y_REUSED_BACKEND" ]]; then
+              printf 'backend=%s\n' "$O11Y_REUSED_BACKEND" >> "$GITHUB_OUTPUT"
+              continue
             fi
-            printf '%s=%s@%s\n' "$image" "$repository" "$digest" >> "$GITHUB_OUTPUT"
+            repository="$GCP_ARTIFACT_REGISTRY/o11y-$image"
+            published=$(bash deploy/gcp/publish-image.sh \
+              "o11y-$image:$O11Y_RELEASE_SHA" "$repository" "$O11Y_RELEASE_SHA")
+            printf '%s=%s\n' "$image" "$published" >> "$GITHUB_OUTPUT"
           done
       - name: Roll out the matching Cloud Run revision
-        if: steps.tested.outputs.deploy == 'true'
+        if: steps.preflight.outputs.deploy == 'true'
         env:
-          GCP_PROJECT: ${{ vars.GCP_PROJECT }}
-          GCP_REGION: ${{ vars.GCP_REGION }}
-          GCP_CLOUD_RUN_SERVICE: ${{ vars.GCP_CLOUD_RUN_SERVICE }}
-          GITHUB_TOKEN: ${{ github.token }}
-          O11Y_PUBLIC_ORIGIN: ${{ vars.O11Y_PUBLIC_ORIGIN }}
-          O11Y_APP_CLIENT_ID: ${{ vars.O11Y_APP_CLIENT_ID }}
           O11Y_BACKEND_IMAGE: ${{ steps.images.outputs.backend }}
           O11Y_WEB_IMAGE: ${{ steps.images.outputs.web }}
+          O11Y_REUSED_BACKEND_REVISION: ${{ steps.preflight.outputs.backend_revision }}
         run: python3 deploy/gcp/release.py

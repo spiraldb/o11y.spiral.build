@@ -136,10 +136,7 @@ it("rejects invalid trace IDs without calling the API", async () => {
   const f = fixture(signedIn, (input) => withSink(input));
   show(f.runtime);
   await openSinkView("Traces");
-  await screen.findByLabelText("Trace search");
-  fireEvent.change(screen.getByLabelText("Trace search"), {
-    target: { value: "id" },
-  });
+  await screen.findByLabelText("Trace ID");
   fireEvent.change(screen.getByLabelText("Trace ID"), {
     target: { value: "0".repeat(32) },
   });
@@ -241,10 +238,7 @@ it("keeps window results table-only and waterfall paging does not request more d
   );
   show(f.runtime);
   await openSinkView("Traces");
-  await screen.findByLabelText("Trace search");
-  fireEvent.change(screen.getByLabelText("Trace search"), {
-    target: { value: "id" },
-  });
+  await screen.findByLabelText("Trace ID");
   fireEvent.change(screen.getByLabelText("Trace ID"), {
     target: { value: id },
   });
@@ -257,8 +251,8 @@ it("keeps window results table-only and waterfall paging does not request more d
       String(input).endsWith("/traces/lookup"),
     ),
   ).toHaveLength(1);
-  fireEvent.change(screen.getByLabelText("Trace search"), {
-    target: { value: "window" },
+  fireEvent.change(screen.getByLabelText("Trace ID"), {
+    target: { value: "" },
   });
   fireEvent.click(screen.getByRole("button", { name: "Search spans" }));
   await waitFor(() =>

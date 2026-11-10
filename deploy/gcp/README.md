@@ -100,16 +100,38 @@ federated repository principal set Workload Identity User on the deploy account.
 
 ## Automatic rollout
 
-A `develop` push is eligible after the six foundation checks pass. The workflow checks the
-branch tip before joining the deployment slot and rechecks it before building, publishing,
-staging and promoting. GitHub retains one active and one pending deployment job. An eligible
-new run can replace the pending run. The active job finishes any traffic update it started.
+A `develop` push qualifies after all six foundation checks pass. A short job records the
+qualified source in the fast-forward-only `o11y-qualified-develop` branch. The branch contains
+metadata-only commits, so out-of-order CI completions can record progress without moving the
+qualified source backwards or updating workflow files.
+
+GitHub retains one active deployment job and one pending job. When a job starts, it reads the
+latest qualified source and pins it for the entire build and rollout. New qualified commits can
+replace the pending job while the active release runs to completion. The pending job can pick up
+a newer qualified source even if an older CI run queued it.
 [GitHub Actions concurrency](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency).
 
-The job builds and smoke-tests both images, then stages their digests in a tagged revision
-with zero service traffic. It checks the tagged revision's database readiness and docs before
-switching traffic. If the public-origin smoke fails, it restores the prior exact revision
-provided no other actor has changed the service.
+The deploy job reads the exact revision serving 100% of traffic. If it already serves the
+qualified source, the job checks public readiness and docs and skips the build. It requires
+a forward Git ancestry relationship before building or staging a newer source. New revisions
+record their full release SHA in `o11y-release-sha`, which the job verifies on the candidate
+revision before promotion. Previously deployed revisions resolve their recorded short SHA
+against Git history.
+
+Leave the qualification branch managed by CI. If a run stops after qualification but before
+a deployment job queues, rerun that workflow to queue the latest qualified source.
+
+When changes are limited to `apps/web/index.html` and files under `apps/web/src/` or
+`apps/web/public/`, the job can reuse the exact Linux/amd64 backend digest from the revision
+serving 100% of traffic. It requires the reviewed backend build recipe and compares the pinned
+source with the build commit recorded in the image. Changes outside those paths or an
+unverifiable serving image or provenance require both images to be built.
+
+The job always builds web and smoke-tests the pair before publishing. It rechecks any reused
+backend against the serving revision before staging the pair in a tagged revision with zero
+service traffic. It checks the tagged revision's database readiness and docs before switching
+traffic. If the public-origin smoke fails, it restores the prior exact revision provided no
+other actor has changed the service.
 
 Run schema changes as a separate maintenance operation with a database backup and a compatible
 recovery plan. An automatic release whose migration ledger differs fails candidate startup

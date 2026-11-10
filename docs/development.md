@@ -15,39 +15,63 @@ Local setup needs no GCP credentials and performs
 no GCP deployment. Browser sign-in/rendering and deployed production behavior require their
 own qualification.
 
-## Prepare dependencies
+## Preview and test the web client
 
-Use the pinned Rust toolchain, Node version in `.node-version`, npm version in
-`package.json`, Python 3, and uv. The source pin is
+From the app repository root, use the Node version in `.node-version` and the npm
+version in `package.json`.
+
+```sh
+npm ci
+npm run dev
+```
+
+Open `http://127.0.0.1:5183/docs` to preview the install, sink setup, Collector, and
+log exploration guide. This preview and the web checks below use the checked-in
+TypeScript client and public npm packages. They work without a Spiral source
+checkout, a running backend, or an Application registration.
+
+```sh
+npm run typecheck
+npm test
+npm run build
+```
+
+## Prepare the Rust backend and contract tools
+
+Use the pinned Rust toolchain in `rust-toolchain.toml`, the Node and npm versions
+above, Python 3.12 or newer, and uv. Backend builds and contract regeneration
+currently require access to the private Spiral source revision in
 `toolchains/spiral-source.json`.
 
 ```sh
 python3 scripts/setup-spiral.py --source /path/to/spiraldb
-npm ci
 python3 scripts/contracts.py --check
 ```
 
 The supplied Spiral checkout must have the pinned revision and no tracked changes.
 The setup and generation commands reject dirty source by default; a matching HEAD
-alone is insufficient. It is linked into
-ignored `.upstream/spiraldb` and is never changed by the setup script. Alternatively,
-`python3 scripts/setup-spiral.py --clone` prepares a separate pinned clone. Access
-to the currently private source repository is required. A fork with access can
-provide its own authorized source checkout without changing application code.
+alone is insufficient. The setup script links the checkout at ignored
+`.upstream/spiraldb` and leaves the checkout untouched. Alternatively,
+`python3 scripts/setup-spiral.py --clone` prepares a separate pinned clone if Git
+can access the private repository.
 
 The Rust workspace explicitly excludes the source checkout so Cargo uses the
-dependency's own workspace metadata. Generic contract transport packaging is a
-release dependency tracked in
-[spiraldb/spiraldb#9828](https://github.com/spiraldb/spiraldb/issues/9828).
+dependency's own workspace metadata. Version 0.1.14 of the Spiral Rust SDK and
+`spiral-contract` is published. A source-free build of the app used staged packages
+in the [release rehearsal](https://github.com/spiraldb/o11y.spiral.build/issues/22).
+A full development setup using published dependencies still needs the public Axum
+transport and versioned generator bundle tracked in
+[Spiral #9828](https://github.com/spiraldb/spiraldb/issues/9828) and
+[PR #9861](https://github.com/spiraldb/spiraldb/pull/9861).
 
 ## Run the application
 
 ```sh
-cargo run -p o11y
+cargo run --locked -p o11y
 ```
 
 The default address is `127.0.0.1:8080`. Set `O11Y_BIND` to change it. A separate
-terminal runs the browser UI:
+terminal runs the browser UI after `npm ci`:
 
 ```sh
 npm run dev
@@ -104,9 +128,6 @@ uv run --isolated --no-project --with opentelemetry-proto==1.38.0 python -m unit
 cargo fmt --check
 cargo test --locked --workspace
 cargo clippy --locked --workspace --all-targets -- -D warnings
-npm run typecheck
-npm test
-npm run build
 ```
 
 At a virtual workspace root, `cargo fmt` covers the application members. Avoid
@@ -118,13 +139,21 @@ uses an ephemeral loopback port and the generated client against the generated
 server. The TypeScript suite explicitly limits discovery to application packages,
 excluding the linked upstream checkout.
 
-The foundation workflow is `.github/workflows/foundation.yml`. Its `web-and-scripts`
-job needs no private source credential. Its `rust-and-contracts` job checks out the
-pinned private development source separately and requires a read-only
+The foundation workflow is `.github/workflows/foundation.yml`. It runs on pull
+requests, pushes to `develop` and `feat/installed-observability`, and tag pushes.
+Open a draft PR for branch feedback or run the workflow manually for full checks.
+On a PR that changes only web source or static assets (`apps/web/src/`,
+`apps/web/public/`, and `apps/web/index.html`), the Rust job skips backend setup
+and checks; the web, script, and other CI jobs still run. Pushes to `develop` run
+the full suite before qualifying a release.
+
+The `web-and-scripts` job needs no private source credential. When the Rust job
+runs its full checks, it checks out the pinned private source and requires a read-only
 `SPIRAL_SOURCE_READ_TOKEN` Actions secret with access to `spiraldb/spiraldb`.
 The ordinary repository token cannot read that repository. The Rust job fails
-explicitly when the credential is absent, including fork pull requests that do
-not receive repository secrets. Do not copy personal developer credentials into
-repository secrets. Release packaging in #9828 must remove this private source
-prerequisite for an independently buildable public fork. Local results do not imply
-the workflow has run or that this CI credential has been configured.
+explicitly when the full checks need the credential and it is absent, including
+fork pull requests that do not receive repository secrets. Do not copy personal
+developer credentials into repository secrets. Release packaging in #9828 must
+remove this private source prerequisite for an independently buildable public
+fork. Local results do not imply the workflow has run or that this CI credential
+has been configured.

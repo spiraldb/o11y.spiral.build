@@ -16,6 +16,7 @@ import {
   openSinkView,
   signedIn,
   sink,
+  openSettingsSection,
 } from "./test-support.tsx";
 
 it("preserves binary64 exceptional values and signed zero without a JSON number conversion", () => {
@@ -140,7 +141,9 @@ it("enables metrics at the current revision and adds its standard Collector pipe
   await waitFor(() =>
     expect(screen.queryByRole("button", { name: "Enable metrics" })).toBeNull(),
   );
-  expect(document.querySelector(".collector-setup pre")?.textContent).toContain(
+  await openSettingsSection("Collector");
+  await screen.findByRole("heading", { name: "Collector setup" });
+  expect(document.querySelector(".collector-setup pre.collector-config")?.textContent).toContain(
     "    metrics:",
   );
   await openSinkView("Metrics");

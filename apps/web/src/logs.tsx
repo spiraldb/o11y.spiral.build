@@ -12,13 +12,26 @@ import {
   Callout,
   Field,
   NativeSelect,
+  Skeleton,
   TextField,
 } from "@spiraldb/react/controls";
+
+import {
+  LogMessage,
+  LogSeverity,
+  LogTable,
+  severityLabel,
+  type LogLines,
+} from "./log-table.tsx";
+import { LogFacets, LogVolume } from "./log-summary.tsx";
+import { QueryField, TimeRange, type QueryToken } from "./query-bar.tsx";
+import { PageActions } from "./shell.tsx";
 
 import type { BrowserRuntime } from "./auth.ts";
 import { errorMessage } from "./errors.ts";
 import { LogOtlpDetails } from "./log-otlp.tsx";
 import { bestLogTime } from "./log-time.ts";
+import { MAX_LOG_SEARCH_ROWS } from "./log-search-limits.ts";
 import { validateResourceFilters } from "./log-resource-filters.ts";
 import {
   exportLogView,
@@ -48,6 +61,9 @@ export interface LogFilters {
   limit: string;
   resourceFilters?: Objects.O11yLogResourceFilter[];
 }
+/** Pause after typing before the edit runs as a search. */
+const TYPING_DELAY_MS = 400;
+
 export const initialFilters: LogFilters = {
   minutes: "60",
   service: undefined,
@@ -55,7 +71,7 @@ export const initialFilters: LogFilters = {
   spanId: "",
   severity: "0",
   body: "",
-  limit: "100",
+  limit: String(MAX_LOG_SEARCH_ROWS),
 };
 
 export function searchRequest(
@@ -64,8 +80,10 @@ export function searchRequest(
   timeWindow?: LogTimeWindow,
 ): Objects.O11ySearchLogsRequest {
   const limit = Number(filters.limit);
-  if (!Number.isInteger(limit) || limit < 1 || limit > 1000)
-    throw new Error("Choose a row limit from 1 to 1,000.");
+  if (!Number.isInteger(limit) || limit < 1 || limit > MAX_LOG_SEARCH_ROWS)
+    throw new Error(
+      `Choose a row limit from 1 to ${MAX_LOG_SEARCH_ROWS.toLocaleString("en-US")}.`,
+    );
   const minutes = Number(filters.minutes);
   if (
     !timeWindow &&
@@ -166,13 +184,14 @@ export function LogsExplorer({
   const [correlationNotes, setCorrelationNotes] = useState(
     initialCorrelation?.notes ?? [],
   );
-  const [windowContext, setWindowContext] = useState<"correlation" | "import">(
+  const [windowContext, setWindowContext] = useState<"correlation" | "import" | "zoom">(
     "correlation",
   );
   const [viewMessage, setViewMessage] = useState<string>();
   const [viewError, setViewError] = useState<string>();
   const importGeneration = useRef(0);
   const advancedFilters = useRef<HTMLDetailsElement>(null);
+  const formId = useId();
   const recordTrigger = useRef<HTMLButtonElement>(null);
   const recordHeading = useRef<HTMLHeadingElement>(null);
   const [selectedRecord, setSelectedRecord] = useState<
@@ -188,6 +207,25 @@ export function LogsExplorer({
     Objects.O11yLogResourceColumn[]
   >([]);
   const [validation, setValidation] = useState<string>();
+  /** Delay before an edit runs as a new search; undefined when no edit is waiting. */
+  const [autoSearch, setAutoSearch] = useState<number>();
+  useEffect(() => {
+    if (autoSearch === undefined) return;
+    const timer = setTimeout(() => {
+      setAutoSearch(undefined);
+      try {
+        setSelection({
+          request: searchRequest(filters, Date.now(), timeWindow),
+          invocation: crypto.randomUUID(),
+        });
+      } catch (error) {
+        setValidation(
+          error instanceof Error ? error.message : "Check the search filters.",
+        );
+      }
+    }, autoSearch);
+    return () => clearTimeout(timer);
+  }, [filters, timeWindow, autoSearch]);
   const results = useScopedQuery(
     ["logs", sink.id, selection],
     (signal) => runtime.api.searchLogs(sink.id, selection!.request, { signal }),
@@ -205,20 +243,30 @@ export function LogsExplorer({
   };
   const changeResourceFilters = (
     resourceFilters: Objects.O11yLogResourceFilter[],
+    delay = TYPING_DELAY_MS,
   ) => {
     importGeneration.current++;
     setViewMessage(undefined);
     onCorrelationRetired?.();
+    // An edit retires the current read at once; the new search runs after the delay.
     setSelection(undefined);
+    setAutoSearch(delay);
     clearRecord();
     setValidation(undefined);
     setFilters((previous) => ({ ...previous, resourceFilters }));
   };
-  const change = (field: keyof LogFilters, value: string) => {
+  /** Choices apply at once; typed text applies after a short pause. */
+  const change = (
+    field: keyof LogFilters,
+    value: string,
+    delay = field === "minutes" || field === "severity" ? 0 : TYPING_DELAY_MS,
+  ) => {
     importGeneration.current++;
     setViewMessage(undefined);
     onCorrelationRetired?.();
+    // An edit retires the current read at once; the new search runs after the delay.
     setSelection(undefined);
+    setAutoSearch(delay);
     clearRecord();
     setValidation(undefined);
     if (field === "minutes") setTimeWindow(undefined);
@@ -232,6 +280,7 @@ export function LogsExplorer({
     setViewMessage(undefined);
     onCorrelationRetired?.();
     setSelection(undefined);
+    setAutoSearch(0);
     clearRecord();
     setValidation(undefined);
     setTimeWindow(undefined);
@@ -240,6 +289,7 @@ export function LogsExplorer({
   const submit = (event: FormEvent) => {
     event.preventDefault();
     importGeneration.current++;
+    setAutoSearch(undefined);
     setValidation(undefined);
     try {
       clearRecord();
@@ -277,6 +327,7 @@ export function LogsExplorer({
     const generation = ++importGeneration.current;
     onCorrelationRetired?.();
     setSelection(undefined);
+    setAutoSearch(undefined);
     clearRecord();
     setValidation(undefined);
     setViewError(undefined);
@@ -287,6 +338,7 @@ export function LogsExplorer({
       const json = await file.text();
       if (generation !== importGeneration.current) return;
       const draft = logViewDraft(importLogView(json, sink.id));
+      setAutoSearch(0);
       setFilters(draft.filters);
       if (advancedFilters.current && countAdvancedFilters(draft.filters))
         advancedFilters.current.open = true;
@@ -294,7 +346,7 @@ export function LogsExplorer({
       setWindowContext("import");
       setCorrelationNotes([]);
       setViewMessage(
-        "View imported. Review the filters, then Search logs to run it.",
+        "View imported.",
       );
     } catch (error) {
       if (generation === importGeneration.current)
@@ -323,7 +375,6 @@ export function LogsExplorer({
       : undefined;
   const inspectedRow =
     inspectedIndex === undefined ? undefined : data?.rows[inspectedIndex];
-  const advancedCount = countAdvancedFilters(filters);
   useEffect(() => {
     if (inspectedIndex !== undefined) recordHeading.current?.focus();
   }, [inspectedIndex, selectedRecord]);
@@ -332,248 +383,291 @@ export function LogsExplorer({
     clearRecord();
     trigger?.focus();
   };
+  const summary = useScopedQuery(
+    ["logs-summary", sink.id, selection],
+    (signal) =>
+      runtime.api.summarizeLogs(sink.id, summaryRequest(selection!.request), {
+        signal,
+      }),
+    selection !== undefined,
+    explicitQueryPolicy,
+  );
+  // A response without the summary's shape is reported as unavailable, not drawn.
+  const summaryData =
+    summary.data &&
+    Array.isArray(summary.data.buckets) &&
+    typeof summary.data.matchedRows === "number"
+      ? summary.data
+      : undefined;
+  const summaryError = summary.isError
+    ? errorMessage(summary.error)
+    : summary.data && !summaryData
+      ? "The summary response was not recognized."
+      : undefined;
+  const [lines, setLines] = useState<LogLines>("one");
+  const results$ = useRef<HTMLDivElement>(null);
+  /** Apply a facet or zoom immediately: a deliberate click is a new search. */
+  const searchWith = (next: LogFilters, nextWindow: LogTimeWindow | undefined) => {
+    importGeneration.current++;
+    setAutoSearch(undefined);
+    setViewMessage(undefined);
+    onCorrelationRetired?.();
+    clearRecord();
+    setValidation(undefined);
+    setFilters(next);
+    setTimeWindow(nextWindow);
+    try {
+      setSelection({
+        request: searchRequest(next, Date.now(), nextWindow),
+        invocation: crypto.randomUUID(),
+      });
+    } catch (error) {
+      setSelection(undefined);
+      setValidation(
+        error instanceof Error ? error.message : "Check the search filters.",
+      );
+    }
+  };
+  const inspect = (index: number | undefined, trigger?: HTMLElement) => {
+    const row = index === undefined ? undefined : data?.rows[index];
+    if (index === undefined || !selection || !data || !row) {
+      closeRecord();
+      return;
+    }
+    if (trigger) recordTrigger.current = trigger as HTMLButtonElement;
+    setSelectedRecord({
+      invocation: selection.invocation,
+      commitId: data.commitId,
+      versionId: data.versionId,
+      rowId: row.rowId,
+      index,
+    });
+  };
+  const step = (delta: number) => {
+    if (inspectedIndex === undefined || !data) return;
+    const next = inspectedIndex + delta;
+    if (next < 0 || next >= data.rows.length) return;
+    recordTrigger.current = null;
+    inspect(next);
+  };
+  const openFilters = () => {
+    if (advancedFilters.current) advancedFilters.current.open = true;
+  };
+  const tokens = filterTokens(filters, {
+    change: (field, value) => change(field, value, 0),
+    removeResourceFilter: (index) =>
+      changeResourceFilters(
+        (filters.resourceFilters ?? []).filter(
+          (_value, position) => position !== index,
+        ),
+        0,
+      ),
+  });
   return (
     <section
       className="signal-explorer log-explorer"
       aria-labelledby="logs-heading"
     >
-      <div className="section-heading log-explorer-heading">
-        <h2 id="logs-heading" ref={heading} tabIndex={-1}>
-          Explore logs
-        </h2>
-        <span className="hint">Committed logs</span>
-      </div>
-      <form
-        className="explorer-filters log-search-form"
-        onSubmit={submit}
-        noValidate
-      >
-        <div className="log-search-primary">
-          <Field label="Body contains">
-            <TextField
-              value={filters.body}
-              onChange={(event) => change("body", event.target.value)}
-              placeholder="Literal message text"
-              aria-description="Literal, case-sensitive text"
-            />
-          </Field>
-          <Field label="Service name">
-            <TextField
-              aria-description="Exact and case sensitive. Whitespace is preserved."
-              value={filters.service ?? ""}
-              onChange={(event) => change("service", event.target.value)}
-              placeholder={
-                filters.service === ""
-                  ? "Exact empty service name"
-                  : "All services"
-              }
-            />
-          </Field>
-          <Field label="Minimum severity">
-            <NativeSelect
-              value={filters.severity}
-              onChange={(event) => change("severity", event.target.value)}
-            >
-              <option value="0">Any severity</option>
-              <option value="1">Trace</option>
-              <option value="5">Debug</option>
-              <option value="9">Info</option>
-              <option value="13">Warn</option>
-              <option value="17">Error</option>
-              <option value="21">Fatal</option>
-            </NativeSelect>
-          </Field>
-          <Field label="Time window">
-            <NativeSelect
-              value={timeWindow ? "correlation" : filters.minutes}
-              onChange={(event) => change("minutes", event.target.value)}
-            >
-              {timeWindow ? (
-                <option value="correlation">
-                  {windowContext === "import"
-                    ? "Imported fixed window"
-                    : "From selected trace or span"}
-                </option>
-              ) : null}
-              <option value="15">Last 15 minutes</option>
-              <option value="60">Last hour</option>
-              <option value="360">Last 6 hours</option>
-              <option value="1440">Last 24 hours</option>
-            </NativeSelect>
-          </Field>
-          <Button type="submit" variant="primary">
-            Search logs
-          </Button>
-        </div>
-        <div className="log-search-tools">
-          {filters.service === "" ? (
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={() => change("service", "")}
-            >
-              Use all services
-            </Button>
-          ) : null}
-          <details className="log-disclosure" ref={advancedFilters}>
-            <summary>
-              Advanced filters
-              {advancedCount ? (
-                <span className="log-filter-count">{advancedCount} active</span>
-              ) : null}
-            </summary>
-            <div className="log-disclosure-content">
-              <div className="log-advanced-grid">
-                <Field
-                  label="Log trace ID"
-                  hint="Optional exact trace ID: 32 hexadecimal characters."
+      <h2 id="logs-heading" ref={heading} tabIndex={-1} className="sr-only">
+        Explore logs
+      </h2>
+      <form id={formId} className="query-row" onSubmit={submit} noValidate>
+        <QueryField tokens={tokens} onEdit={openFilters}>
+          <input
+            aria-label="Body contains"
+            aria-description="Literal, case-sensitive text"
+            value={filters.body}
+            onChange={(event) => change("body", event.target.value)}
+            placeholder="Search message text"
+            spellCheck={false}
+          />
+        </QueryField>
+        <details className="log-menu log-menu-end" ref={advancedFilters}>
+          <summary>
+            <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+              <path d="M8 3.5v9M3.5 8h9" />
+            </svg>
+            Filter
+          </summary>
+          <div className="log-menu-panel">
+            <div className="log-advanced-grid">
+              <Field
+                label="Service name"
+                hint="Exact and case sensitive. Whitespace is preserved."
+              >
+                <TextField
+                  mono
+                  value={filters.service ?? ""}
+                  onChange={(event) => change("service", event.target.value)}
+                  placeholder={
+                    filters.service === ""
+                      ? "Exact empty service name"
+                      : "All services"
+                  }
+                  spellCheck={false}
+                />
+              </Field>
+              <Field label="Minimum severity">
+                <NativeSelect
+                  value={filters.severity}
+                  onChange={(event) => change("severity", event.target.value)}
                 >
-                  <TextField
-                    mono
-                    value={filters.traceId ?? ""}
-                    onChange={(event) => change("traceId", event.target.value)}
-                    placeholder="All traces"
-                  />
-                </Field>
-                <Field
-                  label="Log span ID"
-                  hint="Optional exact span ID: 16 hexadecimal characters; requires a trace ID."
-                >
-                  <TextField
-                    mono
-                    value={filters.spanId ?? ""}
-                    onChange={(event) => change("spanId", event.target.value)}
-                    placeholder="All spans"
-                  />
-                </Field>
-                <Field label="Row limit">
-                  <TextField
-                    type="number"
-                    min={1}
-                    max={1000}
-                    step={1}
-                    value={filters.limit}
-                    onChange={(event) => change("limit", event.target.value)}
-                    required
-                  />
-                </Field>
-              </div>
-              <fieldset>
-                <legend>Resource column filters</legend>
-                <p className="hint">
-                  Exact stored string equality; an empty value matches an empty
-                  string, not null. All filters must match. Columns come from
-                  the last search. Access and configuration are checked again
-                  when searching.
-                </p>
-                {(filters.resourceFilters ?? []).map((filter, index) => (
-                  <div key={index} className="inline-actions">
-                    <Field label={`Resource column ${index + 1}`}>
-                      <NativeSelect
-                        value={filter.columnName}
-                        onChange={(event) =>
-                          changeResourceFilters(
-                            (filters.resourceFilters ?? []).map((value, position) =>
-                              position === index
-                                ? { ...value, columnName: event.target.value }
-                                : value,
-                            ),
-                          )
-                        }
-                      >
-                        {!resourceColumns.some(
-                          (column) => column.columnName === filter.columnName,
-                        ) ? (
-                          <option value={filter.columnName}>
-                            {filter.columnName || "Choose a column"} (not in last
-                            search)
-                          </option>
-                        ) : null}
-                        {resourceColumns.map((column) => (
-                          <option key={column.columnName} value={column.columnName}>
-                            {column.columnName} ·{" "}
-                            {JSON.stringify(column.attributeKey)}
-                          </option>
-                        ))}
-                      </NativeSelect>
-                    </Field>
-                    <Field
-                      label={`Exact resource value ${index + 1}`}
-                      hint="Empty and whitespace strings are exact values."
-                    >
-                      <TextField
-                        value={filter.value}
-                        onChange={(event) =>
-                          changeResourceFilters(
-                            (filters.resourceFilters ?? []).map((value, position) =>
-                              position === index
-                                ? { ...value, value: event.target.value }
-                                : value,
-                            ),
-                          )
-                        }
-                      />
-                    </Field>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      onClick={() =>
+                  {severityOptions.map(([value, label]) => (
+                    <option key={value} value={value}>
+                      {label}
+                    </option>
+                  ))}
+                </NativeSelect>
+              </Field>
+              <Field
+                label="Log trace ID"
+                hint="Optional exact trace ID: 32 hexadecimal characters."
+              >
+                <TextField
+                  mono
+                  value={filters.traceId ?? ""}
+                  onChange={(event) => change("traceId", event.target.value)}
+                  placeholder="All traces"
+                />
+              </Field>
+              <Field
+                label="Log span ID"
+                hint="Optional exact span ID: 16 hexadecimal characters; requires a trace ID."
+              >
+                <TextField
+                  mono
+                  value={filters.spanId ?? ""}
+                  onChange={(event) => change("spanId", event.target.value)}
+                  placeholder="All spans"
+                />
+              </Field>
+              <Field label="Row limit">
+                <TextField
+                  type="number"
+                  min={1}
+                  max={MAX_LOG_SEARCH_ROWS}
+                  step={1}
+                  value={filters.limit}
+                  onChange={(event) => change("limit", event.target.value)}
+                  required
+                />
+              </Field>
+            </div>
+            <fieldset>
+              <legend>Resource column filters</legend>
+              <p className="hint">
+                Exact stored string equality; an empty value matches an empty
+                string, not null. All filters must match. Columns come from the
+                last search. Access and configuration are checked again when
+                searching.
+              </p>
+              {(filters.resourceFilters ?? []).map((filter, index) => (
+                <div key={index} className="inline-actions">
+                  <Field label={`Resource column ${index + 1}`}>
+                    <NativeSelect
+                      value={filter.columnName}
+                      onChange={(event) =>
                         changeResourceFilters(
-                          (filters.resourceFilters ?? []).filter(
-                            (_value, position) => position !== index,
+                          (filters.resourceFilters ?? []).map((value, position) =>
+                            position === index
+                              ? { ...value, columnName: event.target.value }
+                              : value,
                           ),
                         )
                       }
                     >
-                      Remove resource filter {index + 1}
-                    </Button>
-                  </div>
-                ))}
-                <Button
-                  type="button"
-                  variant="ghost"
-                  disabled={
-                    (filters.resourceFilters?.length ?? 0) >= 16 ||
-                    !resourceColumns.some(
-                      (column) =>
-                        !filters.resourceFilters?.some(
-                          (filter) => filter.columnName === column.columnName,
+                      {!resourceColumns.some(
+                        (column) => column.columnName === filter.columnName,
+                      ) ? (
+                        <option value={filter.columnName}>
+                          {filter.columnName || "Choose a column"} (not in last
+                          search)
+                        </option>
+                      ) : null}
+                      {resourceColumns.map((column) => (
+                        <option key={column.columnName} value={column.columnName}>
+                          {column.columnName} · {JSON.stringify(column.attributeKey)}
+                        </option>
+                      ))}
+                    </NativeSelect>
+                  </Field>
+                  <Field
+                    label={`Exact resource value ${index + 1}`}
+                    hint="Empty and whitespace strings are exact values."
+                  >
+                    <TextField
+                      value={filter.value}
+                      onChange={(event) =>
+                        changeResourceFilters(
+                          (filters.resourceFilters ?? []).map((value, position) =>
+                            position === index
+                              ? { ...value, value: event.target.value }
+                              : value,
+                          ),
+                        )
+                      }
+                    />
+                  </Field>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    onClick={() =>
+                      changeResourceFilters(
+                        (filters.resourceFilters ?? []).filter(
+                          (_value, position) => position !== index,
                         ),
-                    )
-                  }
-                  onClick={() => {
-                    const next = resourceColumns.find(
-                      (column) =>
-                        !filters.resourceFilters?.some(
-                          (filter) => filter.columnName === column.columnName,
-                        ),
-                    );
-                    if (next)
-                      changeResourceFilters([
-                        ...(filters.resourceFilters ?? []),
-                        { columnName: next.columnName, value: "" },
-                      ]);
-                  }}
-                >
-                  Add resource filter
-                </Button>
-                {!resourceColumns.length ? (
-                  <p className="hint">
-                    No configured resource columns in the last search response.
-                    Imported filters remain editable and will be checked by the
-                    service.
-                  </p>
-                ) : null}
-              </fieldset>
-            </div>
-          </details>
-          <details className="log-disclosure">
+                      )
+                    }
+                  >
+                    Remove resource filter {index + 1}
+                  </Button>
+                </div>
+              ))}
+              <Button
+                type="button"
+                variant="ghost"
+                disabled={
+                  (filters.resourceFilters?.length ?? 0) >= 16 ||
+                  !resourceColumns.some(
+                    (column) =>
+                      !filters.resourceFilters?.some(
+                        (filter) => filter.columnName === column.columnName,
+                      ),
+                  )
+                }
+                onClick={() => {
+                  const next = resourceColumns.find(
+                    (column) =>
+                      !filters.resourceFilters?.some(
+                        (filter) => filter.columnName === column.columnName,
+                      ),
+                  );
+                  if (next)
+                    changeResourceFilters([
+                      ...(filters.resourceFilters ?? []),
+                      { columnName: next.columnName, value: "" },
+                    ]);
+                }}
+              >
+                Add resource filter
+              </Button>
+              {!resourceColumns.length ? (
+                <p className="hint">
+                  No configured resource columns in the last search response.
+                  Imported filters remain editable and will be checked by the
+                  service.
+                </p>
+              ) : null}
+            </fieldset>
+          </div>
+        </details>
+        <PageActions>
+          <details className="log-menu log-menu-end">
             <summary>Save or load view</summary>
-            <div className="log-disclosure-content">
+            <div className="log-menu-panel">
               <p>
                 Save this sink and its search settings, without records or
-                credentials. Relative windows are reevaluated when you Search logs;
+                credentials. Relative windows are reevaluated on each search;
                 fixed windows keep their exact bounds.
               </p>
               <Button type="button" variant="ghost" onClick={exportView}>
@@ -581,7 +675,7 @@ export function LogsExplorer({
               </Button>
               <Field
                 label="Import view"
-                hint="JSON, up to 128 KiB. Select the matching sink first. Import fills the form without searching."
+                hint="JSON, up to 128 KiB. Select the matching sink first. Import replaces the current search."
               >
                 <TextField
                   type="file"
@@ -601,216 +695,281 @@ export function LogsExplorer({
               {viewMessage ? <p role="status">{viewMessage}</p> : null}
             </div>
           </details>
-        </div>
-      </form>
-      <div
-        className="explorer-results"
-        role="region"
-        aria-label="Log search output"
-        tabIndex={0}
-      >
-        {validation ? (
-          <Callout tone="error" title="Check search filters">
-            {validation}
-          </Callout>
-        ) : null}
-        {timeWindow ? (
-          <Callout
-            title={
-              windowContext === "import"
-                ? "Imported time window"
-                : "Correlation time window"
-            }
-          >
-            Log time from{" "}
-            {windowBound(timeWindow.startTimeUnixNano)} to{" "}
-            {windowBound(timeWindow.endTimeUnixNano)} (exclusive).
-            {windowContext === "correlation"
-              ? " One minute of padding is included where supported."
-              : " These are the saved fixed bounds."}
-            {correlationNotes.map((note, index) => (
-              <p key={index}>{note}</p>
-            ))}
-            <details>
-              <summary>Exact time bounds</summary>
-              <dl>
-                <dt>Start nanoseconds</dt>
-                <dd>{timeWindow.startTimeUnixNano}</dd>
-                <dt>Exclusive end nanoseconds</dt>
-                <dd>{timeWindow.endTimeUnixNano}</dd>
-              </dl>
-            </details>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={clearCorrelation}
+          <TimeRange>
+            <select
+              aria-label="Time window"
+              value={timeWindow ? "correlation" : filters.minutes}
+              title={
+                timeWindow
+                  ? `Log time from ${windowBound(timeWindow.startTimeUnixNano)} to ${windowBound(timeWindow.endTimeUnixNano)}, end exclusive (${timeWindow.startTimeUnixNano}–${timeWindow.endTimeUnixNano} ns)`
+                  : undefined
+              }
+              onChange={(event) => change("minutes", event.target.value)}
             >
-              {windowContext === "import"
-                ? "Clear imported window and use presets"
-                : "Clear correlation and use presets"}
-            </Button>
-          </Callout>
-        ) : null}
-        {!selection ? (
-          <p className="log-search-draft">Filters changed. Search logs to apply them.</p>
-        ) : null}
-        {!selection ? null : results.isPending ? (
-          <p role="status">Searching committed logs…</p>
-        ) : results.isError ? (
-          <Callout tone="error" title="Could not search logs">
-            <p>{errorMessage(results.error)}</p>
-            <Button onClick={() => void results.refetch()}>Retry search</Button>
-          </Callout>
-        ) : data ? (
-          <>
-            <div className="log-result-status" role="status">
-              <strong>
-                {data.rows.length.toLocaleString()}{" "}
-                {data.rows.length === 1 ? "row" : "rows"} returned
-              </strong>
-              <span>{compactLogWindow(selection.request)}</span>
-              <span>Limit {selection.request.limit?.toLocaleString()}</span>
-              {data.order === "stored" ? <span>Stored order</span> : null}
-              {results.isFetching ? <span>Refreshing…</span> : null}
-              {data.truncation ? (
-                <span className="log-result-limit">
-                  {data.truncation === "rows"
-                    ? "The row limit was reached."
-                    : data.truncation === "response_bytes"
-                      ? "The response size limit was reached."
-                      : "A result bound was reached."}{" "}
-                  Narrow the window or filters.
-                </span>
+              {timeWindow ? (
+                <option value="correlation">
+                  {compactLogWindow(timeWindow)}
+                </option>
               ) : null}
+              <option value="15">Last 15 minutes</option>
+              <option value="60">Last hour</option>
+              <option value="360">Last 6 hours</option>
+              <option value="1440">Last 24 hours</option>
+            </select>
+          </TimeRange>
+          <Button type="submit" form={formId} variant="primary">
+            Search logs
+          </Button>
+        </PageActions>
+      </form>
+      {validation || (timeWindow && windowContext === "correlation") ? (
+        <div className="log-notices">
+          {validation ? (
+            <Callout tone="error" title="Check search filters">
+              {validation}
+            </Callout>
+          ) : null}
+          {timeWindow && windowContext === "correlation" ? (
+            <div className="log-window-note">
+              <strong>Correlation time window</strong>
+              <span>
+                The selected trace or span&apos;s time, with one minute of
+                padding where supported.
+                {correlationNotes.map((note, index) => (
+                  <span key={index}> {note}</span>
+                ))}
+              </span>
+              <Button type="button" variant="ghost" size="sm" onClick={clearCorrelation}>
+                Clear correlation and use presets
+              </Button>
             </div>
-            {data.order !== "stored" ? (
-              <Callout title="Result ordering">
-                The server reported an unrecognized ordering. No newest-first
-                order is implied.
-              </Callout>
-            ) : null}
-            {data.rows.length === 0 ? (
-              <div className="empty-logs">
-                <h3>{data.truncation ? "No rows returned" : "No logs matched"}</h3>
-                <p>
-                  Broaden the time window or filters, or check that your Collector
-                  is sending logs to this sink.
-                </p>
-                {onManage ? (
-                  <Button type="button" size="sm" onClick={onManage}>
-                    Open Collector setup
-                  </Button>
+          ) : null}
+        </div>
+      ) : null}
+      {!selection && autoSearch !== undefined ? (
+        <section className="log-volume" aria-hidden="true">
+          <div className="log-volume-head">
+            <Skeleton width="8rem" />
+          </div>
+          <div className="log-volume-bars" />
+          <div className="log-volume-axis" />
+        </section>
+      ) : selection ? (
+        <LogVolume
+          summary={summaryData}
+          window={selection.request}
+          pending={summary.isPending}
+          error={summaryError ? `Volume unavailable: ${summaryError}` : undefined}
+          onZoom={(window) => {
+            setWindowContext("zoom");
+            setCorrelationNotes([]);
+            searchWith(filters, window);
+          }}
+        />
+      ) : null}
+      <div className="log-workspace" data-inspecting={inspectedRow !== undefined}>
+        <LogFacets
+          summary={selection ? summaryData : undefined}
+          pending={selection ? summary.isPending : autoSearch !== undefined}
+          resourceColumns={data?.resourceColumns ?? resourceColumns}
+          service={filters.service}
+          severity={filters.severity}
+          resourceFilters={filters.resourceFilters ?? []}
+          onService={(service) => searchWith({ ...filters, service }, timeWindow)}
+          onSeverity={(minimum) =>
+            searchWith({ ...filters, severity: String(minimum) }, timeWindow)
+          }
+          onResource={(columnName, value) =>
+            searchWith(
+              {
+                ...filters,
+                resourceFilters: [
+                  ...(filters.resourceFilters ?? []).filter(
+                    (filter) => filter.columnName !== columnName,
+                  ),
+                  { columnName, value },
+                ],
+              },
+              timeWindow,
+            )
+          }
+        />
+        <div
+          className="explorer-results log-results"
+          role="region"
+          aria-label="Log search output"
+          ref={results$}
+          onKeyDown={(event) => {
+            if (event.target instanceof HTMLInputElement) return;
+            if (event.key === "j") step(1);
+            else if (event.key === "k") step(-1);
+          }}
+        >
+          {!selection ? (
+            autoSearch !== undefined ? <LogResultsSkeleton /> : null
+          ) : results.isPending ? (
+            <LogResultsSkeleton />
+          ) : results.isError ? (
+            <Callout tone="error" title="Could not search logs">
+              <p>{errorMessage(results.error)}</p>
+              <Button onClick={() => void results.refetch()}>Retry search</Button>
+            </Callout>
+          ) : data ? (
+            <>
+              <div className="log-toolbar" role="status">
+                <strong>
+                  {data.rows.length.toLocaleString()}{" "}
+                  {data.rows.length === 1 ? "row" : "rows"} returned
+                </strong>
+                <span>Limit {selection.request.limit?.toLocaleString()}</span>
+                {data.order === "stored" ? <span>Stored order</span> : null}
+                {results.isFetching ? <span>Refreshing…</span> : null}
+                {data.truncation ? (
+                  <span className="log-result-limit">
+                    {data.truncation === "rows"
+                      ? "The row limit was reached."
+                      : data.truncation === "response_bytes"
+                        ? "The response size limit was reached."
+                        : "A result bound was reached."}{" "}
+                    Narrow the window or filters.
+                  </span>
                 ) : null}
-              </div>
-            ) : (
-              <div
-                className="log-results"
-                data-inspecting={inspectedRow !== undefined}
-              >
-                <div
-                  className="log-table-scroll log-result-list"
-                  role="region"
-                  aria-label="Log results"
-                  tabIndex={0}
-                >
-                  <table className="log-table log-result-table" role="table">
-                    <caption>
-                      {data.order === "stored"
-                        ? "Rows use stored order from one committed snapshot."
-                        : "Rows come from one committed snapshot."}
-                    </caption>
-                    <colgroup>
-                      <col className="log-col-time" />
-                      <col className="log-col-severity" />
-                      <col className="log-col-service" />
-                      <col />
-                    </colgroup>
-                    <thead role="rowgroup">
-                      <tr role="row">
-                        <th scope="col">Log time (UTC)</th>
-                        <th scope="col">Severity</th>
-                        <th scope="col">Service</th>
-                        <th scope="col">Message</th>
-                      </tr>
-                    </thead>
-                    <tbody role="rowgroup">
-                      {data.rows.map((row, index) => (
-                        <LogRow
-                          key={`${selection.invocation}:${data.commitId}:${data.versionId}:${row.rowId}`}
-                          row={row}
-                          index={index}
-                          isSelected={inspectedIndex === index}
-                          onSelect={(trigger) => {
-                            if (inspectedIndex === index) {
-                              closeRecord();
-                              return;
-                            }
-                            recordTrigger.current = trigger;
-                            setSelectedRecord({
-                              invocation: selection.invocation,
-                              commitId: data.commitId,
-                              versionId: data.versionId,
-                              rowId: row.rowId,
-                              index,
-                            });
-                          }}
-                        />
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-                {inspectedRow && inspectedIndex !== undefined ? (
-                  <aside
-                    className="log-record-inspector"
-                    id="log-record-inspector"
-                    aria-labelledby="log-record-heading"
-                    onKeyDown={(event) => {
-                      if (event.key === "Escape") {
-                        event.stopPropagation();
-                        closeRecord();
-                      }
-                    }}
+                <span className="topbar-grow" />
+                <span className="log-lines" role="group" aria-label="Message lines">
+                  <button
+                    type="button"
+                    aria-pressed={lines === "one"}
+                    onClick={() => setLines("one")}
                   >
-                    <div className="log-inspector-heading">
-                      <div>
-                        <h3 id="log-record-heading" ref={recordHeading} tabIndex={-1}>
-                          Record details
-                        </h3>
-                        <p className="hint">
-                          Row {inspectedIndex + 1} of {data.rows.length} returned
-                        </p>
-                      </div>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        aria-label="Close record details"
-                        onClick={closeRecord}
-                      >
-                        Close
-                      </Button>
-                    </div>
-                    {isVisible ? (
-                      <LogRecordTabs
-                        key={`${selection.invocation}:${data.commitId}:${data.versionId}:${inspectedRow.rowId}`}
-                        runtime={runtime}
-                        sinkId={sink.id}
-                        invocation={selection.invocation}
-                        snapshot={data}
-                        row={inspectedRow}
-                        onTraceSelected={onTraceSelected}
-                      />
-                    ) : null}
-                  </aside>
-                ) : null}
+                    1 line
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={lines === "three"}
+                    onClick={() => setLines("three")}
+                  >
+                    3 lines
+                  </button>
+                </span>
               </div>
-            )}
-            <details className="snapshot">
-              <summary>Snapshot details</summary>
+              {data.order !== "stored" ? (
+                <Callout title="Result ordering">
+                  The server reported an unrecognized ordering. No newest-first
+                  order is implied.
+                </Callout>
+              ) : null}
+              {data.rows.length === 0 ? (
+                <div className="empty-logs">
+                  <h3>{data.truncation ? "No rows returned" : "No logs matched"}</h3>
+                  <p>
+                    Broaden the time window or filters, or check that your
+                    Collector is sending logs to this sink.
+                  </p>
+                  {onManage ? (
+                    <Button type="button" size="sm" onClick={onManage}>
+                      Open Collector setup
+                    </Button>
+                  ) : null}
+                </div>
+              ) : (
+                <LogTable
+                  key={`${selection.invocation}:${data.commitId}:${data.versionId}`}
+                  rows={data.rows}
+                  lines={lines}
+                  caption={
+                    data.order === "stored"
+                      ? "Log results. Rows use stored order from one committed snapshot."
+                      : "Log results. Rows come from one committed snapshot."
+                  }
+                  inspected={inspectedIndex}
+                  onInspect={inspect}
+                />
+              )}
+            </>
+          ) : null}
+        </div>
+        {inspectedRow && inspectedIndex !== undefined && selection && data ? (
+          <aside
+            className="log-record-inspector"
+            id="log-record-inspector"
+            aria-labelledby="log-record-heading"
+            onKeyDown={(event) => {
+              if (event.key === "Escape") {
+                event.stopPropagation();
+                closeRecord();
+              } else if (
+                !(event.target instanceof HTMLInputElement) &&
+                (event.key === "j" || event.key === "k")
+              ) {
+                step(event.key === "j" ? 1 : -1);
+              }
+            }}
+          >
+            <div className="log-inspector-heading">
+              <LogSeverity row={inspectedRow} />
+              <h3 id="log-record-heading" ref={recordHeading} tabIndex={-1}>
+                Record details
+              </h3>
+              <span className="hint">
+                Row {inspectedIndex + 1} of {data.rows.length} returned
+              </span>
+              <span className="topbar-grow" />
+              <Button
+                size="sm"
+                variant="ghost"
+                aria-label="Previous record"
+                title="Previous record (k)"
+                disabled={inspectedIndex === 0}
+                onClick={() => step(-1)}
+              >
+                ↑
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                aria-label="Next record"
+                title="Next record (j)"
+                disabled={inspectedIndex + 1 >= data.rows.length}
+                onClick={() => step(1)}
+              >
+                ↓
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                aria-label="Close record details"
+                title="Close (Esc)"
+                onClick={closeRecord}
+              >
+                ✕
+              </Button>
+            </div>
+            {isVisible ? (
+              <LogRecordTabs
+                key={`${selection.invocation}:${data.commitId}:${data.versionId}:${inspectedRow.rowId}`}
+                runtime={runtime}
+                sinkId={sink.id}
+                invocation={selection.invocation}
+                snapshot={data}
+                row={inspectedRow}
+                onTraceSelected={onTraceSelected}
+              />
+            ) : null}
+          </aside>
+        ) : null}
+      </div>
+      {selection && data ? (
+        <footer className="log-statusbar">
+          <span>{compactLogWindow(selection.request)}</span>
+          <span>Table version {data.versionId.slice(0, 8)}</span>
+          <span>Sink revision {data.sinkRevision}</span>
+          <details className="snapshot">
+            <summary>Snapshot details</summary>
+            <div className="log-menu-panel log-menu-up">
               <p className="hint">
-                Log time uses event time when available, otherwise observed time,
-                then ingestion time. Records with all three times unknown are
-                outside time-window searches.
+                Log time uses event time when available, otherwise observed
+                time, then ingestion time. Records with all three times unknown
+                are outside time-window searches.
               </p>
               <dl>
                 <dt>Start (inclusive)</dt>
@@ -881,18 +1040,52 @@ export function LogsExplorer({
                   )}
                 </dd>
               </dl>
-            </details>
-          </>
-        ) : null}
-      </div>
+            </div>
+          </details>
+          <span className="topbar-grow" />
+          <span className="log-keys">
+            <kbd>j</kbd>/<kbd>k</kbd> next/previous · <kbd>Esc</kbd> close
+          </span>
+        </footer>
+      ) : null}
     </section>
   );
 }
+
+function summaryRequest(
+  request: Objects.O11ySearchLogsRequest,
+): Objects.O11ySummarizeLogsRequest {
+  const { limit: _limit, ...filters } = request;
+  return filters;
+}
+
 function windowBound(unixNano: string): string {
   return unixNano === "0"
     ? "1970-01-01T00:00:00.000000000Z"
     : timestamp(unixNano);
 }
+
+/** Placeholder rows while a search runs, shaped like the results table. */
+function LogResultsSkeleton() {
+  return (
+    <div className="log-skeleton" role="status">
+      <span className="sr-only">Searching committed logs…</span>
+      <div className="log-toolbar" aria-hidden="true">
+        <Skeleton width="9rem" />
+      </div>
+      {skeletonWidths.map((width, index) => (
+        <div key={index} className="log-skeleton-row" aria-hidden="true">
+          <Skeleton width="11rem" />
+          <Skeleton width="2.5rem" />
+          <Skeleton width="6rem" />
+          <Skeleton width={width} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+const skeletonWidths = ["72%", "54%", "81%", "63%", "47%", "76%", "58%", "69%", "51%", "79%", "61%", "44%"];
 
 function compactLogWindow(window: LogTimeWindow): string {
   const start = windowBound(window.startTimeUnixNano);
@@ -906,6 +1099,79 @@ function compactLogWindow(window: LogTimeWindow): string {
   return `${from} – ${to} UTC`;
 }
 
+const severityOptions: [string, string][] = [
+  ["0", "Any"],
+  ["1", "Trace"],
+  ["5", "Debug"],
+  ["9", "Info"],
+  ["13", "Warn"],
+  ["17", "Error"],
+  ["21", "Fatal"],
+];
+
+/** The active filters, shown as removable tokens in the query field. */
+function filterTokens(
+  filters: LogFilters,
+  edit: {
+    change: (field: keyof LogFilters, value: string) => void;
+    removeResourceFilter: (index: number) => void;
+  },
+): QueryToken[] {
+  const tokens: QueryToken[] = [];
+  if (filters.service !== undefined)
+    tokens.push({
+      id: "service",
+      name: "service.name",
+      operator: "=",
+      value: filters.service === "" ? '""' : filters.service,
+      clear: () => edit.change("service", ""),
+    });
+  if (filters.severity !== "0")
+    tokens.push({
+      id: "severity",
+      name: "severity",
+      operator: "≥",
+      value:
+        severityOptions.find(([value]) => value === filters.severity)?.[1] ??
+        filters.severity,
+      clear: () => edit.change("severity", "0"),
+    });
+  if (filters.traceId)
+    tokens.push({
+      id: "trace",
+      name: "trace_id",
+      operator: "=",
+      value: filters.traceId,
+      clear: () => edit.change("traceId", ""),
+    });
+  if (filters.spanId)
+    tokens.push({
+      id: "span",
+      name: "span_id",
+      operator: "=",
+      value: filters.spanId,
+      clear: () => edit.change("spanId", ""),
+    });
+  (filters.resourceFilters ?? []).forEach((filter, index) =>
+    tokens.push({
+      id: `resource-${index}`,
+      name: filter.columnName || "resource",
+      operator: "=",
+      value: JSON.stringify(filter.value),
+      clear: () => edit.removeResourceFilter(index),
+    }),
+  );
+  if (filters.limit !== initialFilters.limit)
+    tokens.push({
+      id: "limit",
+      name: "limit",
+      operator: "",
+      value: filters.limit,
+      clear: () => edit.change("limit", initialFilters.limit),
+    });
+  return tokens;
+}
+
 function countAdvancedFilters(filters: LogFilters): number {
   return (
     Number(Boolean(filters.traceId)) +
@@ -915,90 +1181,6 @@ function countAdvancedFilters(filters: LogFilters): number {
   );
 }
 
-function severityLabel(number: number): string {
-  if (number < 0 || number > 24) return String(number);
-  if (number >= 21) return "Fatal";
-  if (number >= 17) return "Error";
-  if (number >= 13) return "Warn";
-  if (number >= 9) return "Info";
-  if (number >= 5) return "Debug";
-  if (number >= 1) return "Trace";
-  return "Unspecified";
-}
-
-function LogRow({
-  row,
-  index,
-  isSelected,
-  onSelect,
-}: {
-  row: Objects.O11yLogRow;
-  index: number;
-  isSelected: boolean;
-  onSelect: (trigger: HTMLButtonElement) => void;
-}) {
-  const time = bestLogTime(row);
-  return (
-    <tr role="row" data-selected={isSelected}>
-      <td className="log-time" role="cell">
-        <div>
-          {time.kind === "known"
-            ? timestamp(time.unixNano)
-            : time.kind === "unknown"
-              ? "Unknown time"
-              : "Invalid time"}
-        </div>
-        {time.kind !== "unknown" ? (
-          <span className="hint">{time.source}</span>
-        ) : null}
-      </td>
-      <td role="cell">
-        <LogSeverity row={row} />
-      </td>
-      <td className="log-service" role="cell">
-        <span className="log-message-preview">
-          {row.serviceName === "" ? (
-            <span className="muted">Empty string</span>
-          ) : (
-            row.serviceName ?? <span className="muted">—</span>
-          )}
-        </span>
-      </td>
-      <td className="log-body" role="cell">
-        <button
-          type="button"
-          className="log-record-trigger"
-          aria-expanded={isSelected}
-          aria-controls={isSelected ? "log-record-inspector" : undefined}
-          onClick={(event) => onSelect(event.currentTarget)}
-        >
-          <span className="log-sr-only">Inspect log row {index + 1}: </span>
-          <span className="log-message-preview">
-            <LogMessage text={row.bodyText} />
-          </span>
-          <span aria-hidden="true" className="log-record-arrow">›</span>
-        </button>
-      </td>
-    </tr>
-  );
-}
-
-function LogMessage({ text }: { text?: string | null }) {
-  if (text == null) return <span className="muted">No string body</span>;
-  if (text === "") return <span className="muted">Empty string</span>;
-  return text;
-}
-
-function LogSeverity({ row }: { row: Objects.O11yLogRow }) {
-  return (
-    <span
-      className="log-severity"
-      data-level={severityLabel(row.severityNumber).toLowerCase()}
-    >
-      <span>{row.severityText || severityLabel(row.severityNumber)}</span>
-    </span>
-  );
-}
 
 const recordTabs = ["Summary", "OTLP"] as const;
 
@@ -1066,6 +1248,7 @@ function LogRecordTabs({
       </div>
       <div
         id={`${id}-Summary-panel`}
+        className="log-record-panel"
         role="tabpanel"
         aria-labelledby={`${id}-Summary-tab`}
         hidden={tab !== "Summary"}
@@ -1079,22 +1262,25 @@ function LogRecordTabs({
       </div>
       <div
         id={`${id}-OTLP-panel`}
+        className="log-record-panel"
         role="tabpanel"
         aria-labelledby={`${id}-OTLP-tab`}
         hidden={tab !== "OTLP"}
         tabIndex={0}
       >
         {tab === "OTLP" ? (
-          <LogOtlpDetails
-            runtime={runtime}
-            sinkId={sinkId}
-            invocation={invocation}
-            locator={{
-              commitId: snapshot.commitId,
-              versionId: snapshot.versionId,
-              rowId: row.rowId,
-            }}
-          />
+          <div className="log-record-body">
+            <LogOtlpDetails
+              runtime={runtime}
+              sinkId={sinkId}
+              invocation={invocation}
+              locator={{
+                commitId: snapshot.commitId,
+                versionId: snapshot.versionId,
+                rowId: row.rowId,
+              }}
+            />
+          </div>
         ) : null}
       </div>
     </>
@@ -1110,35 +1296,58 @@ function LogRecordDetails({
   resourceColumns: Objects.O11yLogResourceColumn[];
   onTraceSelected?: (id: string) => void;
 }) {
+  const [copied, setCopied] = useState<string>();
+  const time = bestLogTime(row);
   return (
-    <>
-      <div className="log-record-context">
-        <LogSeverity row={row} />
+    <div className="log-record-body">
+      <p className="log-record-meta">
+        {time.kind === "known" ? (
+          <span>
+            {timestamp(time.unixNano)} · {time.source.toLowerCase()} time
+          </span>
+        ) : null}
         {row.serviceName != null ? (
           <span>
             Service <code>{JSON.stringify(row.serviceName)}</code>
           </span>
         ) : null}
-      </div>
-      <h4>Message</h4>
-      <p className="log-record-message">
-        <LogMessage text={row.bodyText} />
       </p>
-      {onTraceSelected &&
-      /^[0-9a-f]{32}$/i.test(row.traceId) &&
-      !/^0+$/.test(row.traceId) ? (
+      <h4 className="sr-only">Message</h4>
+      <pre className="log-record-message">
+        <LogMessage text={row.bodyText} />
+      </pre>
+      <div className="inline-actions">
+        {onTraceSelected &&
+        /^[0-9a-f]{32}$/i.test(row.traceId) &&
+        !/^0+$/.test(row.traceId) ? (
+          <Button
+            className="log-trace-action"
+            size="sm"
+            variant="secondary"
+            aria-label={`Open trace ${row.traceId}`}
+            onClick={() => onTraceSelected(row.traceId)}
+          >
+            Open trace
+          </Button>
+        ) : null}
         <Button
-          className="log-trace-action"
           size="sm"
-          variant="secondary"
-          aria-label={`Open trace ${row.traceId}`}
-          onClick={() => onTraceSelected(row.traceId)}
+          variant="ghost"
+          onClick={() => {
+            void navigator.clipboard
+              ?.writeText(JSON.stringify(row, null, 2))
+              .then(
+                () => setCopied("Record JSON copied."),
+                () => setCopied("Clipboard unavailable."),
+              );
+          }}
         >
-          Open trace
+          Copy JSON
         </Button>
-      ) : null}
+        {copied ? <span role="status" className="hint">{copied}</span> : null}
+      </div>
       <h4>Record fields</h4>
-      <dl>
+      <dl className="log-fields">
         <dt>Event time</dt>
         <dd>
           {timestamp(row.timeUnixNano)} · {row.timeUnixNano} ns
@@ -1152,8 +1361,6 @@ function LogRecordDetails({
         <dd>
           {timestamp(row.ingestedAtUnixNano)} · {row.ingestedAtUnixNano} ns
         </dd>
-        <dt>Record sink revision</dt>
-        <dd>{row.sinkRevision}</dd>
         <dt>Severity number</dt>
         <dd>{row.severityNumber}</dd>
         {row.eventName ? (
@@ -1176,9 +1383,11 @@ function LogRecordDetails({
         ) : null}
         <dt>Flags</dt>
         <dd>{row.flags}</dd>
+        <dt>Record sink revision</dt>
+        <dd>{row.sinkRevision}</dd>
       </dl>
       {resourceColumns.length ? (
-        <details>
+        <details open>
           <summary>Native resource values</summary>
           <p className="hint">
             Stored native values at this snapshot. Null can reflect a
@@ -1187,18 +1396,16 @@ function LogRecordDetails({
             columns can contain older values unrelated to the current
             definition.
           </p>
-          <dl>
+          <dl className="log-fields">
             {resourceColumns.map((column) => (
               <div key={column.columnName}>
-                <dt>{column.columnName}</dt>
+                <dt title={column.columnName}>{column.attributeKey}</dt>
                 <dd>
                   <code style={{ whiteSpace: "pre-wrap" }}>
                     {Object.hasOwn(row.resourceValues, column.columnName)
                       ? row.resourceValues[column.columnName] === null
                         ? "null"
-                        : JSON.stringify(
-                            row.resourceValues[column.columnName],
-                          )
+                        : JSON.stringify(row.resourceValues[column.columnName])
                       : "Value not returned"}
                   </code>
                 </dd>
@@ -1207,6 +1414,6 @@ function LogRecordDetails({
           </dl>
         </details>
       ) : null}
-    </>
+    </div>
   );
 }

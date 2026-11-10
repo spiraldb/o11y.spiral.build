@@ -1,10 +1,10 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter } from "react-router";
-import { Theme } from "@spiraldb/react/theme";
 import "@spiraldb/react/styles.css";
 
 import { App, Brand, DocumentationLink } from "./App.tsx";
+import { AppearanceTheme } from "./appearance.tsx";
 import { configuration, createRuntime, finishRedirect } from "./auth.ts";
 import { Documentation } from "./documentation.tsx";
 import "./styles.css";
@@ -21,9 +21,9 @@ async function start() {
   ) {
     root.render(
       <StrictMode>
-        <Theme appearance="dark">
+        <AppearanceTheme>
           <Documentation brand={<Brand />} />
-        </Theme>
+        </AppearanceTheme>
       </StrictMode>,
     );
     return;
@@ -37,7 +37,7 @@ async function start() {
       runtime = createRuntime(config);
       if (runtime.auth.isRedirect(window.location.href)) {
         root.render(
-          <Theme appearance="dark">
+          <AppearanceTheme>
             <div className="application">
               <header className="masthead">
                 <Brand />
@@ -47,7 +47,7 @@ async function start() {
                 <p role="status">Completing Spiral sign-in…</p>
               </main>
             </div>
-          </Theme>,
+          </AppearanceTheme>,
         );
         callbackFailure = await finishRedirect(
           runtime,
@@ -62,7 +62,7 @@ async function start() {
   }
   root.render(
     <StrictMode>
-      <Theme appearance="dark" density="compact">
+      <AppearanceTheme density="compact">
         <BrowserRouter>
           <App
             runtime={runtime}
@@ -70,7 +70,7 @@ async function start() {
             callbackFailure={callbackFailure}
           />
         </BrowserRouter>
-      </Theme>
+      </AppearanceTheme>
     </StrictMode>,
   );
 }

@@ -19,6 +19,7 @@ use o11y_model::{
     DomainError, InstallationScope, ProducerAudience, SinkId, SinkLifecycle, SinkRepository,
     SinkSnapshot, VerifiedProducer, WorkloadId,
 };
+use spiral::api::apps::objects::InstallationGrant;
 use spiral::auth::{AppTokenClaims, AppTokenError, AppTokenVerifier};
 use url::Url;
 use uuid::Uuid;
@@ -45,13 +46,13 @@ impl AdmissionError {
     }
 }
 
-/// A recent active-installation check, valid for immediate synchronous intake use.
-/// This is not destination authorization or asynchronous durable-acceptance authority.
-/// Installation-authenticated writes enforce current resource grants before mutation;
-/// intake must acknowledge only after the required publication completes.
+/// A recent active-installation check and its approved grant.
+/// The publication path enforces destination grants and defines its own
+/// acknowledgment boundary.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct InstallationPermit {
     pub scope: InstallationScope,
+    pub approved: Option<InstallationGrant>,
     pub expires_at_unix_nanos: u64,
 }
 
@@ -71,6 +72,7 @@ pub trait InstallationAdmission: Send + Sync {
 pub struct AuthenticatedSink {
     producer: VerifiedProducer,
     snapshot: SinkSnapshot,
+    approved: Option<InstallationGrant>,
 }
 impl AuthenticatedSink {
     pub fn producer(&self) -> &VerifiedProducer {
@@ -78,6 +80,9 @@ impl AuthenticatedSink {
     }
     pub fn snapshot(&self) -> &SinkSnapshot {
         &self.snapshot
+    }
+    pub fn approved_grant(&self) -> Option<&InstallationGrant> {
+        self.approved.as_ref()
     }
 }
 
@@ -219,7 +224,11 @@ impl<R: SinkRepository, I: InstallationAdmission> ProducerAuthenticator<R, I> {
             },
             expiry,
         );
-        Ok(AuthenticatedSink { producer, snapshot })
+        Ok(AuthenticatedSink {
+            producer,
+            snapshot,
+            approved: permit.approved,
+        })
     }
 }
 

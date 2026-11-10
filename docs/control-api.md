@@ -40,6 +40,18 @@ records remain outside time-window searches; all three original timestamp fields
 20-second deadline covers delegated authentication, visibility, scan and response construction
 inside the outer 30-second HTTP request bound.
 
+## Log volume and facets
+
+`summarizeLogs` takes the same window and filters as `searchLogs`, without a row limit, and
+selects records with the same native predicates. It returns equal-width time buckets (1 to
+240, default 60) counted by OpenTelemetry severity range, overall severity counts, and the ten
+most frequent `service.name` and configured resource-column values with an `otherCount`.
+Each record is bucketed by the log time used for window filtering. A facet reports
+`complete: false` when more than 1,024 distinct values appeared; listed counts stay exact for
+the records inspected. The scan stops after one million matching records or ten seconds and
+reports `rows_inspected` or `time` truncation. A truncated summary covers only the records
+inspected before the bound, in stored order; it is not an estimate of the full window.
+
 ## Authority and visibility
 
 Every tenant operation authenticates the incoming delegated platform credential
@@ -170,7 +182,8 @@ The host deadline interrupts long scans with an error rather than a falsely comp
 
 Search uses the delegated `SpiralLogsSearcher`, including native Sink ID filtering,
 inclusive start/exclusive end nanoseconds, exact service, inclusive minimum severity
-and literal case-sensitive body substring. Default limit is 200; maximum is 1000.
+and literal case-sensitive body substring. The API defaults to 200 rows when omitted
+and accepts up to 2,000. The Logs Explorer requests 2,000 rows by default.
 The result identifies the pinned Catalog commit, exact Table version, and stored ordering.
 Each row includes its stable RowID as a decimal string. The result reports row or
 response-byte truncation, preserves unsigned timestamps as the generated decimal-string

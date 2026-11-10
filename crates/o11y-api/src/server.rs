@@ -99,6 +99,10 @@ pub fn router<S: O11yApi + ?Sized>(service: Arc<S>) -> Router {
             post(handle_search_traces::<S>),
         )
         .route(
+            "/api/sinks/{sink_id}/logs/summary",
+            post(handle_summarize_logs::<S>),
+        )
+        .route(
             "/api/alert-rules/{rule_id}",
             patch(handle_update_alert_rule::<S>),
         )
@@ -358,6 +362,16 @@ async fn handle_search_traces<S: O11yApi + ?Sized>(
     StrictJson(request): StrictJson<SearchTracesRequest>,
 ) -> Result<Response, RequestError> {
     let result = service.search_traces(auth_header, sink_id, request).await;
+    Ok(json_response(result))
+}
+
+async fn handle_summarize_logs<S: O11yApi + ?Sized>(
+    State(service): State<Arc<S>>,
+    Authorization(auth_header): Authorization,
+    ContractPath((sink_id,)): ContractPath<(SinkId,)>,
+    StrictJson(request): StrictJson<SummarizeLogsRequest>,
+) -> Result<Response, RequestError> {
+    let result = service.summarize_logs(auth_header, sink_id, request).await;
     Ok(json_response(result))
 }
 
