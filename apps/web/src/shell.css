@@ -514,4 +514,18 @@ button.sidebar-row:hover {
   .page-meta {
     display: none;
   }
+  /* A page's actions do not fit beside the title on a phone: give them their own wrapping row. */
+  .console-main {
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .page-head {
+    flex-wrap: wrap;
+    min-height: 56px;
+    padding-block: 8px;
+  }
+  .page-actions:not(:empty) {
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+    min-width: 0;
+  }
 }
