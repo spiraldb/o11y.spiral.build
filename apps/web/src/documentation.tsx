@@ -38,8 +38,8 @@ export function Documentation({ brand }: { brand: ReactNode }) {
             <li>Open the app and select <strong>Sign in with Spiral</strong>.</li>
             <li>
               To use a different Organization, select
-              {" "}<strong>Change Organization</strong> and complete Spiral's
-              sign-in and consent flow.
+              {" "}<strong>Change Organization</strong> and choose where to work
+              in Spiral. Review access if Spiral asks for approval.
             </li>
             <li>
               If you see <strong>Install Observability</strong>, select

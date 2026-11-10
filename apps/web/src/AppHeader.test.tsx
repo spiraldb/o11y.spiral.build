@@ -26,7 +26,7 @@ it("keeps Organization switching available without exposing the Organization ID 
   expect(menu.getByText("Alex")).toBeTruthy();
   expect(menu.queryByText(/org_one/)).toBeNull();
   fireEvent.click(menu.getByRole("menuitem", { name: "Change Organization" }));
-  expect(f.signIn).toHaveBeenCalledWith({ prompt: "consent", returnTo: "/" });
+  expect(f.signIn).toHaveBeenCalledWith({ selectOrganization: true, returnTo: "/" });
 });
 
 it("uses a descriptive heading while the Organization still needs installation", async () => {

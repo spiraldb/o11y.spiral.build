@@ -54,10 +54,12 @@ The callback is completed once using the SDK before React effects mount. A succe
 sign-in returns to the requested workspace route. The callback URL is removed before
 rendering, including after a failed exchange. `SpiralProvider`
 and its public hooks supply auth, profile, installation and authorized Project choices.
-Organization membership enumeration is first-party only, so Change Organization
-returns to Spiral's supported consent/sign-in flow rather than inventing a membership
-API. Installation setup links come from the verified API response. Returning from
-Studio does not approve access locally: Recheck access fetches the actual grant again.
+**Change Organization** opens Spiral's hosted Organization chooser and returns to the
+workspace home after selection. Spiral checks the selected Organization's access and
+reuses consent when the saved grant covers the requested resource and scopes. When
+review is required, Spiral shows the applicable consent or installation flow.
+Installation setup links come from the verified API response. **Recheck access**
+fetches the current grant after you return from Studio.
 
 Every generated `O11yClient` request obtains its delegated access token from the SDK
 asynchronously. It has no producer or background-installation credential fallback.
