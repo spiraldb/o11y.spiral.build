@@ -23,6 +23,7 @@ import { PageActions } from "./shell.tsx";
 import type { BrowserRuntime } from "./auth.ts";
 import { errorMessage } from "./errors.ts";
 import { bestLogTime } from "./log-time.ts";
+import { MAX_LOG_SEARCH_ROWS } from "./log-search-limits.ts";
 import { validateResourceFilters } from "./log-resource-filters.ts";
 import {
   exportLogView,
@@ -58,7 +59,7 @@ export const initialFilters: LogFilters = {
   spanId: "",
   severity: "0",
   body: "",
-  limit: "100",
+  limit: String(MAX_LOG_SEARCH_ROWS),
 };
 
 export function searchRequest(
@@ -67,8 +68,10 @@ export function searchRequest(
   timeWindow?: LogTimeWindow,
 ): Objects.O11ySearchLogsRequest {
   const limit = Number(filters.limit);
-  if (!Number.isInteger(limit) || limit < 1 || limit > 1000)
-    throw new Error("Choose a row limit from 1 to 1,000.");
+  if (!Number.isInteger(limit) || limit < 1 || limit > MAX_LOG_SEARCH_ROWS)
+    throw new Error(
+      `Choose a row limit from 1 to ${MAX_LOG_SEARCH_ROWS.toLocaleString("en-US")}.`,
+    );
   const minutes = Number(filters.minutes);
   if (
     !timeWindow &&
@@ -526,7 +529,7 @@ export function LogsExplorer({
                 <TextField
                   type="number"
                   min={1}
-                  max={1000}
+                  max={MAX_LOG_SEARCH_ROWS}
                   step={1}
                   value={filters.limit}
                   onChange={(event) => change("limit", event.target.value)}

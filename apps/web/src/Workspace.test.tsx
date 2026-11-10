@@ -51,7 +51,7 @@ describe("sink and logs workspace", () => {
     expect(new Headers(call[1]?.headers).get("authorization")).toBe(
       "Bearer delegated-user-token",
     );
-    expect(JSON.parse(String(call[1]?.body)).limit).toBe(100);
+    expect(JSON.parse(String(call[1]?.body)).limit).toBe(2_000);
   });
 
   it("opens the linked sink while the picker loads and restores views from history", async () => {
@@ -436,7 +436,7 @@ describe("search and producer input semantics", () => {
         service: "",
         severity: "0",
         body: "",
-        limit: "1001",
+        limit: "2001",
       }),
     ).toThrow(/row limit/);
     expect(producerIds("work_one, work_two work_one")).toEqual([

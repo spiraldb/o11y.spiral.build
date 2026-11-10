@@ -81,7 +81,7 @@ it("summarizes exactly the searched window and filters without the row limit", a
   const [search] = f.bodies("/logs/search");
   const [counted] = f.bodies("/logs/summary");
   const { limit, ...filters } = search;
-  expect(limit).toBe(100);
+  expect(limit).toBe(2_000);
   expect(counted).toEqual(filters);
   const volume = screen.getByRole("region", { name: "Log volume" });
   expect(within(volume).getByText("Error 12")).toBeTruthy();

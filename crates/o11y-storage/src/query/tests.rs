@@ -152,20 +152,18 @@ fn body_contains_is_explicitly_literal_and_parameters_never_become_syntax() {
 
 #[test]
 fn rows_and_byte_limits_are_honest_and_do_not_allocate_oversized_output() {
-    let request = request();
+    let request = SearchLogsRequest {
+        max_rows: 2_000,
+        max_response_bytes: MAX_RESPONSE_BYTES,
+        ..request()
+    };
+    request.validate().unwrap();
     let mut output = result();
     let mut bytes = RESPONSE_OVERHEAD;
-    assert!(
-        !consume_batch(
-            &mut output,
-            &batch(vec![Some("one"), None]),
-            &request,
-            &mut bytes,
-            &[]
-        )
-        .unwrap()
-    );
-    assert_eq!(output.rows.len(), 2);
+    let mut bodies = vec![Some("short body"); 2_000];
+    bodies[1] = None;
+    assert!(!consume_batch(&mut output, &batch(bodies), &request, &mut bytes, &[]).unwrap());
+    assert_eq!(output.rows.len(), 2_000);
     assert_eq!(output.truncation, None);
     assert_eq!(output.rows[1].body_text, None);
     assert!(
@@ -179,7 +177,7 @@ fn rows_and_byte_limits_are_honest_and_do_not_allocate_oversized_output() {
         .unwrap()
     );
     assert_eq!(output.truncation, Some(LogSearchLimit::Rows));
-    assert_eq!(output.rows.len(), 2);
+    assert_eq!(output.rows.len(), 2_000);
     let mut output = result();
     let mut bytes = RESPONSE_OVERHEAD;
     let mut tight = request.clone();
@@ -215,6 +213,8 @@ fn invalid_bounds_filters_and_expired_deadlines_fail_closed() {
     assert_eq!(bad.validate(), Err(DomainError::Invalid));
     let mut bad = good.clone();
     bad.max_rows = 0;
+    assert_eq!(bad.validate(), Err(DomainError::Invalid));
+    bad.max_rows = 2_001;
     assert_eq!(bad.validate(), Err(DomainError::Invalid));
     let mut bad = good.clone();
     bad.body_contains = Some(String::new());

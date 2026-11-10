@@ -184,8 +184,9 @@ export function Documentation({ brand }: { brand: ReactNode }) {
             Select a log message to open <strong>Record details</strong> with
             its original timestamps and identifiers. Open
             {" "}<strong>Filter</strong> to search by exact IDs,
-            filter resource columns or change the row limit. When traces are
-            enabled, a record with a trace ID can open the matching trace.
+            filter resource columns or lower the default limit of 2,000 rows.
+            When traces are enabled, a record with a trace ID can open the
+            matching trace.
             Results follow the stored order from one committed Table version.
             A limit message means more rows may match.
           </p>

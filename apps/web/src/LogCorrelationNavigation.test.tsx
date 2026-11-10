@@ -126,7 +126,7 @@ it("navigates across services with exact span-derived time and fresh repeated re
     traceId: trace,
     startTimeUnixNano: "1699999940000000000",
     endTimeUnixNano: "1700000060000000011",
-    limit: 100,
+    limit: 2_000,
   });
   expect(new Headers(call[1]?.headers).get("authorization")).toBe(
     "Bearer delegated-user-token",

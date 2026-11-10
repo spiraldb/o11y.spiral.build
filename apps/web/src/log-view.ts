@@ -1,6 +1,7 @@
 import type { Objects } from "@o11y/api";
 import type { LogFilters } from "./logs.tsx";
 import { validateResourceFilters } from "./log-resource-filters.ts";
+import { MAX_LOG_SEARCH_ROWS } from "./log-search-limits.ts";
 import { correlationIds, type LogTimeWindow } from "./log-correlation.ts";
 
 export const MAX_LOG_VIEW_BYTES = 128 * 1024;
@@ -113,7 +114,7 @@ function validate(value: unknown, selectedSinkId: string): LogView {
     typeof filters.limit !== "number" ||
     !Number.isInteger(filters.limit) ||
     filters.limit < 1 ||
-    filters.limit > 1000
+    filters.limit > MAX_LOG_SEARCH_ROWS
   )
     invalid();
   const time = object(view.time, [
