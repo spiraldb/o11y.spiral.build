@@ -11,6 +11,62 @@ const INT64_MAX = (1n << 63n) - 1n;
 type Ref = Objects.O11yLogAttributeRef;
 type Filter = Objects.O11yLogAttributeFilter;
 type Literal = Objects.O11yLogAttributeLiteral;
+type Operator = Objects.O11yLogAttributeOperator;
+export type LiteralType = "string" | "int" | "double" | "bool";
+
+export const OPERATOR_SYMBOLS: Record<string, string> = {
+  eq: "=",
+  neq: "≠",
+  lt: "<",
+  lte: "≤",
+  gt: ">",
+  gte: "≥",
+};
+const EQUALITY: Operator[] = ["eq", "neq"];
+const ORDERED: Operator[] = ["eq", "neq", "lt", "lte", "gt", "gte"];
+
+/** Strings and booleans compare by equality only; numbers also order. */
+export function operatorsFor(type: LiteralType): Operator[] {
+  return type === "int" || type === "double" ? ORDERED : EQUALITY;
+}
+
+const DOUBLE = /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/;
+
+/** Parse typed text from the filter draft; undefined when it is not a valid literal. */
+export function parseLiteral(type: LiteralType, text: string): Literal | undefined {
+  const trimmed = text.trim();
+  switch (type) {
+    case "string":
+      return utf8Bytes(text) <= MAX_BYTES ? { type: "string", string: text } : undefined;
+    case "int": {
+      if (!/^-?(0|[1-9][0-9]{0,18})$/.test(trimmed)) return undefined;
+      const value = BigInt(trimmed);
+      return value < INT64_MIN || value > INT64_MAX ? undefined : { type: "int", int: trimmed };
+    }
+    case "double":
+      return DOUBLE.test(trimmed) && Number.isFinite(Number(trimmed)) && trimmed.length <= 64
+        ? { type: "double", double: trimmed }
+        : undefined;
+    case "bool":
+      return trimmed === "true" || trimmed === "false"
+        ? { type: "bool", bool: trimmed === "true" }
+        : undefined;
+  }
+}
+
+/** The draft's editable text for a literal; strings are unquoted. */
+export function literalInput(literal: Literal): string {
+  return literal.type === "string" ? (literal.string as string) : literalText(literal);
+}
+
+export function sameFilter(a: Filter, b: Filter): boolean {
+  return (
+    sameAttribute(a.attribute, b.attribute) &&
+    a.operator === b.operator &&
+    a.value.type === b.value.type &&
+    literalText(a.value) === literalText(b.value)
+  );
+}
 
 const utf8Bytes = (value: string) => new TextEncoder().encode(value).length;
 
@@ -18,9 +74,9 @@ export function sameAttribute(a: Ref, b: Ref): boolean {
   return a.source === b.source && a.key === b.key;
 }
 
-/** Column and token label: resource attributes carry their source. */
+/** Column and token label: resource and scope attributes carry their source. */
 export function attributeLabel(ref: Ref): string {
-  return ref.source === "resource" ? `resource.${ref.key}` : ref.key;
+  return ref.source === "record" ? ref.key : `${ref.source}.${ref.key}`;
 }
 
 /** Display text for a literal: strings are quoted so `200` and `"200"` read differently. */
@@ -30,6 +86,8 @@ export function literalText(literal: Literal): string {
       return JSON.stringify(literal.string);
     case "int":
       return String(literal.int);
+    case "double":
+      return String(literal.double);
     case "bool":
       return String(literal.bool);
     default:
@@ -37,7 +95,7 @@ export function literalText(literal: Literal): string {
   }
 }
 
-/** The filter literal for a decoded OTLP value, when equality on it is supported. */
+/** The filter literal for a decoded OTLP value, when it can be compared. */
 export function literalFor(node: ValueNode): Literal | undefined {
   switch (node.kind) {
     case "string":
@@ -46,6 +104,8 @@ export function literalFor(node: ValueNode): Literal | undefined {
         : undefined;
     case "int":
       return { type: "int", int: node.value };
+    case "double":
+      return parseLiteral("double", String(node.value));
     case "bool":
       return { type: "bool", bool: node.value };
     default:
@@ -90,23 +150,24 @@ function fail(): never {
 
 function checkRef(ref: Ref) {
   if (
-    (ref.source !== "record" && ref.source !== "resource") ||
+    !["record", "resource", "scope"].includes(ref.source) ||
     !ref.key ||
     utf8Bytes(ref.key) > MAX_BYTES
   )
     fail();
 }
 
-function checkLiteral(literal: Literal) {
-  if (literal.type === "string") {
-    if (typeof literal.string !== "string" || utf8Bytes(literal.string) > MAX_BYTES) fail();
-  } else if (literal.type === "int") {
-    if (typeof literal.int !== "string" || !/^-?(0|[1-9][0-9]{0,18})$/.test(literal.int)) fail();
-    const value = BigInt(literal.int);
-    if (value < INT64_MIN || value > INT64_MAX) fail();
-  } else if (literal.type === "bool") {
-    if (typeof literal.bool !== "boolean") fail();
-  } else fail();
+function checkFilter(filter: Filter) {
+  const { type } = filter.value;
+  if (type !== "string" && type !== "int" && type !== "double" && type !== "bool") fail();
+  const value = (filter.value as Record<string, unknown>)[type];
+  if (type === "bool" ? typeof value !== "boolean" : typeof value !== "string") fail();
+  if (type !== "bool") {
+    const parsed = parseLiteral(type, value as string) as Record<string, unknown> | undefined;
+    // Numbers must already be in the canonical form the parser accepts, untrimmed.
+    if (!parsed || parsed[type] !== value) fail();
+  }
+  if (!operatorsFor(type).includes(filter.operator)) fail();
 }
 
 /** The same bounds the service enforces, checked before a search is sent. */
@@ -118,7 +179,7 @@ export function validateAttributes(columns: readonly Ref[], filters: readonly Fi
   });
   for (const filter of filters) {
     checkRef(filter.attribute);
-    checkLiteral(filter.value);
+    checkFilter(filter);
   }
 }
 
@@ -135,11 +196,11 @@ function parseRef(value: unknown): Ref {
   return { source: ref.source, key: ref.key };
 }
 
-function parseLiteral(value: unknown): Literal {
-  const literal = record(value, ["type", "string", "int", "bool"]);
+function parseSavedLiteral(value: unknown): Literal {
+  const literal = record(value, ["type", "string", "int", "double", "bool"]);
   const arm = literal.type;
   if (
-    (arm !== "string" && arm !== "int" && arm !== "bool") ||
+    (arm !== "string" && arm !== "int" && arm !== "double" && arm !== "bool") ||
     Object.keys(literal).length !== 2 ||
     !(arm in literal)
   )
@@ -159,8 +220,13 @@ export function parseAttributes(
     fail();
   const attributeColumns = ((columns ?? []) as unknown[]).map(parseRef);
   const attributeFilters = ((filters ?? []) as unknown[]).map((value) => {
-    const filter = record(value, ["attribute", "value"]);
-    return { attribute: parseRef(filter.attribute), value: parseLiteral(filter.value) };
+    const filter = record(value, ["attribute", "operator", "value"]);
+    if (typeof filter.operator !== "string") fail();
+    return {
+      attribute: parseRef(filter.attribute),
+      operator: filter.operator,
+      value: parseSavedLiteral(filter.value),
+    };
   });
   validateAttributes(attributeColumns, attributeFilters);
   return { attributeColumns, attributeFilters };

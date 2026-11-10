@@ -148,6 +148,7 @@ it("round-trips attribute columns and filters as version 3 and checks them on im
   const attributeFilters = [
     {
       attribute: { source: "record", key: "http.response.status_code" },
+      operator: "gte",
       value: { type: "int", int: "200" },
     },
   ];
@@ -163,7 +164,7 @@ it("round-trips attribute columns and filters as version 3 and checks them on im
   for (const value of [
     v2,
     { ...exported, filters: { ...exported.filters, attributeColumns: [attributeColumns[0], attributeColumns[0]] } },
-    { ...exported, filters: { ...exported.filters, attributeColumns: [{ source: "scope", key: "k" }] } },
+    { ...exported, filters: { ...exported.filters, attributeColumns: [{ source: "span", key: "k" }] } },
     { ...exported, filters: { ...exported.filters, attributeColumns: [{ source: "record", key: "" }] } },
     {
       ...exported,
@@ -176,7 +177,7 @@ it("round-trips attribute columns and filters as version 3 and checks them on im
       ...exported,
       filters: {
         ...exported.filters,
-        attributeFilters: [{ ...attributeFilters[0], value: { type: "double", double: "1.5" } }],
+        attributeFilters: [{ ...attributeFilters[0], value: { type: "string", string: "x" } }],
       },
     },
   ])

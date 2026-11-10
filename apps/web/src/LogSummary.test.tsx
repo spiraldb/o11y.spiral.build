@@ -14,6 +14,7 @@ import {
   sink,
   summaryResponse,
 } from "./test-support.tsx";
+import { widened } from "./logs.tsx";
 
 afterEach(resetRuntimeFixtures);
 
@@ -52,8 +53,12 @@ function summary(
   };
 }
 
-function explorer(response = summary()) {
-  const f = fixture(signedIn, async (input) => {
+function explorer(
+  response:
+    | Objects.O11ySummarizeLogsResponse
+    | ((request: { startTimeUnixNano: string; endTimeUnixNano: string }) => Objects.O11ySummarizeLogsResponse) = summary(),
+) {
+  const f = fixture(signedIn, async (input, init) => {
     const path = new URL(String(input)).pathname;
     if (path === "/api/sinks/list") return Response.json({ sinks: [sink] });
     if (path === `/api/sinks/${sink.id}`) return Response.json(sink);
@@ -64,7 +69,10 @@ function explorer(response = summary()) {
           { columnName: "attr_environment", attributeKey: "deployment.environment" },
         ],
       });
-    if (path.endsWith("/logs/summary")) return Response.json(response);
+    if (path.endsWith("/logs/summary"))
+      return Response.json(
+        typeof response === "function" ? response(JSON.parse(String(init?.body))) : response,
+      );
     return platformResponse(input);
   });
   const bodies = (suffix: string) =>
@@ -143,6 +151,87 @@ it("zooms into a bucket as a fixed window that presets can clear", async () => {
     3_600_000_000_000n,
   );
   expect((screen.getByLabelText("Time window") as HTMLSelectElement).value).toBe("60");
+});
+
+it("drags across the volume to zoom to a wall-clock range, and Escape cancels a drag", async () => {
+  // Two buckets that split the searched window, so positions map to known times.
+  const f = explorer(({ startTimeUnixNano, endTimeUnixNano }) => {
+    const start = BigInt(startTimeUnixNano);
+    const half = (BigInt(endTimeUnixNano) - start + 1n) / 2n;
+    return summary({
+      bucketWidthNanos: half.toString(),
+      buckets: summary().buckets.map((bucket, index) => ({
+        ...bucket,
+        startTimeUnixNano: (start + half * BigInt(index)).toString(),
+      })),
+    });
+  });
+  show(f.runtime);
+  const volume = await screen.findByRole("region", { name: "Log volume" });
+  await within(volume).findByRole("button", { name: /, 9 logs$/ });
+  const bars = volume.querySelector<HTMLElement>(".log-volume-bars")!;
+  bars.getBoundingClientRect = () => new DOMRect(100, 0, 400, 52);
+  const [first] = f.bodies("/logs/search");
+  const start = BigInt(first.startTimeUnixNano);
+  const end = BigInt(first.endTimeUnixNano);
+
+  // Hovering shows the cursor's time and the count in the bar under it.
+  fireEvent.pointerMove(bars, { clientX: 450 });
+  expect(within(volume).getByText(/ UTC · 9 logs in bar$/)).toBeTruthy();
+
+  // Escape abandons a drag without searching.
+  fireEvent.pointerDown(bars, { button: 0, clientX: 150 });
+  fireEvent.pointerMove(document, { clientX: 300 });
+  expect(volume.querySelector(".log-volume-selection")).toBeTruthy();
+  fireEvent.keyDown(document, { key: "Escape" });
+  fireEvent.pointerUp(document, { clientX: 300 });
+  expect(volume.querySelector(".log-volume-selection")).toBeNull();
+  expect(f.bodies("/logs/search")).toHaveLength(1);
+
+  // A quarter to three quarters of the bars, rounded outward to whole seconds.
+  fireEvent.pointerDown(bars, { button: 0, clientX: 200 });
+  fireEvent.pointerMove(document, { clientX: 400 });
+  expect(within(volume).getByText(/UTC · \d+m/)).toBeTruthy();
+  fireEvent.pointerUp(document, { clientX: 400 });
+  await waitFor(() => expect(f.bodies("/logs/search")).toHaveLength(2));
+  const second = 1_000_000_000n;
+  const half = (end - start + 1n) / 2n;
+  const at = (fraction: number) => start + BigInt(Math.round(Number(half) * fraction));
+  const zoomed = f.bodies("/logs/search")[1];
+  expect(BigInt(zoomed.startTimeUnixNano)).toBe((at(0.5) / second) * second);
+  expect(BigInt(zoomed.endTimeUnixNano)).toBe(
+    ((half + at(0.5) + second - 1n) / second) * second,
+  );
+
+  // Double-clicking returns to the window the drag zoomed from: the relative preset.
+  const picker = screen.getByLabelText("Time window") as HTMLSelectElement;
+  expect(picker.value).toBe("correlation");
+  fireEvent.doubleClick(bars);
+  await waitFor(() => expect(f.bodies("/logs/search")).toHaveLength(3));
+  const restored = f.bodies("/logs/search")[2];
+  expect(BigInt(restored.endTimeUnixNano) - BigInt(restored.startTimeUnixNano)).toBe(
+    3_600_000_000_000n,
+  );
+  expect(picker.value).toBe("60");
+});
+
+it("widens a fixed window around its center when there is no zoom to return to", () => {
+  const now = 10_000n;
+  // Centered while the result ends by now.
+  expect(widened({ startTimeUnixNano: "4000", endTimeUnixNano: "6000" }, now)).toEqual({
+    startTimeUnixNano: "3000",
+    endTimeUnixNano: "7000",
+  });
+  // Shifted back rather than reaching past now.
+  expect(widened({ startTimeUnixNano: "7000", endTimeUnixNano: "9000" }, now)).toEqual({
+    startTimeUnixNano: "6000",
+    endTimeUnixNano: "10000",
+  });
+  // A window already in the future is not pulled back before its own end.
+  expect(widened({ startTimeUnixNano: "11000", endTimeUnixNano: "12000" }, now)).toEqual({
+    startTimeUnixNano: "10000",
+    endTimeUnixNano: "12000",
+  });
 });
 
 it("labels partial summaries and keeps search usable when counting fails", async () => {

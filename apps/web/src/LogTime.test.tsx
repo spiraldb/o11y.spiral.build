@@ -118,18 +118,18 @@ it("shows each best-time source and exact nanoseconds while retaining all raw ti
       within(details).getByRole("heading", { name: "Record details" }),
     );
     expect(trigger.getAttribute("aria-expanded")).toBe("true");
-    expect(within(details).getByText("Event time")).toBeTruthy();
-    expect(within(details).getByText("Observed time")).toBeTruthy();
-    expect(within(details).getByText("Ingested time")).toBeTruthy();
-    for (const value of [
-      record.timeUnixNano,
-      record.observedTimeUnixNano,
-      record.ingestedAtUnixNano,
-    ])
-      expect(
-        within(details).getAllByText(`${timestamp(value)} · ${value} ns`)
-          .length,
-      ).toBeGreaterThan(0);
+    // Every raw clock leads with its UTC reading and keeps its exact nanoseconds; zero is unset.
+    const fields = within(details).getByRole("list", { name: "Log record fields" });
+    for (const [key, value] of [
+      ["timeUnixNano", record.timeUnixNano],
+      ["observedTimeUnixNano", record.observedTimeUnixNano],
+      ["ingestedAtUnixNano", record.ingestedAtUnixNano],
+    ] as const) {
+      const text = within(fields).getByText(key).closest("li")!.textContent!;
+      expect(text).toContain(value);
+      expect(text).toContain(/^0+$/.test(value) ? "—" : timestamp(value));
+      expect(text).not.toContain("app ingestion");
+    }
     fireEvent.keyDown(document.activeElement!, { key: "Escape" });
     expect(screen.queryByRole("complementary", { name: "Record details" })).toBeNull();
     expect(document.activeElement).toBe(trigger);

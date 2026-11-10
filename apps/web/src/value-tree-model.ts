@@ -6,6 +6,8 @@ import type { JsonValue } from "@o11y/api";
  */
 export type ValueNode =
   | { kind: "string"; value: string }
+  /** Display text that is not itself a value, such as a formatted timestamp. */
+  | { kind: "text"; value: string }
   /** Decimal text, so 64-bit integers keep every digit. */
   | { kind: "int"; value: string }
   /** OTLP JSON spells non-finite doubles as "NaN", "Infinity" and "-Infinity". */

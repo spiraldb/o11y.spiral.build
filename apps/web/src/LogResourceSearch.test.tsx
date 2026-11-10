@@ -109,22 +109,20 @@ it("shows explicit native null/empty/whitespace values and separate exact record
   await screen.findByText("null record");
   fireEvent.click(screen.getByRole("button", { name: /^Inspect log row 1:/ }));
   const inspector = screen.getByRole("complementary", { name: "Record details" });
-  fireEvent.click(within(inspector).getByText("Native resource values"));
-  expect(within(inspector).getByText("null")).toBeTruthy();
-  expect(
-    within(inspector).getByText(/does not establish backfill coverage/),
-  ).toBeTruthy();
+  const values = () => within(inspector).getByRole("list", { name: "Native resource values" });
+  expect(within(values()).getByText("null")).toBeTruthy();
+  expect(within(inspector).getByText(/Null can mean a missing or non-string attribute/)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: /^Inspect log row 2:/ }));
   expect(screen.getAllByRole("complementary", { name: "Record details" })).toHaveLength(1);
-  expect(within(inspector).getByText('""')).toBeTruthy();
+  expect(within(values()).getByText('""')).toBeTruthy();
   expect(
-    within(inspector).getByText(
+    within(values()).getByText(
       (_text, element) =>
-        element?.tagName === "CODE" && element.textContent === '" eu "',
+        element?.classList.contains("value-string") === true && element.textContent === " eu ",
     ),
   ).toBeTruthy();
-  expect(within(inspector).getByText("Record sink revision")).toBeTruthy();
-  expect(within(inspector).getByText("2")).toBeTruthy();
+  const fields = within(inspector).getByRole("list", { name: "Log record fields" });
+  expect(within(fields).getByText("sinkRevision").closest("li")!.textContent).toBe("sinkRevision2");
   fireEvent.click(screen.getByText("Snapshot details"));
   expect(screen.getByText("9007199254740993")).toBeTruthy();
   expect(

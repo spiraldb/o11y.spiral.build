@@ -243,10 +243,14 @@
   background: var(--log-other);
 }
 .log-volume-bars {
+  position: relative;
   display: flex;
   align-items: stretch;
   gap: 1px;
   height: 52px;
+  cursor: crosshair;
+  touch-action: none;
+  user-select: none;
 }
 .log-volume-bars[data-pending] {
   opacity: 0.5;
@@ -267,13 +271,29 @@
   padding: 0;
   border: 0;
   background: transparent;
-  cursor: zoom-in;
+  cursor: inherit;
 }
-.log-volume-bar:disabled {
-  cursor: default;
+/* The note shows the cursor's time, so its width must not shift the legend. */
+.log-volume-note[data-readout] {
+  font-family: var(--sp-font-mono);
+  font-variant-numeric: tabular-nums;
 }
-.log-volume-bar:not(:disabled):hover {
-  background: var(--sp-row-hover);
+.log-volume-cursor {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  margin-left: -0.5px;
+  background: var(--sp-ink-muted);
+  pointer-events: none;
+}
+.log-volume-selection {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-inline: 1px solid var(--sp-accent);
+  background: color-mix(in srgb, var(--sp-accent) 16%, transparent);
+  pointer-events: none;
 }
 .log-volume-bar i {
   display: block;
@@ -296,11 +316,12 @@
   min-height: 0;
 }
 .log-workspace[data-inspecting="true"] {
-  grid-template-columns: 220px minmax(0, 1fr) minmax(320px, 420px);
+  grid-template-columns: 220px minmax(0, 1fr) max(var(--log-inspector-width, 380px), 340px);
 }
 .log-facets {
   min-height: 0;
   overflow: auto;
+  scrollbar-gutter: stable;
   border-right: 1px solid var(--sp-line);
   padding: 6px 0;
 }
@@ -536,20 +557,25 @@
 
 /* Record details flyout. */
 .log-record-inspector {
+  position: relative;
   display: flex;
   flex-direction: column;
   min-width: 0;
   min-height: 0;
   border-left: 1px solid var(--sp-line);
   background: var(--sp-surface);
-  overflow-wrap: anywhere;
 }
+/* One line at any width: the row position truncates first, never the level or controls. */
 .log-inspector-heading {
   display: flex;
   align-items: center;
   gap: 8px;
+  white-space: nowrap;
   padding: 6px 8px 6px 12px;
   border-bottom: 1px solid var(--sp-line);
+}
+.log-inspector-heading > * {
+  flex: none;
 }
 .log-inspector-heading h3 {
   margin: 0;
@@ -559,15 +585,12 @@
 .log-inspector-heading h3:focus {
   outline: none;
 }
-.log-inspector-heading .hint {
+.log-inspector-heading > .hint {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 11px;
-}
-.log-record-tabs {
-  display: flex;
-  gap: 4px;
-  flex: none;
-  padding: 4px 12px;
-  border-bottom: 1px solid var(--sp-line);
 }
 
 .log-otlp-details {
@@ -576,57 +599,80 @@
   min-width: 0;
 }
 
+/* Sections read as a list of labelled groups: a clear heading, then rows. */
 .log-otlp-section {
   min-width: 0;
 }
-.log-otlp-section > h4 {
+/* Rows carry their own rules, so sections are separated by space and the heading alone. */
+.log-otlp-section + .log-otlp-section {
+  padding-top: 8px;
+}
+.log-otlp-heading {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 6px;
+  min-height: 24px;
+  margin-bottom: 4px;
+}
+.log-otlp-heading > h4 {
   margin: 0;
-  padding: 2px 0 4px;
-  color: var(--sp-ink-muted);
-  font-size: 11px;
-  font-weight: 500;
-  text-transform: uppercase;
+  color: var(--sp-ink);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
 }
 .log-otlp-summary-detail {
+  min-width: 0;
+  overflow: hidden;
   color: var(--sp-ink-faint);
   font-family: var(--sp-font-mono);
-  text-transform: none;
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.log-otlp-heading-actions {
+  display: flex;
+  gap: 2px;
+  margin-left: auto;
 }
 .log-otlp-section > p {
   margin: 0;
 }
-.log-otlp-raw > summary {
-  display: flex;
-  align-items: center;
+
+/* Fades in only if loading outlasts the delay, so fast loads never flash. */
+.log-otlp-skeleton {
+  display: grid;
   gap: 6px;
-  padding: 2px 0 4px;
-  color: var(--sp-ink-muted);
-  font-size: 11px;
-  font-weight: 500;
-  text-transform: uppercase;
-  cursor: pointer;
-  list-style: none;
+  padding: 2px 0;
+  animation: log-otlp-fade-in 200ms var(--sp-ease) 250ms both;
 }
-.log-otlp-raw > summary::-webkit-details-marker {
-  display: none;
+.log-otlp-skeleton > span {
+  height: 10px;
+  border-radius: 2px;
+  background: var(--sp-line);
 }
-.log-otlp-raw-body {
-  position: relative;
+.log-otlp-skeleton > span:nth-child(2) {
+  width: 80%;
 }
-.log-otlp-raw-body > .log-otlp-copy {
-  position: absolute;
-  top: 6px;
-  right: 6px;
+.log-otlp-skeleton > span:nth-child(3) {
+  width: 60%;
 }
-.log-otlp-raw-body > p {
-  margin: 0;
+@keyframes log-otlp-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .log-otlp-skeleton {
+    animation: none;
+  }
 }
 
-.log-otlp-raw > summary::before,
-.value-tree-branch > details > summary::before {
+.value-tree-branch > details > summary > .value-tree-caret::before {
   content: "";
   flex: none;
   align-self: center;
@@ -636,8 +682,7 @@
   border-inline-start: 5px solid var(--sp-ink-faint);
   transition: transform var(--sp-duration) var(--sp-ease);
 }
-.log-otlp-raw[open] > summary::before,
-.value-tree-branch > details[open] > summary::before {
+.value-tree-branch > details[open] > summary > .value-tree-caret::before {
   transform: rotate(90deg);
 }
 
@@ -653,33 +698,33 @@
   font-size: 11px;
   line-height: 16px;
 }
+/* Children indent by one caret gutter; the guide line runs under the parent's caret. */
 .value-tree ul {
-  margin-left: 4px;
-  padding-left: 10px;
+  margin-left: 5px;
+  padding-left: 7px;
   border-left: 1px solid var(--sp-line);
 }
-.value-tree + .value-tree {
-  margin-top: 6px;
-}
+/* Caret gutter, key, value and actions: one grid for leaves and branches alike. */
 .value-tree-row {
   display: grid;
-  grid-template-columns: minmax(7rem, 38%) minmax(0, 1fr) auto;
-  gap: 8px;
+  grid-template-columns: 10px minmax(7rem, 38%) minmax(0, 1fr) auto;
+  column-gap: 6px;
+  align-items: start;
   padding: 4px 0;
   border-bottom: 1px solid var(--sp-line);
 }
-.value-tree-branch > details > summary {
+.value-tree-caret {
   display: flex;
-  gap: 6px;
+  justify-content: center;
+  height: 16px;
+  align-items: center;
+}
+.value-tree-branch > details > summary {
   cursor: pointer;
   list-style: none;
 }
 .value-tree-branch > details > summary::-webkit-details-marker {
   display: none;
-}
-.value-tree-branch > details > summary > .value-tree-key {
-  flex: 0 0 calc(38% - 11px);
-  min-width: calc(7rem - 11px);
 }
 .value-tree-branch > details > summary:hover {
   background: var(--sp-row-hover);
@@ -710,6 +755,18 @@
 .log-attribute-remove:focus-visible {
   color: var(--sp-ink);
   background: var(--sp-row-hover);
+}
+.value-tree-action {
+  display: inline-grid;
+  place-items: center;
+}
+.value-tree-action svg {
+  width: 11px;
+  height: 11px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linejoin: round;
 }
 .value-tree-action[aria-pressed="true"] {
   color: var(--sp-ink);
@@ -771,6 +828,9 @@
 .value-tree-badge {
   color: var(--sp-status-warn);
 }
+.value-text {
+  color: var(--sp-ink);
+}
 .value-string {
   color: var(--sp-ink);
 }
@@ -784,11 +844,12 @@
   color: var(--sp-ink-muted);
 }
 
+/* The panel is the only scroll area: the code grows to full height and wraps long lines. */
 .json-code {
   margin: 4px 0 0;
   padding: 8px 10px;
-  max-height: 60vh;
-  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   border: 1px solid var(--sp-edge);
   border-radius: var(--sp-radius);
   background: var(--sp-surface-sunken);
@@ -800,34 +861,18 @@
   color: var(--sp-chart-2);
 }
 
-.log-record-panel:not([hidden]) {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-height: 0;
-}
-.log-record-panel:focus-visible {
-  outline: 2px solid var(--sp-accent-ink);
-  outline-offset: -2px;
-}
 
 .log-record-body {
+  overflow-wrap: anywhere;
   display: flex;
   flex: 1;
   flex-direction: column;
   gap: 10px;
   min-height: 0;
   overflow: auto;
+  /* Reserve the scrollbar's width so content does not shift when one appears. */
+  scrollbar-gutter: stable;
   padding: 10px 12px 16px;
-}
-.log-record-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 12px;
-  margin: 0;
-  color: var(--sp-ink-muted);
-  font-family: var(--sp-font-mono);
-  font-size: 11px;
 }
 .log-record-body > * {
   flex: none;
@@ -844,14 +889,6 @@
   line-height: 18px;
   white-space: pre-wrap;
   word-break: break-word;
-}
-.log-record-body h4 {
-  margin: 4px 0 0;
-  color: var(--sp-ink-muted);
-  font-size: 11px;
-  font-weight: 500;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
 }
 .log-record-body details > summary {
   color: var(--sp-ink-muted);
@@ -942,6 +979,30 @@
     border-left: 0;
   }
   .log-keys {
+    display: none;
+  }
+}
+
+/* Drag handle on the inspector's left edge; the keyboard can resize it too. */
+.log-inspector-resize {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -3px;
+  z-index: 1;
+  width: 6px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.log-inspector-resize:hover,
+.log-inspector-resize:focus-visible,
+.log-inspector-resize[data-dragging="true"] {
+  outline: none;
+  background: var(--sp-accent);
+  opacity: 0.6;
+}
+@media (max-width: 900px) {
+  .log-inspector-resize {
     display: none;
   }
 }

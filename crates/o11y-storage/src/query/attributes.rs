@@ -29,26 +29,31 @@ pub enum AttributeSource {
     Record,
     /// `Resource.attributes` in `resource_proto`; null when the record had no Resource.
     Resource,
+    /// `InstrumentationScope.attributes` in `scope_proto`; null when the record had no Scope.
+    Scope,
 }
 impl AttributeSource {
-    const ALL: [Self; 2] = [Self::Record, Self::Resource];
+    const ALL: [Self; 3] = [Self::Record, Self::Resource, Self::Scope];
 
     fn column(self) -> &'static str {
         match self {
             Self::Record => "log_record_proto",
             Self::Resource => "resource_proto",
+            Self::Scope => "scope_proto",
         }
     }
     fn message(self) -> &'static str {
         match self {
             Self::Record => "opentelemetry.proto.logs.v1.LogRecord",
             Self::Resource => "opentelemetry.proto.resource.v1.Resource",
+            Self::Scope => "opentelemetry.proto.common.v1.InstrumentationScope",
         }
     }
     fn output(self) -> &'static str {
         match self {
             Self::Record => "__o11y_record_attributes",
             Self::Resource => "__o11y_resource_attributes",
+            Self::Scope => "__o11y_scope_attributes",
         }
     }
 }
@@ -62,17 +67,45 @@ pub struct AttributeRef {
 }
 
 /// A typed literal. A filter matches only values of the same OTLP type, so the integer 200
-/// does not match the string "200".
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// does not match the string "200". Doubles are finite.
+#[derive(Clone, Debug, PartialEq)]
 pub enum AttributeLiteral {
     String(String),
     Int(i64),
+    Double(f64),
     Bool(bool),
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// How the stored value compares with the literal. Strings and booleans support only
+/// `Eq` and `Neq`; numbers support all six.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AttributeOperator {
+    Eq,
+    Neq,
+    Lt,
+    Lte,
+    Gt,
+    Gte,
+}
+impl AttributeOperator {
+    fn function(self) -> &'static str {
+        match self {
+            Self::Eq => "spql.eq",
+            Self::Neq => "spql.neq",
+            Self::Lt => "spql.lt",
+            Self::Lte => "spql.lte",
+            Self::Gt => "spql.gt",
+            Self::Gte => "spql.gte",
+        }
+    }
+}
+
+/// A null extraction (absent key, absent message or another value type) never matches,
+/// including for `Neq`.
+#[derive(Clone, Debug, PartialEq)]
 pub struct AttributeFilter {
     pub attribute: AttributeRef,
+    pub operator: AttributeOperator,
     pub value: AttributeLiteral,
 }
 
@@ -105,8 +138,17 @@ pub(super) fn validate(
             .iter()
             .any(|column| !valid_key(column) || !unique.insert(column))
         || filters.iter().any(|filter| {
+            let ordered = !matches!(
+                filter.operator,
+                AttributeOperator::Eq | AttributeOperator::Neq
+            );
             !valid_key(&filter.attribute)
-                || matches!(&filter.value, AttributeLiteral::String(v) if v.len() > MAX_ATTRIBUTE_VALUE_BYTES)
+                || match &filter.value {
+                    AttributeLiteral::String(v) => ordered || v.len() > MAX_ATTRIBUTE_VALUE_BYTES,
+                    AttributeLiteral::Bool(_) => ordered,
+                    AttributeLiteral::Double(v) => !v.is_finite(),
+                    AttributeLiteral::Int(_) => false,
+                }
         })
     {
         return Err(DomainError::Invalid);
@@ -192,11 +234,12 @@ pub(super) fn projections(columns: &[AttributeRef]) -> Result<Vec<NamedExpressio
     Ok(outputs)
 }
 
-/// Exact predicate on the attribute's typed `AnyValue` arm; nulls do not match.
+/// Comparison on the attribute's typed `AnyValue` arm; nulls do not match.
 pub(super) fn filter(filter: &AttributeFilter) -> Result<Expression, DomainError> {
     let (arm, value) = match &filter.value {
         AttributeLiteral::String(value) => ("string_value", Scalar::from(value.clone())),
         AttributeLiteral::Int(value) => ("int_value", Scalar::from(*value)),
+        AttributeLiteral::Double(value) => ("double_value", Scalar::from(*value)),
         AttributeLiteral::Bool(value) => ("bool_value", Scalar::from(*value)),
     };
     let path = format!("{}.value.{arm}", selector(&filter.attribute.key));
@@ -206,7 +249,7 @@ pub(super) fn filter(filter: &AttributeFilter) -> Result<Expression, DomainError
         Scalar::from(path),
     )?;
     Expression::call(
-        "spql.eq",
+        filter.operator.function(),
         vec![extracted, Expression::new(lit(value)).map_err(invalid)?],
     )
     .map_err(invalid)
@@ -322,11 +365,23 @@ mod tests {
             .map(|i| attribute(&i.to_string()))
             .collect();
         assert!(validate(&many, &[]).is_err());
-        let long = AttributeFilter {
+        let filter = |operator, value| AttributeFilter {
             attribute: attribute("k"),
-            value: AttributeLiteral::String("x".repeat(MAX_ATTRIBUTE_VALUE_BYTES + 1)),
+            operator,
+            value,
         };
-        assert!(validate(&[], &[long]).is_err());
+        let long = AttributeLiteral::String("x".repeat(MAX_ATTRIBUTE_VALUE_BYTES + 1));
+        assert!(validate(&[], &[filter(AttributeOperator::Eq, long)]).is_err());
+        // Ordering applies to numbers only, and doubles must be finite.
+        let text = || AttributeLiteral::String("a".into());
+        assert!(validate(&[], &[filter(AttributeOperator::Neq, text())]).is_ok());
+        assert!(validate(&[], &[filter(AttributeOperator::Gt, text())]).is_err());
+        let flag = AttributeLiteral::Bool(true);
+        assert!(validate(&[], &[filter(AttributeOperator::Lt, flag)]).is_err());
+        let ratio = AttributeLiteral::Double(1.5);
+        assert!(validate(&[], &[filter(AttributeOperator::Gte, ratio)]).is_ok());
+        let nan = AttributeLiteral::Double(f64::NAN);
+        assert!(validate(&[], &[filter(AttributeOperator::Eq, nan)]).is_err());
     }
 
     #[test]
@@ -344,9 +399,13 @@ mod tests {
                 source: AttributeSource::Record,
                 key: "http.response.status_code".into(),
             },
+            AttributeRef {
+                source: AttributeSource::Scope,
+                key: "logger.kind".into(),
+            },
         ];
         let outputs = projections(&columns).unwrap();
-        assert_eq!(outputs.len(), 2);
+        assert_eq!(outputs.len(), 3);
         assert!(projections(&[]).unwrap().is_empty());
     }
 }

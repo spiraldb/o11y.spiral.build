@@ -12,32 +12,55 @@ Column choices come from the last successful log-search response. Editing or imp
 
 **Native resource values** in each record show stored strings in quotes and native null as `null`. Empty and whitespace strings remain distinguishable. A missing returned field is labelled separately from null. Null can represent missing/non-string source data, an earlier revision or an unfilled column. It does not prove backfill coverage or the absence of the original resource attribute. A compatible column adopted for future writes can contain older values unrelated to its current mapping. Record details show the original row's exact sink revision; snapshot details identify the selected configuration revision/definitions and immutable native Table/version.
 
-## Inspect the stored OTLP record
+## Zoom the time window
 
-Select a log row and open **OTLP** to load its body, attributes, resource, scope and
-record metadata. Expand a section to inspect its typed values and schema URLs, or use
-**Copy JSON** for the decoded record and context. The details read uses the exact
-selected row and snapshot. The search results carry only native fields and row identity.
+The volume chart above the results is a wall-clock axis. A cursor follows the pointer and
+shows its UTC time and the number of logs in the bar under it. Drag across the chart to
+search exactly the selected range, rounded outward to the second (to the millisecond in
+windows shorter than two minutes); the readout shows the range and its length while
+dragging, and Escape cancels. Double-click the chart to zoom out to the window you zoomed
+in from, back to the original preset. With no zoom to return to, such as after changing
+the window another way, double-click doubles the span around its center without reaching
+past the current time. From the keyboard, Enter on a focused bar zooms to that bar's
+bucket. A zoom is a fixed window, saved with exact bounds; choose a preset in
+**Time window** to return to a relative one.
+
+## Inspect a record
+
+Select a log row to open its details. The panel loads the row's stored OTLP payload and
+shows, in order, its **Attributes**, **Details** (the body, clocks as UTC readings with
+their exact nanoseconds beside them, severity, trace and span IDs, flags and the admitting
+sink revision), the **Resource** that produced it and the instrumentation **Scope** that
+emitted it. Each heading shows its row count. A section appears only when it has content;
+while the payload loads, a placeholder holds the Attributes section if loading takes more
+than a moment. Time, service and message are table columns, so the panel does not repeat
+them above the attributes. **OTLP JSON** at the bottom keeps its code hidden until
+**Show** and holds the panel's only **Copy** action. Drag the panel's left edge, or focus
+it and use the arrow keys, to resize it; this browser remembers the width. The read uses
+the exact selected row and snapshot, and is cancelled when the selection changes.
 [Detail API and limits](control-api.md#inspecting-a-logs-otlp-payload)
 
 ## Attribute columns and filters
 
-In the OTLP tab, a log record or resource attribute with a value can be added to the
-table with **+** and removed with **−**. The **=** control filters to its exact value.
-Equality is supported for string, integer and boolean values, and it is typed: the
-integer `200` does not match the string `"200"`. Each change runs the search again
-immediately and keeps the inspected record open when it is still in the results.
-Remove a column with **×** in its header and a filter with its token.
+A log record, resource or scope attribute can be added to the table with **+** and
+removed with **−**, or with **×** in its column header. The filter icon opens a draft
+condition in the query field with the value filled in. Choose an operator, edit the
+value, then press Enter to apply it or Escape to discard it. Strings and booleans offer
+`=` and `≠`; integers and doubles also offer `<`, `≤`, `>` and `≥`. Comparisons are
+typed: the integer `200` does not match the string `"200"`, and an absent key never
+matches, even for `≠`. Click a token to edit it the same way. On the record's trace and
+span IDs, the filter icon drafts the search's own trace and span filters, and the trace
+ID also has **Open trace**. Each change runs the search again and keeps the inspected
+record open when it is still in the results.
 
 The service reads these values from the stored protobuf payloads. Filters run inside the
 scan before the row limit, alongside the native filters. Only the requested attributes
 are decoded. When a key repeats, columns and filters use its first occurrence, and the
-inspector marks later ones as duplicates without controls. A cell shows `—` when the
-record has no such key, and `nested` when its value is an array, key/value list or empty
-value; open the OTLP tab to see those. A search allows at most 16 attribute columns and
-8 attribute filters, with keys and string values of at most 1,024 UTF-8 bytes. A new
-filter on an attribute replaces its earlier filter, since two equalities on one attribute
-can never both match. Attribute filters also apply to the volume summary.
+panel marks later ones as duplicates without controls. A cell shows `—` when the record
+has no such key, and `nested` when its value is an array, key/value list or empty value.
+Cells show a type tag only when a column mixes value types. A search allows at most 16
+attribute columns and 8 attribute filters, with keys and string values of at most 1,024
+UTF-8 bytes. Attribute filters also apply to the volume summary.
 
 Attribute access depends on the `spql.proto.get` and `spql.proto.decode` query
 functions. A query service that predates them rejects any search that uses attributes.
@@ -55,11 +78,13 @@ The UI owns this local file format; it is not an application API contract. Its t
 `resourceFilters` is an array of at most 16 objects with exactly `columnName` and `value` string fields. Names match `attr_[a-z][a-z0-9_]*`, are unique and at most 64 bytes; values may be empty but are at most 1,024 UTF-8 bytes. No attribute mapping, returned value or credential is stored beside a filter.
 
 `attributeColumns` is an array of at most 16 unique `{"source","key"}` objects, where
-`source` is `record` or `resource` and `key` is a nonempty string of at most 1,024 UTF-8
+`source` is `record`, `resource` or `scope` and `key` is a nonempty string of at most 1,024 UTF-8
 bytes. `attributeFilters` is an array of at most 8 objects with exactly `attribute` (the
-same shape) and `value`. `value` is `{"type":"string","string":"…"}`,
-`{"type":"int","int":"200"}` with a canonical decimal int64, or
-`{"type":"bool","bool":true}`. No returned attribute value is stored.
+same shape), `operator` and `value`. `value` is `{"type":"string","string":"…"}`,
+`{"type":"int","int":"200"}` with a canonical decimal int64,
+`{"type":"double","double":"1.5"}` with finite decimal text, or
+`{"type":"bool","bool":true}`. `operator` is `eq`, `neq`, `lt`, `lte`, `gt` or `gte`, and
+strings and booleans allow only `eq` and `neq`. No returned attribute value is stored.
 
 Fixed bounds are canonical unsigned decimal strings within uint64 and must satisfy start < end. IDs are nonzero lowercase hexadecimal strings of 32 trace or 16 span characters; a span requires its trace. Service strings, including empty, and nonempty body filters are limited to 1,024 UTF-8 bytes each. Unknown fields, redundant relative/fixed fields, duplicate filter names, unsupported versions and wrong types are rejected rather than ignored.
 

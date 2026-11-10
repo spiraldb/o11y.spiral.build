@@ -867,8 +867,9 @@ fn attribute_columns_project_one_decode_per_payload_and_filters_precede_the_limi
         attribute(AttributeSource::Resource, "host.name"),
     ];
     request.attribute_filters = vec![AttributeFilter {
-        attribute: attribute(AttributeSource::Record, "http.response.status_code"),
-        value: AttributeLiteral::Int(502),
+        attribute: attribute(AttributeSource::Record, "server.duration_ms"),
+        operator: AttributeOperator::Gte,
+        value: AttributeLiteral::Double(250.5),
     }];
     request.validate().unwrap();
     let options = scan_options(&request, &sink(), &[]).unwrap();
@@ -902,19 +903,19 @@ fn attribute_columns_project_one_decode_per_payload_and_filters_precede_the_limi
     );
 
     let filter = Expr::decode(options.filter.unwrap().to_bytes().unwrap().as_slice()).unwrap();
-    let equality = filter.children.last().unwrap();
-    assert_eq!(equality.id, "spql.eq");
-    let extracted = &equality.children[0];
+    let comparison = filter.children.last().unwrap();
+    assert_eq!(comparison.id, "spql.gte");
+    let extracted = &comparison.children[0];
     assert_eq!(extracted.id, "spql.proto.get");
     assert_eq!(
         extracted.children[3],
-        lit(r#"attributes[key="http.response.status_code"].value.int_value"#)
+        lit(r#"attributes[key="server.duration_ms"].value.double_value"#)
             .serialize_proto()
             .unwrap()
     );
     assert_eq!(
-        equality.children[1],
-        lit(502_i64).serialize_proto().unwrap()
+        comparison.children[1],
+        lit(250.5_f64).serialize_proto().unwrap()
     );
 }
 

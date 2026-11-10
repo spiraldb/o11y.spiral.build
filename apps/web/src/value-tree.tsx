@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 
 import {
   bytesHex,
@@ -65,9 +65,11 @@ function ValueRow({
       ) : null}
     </span>
   );
+  // Every row reserves the caret gutter, so leaf and branch keys align.
   if (value.kind !== "list" && value.kind !== "map") {
     return (
       <li className="value-tree-row">
+        <span className="value-tree-caret" aria-hidden="true" />
         {name}
         <span className="value-tree-value">
           <ValueScalar node={value} typeTag={!note} />
@@ -85,6 +87,7 @@ function ValueRow({
     <li className="value-tree-branch">
       <details open={depth < defaultExpandedDepth}>
         <summary className="value-tree-row">
+          <span className="value-tree-caret" aria-hidden="true" />
           {name}
           <span className="value-tree-value value-tree-shape">
             {containerLabel(value)}
@@ -122,6 +125,17 @@ function dottedKey(key: string): ReactNode {
       ));
 }
 
+/** URLs wrap after a slash rather than mid-segment; other strings are unchanged. */
+function breakable(value: string): ReactNode {
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(value) || value.length > 2048) return value;
+  return value.split(/(?<=\/)/).map((part, index) => (
+    <span key={index}>
+      {index ? <wbr /> : null}
+      {part}
+    </span>
+  ));
+}
+
 function containerLabel(node: ValueNode): string {
   const n = childCount(node);
   return node.kind === "list"
@@ -144,7 +158,7 @@ export function ValueScalar({
           ""
         </span>
       ) : (
-        <span className="value-string">{node.value}</span>
+        <span className="value-string">{breakable(node.value)}</span>
       );
     case "int":
     case "double":
@@ -154,6 +168,8 @@ export function ValueScalar({
           {typeTag ? <span className="value-tree-type">{node.kind}</span> : null}
         </>
       );
+    case "text":
+      return <span className="value-text">{node.value}</span>;
     case "number":
       return <span className="value-number">{String(node.value)}</span>;
     case "bool":
@@ -232,26 +248,3 @@ export function JsonCode({ value }: { value: unknown }) {
   );
 }
 
-/** A disclosure whose content mounts only once opened, for expensive bodies. */
-export function LazyDetails({
-  summary,
-  className,
-  children,
-}: {
-  summary: ReactNode;
-  className?: string;
-  children: () => ReactNode;
-}) {
-  const [opened, setOpened] = useState(false);
-  return (
-    <details
-      className={className}
-      onToggle={(event) => {
-        if (event.currentTarget.open) setOpened(true);
-      }}
-    >
-      <summary>{summary}</summary>
-      {opened ? children() : null}
-    </details>
-  );
-}

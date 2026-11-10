@@ -239,8 +239,8 @@ endpoint is implemented by this library.
 ## OTLP attribute columns and filters
 
 `SearchLogsRequest.attribute_columns` and `attribute_filters` read exact OTLP attribute
-keys from `log_record_proto` (`LogRecord.attributes`) or `resource_proto`
-(`Resource.attributes`). They use the public SPQL functions `spql.proto.decode` and
+keys from `log_record_proto` (`LogRecord.attributes`), `resource_proto`
+(`Resource.attributes`) or `scope_proto` (`InstrumentationScope.attributes`). They use the public SPQL functions `spql.proto.decode` and
 `spql.proto.get`, passed the `FileDescriptorSet` in `crates/o11y-storage/proto/otlp-logs.fds`
 as a literal. `scripts/otlp_descriptor.py` compiles it from the `.proto` files of the locked
 `opentelemetry-proto` crate, and `--check` fails when it is out of date.
@@ -253,11 +253,14 @@ with no scalar arm means an array, key/value list or empty value. Only the reque
 paths are decoded. The selector takes the first element whose key matches, in wire
 order, so a repeated key reads its first occurrence even when that has no scalar value.
 
-Each filter is `spql.eq(spql.proto.get(payload, …, "attributes[key=…].value.<arm>"), literal)`
-with a string, int64 or bool literal. It is part of `ScanOptions.filter` with the native
-predicates, so it applies before the `max_rows + 1` limit. Equality is typed and null does
-not match. Requests allow at most 16 unique columns and 8 filters, with keys and string
-literals of at most 1,024 bytes. Decoded values count toward the response byte budget like
+Each filter is `spql.<op>(spql.proto.get(payload, …, "attributes[key=…].value.<arm>"), literal)`
+where `<op>` is `eq`, `neq`, `lt`, `lte`, `gt` or `gte`, with a string, int64, finite
+double or bool literal. Strings and booleans allow only `eq` and `neq`. Filters are part of
+`ScanOptions.filter` with the native predicates, so they apply before the `max_rows + 1`
+limit. Comparisons are typed: a value of another type, an absent key or an absent message
+extracts null, and null never matches, including for `neq`. Requests allow at most 16
+unique columns and 8 filters, with keys and string literals of at most 1,024 bytes.
+Decoded values count toward the response byte budget like
 other row fields. `SummarizeLogsRequest` accepts the same filters.
 
 These functions first appear in spiraldb `5425e63`. A query service built before that

@@ -945,10 +945,13 @@
     },
     "o11y.LogAttributeFilter": {
       "additionalProperties": false,
-      "description": "Exact equality between the first stored value of an attribute and a typed literal, evaluated in the scan before result limits. Absent and non-scalar values do not match.",
+      "description": "A comparison between the first stored value of an attribute and a typed literal, evaluated in the scan before result limits. Absent and non-scalar values, and values of another type, never match, including for neq.",
       "properties": {
         "attribute": {
           "$ref": "#/components/schemas/o11y.LogAttributeRef"
+        },
+        "operator": {
+          "$ref": "#/components/schemas/o11y.LogAttributeOperator"
         },
         "value": {
           "$ref": "#/components/schemas/o11y.LogAttributeLiteral"
@@ -956,6 +959,7 @@
       },
       "required": [
         "attribute",
+        "operator",
         "value"
       ],
       "type": "object",
@@ -971,7 +975,7 @@
       "x-spiral-kind": "enum"
     },
     "o11y.LogAttributeLiteral": {
-      "description": "A typed literal. It matches only a stored value of the same OTLP type, so the integer 200 does not match the string \"200\". Strings have at most 1024 UTF8 bytes.",
+      "description": "A typed literal. It matches only a stored value of the same OTLP type, so the integer 200 does not match the string \"200\". Strings have at most 1024 UTF8 bytes. double is finite decimal text.",
       "oneOf": [
         {
           "additionalProperties": false,
@@ -986,6 +990,22 @@
           "required": [
             "type",
             "bool"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "double": {
+              "type": "string"
+            },
+            "type": {
+              "const": "double"
+            }
+          },
+          "required": [
+            "type",
+            "double"
           ],
           "type": "object"
         },
@@ -1040,6 +1060,7 @@
         "discriminator": "type",
         "knownArms": [
           "bool",
+          "double",
           "int",
           "string"
         ]
@@ -1047,6 +1068,9 @@
       "x-spiral-union": {
         "bool": {
           "type": "boolean"
+        },
+        "double": {
+          "type": "string"
         },
         "int": {
           "anyOf": [
@@ -1069,6 +1093,19 @@
         }
       }
     },
+    "o11y.LogAttributeOperator": {
+      "description": "How a stored value compares with the literal. Strings and booleans support eq and neq; integers and doubles support all six. Ordering is numeric.",
+      "enum": [
+        "eq",
+        "neq",
+        "lt",
+        "lte",
+        "gt",
+        "gte"
+      ],
+      "type": "string",
+      "x-spiral-kind": "enum"
+    },
     "o11y.LogAttributeRef": {
       "additionalProperties": false,
       "description": "One exact, case-sensitive attribute key of at most 1024 UTF8 bytes. When a key repeats, the first occurrence in wire order is used, even when it has no scalar value.",
@@ -1088,10 +1125,11 @@
       "x-spiral-kind": "object"
     },
     "o11y.LogAttributeSource": {
-      "description": "The stored OTLP message whose attributes are read. record is LogRecord.attributes; resource is Resource.attributes, absent when the record had no Resource.",
+      "description": "The stored OTLP message whose attributes are read. record is LogRecord.attributes; resource is Resource.attributes and scope is InstrumentationScope.attributes, each absent when the record had no such message.",
       "enum": [
         "record",
-        "resource"
+        "resource",
+        "scope"
       ],
       "type": "string",
       "x-spiral-kind": "enum"
@@ -2480,7 +2518,7 @@
     },
     "o11y.SearchLogsRequest": {
       "additionalProperties": false,
-      "description": "Search an inclusive start and exclusive end window using event time when nonzero, otherwise observed time, otherwise app ingestion time. Records with all three times zero are outside time-window searches; original timestamp fields are preserved. Text matching is literal and case sensitive. Optional traceId and spanId are exact nonzero hexadecimal IDs of 16 and 8 bytes; spanId requires traceId. An omitted serviceName is unconstrained, while an explicit empty string matches the present empty service name. The optional resourceFilters list accepts at most sixteen distinct configured column names and exact values of at most 1024 UTF8 bytes each. attributeFilters (at most eight) are typed equality on OTLP attributes read from the stored record. attributeColumns (at most sixteen distinct references) are returned in each row's attributeValues, in request order. All filters precede result limits. Rows use stored order.",
+      "description": "Search an inclusive start and exclusive end window using event time when nonzero, otherwise observed time, otherwise app ingestion time. Records with all three times zero are outside time-window searches; original timestamp fields are preserved. Text matching is literal and case sensitive. Optional traceId and spanId are exact nonzero hexadecimal IDs of 16 and 8 bytes; spanId requires traceId. An omitted serviceName is unconstrained, while an explicit empty string matches the present empty service name. The optional resourceFilters list accepts at most sixteen distinct configured column names and exact values of at most 1024 UTF8 bytes each. attributeFilters (at most eight) are typed comparisons on OTLP attributes read from the stored record. attributeColumns (at most sixteen distinct references) are returned in each row's attributeValues, in request order. All filters precede result limits. Rows use stored order.",
       "properties": {
         "attributeColumns": {
           "anyOf": [

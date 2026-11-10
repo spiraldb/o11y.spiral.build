@@ -1121,12 +1121,15 @@ impl<'de> DeserializeStrict<'de> for ListSinksRequest {
     }
 }
 
-/// Exact equality between the first stored value of an attribute and a typed literal, evaluated in the scan before result limits. Absent and non-scalar values do not match.
+/// A comparison between the first stored value of an attribute and a typed literal, evaluated in the scan before result limits. Absent and non-scalar values, and values of another type, never match, including for neq.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LogAttributeFilter {
     /// Contract field attribute.
     #[serde(rename = "attribute")]
     pub attribute: LogAttributeRef,
+    /// Contract field operator.
+    #[serde(rename = "operator")]
+    pub operator: LogAttributeOperator,
     /// Contract field value.
     #[serde(rename = "value")]
     pub value: LogAttributeLiteral,
@@ -1138,12 +1141,15 @@ impl<'de> DeserializeStrict<'de> for LogAttributeFilter {
         struct __Wire {
             #[serde(rename = "attribute")]
             attribute: Strict<LogAttributeRef>,
+            #[serde(rename = "operator")]
+            operator: Strict<LogAttributeOperator>,
             #[serde(rename = "value")]
             value: Strict<LogAttributeLiteral>,
         }
         let wire = __Wire::deserialize(deserializer)?;
         Ok(Self {
             attribute: wire.attribute.0,
+            operator: wire.operator.0,
             value: wire.value.0,
         })
     }
@@ -1193,11 +1199,13 @@ impl<'de> DeserializeStrict<'de> for LogAttributeGap {
     }
 }
 
-/// A typed literal. It matches only a stored value of the same OTLP type, so the integer 200 does not match the string "200". Strings have at most 1024 UTF8 bytes.
+/// A typed literal. It matches only a stored value of the same OTLP type, so the integer 200 does not match the string "200". Strings have at most 1024 UTF8 bytes. double is finite decimal text.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LogAttributeLiteral {
     /// A known union arm.
     Bool(bool),
+    /// A known union arm.
+    Double(String),
     /// A known union arm.
     Int(SafeLong),
     /// A known union arm.
@@ -1213,6 +1221,15 @@ impl Serialize for LogAttributeLiteral {
                 object.insert("type".into(), Value::String("bool".into()));
                 object.insert(
                     "bool".into(),
+                    serde_json::to_value(value).map_err(serde::ser::Error::custom)?,
+                );
+                Value::Object(object).serialize(serializer)
+            }
+            Self::Double(value) => {
+                let mut object = serde_json::Map::new();
+                object.insert("type".into(), Value::String("double".into()));
+                object.insert(
+                    "double".into(),
                     serde_json::to_value(value).map_err(serde::ser::Error::custom)?,
                 );
                 Value::Object(object).serialize(serializer)
@@ -1263,6 +1280,15 @@ impl<'de> Deserialize<'de> for LogAttributeLiteral {
                 )
                 .map_err(serde::de::Error::custom)?,
             )),
+            "double" => Ok(Self::Double(
+                serde_json::from_value(
+                    value
+                        .get("double")
+                        .cloned()
+                        .ok_or_else(|| serde::de::Error::custom("union requires matching arm"))?,
+                )
+                .map_err(serde::de::Error::custom)?,
+            )),
             "int" => Ok(Self::Int(
                 serde_json::from_value(
                     value
@@ -1305,7 +1331,7 @@ impl<'de> DeserializeStrict<'de> for LogAttributeLiteral {
         }
         #[derive(Deserialize)]
         enum __Tag1 {
-            #[serde(rename = "int")]
+            #[serde(rename = "double")]
             Value,
         }
         #[derive(Deserialize)]
@@ -1313,12 +1339,12 @@ impl<'de> DeserializeStrict<'de> for LogAttributeLiteral {
         struct __Arm1 {
             #[serde(rename = "type")]
             _tag: __Tag1,
-            #[serde(rename = "int")]
-            value: Strict<SafeLong>,
+            #[serde(rename = "double")]
+            value: Strict<String>,
         }
         #[derive(Deserialize)]
         enum __Tag2 {
-            #[serde(rename = "string")]
+            #[serde(rename = "int")]
             Value,
         }
         #[derive(Deserialize)]
@@ -1326,6 +1352,19 @@ impl<'de> DeserializeStrict<'de> for LogAttributeLiteral {
         struct __Arm2 {
             #[serde(rename = "type")]
             _tag: __Tag2,
+            #[serde(rename = "int")]
+            value: Strict<SafeLong>,
+        }
+        #[derive(Deserialize)]
+        enum __Tag3 {
+            #[serde(rename = "string")]
+            Value,
+        }
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Arm3 {
+            #[serde(rename = "type")]
+            _tag: __Tag3,
             #[serde(rename = "string")]
             value: Strict<String>,
         }
@@ -1333,13 +1372,87 @@ impl<'de> DeserializeStrict<'de> for LogAttributeLiteral {
         #[serde(untagged)]
         enum __Known {
             Bool(Box<__Arm0>),
-            Int(Box<__Arm1>),
-            String(Box<__Arm2>),
+            Double(Box<__Arm1>),
+            Int(Box<__Arm2>),
+            String(Box<__Arm3>),
         }
         Ok(match __Known::deserialize(deserializer)? {
             __Known::Bool(arm) => Self::Bool(arm.value.0),
+            __Known::Double(arm) => Self::Double(arm.value.0),
             __Known::Int(arm) => Self::Int(arm.value.0),
             __Known::String(arm) => Self::String(arm.value.0),
+        })
+    }
+}
+
+/// How a stored value compares with the literal. Strings and booleans support eq and neq; integers and doubles support all six. Ordering is numeric.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LogAttributeOperator {
+    /// A known contract value.
+    Eq,
+    /// A known contract value.
+    Neq,
+    /// A known contract value.
+    Lt,
+    /// A known contract value.
+    Lte,
+    /// A known contract value.
+    Gt,
+    /// A known contract value.
+    Gte,
+    /// A value introduced by a newer server.
+    Unknown(String),
+}
+impl Serialize for LogAttributeOperator {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(match self {
+            Self::Eq => "eq",
+            Self::Neq => "neq",
+            Self::Lt => "lt",
+            Self::Lte => "lte",
+            Self::Gt => "gt",
+            Self::Gte => "gte",
+            Self::Unknown(value) => value,
+        })
+    }
+}
+impl<'de> Deserialize<'de> for LogAttributeOperator {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(match String::deserialize(deserializer)?.as_str() {
+            "eq" => Self::Eq,
+            "neq" => Self::Neq,
+            "lt" => Self::Lt,
+            "lte" => Self::Lte,
+            "gt" => Self::Gt,
+            "gte" => Self::Gte,
+            value => Self::Unknown(value.to_owned()),
+        })
+    }
+}
+impl<'de> DeserializeStrict<'de> for LogAttributeOperator {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        enum __Known {
+            #[serde(rename = "eq")]
+            Eq,
+            #[serde(rename = "neq")]
+            Neq,
+            #[serde(rename = "lt")]
+            Lt,
+            #[serde(rename = "lte")]
+            Lte,
+            #[serde(rename = "gt")]
+            Gt,
+            #[serde(rename = "gte")]
+            Gte,
+        }
+        Ok(match __Known::deserialize(deserializer)? {
+            __Known::Eq => Self::Eq,
+            __Known::Neq => Self::Neq,
+            __Known::Lt => Self::Lt,
+            __Known::Lte => Self::Lte,
+            __Known::Gt => Self::Gt,
+            __Known::Gte => Self::Gte,
         })
     }
 }
@@ -1372,13 +1485,15 @@ impl<'de> DeserializeStrict<'de> for LogAttributeRef {
     }
 }
 
-/// The stored OTLP message whose attributes are read. record is LogRecord.attributes; resource is Resource.attributes, absent when the record had no Resource.
+/// The stored OTLP message whose attributes are read. record is LogRecord.attributes; resource is Resource.attributes and scope is InstrumentationScope.attributes, each absent when the record had no such message.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LogAttributeSource {
     /// A known contract value.
     Record,
     /// A known contract value.
     Resource,
+    /// A known contract value.
+    Scope,
     /// A value introduced by a newer server.
     Unknown(String),
 }
@@ -1387,6 +1502,7 @@ impl Serialize for LogAttributeSource {
         serializer.serialize_str(match self {
             Self::Record => "record",
             Self::Resource => "resource",
+            Self::Scope => "scope",
             Self::Unknown(value) => value,
         })
     }
@@ -1396,6 +1512,7 @@ impl<'de> Deserialize<'de> for LogAttributeSource {
         Ok(match String::deserialize(deserializer)?.as_str() {
             "record" => Self::Record,
             "resource" => Self::Resource,
+            "scope" => Self::Scope,
             value => Self::Unknown(value.to_owned()),
         })
     }
@@ -1408,10 +1525,13 @@ impl<'de> DeserializeStrict<'de> for LogAttributeSource {
             Record,
             #[serde(rename = "resource")]
             Resource,
+            #[serde(rename = "scope")]
+            Scope,
         }
         Ok(match __Known::deserialize(deserializer)? {
             __Known::Record => Self::Record,
             __Known::Resource => Self::Resource,
+            __Known::Scope => Self::Scope,
         })
     }
 }
@@ -3140,7 +3260,7 @@ impl<'de> DeserializeStrict<'de> for QueryMetricRangeResponse {
     }
 }
 
-/// Search an inclusive start and exclusive end window using event time when nonzero, otherwise observed time, otherwise app ingestion time. Records with all three times zero are outside time-window searches; original timestamp fields are preserved. Text matching is literal and case sensitive. Optional traceId and spanId are exact nonzero hexadecimal IDs of 16 and 8 bytes; spanId requires traceId. An omitted serviceName is unconstrained, while an explicit empty string matches the present empty service name. The optional resourceFilters list accepts at most sixteen distinct configured column names and exact values of at most 1024 UTF8 bytes each. attributeFilters (at most eight) are typed equality on OTLP attributes read from the stored record. attributeColumns (at most sixteen distinct references) are returned in each row's attributeValues, in request order. All filters precede result limits. Rows use stored order.
+/// Search an inclusive start and exclusive end window using event time when nonzero, otherwise observed time, otherwise app ingestion time. Records with all three times zero are outside time-window searches; original timestamp fields are preserved. Text matching is literal and case sensitive. Optional traceId and spanId are exact nonzero hexadecimal IDs of 16 and 8 bytes; spanId requires traceId. An omitted serviceName is unconstrained, while an explicit empty string matches the present empty service name. The optional resourceFilters list accepts at most sixteen distinct configured column names and exact values of at most 1024 UTF8 bytes each. attributeFilters (at most eight) are typed comparisons on OTLP attributes read from the stored record. attributeColumns (at most sixteen distinct references) are returned in each row's attributeValues, in request order. All filters precede result limits. Rows use stored order.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SearchLogsRequest {
     /// Contract field attributeColumns.

@@ -17,20 +17,20 @@ import {
 } from "@spiraldb/react/controls";
 
 import {
-  LogMessage,
   LogSeverity,
   LogTable,
   severityLabel,
   type LogLines,
 } from "./log-table.tsx";
 import { LogFacets, LogVolume } from "./log-summary.tsx";
-import { QueryField, TimeRange, type QueryToken } from "./query-bar.tsx";
+import { QueryField, TimeRange, type QueryDraft, type QueryToken } from "./query-bar.tsx";
 import { PageActions } from "./shell.tsx";
 
 import type { BrowserRuntime } from "./auth.ts";
 import { errorMessage } from "./errors.ts";
-import { LogOtlpDetails, type AttributeActions } from "./log-otlp.tsx";
-import { bestLogTime, timestamp } from "./log-time.ts";
+import { LogRecordPanel, type AttributeActions, type FilterSeed } from "./log-otlp.tsx";
+import { InspectorResizeHandle, useInspectorWidth } from "./inspector-resize.tsx";
+import { timestamp } from "./log-time.ts";
 import { MAX_LOG_SEARCH_ROWS } from "./log-search-limits.ts";
 import { validateResourceFilters } from "./log-resource-filters.ts";
 import {
@@ -38,6 +38,12 @@ import {
   literalText,
   sameAttribute,
   validateAttributes,
+  type LiteralType,
+  OPERATOR_SYMBOLS,
+  literalInput,
+  operatorsFor,
+  parseLiteral,
+  sameFilter,
 } from "./log-attributes.ts";
 import {
   exportLogView,
@@ -209,13 +215,14 @@ export function LogsExplorer({
     },
     [],
   );
-  const [recordTab, setRecordTab] = useState<RecordTab>("Summary");
   /** The record to reopen once a search re-run for an attribute change returns. */
   const followRowId = useRef<string>(undefined);
-  // Leaving the view retires the OTLP read; the record reopens on its summary.
-  useEffect(() => {
-    if (!isVisible) setRecordTab("Summary");
-  }, [isVisible]);
+  const [draft, setDraft] = useState<{
+    seed: FilterSeed;
+    operator: string;
+    text: string;
+    error?: string;
+  }>();
   const [resourceColumns, setResourceColumns] = useState<
     Objects.O11yLogResourceColumn[]
   >([]);
@@ -283,16 +290,21 @@ export function LogsExplorer({
     setValidation(undefined);
     setFilters((previous) => ({ ...previous, resourceFilters }));
   };
-  /** Attribute columns and filters apply at once and keep the inspected record open. */
+  /**
+   * Changes made from the record inspector apply at once and keep the inspected record open:
+   * attribute columns and filters, and the trace/span filters.
+   */
   const changeAttributes = (
-    next: Pick<LogFilters, "attributeColumns" | "attributeFilters">,
-  ) => {
+    next: Partial<
+      Pick<LogFilters, "attributeColumns" | "attributeFilters" | "traceId" | "spanId">
+    >,
+  ): boolean => {
     const merged = { ...filters, ...next };
     try {
       validateAttributes(merged.attributeColumns ?? [], merged.attributeFilters ?? []);
     } catch (error) {
       setValidation(error instanceof Error ? error.message : "Check the attributes.");
-      return;
+      return false;
     }
     importGeneration.current++;
     setViewMessage(undefined);
@@ -303,10 +315,10 @@ export function LogsExplorer({
     setSelectedRecord(undefined);
     setValidation(undefined);
     setFilters(merged);
+    return true;
   };
   const attributeActions: AttributeActions = {
     columns: filters.attributeColumns ?? [],
-    filters: filters.attributeFilters ?? [],
     toggleColumn: (attribute) => {
       const columns = filters.attributeColumns ?? [];
       changeAttributes({
@@ -315,17 +327,78 @@ export function LogsExplorer({
           : [...columns, attribute],
       });
     },
-    addFilter: (filter) =>
-      changeAttributes({
-        // One equality per attribute: a second value would match nothing.
-        attributeFilters: [
-          ...(filters.attributeFilters ?? []).filter(
-            (other) => !sameAttribute(other.attribute, filter.attribute),
-          ),
-          filter,
-        ],
-      }),
+    startFilter: (seed) =>
+      setDraft(
+        seed.kind === "attribute"
+          ? {
+              seed,
+              operator: seed.operator ?? "eq",
+              text: literalInput(seed.literal),
+            }
+          : { seed, operator: "eq", text: seed.spanId ?? seed.traceId },
+      ),
   };
+  /** Apply the draft when it parses; otherwise keep it open with the reason. */
+  const applyDraft = () => {
+    if (!draft) return;
+    const { seed, operator, text } = draft;
+    if (seed.kind === "correlation") {
+      try {
+        const ids = seed.spanId
+          ? correlationIds(seed.traceId, text)
+          : correlationIds(text, "");
+        if (!ids.traceId) throw new Error("Enter a trace ID.");
+        if (changeAttributes({ traceId: ids.traceId, spanId: ids.spanId ?? "" }))
+          setDraft(undefined);
+      } catch (error) {
+        setDraft({ ...draft, error: error instanceof Error ? error.message : String(error) });
+      }
+      return;
+    }
+    const type = seed.literal.type as LiteralType;
+    const value = parseLiteral(type, text);
+    if (!value) {
+      setDraft({ ...draft, error: `Enter a valid ${type === "bool" ? "true or false" : type} value.` });
+      return;
+    }
+    const filter = {
+      attribute: seed.attribute,
+      operator: operator as Objects.O11yLogAttributeOperator,
+      value,
+    };
+    const others = (filters.attributeFilters ?? []).filter(
+      (_value, index) => index !== seed.replaces,
+    );
+    if (
+      changeAttributes({
+        attributeFilters: others.some((other) => sameFilter(other, filter))
+          ? others
+          : [...others, filter],
+      })
+    )
+      setDraft(undefined);
+  };
+  const queryDraft: QueryDraft | undefined = draft
+    ? {
+        name:
+          draft.seed.kind === "attribute"
+            ? attributeLabel(draft.seed.attribute)
+            : draft.seed.spanId
+              ? "span_id"
+              : "trace_id",
+        operators: (draft.seed.kind === "attribute"
+          ? operatorsFor(draft.seed.literal.type as LiteralType)
+          : (["eq"] as const)
+        ).map((value) => ({ value, label: OPERATOR_SYMBOLS[value]! })),
+        operator: draft.operator,
+        text: draft.text,
+        error: draft.error,
+        onOperator: (operator) => setDraft({ ...draft, operator, error: undefined }),
+        onText: (text) => setDraft({ ...draft, text, error: undefined }),
+        onApply: applyDraft,
+        onCancel: () => setDraft(undefined),
+      }
+    : undefined;
   /** Choices apply at once; typed text applies after a short pause. */
   const change = (
     field: keyof LogFilters,
@@ -476,6 +549,19 @@ export function LogsExplorer({
       ? "The summary response was not recognized."
       : undefined;
   const [lines, setLines] = useState<LogLines>("one");
+  /**
+   * The windows the volume chart zoomed in from, innermost last, each with the window it
+   * zoomed into. Zooming out returns to the last only while that is still the searched
+   * window; any other window change makes the history stale and it is discarded.
+   */
+  const zoomHistory = useRef<
+    {
+      from: LogTimeWindow | undefined;
+      context: typeof windowContext;
+      to: LogTimeWindow;
+    }[]
+  >([]);
+  const inspector = useInspectorWidth();
   const results$ = useRef<HTMLDivElement>(null);
   /** Apply a facet or zoom immediately: a deliberate click is a new search. */
   const searchWith = (next: LogFilters, nextWindow: LogTimeWindow | undefined) => {
@@ -506,7 +592,6 @@ export function LogsExplorer({
       return;
     }
     if (trigger) recordTrigger.current = trigger as HTMLButtonElement;
-    if (row.rowId !== inspectedRow?.rowId) setRecordTab("Summary");
     setSelectedRecord({
       invocation: selection.invocation,
       commitId: data.commitId,
@@ -534,6 +619,17 @@ export function LogsExplorer({
         ),
         0,
       ),
+    editAttributeFilter: (index) => {
+      const filter = filters.attributeFilters?.[index];
+      if (filter)
+        attributeActions.startFilter({
+          kind: "attribute",
+          attribute: filter.attribute,
+          literal: filter.value,
+          operator: filter.operator,
+          replaces: index,
+        });
+    },
     removeAttributeFilter: (index) =>
       changeAttributes({
         attributeFilters: (filters.attributeFilters ?? []).filter(
@@ -550,7 +646,7 @@ export function LogsExplorer({
         Explore logs
       </h2>
       <form id={formId} className="query-row" onSubmit={submit} noValidate>
-        <QueryField tokens={tokens} onEdit={openFilters}>
+        <QueryField tokens={tokens} onEdit={openFilters} draft={queryDraft}>
           <input
             aria-label="Body contains"
             aria-description="Literal, case-sensitive text"
@@ -839,13 +935,31 @@ export function LogsExplorer({
           pending={summary.isPending}
           error={summaryError ? `Volume unavailable: ${summaryError}` : undefined}
           onZoom={(window) => {
+            zoomHistory.current.push({ from: timeWindow, context: windowContext, to: window });
             setWindowContext("zoom");
             setCorrelationNotes([]);
             searchWith(filters, window);
           }}
+          onZoomOut={() => {
+            const last = zoomHistory.current.at(-1);
+            if (last && timeWindow && sameWindow(last.to, timeWindow)) {
+              zoomHistory.current.pop();
+              setWindowContext(last.context);
+              searchWith(filters, last.from);
+              return;
+            }
+            zoomHistory.current = [];
+            setWindowContext("zoom");
+            setCorrelationNotes([]);
+            searchWith(filters, widened(selection.request, BigInt(Date.now()) * 1_000_000n));
+          }}
         />
       ) : null}
-      <div className="log-workspace" data-inspecting={inspectedRow !== undefined}>
+      <div
+        className="log-workspace"
+        data-inspecting={inspectedRow !== undefined}
+        style={inspector.style}
+      >
         <LogFacets
           summary={selection ? summaryData : undefined}
           pending={selection ? summary.isPending : autoSearch !== undefined}
@@ -985,6 +1099,11 @@ export function LogsExplorer({
               }
             }}
           >
+            <InspectorResizeHandle
+              width={inspector.width}
+              onResize={inspector.setWidth}
+              onCommit={inspector.save}
+            />
             <div className="log-inspector-heading">
               <LogSeverity row={inspectedRow} />
               <h3 id="log-record-heading" ref={recordHeading} tabIndex={-1}>
@@ -1025,7 +1144,7 @@ export function LogsExplorer({
               </Button>
             </div>
             {isVisible ? (
-              <LogRecordTabs
+              <LogRecordPanel
                 key={`${selection.invocation}:${data.commitId}:${data.versionId}:${inspectedRow.rowId}`}
                 runtime={runtime}
                 sinkId={sink.id}
@@ -1033,8 +1152,6 @@ export function LogsExplorer({
                 snapshot={data}
                 row={inspectedRow}
                 onTraceSelected={onTraceSelected}
-                tab={recordTab}
-                onTabChange={setRecordTab}
                 attributeActions={attributeActions}
               />
             ) : null}
@@ -1171,6 +1288,24 @@ function LogResultsSkeleton() {
 
 const skeletonWidths = ["72%", "54%", "81%", "63%", "47%", "76%", "58%", "69%", "51%", "79%", "61%", "44%"];
 
+const sameWindow = (a: LogTimeWindow, b: LogTimeWindow) =>
+  a.startTimeUnixNano === b.startTimeUnixNano && a.endTimeUnixNano === b.endTimeUnixNano;
+
+/** Twice the span around the same center, shifted back so it does not end after `now`. */
+export function widened(window: LogTimeWindow, now: bigint): LogTimeWindow {
+  const start = BigInt(window.startTimeUnixNano);
+  const end = BigInt(window.endTimeUnixNano);
+  const span = end - start;
+  let to = end + span / 2n;
+  const latest = now > end ? now : end;
+  if (to > latest) to = latest;
+  const from = to - span * 2n;
+  return {
+    startTimeUnixNano: (from < 0n ? 0n : from).toString(),
+    endTimeUnixNano: to.toString(),
+  };
+}
+
 function compactLogWindow(window: LogTimeWindow): string {
   const start = windowBound(window.startTimeUnixNano);
   const end = windowBound(window.endTimeUnixNano);
@@ -1200,6 +1335,7 @@ function filterTokens(
     change: (field: keyof LogFilters, value: string) => void;
     removeResourceFilter: (index: number) => void;
     removeAttributeFilter: (index: number) => void;
+    editAttributeFilter: (index: number) => void;
   },
 ): QueryToken[] {
   const tokens: QueryToken[] = [];
@@ -1250,9 +1386,10 @@ function filterTokens(
     tokens.push({
       id: `attribute-${index}`,
       name: attributeLabel(filter.attribute),
-      operator: "=",
+      operator: OPERATOR_SYMBOLS[filter.operator] ?? filter.operator,
       value: literalText(filter.value),
       clear: () => edit.removeAttributeFilter(index),
+      edit: () => edit.editAttributeFilter(index),
     }),
   );
   if (filters.limit !== initialFilters.limit)
@@ -1276,245 +1413,3 @@ function countAdvancedFilters(filters: LogFilters): number {
 }
 
 
-const recordTabs = ["Summary", "OTLP"] as const;
-type RecordTab = (typeof recordTabs)[number];
-
-function LogRecordTabs({
-  runtime,
-  sinkId,
-  invocation,
-  snapshot,
-  row,
-  onTraceSelected,
-  tab,
-  onTabChange: setTab,
-  attributeActions,
-}: {
-  runtime: BrowserRuntime;
-  sinkId: string;
-  invocation: string;
-  snapshot: Objects.O11ySearchLogsResponse;
-  row: Objects.O11yLogRow;
-  onTraceSelected?: (id: string) => void;
-  tab: RecordTab;
-  onTabChange: (tab: RecordTab) => void;
-  attributeActions: AttributeActions;
-}) {
-  const id = useId();
-  return (
-    <>
-      <div
-        className="log-record-tabs"
-        role="tablist"
-        aria-label="Record details"
-        onKeyDown={(event) => {
-          const tabs = [...event.currentTarget.querySelectorAll("button")];
-          const focused = tabs.findIndex((button) => button === event.target);
-          let next: HTMLButtonElement | undefined;
-          switch (event.key) {
-            case "Home":
-              next = tabs[0];
-              break;
-            case "End":
-              next = tabs.at(-1);
-              break;
-            case "ArrowLeft":
-            case "ArrowRight":
-              next = tabs[(focused + 1) % tabs.length];
-              break;
-          }
-          if (next) {
-            event.preventDefault();
-            next.focus();
-          }
-        }}
-      >
-        {recordTabs.map((name) => (
-          <Button
-            key={name}
-            type="button"
-            role="tab"
-            id={`${id}-${name}-tab`}
-            aria-selected={tab === name}
-            aria-controls={`${id}-${name}-panel`}
-            tabIndex={tab === name ? 0 : -1}
-            variant={tab === name ? "secondary" : "ghost"}
-            size="sm"
-            onClick={() => setTab(name)}
-          >
-            {name}
-          </Button>
-        ))}
-      </div>
-      <div
-        id={`${id}-Summary-panel`}
-        className="log-record-panel"
-        role="tabpanel"
-        aria-labelledby={`${id}-Summary-tab`}
-        hidden={tab !== "Summary"}
-        tabIndex={0}
-      >
-        <LogRecordDetails
-          row={row}
-          resourceColumns={snapshot.resourceColumns}
-          onTraceSelected={onTraceSelected}
-        />
-      </div>
-      <div
-        id={`${id}-OTLP-panel`}
-        className="log-record-panel"
-        role="tabpanel"
-        aria-labelledby={`${id}-OTLP-tab`}
-        hidden={tab !== "OTLP"}
-        tabIndex={0}
-      >
-        {tab === "OTLP" ? (
-          <div className="log-record-body">
-            <LogOtlpDetails
-              runtime={runtime}
-              sinkId={sinkId}
-              invocation={invocation}
-              locator={{
-                commitId: snapshot.commitId,
-                versionId: snapshot.versionId,
-                rowId: row.rowId,
-              }}
-              attributeActions={attributeActions}
-            />
-          </div>
-        ) : null}
-      </div>
-    </>
-  );
-}
-
-function LogRecordDetails({
-  row,
-  onTraceSelected,
-  resourceColumns,
-}: {
-  row: Objects.O11yLogRow;
-  resourceColumns: Objects.O11yLogResourceColumn[];
-  onTraceSelected?: (id: string) => void;
-}) {
-  const [copied, setCopied] = useState<string>();
-  const time = bestLogTime(row);
-  return (
-    <div className="log-record-body">
-      <p className="log-record-meta">
-        {time.kind === "known" ? (
-          <span>
-            {timestamp(time.unixNano)} · {time.source.toLowerCase()} time
-          </span>
-        ) : null}
-        {row.serviceName != null ? (
-          <span>
-            Service <code>{JSON.stringify(row.serviceName)}</code>
-          </span>
-        ) : null}
-      </p>
-      <h4 className="sr-only">Message</h4>
-      <pre className="log-record-message">
-        <LogMessage text={row.bodyText} />
-      </pre>
-      <div className="inline-actions">
-        {onTraceSelected &&
-        /^[0-9a-f]{32}$/i.test(row.traceId) &&
-        !/^0+$/.test(row.traceId) ? (
-          <Button
-            className="log-trace-action"
-            size="sm"
-            variant="secondary"
-            aria-label={`Open trace ${row.traceId}`}
-            onClick={() => onTraceSelected(row.traceId)}
-          >
-            Open trace
-          </Button>
-        ) : null}
-        <Button
-          size="sm"
-          variant="ghost"
-          onClick={() => {
-            void navigator.clipboard
-              ?.writeText(JSON.stringify(row, null, 2))
-              .then(
-                () => setCopied("Record JSON copied."),
-                () => setCopied("Clipboard unavailable."),
-              );
-          }}
-        >
-          Copy JSON
-        </Button>
-        {copied ? <span role="status" className="hint">{copied}</span> : null}
-      </div>
-      <h4>Record fields</h4>
-      <dl className="log-fields">
-        <dt>Event time</dt>
-        <dd>
-          {timestamp(row.timeUnixNano)} · {row.timeUnixNano} ns
-        </dd>
-        <dt>Observed time</dt>
-        <dd>
-          {timestamp(row.observedTimeUnixNano)} · {row.observedTimeUnixNano}{" "}
-          ns
-        </dd>
-        <dt>Ingested time</dt>
-        <dd>
-          {timestamp(row.ingestedAtUnixNano)} · {row.ingestedAtUnixNano} ns
-        </dd>
-        <dt>Severity number</dt>
-        <dd>{row.severityNumber}</dd>
-        {row.eventName ? (
-          <>
-            <dt>Event</dt>
-            <dd>{row.eventName}</dd>
-          </>
-        ) : null}
-        {row.traceId ? (
-          <>
-            <dt>Trace ID</dt>
-            <dd>{row.traceId}</dd>
-          </>
-        ) : null}
-        {row.spanId ? (
-          <>
-            <dt>Span ID</dt>
-            <dd>{row.spanId}</dd>
-          </>
-        ) : null}
-        <dt>Flags</dt>
-        <dd>{row.flags}</dd>
-        <dt>Record sink revision</dt>
-        <dd>{row.sinkRevision}</dd>
-      </dl>
-      {resourceColumns.length ? (
-        <details open>
-          <summary>Native resource values</summary>
-          <p className="hint">
-            Stored native values at this snapshot. Null can reflect a
-            missing/non-string attribute, an earlier revision or unfilled
-            data; it does not establish backfill coverage. Existing adopted
-            columns can contain older values unrelated to the current
-            definition.
-          </p>
-          <dl className="log-fields">
-            {resourceColumns.map((column) => (
-              <div key={column.columnName}>
-                <dt title={column.columnName}>{column.attributeKey}</dt>
-                <dd>
-                  <code style={{ whiteSpace: "pre-wrap" }}>
-                    {Object.hasOwn(row.resourceValues, column.columnName)
-                      ? row.resourceValues[column.columnName] === null
-                        ? "null"
-                        : JSON.stringify(row.resourceValues[column.columnName])
-                      : "Value not returned"}
-                  </code>
-                </dd>
-              </div>
-            ))}
-          </dl>
-        </details>
-      ) : null}
-    </div>
-  );
-}

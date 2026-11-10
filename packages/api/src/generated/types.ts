@@ -63,15 +63,17 @@ export type O11yHealthStatus = "alive" | (string & {});
 
 export type O11yListSinksRequest = { pageSize?: (number) | (null); pageToken?: (string) | (null); };
 
-export type O11yLogAttributeFilter = { attribute: O11yLogAttributeRef; value: O11yLogAttributeLiteral; };
+export type O11yLogAttributeFilter = { attribute: O11yLogAttributeRef; operator: O11yLogAttributeOperator; value: O11yLogAttributeLiteral; };
 
 export type O11yLogAttributeGap = "absent" | "non_scalar" | (string & {});
 
-export type O11yLogAttributeLiteral = ({ bool: boolean; type: "bool"; }) | ({ int: string; type: "int"; }) | ({ string: string; type: "string"; }) | { type: string; [key: string]: unknown };
+export type O11yLogAttributeLiteral = ({ bool: boolean; type: "bool"; }) | ({ double: string; type: "double"; }) | ({ int: string; type: "int"; }) | ({ string: string; type: "string"; }) | { type: string; [key: string]: unknown };
+
+export type O11yLogAttributeOperator = "eq" | "neq" | "lt" | "lte" | "gt" | "gte" | (string & {});
 
 export type O11yLogAttributeRef = { key: string; source: O11yLogAttributeSource; };
 
-export type O11yLogAttributeSource = "record" | "resource" | (string & {});
+export type O11yLogAttributeSource = "record" | "resource" | "scope" | (string & {});
 
 export type O11yLogAttributeValue = ({ bool: boolean; type: "bool"; }) | ({ bytes: string; type: "bytes"; }) | ({ double: string; type: "double"; }) | ({ gap: O11yLogAttributeGap; type: "gap"; }) | ({ int: string; type: "int"; }) | ({ string: string; type: "string"; }) | { type: string; [key: string]: unknown };
 

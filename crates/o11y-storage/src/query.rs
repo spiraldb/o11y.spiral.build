@@ -22,8 +22,8 @@ mod attributes;
 mod detail;
 use attributes::AttributeBatch;
 pub use attributes::{
-    AttributeFilter, AttributeLiteral, AttributeRef, AttributeSource, AttributeValue,
-    MAX_ATTRIBUTE_COLUMNS, MAX_ATTRIBUTE_FILTERS,
+    AttributeFilter, AttributeLiteral, AttributeOperator, AttributeRef, AttributeSource,
+    AttributeValue, MAX_ATTRIBUTE_COLUMNS, MAX_ATTRIBUTE_FILTERS,
 };
 pub use detail::{LogDetail, LogDetailError, read_log_detail};
 

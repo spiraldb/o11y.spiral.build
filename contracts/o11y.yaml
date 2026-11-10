@@ -111,23 +111,28 @@ types:
       columnName: string
       value: string
   LogAttributeSource:
-    docs: The stored OTLP message whose attributes are read. record is LogRecord.attributes; resource is Resource.attributes, absent when the record had no Resource.
-    enum: [record, resource]
+    docs: The stored OTLP message whose attributes are read. record is LogRecord.attributes; resource is Resource.attributes and scope is InstrumentationScope.attributes, each absent when the record had no such message.
+    enum: [record, resource, scope]
   LogAttributeRef:
     docs: One exact, case-sensitive attribute key of at most 1024 UTF8 bytes. When a key repeats, the first occurrence in wire order is used, even when it has no scalar value.
     fields:
       source: LogAttributeSource
       key: string
   LogAttributeLiteral:
-    docs: A typed literal. It matches only a stored value of the same OTLP type, so the integer 200 does not match the string "200". Strings have at most 1024 UTF8 bytes.
+    docs: A typed literal. It matches only a stored value of the same OTLP type, so the integer 200 does not match the string "200". Strings have at most 1024 UTF8 bytes. double is finite decimal text.
     union:
       string: string
       int: int64
+      double: string
       bool: boolean
+  LogAttributeOperator:
+    docs: How a stored value compares with the literal. Strings and booleans support eq and neq; integers and doubles support all six. Ordering is numeric.
+    enum: [eq, neq, lt, lte, gt, gte]
   LogAttributeFilter:
-    docs: Exact equality between the first stored value of an attribute and a typed literal, evaluated in the scan before result limits. Absent and non-scalar values do not match.
+    docs: A comparison between the first stored value of an attribute and a typed literal, evaluated in the scan before result limits. Absent and non-scalar values, and values of another type, never match, including for neq.
     fields:
       attribute: LogAttributeRef
+      operator: LogAttributeOperator
       value: LogAttributeLiteral
   LogAttributeGap:
     docs: absent means no attribute has the key, or the Resource is absent. non_scalar means the key holds an array, key/value list or empty value; inspect the record's OTLP form for it.
@@ -142,7 +147,7 @@ types:
       bytes: string
       gap: LogAttributeGap
   SearchLogsRequest:
-    docs: Search an inclusive start and exclusive end window using event time when nonzero, otherwise observed time, otherwise app ingestion time. Records with all three times zero are outside time-window searches; original timestamp fields are preserved. Text matching is literal and case sensitive. Optional traceId and spanId are exact nonzero hexadecimal IDs of 16 and 8 bytes; spanId requires traceId. An omitted serviceName is unconstrained, while an explicit empty string matches the present empty service name. The optional resourceFilters list accepts at most sixteen distinct configured column names and exact values of at most 1024 UTF8 bytes each. attributeFilters (at most eight) are typed equality on OTLP attributes read from the stored record. attributeColumns (at most sixteen distinct references) are returned in each row's attributeValues, in request order. All filters precede result limits. Rows use stored order.
+    docs: Search an inclusive start and exclusive end window using event time when nonzero, otherwise observed time, otherwise app ingestion time. Records with all three times zero are outside time-window searches; original timestamp fields are preserved. Text matching is literal and case sensitive. Optional traceId and spanId are exact nonzero hexadecimal IDs of 16 and 8 bytes; spanId requires traceId. An omitted serviceName is unconstrained, while an explicit empty string matches the present empty service name. The optional resourceFilters list accepts at most sixteen distinct configured column names and exact values of at most 1024 UTF8 bytes each. attributeFilters (at most eight) are typed comparisons on OTLP attributes read from the stored record. attributeColumns (at most sixteen distinct references) are returned in each row's attributeValues, in request order. All filters precede result limits. Rows use stored order.
     fields:
       startTimeUnixNano: uint64
       endTimeUnixNano: uint64

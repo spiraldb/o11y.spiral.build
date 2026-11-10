@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import type { Objects } from "@o11y/api";
 import { Skeleton } from "@spiraldb/react/controls";
 
@@ -54,21 +55,53 @@ export function truncationText(
   return undefined;
 }
 
+/** Wall-clock time of day, to the second; with the date when the window spans days. */
+function readout(unixNano: bigint, withDay: boolean): string {
+  const iso = new Date(Number(unixNano / 1_000_000n)).toISOString();
+  return `${withDay ? `${iso.slice(5, 10)} ` : ""}${iso.slice(11, 19)}`;
+}
+
+function duration(nanos: bigint): string {
+  let seconds = Number(nanos / 1_000_000_000n);
+  if (seconds < 1) return `${Number(nanos / 1_000_000n)}ms`;
+  const parts: string[] = [];
+  for (const [unit, size] of [["d", 86_400], ["h", 3_600], ["m", 60]] as const) {
+    if (seconds >= size) {
+      parts.push(`${Math.floor(seconds / size)}${unit}`);
+      seconds %= size;
+    }
+  }
+  if (seconds || !parts.length) parts.push(`${seconds}s`);
+  return parts.slice(0, 2).join(" ");
+}
+
+type Drag = { anchor: number; at: number; moved: boolean };
+
+/** A drag shorter than this many pixels is a click on the bar under it. */
+const DRAG_THRESHOLD = 3;
+
 const volumeSkeleton = ["30%", "55%", "40%", "70%", "45%", "60%", "35%", "50%", "65%", "40%", "55%", "30%"];
 
-/** Log volume per bucket, stacked by severity. Clicking a bar narrows the window to it. */
+/**
+ * Log volume per bucket, stacked by severity, on a wall-clock axis. A cursor follows the
+ * pointer with its time and bucket count. Dragging selects a range and zooms the search to
+ * it, Escape cancels a drag, and double-clicking zooms out. Enter on a focused bar zooms to
+ * its bucket. The interaction follows Spiral's TimelineView, without playback.
+ */
 export function LogVolume({
   summary,
   window,
   pending,
   error,
   onZoom,
+  onZoomOut,
 }: {
   summary: Objects.O11ySummarizeLogsResponse | undefined;
   window: LogTimeWindow;
   pending: boolean;
   error?: string;
   onZoom: (window: LogTimeWindow) => void;
+  onZoomOut: () => void;
 }) {
   const start = BigInt(window.startTimeUnixNano);
   const end = BigInt(window.endTimeUnixNano);
@@ -78,6 +111,106 @@ export function LogVolume({
   const spansDays = end - start > 86_400_000_000_000n - 1n;
   const ticks = [0n, 1n, 2n, 3n, 4n].map((part) => start + ((end - start) * part) / 4n);
   const partial = truncationText(summary?.truncation);
+  const bounds = (index: number) => {
+    const from = BigInt(buckets[index]!.startTimeUnixNano);
+    return { from, to: from + width > end ? end : from + width };
+  };
+
+  const bars = useRef<HTMLDivElement>(null);
+  /** Pointer position as a fraction of the bars' width, while it is over them. */
+  const [hover, setHover] = useState<number>();
+  const [drag, setDragState] = useState<Drag>();
+  // The document listeners read the drag synchronously; the state only drives drawing.
+  const dragRef = useRef<Drag>(undefined);
+  const setDrag = (next: Drag | undefined) => {
+    dragRef.current = next;
+    setDragState(next);
+  };
+
+  const fraction = (clientX: number) => {
+    const rect = bars.current?.getBoundingClientRect();
+    if (!rect || rect.width === 0) return 0;
+    return Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
+  };
+  // Bars are drawn at equal widths, so a position maps into the bar under it.
+  const timeAt = (f: number): bigint => {
+    if (!buckets.length) return start + BigInt(Math.round(Number(end - start) * f));
+    const scaled = f * buckets.length;
+    const index = Math.min(buckets.length - 1, Math.floor(scaled));
+    const { from, to } = bounds(index);
+    return from + BigInt(Math.round(Number(to - from) * (scaled - index)));
+  };
+  const bucketAt = (f: number) => Math.min(buckets.length - 1, Math.floor(f * buckets.length));
+  /** Round outward to the second, or the millisecond in windows under two minutes. */
+  const rangeOf = (a: number, b: number): LogTimeWindow | undefined => {
+    const unit = end - start > 120_000_000_000n ? 1_000_000_000n : 1_000_000n;
+    let from = timeAt(Math.min(a, b));
+    let to = timeAt(Math.max(a, b));
+    from = (from / unit) * unit;
+    to = ((to + unit - 1n) / unit) * unit;
+    if (from < start) from = start;
+    if (to > end) to = end;
+    return to > from
+      ? { startTimeUnixNano: from.toString(), endTimeUnixNano: to.toString() }
+      : undefined;
+  };
+
+  // The document listeners outlive this render; they call the latest props through here.
+  const latest = useRef({ onZoom, rangeOf });
+  latest.current = { onZoom, rangeOf };
+
+  // While dragging, follow the pointer outside the bars too, and finish wherever it is released.
+  const dragging = drag !== undefined;
+  useEffect(() => {
+    if (!dragging) return;
+    const move = (event: PointerEvent) => {
+      const current = dragRef.current;
+      if (!current) return;
+      const at = fraction(event.clientX);
+      const pixels =
+        Math.abs(at - current.anchor) * (bars.current?.getBoundingClientRect().width ?? 0);
+      setDrag({ ...current, at, moved: current.moved || pixels > DRAG_THRESHOLD });
+    };
+    const up = (event: PointerEvent) => {
+      const current = dragRef.current;
+      setDrag(undefined);
+      if (!current?.moved) return;
+      const range = latest.current.rangeOf(current.anchor, fraction(event.clientX));
+      if (range) latest.current.onZoom(range);
+    };
+    const key = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.stopPropagation();
+      setDrag(undefined);
+    };
+    document.addEventListener("pointermove", move);
+    document.addEventListener("pointerup", up);
+    document.addEventListener("pointercancel", up);
+    document.addEventListener("keydown", key, true);
+    return () => {
+      document.removeEventListener("pointermove", move);
+      document.removeEventListener("pointerup", up);
+      document.removeEventListener("pointercancel", up);
+      document.removeEventListener("keydown", key, true);
+    };
+  }, [dragging]);
+
+  const interactive = buckets.length > 0;
+  const selected = drag?.moved ? rangeOf(drag.anchor, drag.at) : undefined;
+  let readoutShown = false;
+  let note: string = error ?? partial ?? (summary ? "Drag to zoom in, double-click to zoom out" : "");
+  if (selected) {
+    const from = BigInt(selected.startTimeUnixNano);
+    const to = BigInt(selected.endTimeUnixNano);
+    readoutShown = true;
+    note = `${readout(from, spansDays)}–${readout(to, spansDays)} UTC · ${duration(to - from)}`;
+  } else if (hover !== undefined && interactive) {
+    readoutShown = true;
+    const count = total(buckets[bucketAt(hover)]!.counts);
+    note = `${readout(timeAt(hover), spansDays)} UTC · ${count.toLocaleString()} ${count === 1 ? "log" : "logs"} in bar`;
+  }
+  const cursor = drag?.moved ? drag.at : hover;
+
   return (
     <section className="log-volume" aria-label="Log volume">
       <div className="log-volume-head">
@@ -98,21 +231,37 @@ export function LogVolume({
             ))}
           </span>
         ) : null}
-        <span className="log-volume-note">
-          {error ??
-            partial ??
-            (summary ? "Click a bar to zoom into its time range" : "")}
+        <span className="log-volume-note" data-readout={readoutShown || undefined}>
+          {note}
         </span>
       </div>
-      <div className="log-volume-bars" data-pending={pending || undefined}>
+      <div
+        ref={bars}
+        className="log-volume-bars"
+        data-pending={pending || undefined}
+        data-dragging={drag?.moved || undefined}
+        onPointerMove={interactive ? (event) => setHover(fraction(event.clientX)) : undefined}
+        onPointerLeave={() => setHover(undefined)}
+        onDoubleClick={interactive ? onZoomOut : undefined}
+        onPointerDown={
+          interactive
+            ? (event: ReactPointerEvent) => {
+                if (event.button !== 0) return;
+                // Keep the drag from selecting text or starting a native drag.
+                event.preventDefault();
+                const at = fraction(event.clientX);
+                setDrag({ anchor: at, at, moved: false });
+              }
+            : undefined
+        }
+      >
         {pending && !summary
           ? volumeSkeleton.map((height, index) => (
               <Skeleton key={index} className="log-volume-skeleton" style={{ height }} />
             ))
           : null}
         {buckets.map((bucket, index) => {
-          const from = BigInt(bucket.startTimeUnixNano);
-          const to = from + width > end ? end : from + width;
+          const { from, to } = bounds(index);
           const count = total(bucket.counts);
           const range = `${clock(from)}–${clock(to)} UTC`;
           return (
@@ -120,15 +269,18 @@ export function LogVolume({
               key={index}
               type="button"
               className="log-volume-bar"
-              title={`${range}: ${count.toLocaleString()} ${count === 1 ? "log" : "logs"}`}
               aria-label={`Zoom to ${range}, ${count.toLocaleString()} logs`}
-              disabled={count === 0}
-              onClick={() =>
+              // Empty bars stay out of the tab order but still take part in a drag.
+              aria-disabled={count === 0 || undefined}
+              tabIndex={count === 0 ? -1 : undefined}
+              // Only the keyboard zooms to one bar; pointer clicks are left to double-click.
+              onClick={(event) => {
+                if (event.detail !== 0 || count === 0) return;
                 onZoom({
                   startTimeUnixNano: from.toString(),
                   endTimeUnixNano: to.toString(),
-                })
-              }
+                });
+              }}
             >
               {bands.map((band) => {
                 const value = band.count(bucket.counts);
@@ -143,6 +295,23 @@ export function LogVolume({
             </button>
           );
         })}
+        {selected && drag ? (
+          <span
+            className="log-volume-selection"
+            aria-hidden="true"
+            style={{
+              left: `${Math.min(drag.anchor, drag.at) * 100}%`,
+              width: `${Math.abs(drag.at - drag.anchor) * 100}%`,
+            }}
+          />
+        ) : null}
+        {cursor !== undefined && interactive ? (
+          <span
+            className="log-volume-cursor"
+            aria-hidden="true"
+            style={{ left: `${cursor * 100}%` }}
+          />
+        ) : null}
       </div>
       <div className="log-volume-axis" aria-hidden="true">
         {ticks.map((tick, index) => (
