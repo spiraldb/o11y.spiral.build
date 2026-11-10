@@ -62,6 +62,7 @@ export function row(body: string, rowId = "0"): Objects.O11yLogRow {
     bodyText: body,
     sinkRevision: "1",
     resourceValues: {},
+    attributeValues: [],
     serviceName: "checkout",
     severityNumber: 17,
     severityText: "ERROR",

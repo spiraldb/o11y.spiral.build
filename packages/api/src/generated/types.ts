@@ -63,6 +63,18 @@ export type O11yHealthStatus = "alive" | (string & {});
 
 export type O11yListSinksRequest = { pageSize?: (number) | (null); pageToken?: (string) | (null); };
 
+export type O11yLogAttributeFilter = { attribute: O11yLogAttributeRef; value: O11yLogAttributeLiteral; };
+
+export type O11yLogAttributeGap = "absent" | "non_scalar" | (string & {});
+
+export type O11yLogAttributeLiteral = ({ bool: boolean; type: "bool"; }) | ({ int: string; type: "int"; }) | ({ string: string; type: "string"; }) | { type: string; [key: string]: unknown };
+
+export type O11yLogAttributeRef = { key: string; source: O11yLogAttributeSource; };
+
+export type O11yLogAttributeSource = "record" | "resource" | (string & {});
+
+export type O11yLogAttributeValue = ({ bool: boolean; type: "bool"; }) | ({ bytes: string; type: "bytes"; }) | ({ double: string; type: "double"; }) | ({ gap: O11yLogAttributeGap; type: "gap"; }) | ({ int: string; type: "int"; }) | ({ string: string; type: "string"; }) | { type: string; [key: string]: unknown };
+
 export type O11yLogFacet = { complete: boolean; otherCount: number; values: Array<O11yLogFacetValue>; };
 
 export type O11yLogFacetValue = { count: number; value?: (string) | (null); };
@@ -77,7 +89,7 @@ export type O11yLogResourceFacet = { columnName: string; facet: O11yLogFacet; };
 
 export type O11yLogResourceFilter = { columnName: string; value: string; };
 
-export type O11yLogRow = { bodyText?: (string) | (null); eventName: string; flags: number; ingestedAtUnixNano: string; observedTimeUnixNano: string; resourceValues: Record<string, (string) | (null)>; rowId: string; serviceName?: (string) | (null); severityNumber: number; severityText: string; sinkRevision: O11ySinkRevision; spanId: string; timeUnixNano: string; traceId: string; };
+export type O11yLogRow = { attributeValues: Array<O11yLogAttributeValue>; bodyText?: (string) | (null); eventName: string; flags: number; ingestedAtUnixNano: string; observedTimeUnixNano: string; resourceValues: Record<string, (string) | (null)>; rowId: string; serviceName?: (string) | (null); severityNumber: number; severityText: string; sinkRevision: O11ySinkRevision; spanId: string; timeUnixNano: string; traceId: string; };
 
 export type O11yLogSeverityCounts = { debug: number; error: number; fatal: number; info: number; trace: number; unspecified: number; warn: number; };
 
@@ -127,7 +139,7 @@ export type O11yQueryMetricRangeRequest = { endTimeUnixMillis: string; metricNam
 
 export type O11yQueryMetricRangeResponse = { engine: string; infos: Array<string>; mapping: string; protocolVersion: number; series: Array<O11yMetricRangeSeries>; tableId: string; versionId: string; warnings: Array<string>; };
 
-export type O11ySearchLogsRequest = { bodyContains?: (string) | (null); endTimeUnixNano: string; limit?: (number) | (null); minimumSeverity?: (number) | (null); resourceFilters?: (Array<O11yLogResourceFilter>) | (null); serviceName?: (string) | (null); spanId?: (string) | (null); startTimeUnixNano: string; traceId?: (string) | (null); };
+export type O11ySearchLogsRequest = { attributeColumns?: (Array<O11yLogAttributeRef>) | (null); attributeFilters?: (Array<O11yLogAttributeFilter>) | (null); bodyContains?: (string) | (null); endTimeUnixNano: string; limit?: (number) | (null); minimumSeverity?: (number) | (null); resourceFilters?: (Array<O11yLogResourceFilter>) | (null); serviceName?: (string) | (null); spanId?: (string) | (null); startTimeUnixNano: string; traceId?: (string) | (null); };
 
 export type O11ySearchLogsResponse = { commitId: string; order: O11yLogOrder; resourceColumns: Array<O11yLogResourceColumn>; rows: Array<O11yLogRow>; sinkRevision: O11ySinkRevision; tableId: string; truncation?: (O11yLogTruncation) | (null); versionId: string; };
 
@@ -155,7 +167,7 @@ export type O11ySinkRevision = string;
 
 export type O11ySpanRow = { endTimeUnixNano: string; flags: number; ingestedAtUnixNano: string; kind: number; name: string; parentSpanId: string; serviceName?: (string) | (null); spanId: string; startTimeUnixNano: string; statusCode?: (number) | (null); statusMessage?: (string) | (null); traceId: string; };
 
-export type O11ySummarizeLogsRequest = { bodyContains?: (string) | (null); bucketCount?: (number) | (null); endTimeUnixNano: string; minimumSeverity?: (number) | (null); resourceFilters?: (Array<O11yLogResourceFilter>) | (null); serviceName?: (string) | (null); spanId?: (string) | (null); startTimeUnixNano: string; traceId?: (string) | (null); };
+export type O11ySummarizeLogsRequest = { attributeFilters?: (Array<O11yLogAttributeFilter>) | (null); bodyContains?: (string) | (null); bucketCount?: (number) | (null); endTimeUnixNano: string; minimumSeverity?: (number) | (null); resourceFilters?: (Array<O11yLogResourceFilter>) | (null); serviceName?: (string) | (null); spanId?: (string) | (null); startTimeUnixNano: string; traceId?: (string) | (null); };
 
 export type O11ySummarizeLogsResponse = { bucketWidthNanos: string; buckets: Array<O11yLogVolumeBucket>; matchedRows: number; resourceFacets: Array<O11yLogResourceFacet>; services: O11yLogFacet; severities: O11yLogSeverityCounts; sinkRevision: O11ySinkRevision; tableId: string; truncation?: (O11yLogSummaryTruncation) | (null); versionId: string; };
 

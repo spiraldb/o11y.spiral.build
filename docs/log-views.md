@@ -1,6 +1,6 @@
 # Portable log views
 
-Open **Save or load view** in Explore logs. **Export view** downloads a version 2 JSON file containing the selected sink ID and the current draft search settings. Invalid draft filters prevent download. **Import view** accepts a file for the currently selected sink, fills its form and clears/cancels previous query results. Review the settings and press **Search logs** to run them. Import never searches automatically or selects a different sink.
+Open **Save or load view** in Explore logs. **Export view** downloads a version 2 JSON file (version 3 when it uses OTLP attributes) containing the selected sink ID and the current draft search settings. Invalid draft filters prevent download. **Import view** accepts a file for the currently selected sink, fills its form and clears/cancels previous query results. Review the settings and press **Search logs** to run them. Import never searches automatically or selects a different sink.
 
 Relative windows save the preset duration (15 minutes, one hour, six hours or one day). A later search evaluates that duration against the current time. Fixed windows, including trace/span correlation, save the exact inclusive-start and exclusive-end decimal nanosecond bounds and current trace/span/service filters. Import does not preserve returned-span completeness notes or establish a complete trace. Exact empty service names remain distinct from no service constraint; whitespace remains significant.
 
@@ -20,20 +20,50 @@ record metadata. Expand a section to inspect its typed values and schema URLs, o
 selected row and snapshot. The search results carry only native fields and row identity.
 [Detail API and limits](control-api.md#inspecting-a-logs-otlp-payload)
 
-## Version 2 format and version 1 compatibility
+## Attribute columns and filters
+
+In the OTLP tab, a log record or resource attribute with a value can be added to the
+table with **+** and removed with **−**. The **=** control filters to its exact value.
+Equality is supported for string, integer and boolean values, and it is typed: the
+integer `200` does not match the string `"200"`. Each change runs the search again
+immediately and keeps the inspected record open when it is still in the results.
+Remove a column with **×** in its header and a filter with its token.
+
+The service reads these values from the stored protobuf payloads. Filters run inside the
+scan before the row limit, alongside the native filters. Only the requested attributes
+are decoded. When a key repeats, columns and filters use its first occurrence, and the
+inspector marks later ones as duplicates without controls. A cell shows `—` when the
+record has no such key, and `nested` when its value is an array, key/value list or empty
+value; open the OTLP tab to see those. A search allows at most 16 attribute columns and
+8 attribute filters, with keys and string values of at most 1,024 UTF-8 bytes. A new
+filter on an attribute replaces its earlier filter, since two equalities on one attribute
+can never both match. Attribute filters also apply to the volume summary.
+
+Attribute access depends on the `spql.proto.get` and `spql.proto.decode` query
+functions. A query service that predates them rejects any search that uses attributes.
+[Storage details](storage-adapter.md#otlp-attribute-columns-and-filters)
+
+## Version 3 format and earlier versions
 
 The UI owns this local file format; it is not an application API contract. Its top-level fields are exactly:
 
-- `schemaVersion`: integer `2` for new exports.
+- `schemaVersion`: integer `3` when attribute columns or filters are present, otherwise `2`.
 - `sinkId`: a nonzero lowercase UUID matching the selected sink.
-- `filters`: required integer `minimumSeverity` (0, 1, 5, 9, 13, 17 or 21) and `limit` (1–2,000); optional `serviceName`, `bodyContains`, `traceId`, `spanId` and `resourceFilters`.
+- `filters`: required integer `minimumSeverity` (0, 1, 5, 9, 13, 17 or 21) and `limit` (1–2,000); optional `serviceName`, `bodyContains`, `traceId`, `spanId` and `resourceFilters`; version 3 adds optional `attributeColumns` and `attributeFilters`.
 - `time`: either `{"kind":"relative","minutes":60}` using a supported preset, or `{"kind":"fixed","startTimeUnixNano":"0","endTimeUnixNano":"1"}`.
 
 `resourceFilters` is an array of at most 16 objects with exactly `columnName` and `value` string fields. Names match `attr_[a-z][a-z0-9_]*`, are unique and at most 64 bytes; values may be empty but are at most 1,024 UTF-8 bytes. No attribute mapping, returned value or credential is stored beside a filter.
 
+`attributeColumns` is an array of at most 16 unique `{"source","key"}` objects, where
+`source` is `record` or `resource` and `key` is a nonempty string of at most 1,024 UTF-8
+bytes. `attributeFilters` is an array of at most 8 objects with exactly `attribute` (the
+same shape) and `value`. `value` is `{"type":"string","string":"…"}`,
+`{"type":"int","int":"200"}` with a canonical decimal int64, or
+`{"type":"bool","bool":true}`. No returned attribute value is stored.
+
 Fixed bounds are canonical unsigned decimal strings within uint64 and must satisfy start < end. IDs are nonzero lowercase hexadecimal strings of 32 trace or 16 span characters; a span requires its trace. Service strings, including empty, and nonempty body filters are limited to 1,024 UTF-8 bytes each. Unknown fields, redundant relative/fixed fields, duplicate filter names, unsupported versions and wrong types are rejected rather than ignored.
 
-Files larger than 128 KiB are rejected before reading, and the UTF-8 encoded JSON is checked against that cap too. This bounded version 2 cap accommodates all sixteen filter values even when JSON escaping expands them. Version 1 remains readable with its original fields, no resource filters and a 16 KiB encoded-size limit checked after reading. Version 1 files carrying new fields are rejected; older applications reject version 2 instead of silently losing its filters.
+Files larger than 128 KiB are rejected before reading, and the UTF-8 encoded JSON is checked against that cap too. This bounded version 2 cap accommodates all sixteen filter values even when JSON escaping expands them. Version 1 remains readable with its original fields, no resource filters and a 16 KiB encoded-size limit checked after reading. Version 1 and 2 files carrying newer fields are rejected; older applications reject newer versions instead of silently losing their filters.
 
 ## Authority and lifecycle
 

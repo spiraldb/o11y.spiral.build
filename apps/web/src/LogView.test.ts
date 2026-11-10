@@ -73,7 +73,7 @@ it("rejects wrong versions, unknown/redundant fields, other sinks and authority-
   for (const value of [
     null,
     [],
-    { ...base, schemaVersion: 3 },
+    { ...base, schemaVersion: 4 },
     { ...base, token: "x" },
     { ...base, account: "x" },
     { ...base, apiUrl: "https://example.invalid" },
@@ -138,4 +138,47 @@ it("rejects malformed filters, unsupported ranges and non-exact uint64 decimal v
   expect(() => importLogView(" ".repeat(MAX_LOG_VIEW_BYTES + 1), sink)).toThrow(
     /128 KiB/,
   );
+});
+
+it("round-trips attribute columns and filters as version 3 and checks them on import", () => {
+  const attributeColumns = [
+    { source: "resource", key: "host.name" },
+    { source: "record", key: "http.response.status_code" },
+  ];
+  const attributeFilters = [
+    {
+      attribute: { source: "record", key: "http.response.status_code" },
+      value: { type: "int", int: "200" },
+    },
+  ];
+  const json = exportLogView(sink, { ...initialFilters, attributeColumns, attributeFilters });
+  const exported = JSON.parse(json);
+  expect(exported.schemaVersion).toBe(3);
+  expect(exported.filters).toMatchObject({ attributeColumns, attributeFilters });
+  expect(logViewDraft(importLogView(json, sink)).filters).toMatchObject({
+    attributeColumns,
+    attributeFilters,
+  });
+  const v2 = { ...exported, schemaVersion: 2 };
+  for (const value of [
+    v2,
+    { ...exported, filters: { ...exported.filters, attributeColumns: [attributeColumns[0], attributeColumns[0]] } },
+    { ...exported, filters: { ...exported.filters, attributeColumns: [{ source: "scope", key: "k" }] } },
+    { ...exported, filters: { ...exported.filters, attributeColumns: [{ source: "record", key: "" }] } },
+    {
+      ...exported,
+      filters: {
+        ...exported.filters,
+        attributeFilters: [{ ...attributeFilters[0], value: { type: "int", int: "9223372036854775808" } }],
+      },
+    },
+    {
+      ...exported,
+      filters: {
+        ...exported.filters,
+        attributeFilters: [{ ...attributeFilters[0], value: { type: "double", double: "1.5" } }],
+      },
+    },
+  ])
+    expect(() => importLogView(JSON.stringify(value), sink)).toThrow();
 });

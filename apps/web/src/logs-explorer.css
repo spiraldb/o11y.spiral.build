@@ -572,8 +572,8 @@
 
 .log-otlp-details {
   display: grid;
-  gap: 8px;
-  font-size: var(--sp-text-small);
+  gap: 10px;
+  min-width: 0;
 }
 
 .log-otlp-toolbar {
@@ -586,27 +586,203 @@
 
 .log-otlp-section {
   min-width: 0;
-  padding: 8px;
+}
+.log-otlp-section > summary {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 2px 0 4px;
+  color: var(--sp-ink-muted);
+  font-size: 11px;
+  font-weight: 500;
+  text-transform: uppercase;
+  cursor: pointer;
+  list-style: none;
+}
+.log-otlp-section > summary::-webkit-details-marker {
+  display: none;
+}
+.log-otlp-section > summary::before,
+.value-tree-branch > details > summary::before {
+  content: "";
+  flex: none;
+  align-self: center;
+  width: 0;
+  height: 0;
+  border-block: 3.5px solid transparent;
+  border-inline-start: 5px solid var(--sp-ink-faint);
+  transition: transform var(--sp-duration) var(--sp-ease);
+}
+.log-otlp-section[open] > summary::before,
+.value-tree-branch > details[open] > summary::before {
+  transform: rotate(90deg);
+}
+.log-otlp-count,
+.log-otlp-summary-detail {
+  color: var(--sp-ink-faint);
+  font-family: var(--sp-font-mono);
+  text-transform: none;
+}
+.log-otlp-section > p {
+  margin: 0;
+}
+
+/* Typed key/value tree, aligned with the Summary tab's field grid. */
+.value-tree,
+.value-tree ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.value-tree {
+  font-family: var(--sp-font-mono);
+  font-size: 11px;
+  line-height: 16px;
+}
+.value-tree ul {
+  margin-left: 4px;
+  padding-left: 10px;
+  border-left: 1px solid var(--sp-line);
+}
+.value-tree + .value-tree {
+  margin-top: 6px;
+}
+.value-tree-row {
+  display: grid;
+  grid-template-columns: minmax(7rem, 38%) minmax(0, 1fr) auto;
+  gap: 8px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--sp-line);
+}
+.value-tree-branch > details > summary {
+  display: flex;
+  gap: 6px;
+  cursor: pointer;
+  list-style: none;
+}
+.value-tree-branch > details > summary::-webkit-details-marker {
+  display: none;
+}
+.value-tree-branch > details > summary > .value-tree-key {
+  flex: 0 0 calc(38% - 11px);
+  min-width: calc(7rem - 11px);
+}
+.value-tree-branch > details > summary:hover {
+  background: var(--sp-row-hover);
+}
+/* Column and filter controls; on pointer devices they appear with the row. */
+.value-tree-actions {
+  display: flex;
+  gap: 2px;
+  margin-left: auto;
+}
+.value-tree-action,
+.log-attribute-remove {
+  min-width: 20px;
+  height: 20px;
+  padding: 0 4px;
   border: 1px solid var(--sp-line);
   border-radius: var(--sp-radius);
-}
-
-.log-otlp-section summary {
+  background: transparent;
+  color: var(--sp-ink-muted);
+  font: inherit;
+  line-height: 1;
   cursor: pointer;
-  font-weight: 600;
 }
-
-.log-otlp-section pre {
-  margin: 8px 0 0;
-  padding: 8px;
-  border-radius: var(--sp-radius);
-  background: var(--sp-surface);
+.value-tree-action:hover,
+.value-tree-action:focus-visible,
+.log-attribute-remove:hover,
+.log-attribute-remove:focus-visible {
+  color: var(--sp-ink);
+  background: var(--sp-row-hover);
+}
+.value-tree-action[aria-pressed="true"] {
+  color: var(--sp-ink);
+}
+@media (hover: hover) {
+  .value-tree-actions {
+    opacity: 0;
+  }
+  .value-tree-row:hover > .value-tree-actions,
+  .value-tree-row:focus-within > .value-tree-actions {
+    opacity: 1;
+  }
+}
+.log-attribute-header {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+}
+.log-attribute-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.log-attribute-remove {
+  min-width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+}
+.value-tree-key {
+  overflow-wrap: anywhere;
+  color: var(--sp-ink-muted);
+}
+.value-tree-value {
+  min-width: 0;
+  color: var(--sp-ink-body);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.value-tree-shape,
+.value-tree-note,
+.value-tree-type,
+.value-empty {
+  color: var(--sp-ink-faint);
+}
+.value-tree-note::before {
+  content: " · ";
+}
+.value-tree-type,
+.value-tree-badge {
+  margin-left: 6px;
+  padding: 0 4px;
+  border: 1px solid var(--sp-line);
+  border-radius: var(--sp-radius);
+  font-size: 10px;
+}
+.value-tree-badge {
+  color: var(--sp-status-warn);
+}
+.value-string {
+  color: var(--sp-ink);
+}
+.value-number {
+  color: var(--sp-chart-1);
+}
+.value-keyword {
+  color: var(--sp-chart-3);
+}
+.value-raw {
+  color: var(--sp-ink-muted);
+}
 
-.log-otlp-section p {
-  margin: 8px 0 0;
+.json-code {
+  margin: 4px 0 0;
+  padding: 8px 10px;
+  max-height: 60vh;
+  overflow: auto;
+  border: 1px solid var(--sp-edge);
+  border-radius: var(--sp-radius);
+  background: var(--sp-surface-sunken);
+  font-family: var(--sp-font-mono);
+  font-size: 11px;
+  line-height: 16px;
+}
+.json-code .value-tree-key {
+  color: var(--sp-chart-2);
 }
 
 .log-record-panel:not([hidden]) {

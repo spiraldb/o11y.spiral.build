@@ -23,12 +23,13 @@ prost = "0.14"
 serde_json.workspace = true
 
 tokio = { workspace = true, features = ["time"] }
-vortex-array = { git = "https://github.com/vortex-data/vortex.git", rev = "7d003295d19d3ba14cbf22e3cc556f656851c2a4" }
+vortex-array = { git = "https://github.com/vortex-data/vortex.git", rev = "d92f4674b68b0b562e17f93c4cb0c364f0bf4544" }
 
 [dev-dependencies]
+arrow-buffer = "59.2"
 wiremock = "0.6"
-vortex-arrow = { git = "https://github.com/vortex-data/vortex.git", rev = "7d003295d19d3ba14cbf22e3cc556f656851c2a4" }
-vortex-session = { git = "https://github.com/vortex-data/vortex.git", rev = "7d003295d19d3ba14cbf22e3cc556f656851c2a4" }
+vortex-arrow = { git = "https://github.com/vortex-data/vortex.git", rev = "d92f4674b68b0b562e17f93c4cb0c364f0bf4544" }
+vortex-session = { git = "https://github.com/vortex-data/vortex.git", rev = "d92f4674b68b0b562e17f93c4cb0c364f0bf4544" }
 uuid.workspace = true
 serde.workspace = true
 reqwest.workspace = true

@@ -2003,6 +2003,7 @@ dependencies = [
  "arrow-array",
  "async-trait",
  "axum",
+ "base64 0.22.1",
  "bytes",
  "deadpool-postgres",
  "futures",
@@ -2192,6 +2193,7 @@ name = "o11y-storage"
 version = "0.1.0-dev"
 dependencies = [
  "arrow-array",
+ "arrow-buffer",
  "arrow-schema",
  "o11y-model",
  "o11y-telemetry",
@@ -3818,8 +3820,9 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 [[package]]
 name = "vortex-array"
 version = "0.1.0"
-source = "git+https://github.com/vortex-data/vortex.git?rev=7d003295d19d3ba14cbf22e3cc556f656851c2a4#7d003295d19d3ba14cbf22e3cc556f656851c2a4"
+source = "git+https://github.com/vortex-data/vortex.git?rev=d92f4674b68b0b562e17f93c4cb0c364f0bf4544#d92f4674b68b0b562e17f93c4cb0c364f0bf4544"
 dependencies = [
+ "arc-swap",
  "arcref",
  "arrow-buffer",
  "bytes",
@@ -3862,7 +3865,7 @@ dependencies = [
 [[package]]
 name = "vortex-array-macros"
 version = "0.1.0"
-source = "git+https://github.com/vortex-data/vortex.git?rev=7d003295d19d3ba14cbf22e3cc556f656851c2a4#7d003295d19d3ba14cbf22e3cc556f656851c2a4"
+source = "git+https://github.com/vortex-data/vortex.git?rev=d92f4674b68b0b562e17f93c4cb0c364f0bf4544#d92f4674b68b0b562e17f93c4cb0c364f0bf4544"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -3872,13 +3875,14 @@ dependencies = [
 [[package]]
 name = "vortex-arrow"
 version = "0.1.0"
-source = "git+https://github.com/vortex-data/vortex.git?rev=7d003295d19d3ba14cbf22e3cc556f656851c2a4#7d003295d19d3ba14cbf22e3cc556f656851c2a4"
+source = "git+https://github.com/vortex-data/vortex.git?rev=d92f4674b68b0b562e17f93c4cb0c364f0bf4544#d92f4674b68b0b562e17f93c4cb0c364f0bf4544"
 dependencies = [
  "arrow-array",
  "arrow-buffer",
  "arrow-cast",
  "arrow-data",
  "arrow-schema",
+ "base64 0.23.1",
  "itertools",
  "num-traits",
  "simdutf8",
@@ -3893,7 +3897,7 @@ dependencies = [
 [[package]]
 name = "vortex-buffer"
 version = "0.1.0"
-source = "git+https://github.com/vortex-data/vortex.git?rev=7d003295d19d3ba14cbf22e3cc556f656851c2a4#7d003295d19d3ba14cbf22e3cc556f656851c2a4"
+source = "git+https://github.com/vortex-data/vortex.git?rev=d92f4674b68b0b562e17f93c4cb0c364f0bf4544#d92f4674b68b0b562e17f93c4cb0c364f0bf4544"
 dependencies = [
  "allocator-api2",
  "arrow-buffer",
@@ -3910,7 +3914,7 @@ dependencies = [
 [[package]]
 name = "vortex-compute"
 version = "0.1.0"
-source = "git+https://github.com/vortex-data/vortex.git?rev=7d003295d19d3ba14cbf22e3cc556f656851c2a4#7d003295d19d3ba14cbf22e3cc556f656851c2a4"
+source = "git+https://github.com/vortex-data/vortex.git?rev=d92f4674b68b0b562e17f93c4cb0c364f0bf4544#d92f4674b68b0b562e17f93c4cb0c364f0bf4544"
 dependencies = [
  "vortex-buffer",
 ]
@@ -3918,7 +3922,7 @@ dependencies = [
 [[package]]
 name = "vortex-error"
 version = "0.1.0"
-source = "git+https://github.com/vortex-data/vortex.git?rev=7d003295d19d3ba14cbf22e3cc556f656851c2a4#7d003295d19d3ba14cbf22e3cc556f656851c2a4"
+source = "git+https://github.com/vortex-data/vortex.git?rev=d92f4674b68b0b562e17f93c4cb0c364f0bf4544#d92f4674b68b0b562e17f93c4cb0c364f0bf4544"
 dependencies = [
  "arrow-schema",
  "flatbuffers",
@@ -3929,7 +3933,7 @@ dependencies = [
 [[package]]
 name = "vortex-mask"
 version = "0.1.0"
-source = "git+https://github.com/vortex-data/vortex.git?rev=7d003295d19d3ba14cbf22e3cc556f656851c2a4#7d003295d19d3ba14cbf22e3cc556f656851c2a4"
+source = "git+https://github.com/vortex-data/vortex.git?rev=d92f4674b68b0b562e17f93c4cb0c364f0bf4544#d92f4674b68b0b562e17f93c4cb0c364f0bf4544"
 dependencies = [
  "itertools",
  "vortex-buffer",
@@ -3939,7 +3943,7 @@ dependencies = [
 [[package]]
 name = "vortex-session"
 version = "0.1.0"
-source = "git+https://github.com/vortex-data/vortex.git?rev=7d003295d19d3ba14cbf22e3cc556f656851c2a4#7d003295d19d3ba14cbf22e3cc556f656851c2a4"
+source = "git+https://github.com/vortex-data/vortex.git?rev=d92f4674b68b0b562e17f93c4cb0c364f0bf4544#d92f4674b68b0b562e17f93c4cb0c364f0bf4544"
 dependencies = [
  "arc-swap",
  "lasso",
@@ -3951,7 +3955,7 @@ dependencies = [
 [[package]]
 name = "vortex-utils"
 version = "0.1.0"
-source = "git+https://github.com/vortex-data/vortex.git?rev=7d003295d19d3ba14cbf22e3cc556f656851c2a4#7d003295d19d3ba14cbf22e3cc556f656851c2a4"
+source = "git+https://github.com/vortex-data/vortex.git?rev=d92f4674b68b0b562e17f93c4cb0c364f0bf4544#d92f4674b68b0b562e17f93c4cb0c364f0bf4544"
 dependencies = [
  "hashbrown 0.17.1",
 ]

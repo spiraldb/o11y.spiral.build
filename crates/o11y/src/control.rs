@@ -1,4 +1,5 @@
 //! Delegated resource API implementation. Generated contracts own every wire object.
+mod log_attributes;
 mod log_columns;
 mod log_summary;
 use std::ops::Deref;
@@ -781,6 +782,11 @@ impl ControlPlane {
                     row_id: row.row_id.into(),
                     sink_revision: SinkRevision(row.sink_revision.into()),
                     resource_values: row.resource_values,
+                    attribute_values: row
+                        .attribute_values
+                        .into_iter()
+                        .map(log_attributes::value)
+                        .collect(),
                     time_unix_nano: row.time_unix_nanos.into(),
                     observed_time_unix_nano: row.observed_time_unix_nanos.into(),
                     ingested_at_unix_nano: row.ingested_at_unix_nanos.into(),
@@ -1289,6 +1295,8 @@ fn log_request(request: SearchLogsRequest) -> ControlResult<DomainSearchRequest>
                 value: filter.value,
             })
             .collect(),
+        attribute_filters: log_attributes::filters(request.attribute_filters)?,
+        attribute_columns: log_attributes::columns(request.attribute_columns)?,
         trace_id,
         span_id,
         max_rows: usize::try_from(request.limit.unwrap_or(200)).map_err(|_| invalid())?,

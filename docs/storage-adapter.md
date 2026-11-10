@@ -218,7 +218,7 @@ host must additionally cap its final serialized wire response. `Rows` or
 `ResponseBytes` explicitly identifies why matching output was truncated; a single
 oversized matching row can produce zero returned rows with `ResponseBytes`. Rows are
 never skipped to fit later smaller rows. Protobuf context/body bytes remain in the
-Table and are not included in this initial query response.
+Table and are not included in the response; only requested attribute values are decoded.
 
 The full asynchronous read is wrapped by its absolute deadline, with additional
 checks while materializing rows. Deadline expiry returns `DomainError::DeadlineExceeded`
@@ -235,6 +235,33 @@ not substitute a fake engine or establish live delegated-user/grant qualificatio
 That remains the next opt-in integration step; no cursor, tail, SQL surface or HTTP
 endpoint is implemented by this library.
 
+
+## OTLP attribute columns and filters
+
+`SearchLogsRequest.attribute_columns` and `attribute_filters` read exact OTLP attribute
+keys from `log_record_proto` (`LogRecord.attributes`) or `resource_proto`
+(`Resource.attributes`). They use the public SPQL functions `spql.proto.decode` and
+`spql.proto.get`, passed the `FileDescriptorSet` in `crates/o11y-storage/proto/otlp-logs.fds`
+as a literal. `scripts/otlp_descriptor.py` compiles it from the `.proto` files of the locked
+`opentelemetry-proto` crate, and `--check` fails when it is out of date.
+
+When columns are requested the scan switches from column selection to a projection. It
+keeps the native columns and adds one `spql.proto.decode` per payload column. For each
+attribute the decode asks for the matched `key` and the five scalar `AnyValue` arms
+through the selector `attributes[key="…"]`. A null key means the key is absent; a key
+with no scalar arm means an array, key/value list or empty value. Only the requested
+paths are decoded. The selector takes the first element whose key matches, in wire
+order, so a repeated key reads its first occurrence even when that has no scalar value.
+
+Each filter is `spql.eq(spql.proto.get(payload, …, "attributes[key=…].value.<arm>"), literal)`
+with a string, int64 or bool literal. It is part of `ScanOptions.filter` with the native
+predicates, so it applies before the `max_rows + 1` limit. Equality is typed and null does
+not match. Requests allow at most 16 unique columns and 8 filters, with keys and string
+literals of at most 1,024 bytes. Decoded values count toward the response byte budget like
+other row fields. `SummarizeLogsRequest` accepts the same filters.
+
+These functions first appear in spiraldb `5425e63`. A query service built before that
+rejects scans that use them; searches without attributes are unaffected.
 
 ## Real filtered-search qualification
 

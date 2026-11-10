@@ -29,10 +29,16 @@ import { PageActions } from "./shell.tsx";
 
 import type { BrowserRuntime } from "./auth.ts";
 import { errorMessage } from "./errors.ts";
-import { LogOtlpDetails } from "./log-otlp.tsx";
-import { bestLogTime } from "./log-time.ts";
+import { LogOtlpDetails, type AttributeActions } from "./log-otlp.tsx";
+import { bestLogTime, timestamp } from "./log-time.ts";
 import { MAX_LOG_SEARCH_ROWS } from "./log-search-limits.ts";
 import { validateResourceFilters } from "./log-resource-filters.ts";
+import {
+  attributeLabel,
+  literalText,
+  sameAttribute,
+  validateAttributes,
+} from "./log-attributes.ts";
 import {
   exportLogView,
   importLogView,
@@ -60,6 +66,8 @@ export interface LogFilters {
   body: string;
   limit: string;
   resourceFilters?: Objects.O11yLogResourceFilter[];
+  attributeFilters?: Objects.O11yLogAttributeFilter[];
+  attributeColumns?: Objects.O11yLogAttributeRef[];
 }
 /** Pause after typing before the edit runs as a search. */
 const TYPING_DELAY_MS = 400;
@@ -97,6 +105,7 @@ export function searchRequest(
     throw new Error("Choose a supported minimum severity.");
   const ids = correlationIds(filters.traceId ?? "", filters.spanId ?? "");
   validateResourceFilters(filters.resourceFilters ?? []);
+  validateAttributes(filters.attributeColumns ?? [], filters.attributeFilters ?? []);
   for (const value of [filters.service, filters.body]) {
     if (value !== undefined && new TextEncoder().encode(value).length > 1024)
       throw new Error("Service and body filters must fit 1,024 UTF-8 bytes.");
@@ -127,19 +136,16 @@ export function searchRequest(
     ...(filters.resourceFilters?.length
       ? { resourceFilters: filters.resourceFilters }
       : {}),
+    ...(filters.attributeFilters?.length
+      ? { attributeFilters: filters.attributeFilters }
+      : {}),
+    ...(filters.attributeColumns?.length
+      ? { attributeColumns: filters.attributeColumns }
+      : {}),
   };
 }
 
-/** Preserve the nanosecond fraction instead of converting the full timestamp to a Number. */
-export function timestamp(value: string): string {
-  try {
-    const nanos = BigInt(value);
-    if (nanos === 0n) return "Unknown time";
-    return `${new Date(Number(nanos / 1_000_000n)).toISOString().split(".")[0]}.${(nanos % 1_000_000_000n).toString().padStart(9, "0")}Z`;
-  } catch {
-    return "Invalid time";
-  }
-}
+export { timestamp };
 
 export function LogsExplorer({
   sink,
@@ -203,6 +209,13 @@ export function LogsExplorer({
     },
     [],
   );
+  const [recordTab, setRecordTab] = useState<RecordTab>("Summary");
+  /** The record to reopen once a search re-run for an attribute change returns. */
+  const followRowId = useRef<string>(undefined);
+  // Leaving the view retires the OTLP read; the record reopens on its summary.
+  useEffect(() => {
+    if (!isVisible) setRecordTab("Summary");
+  }, [isVisible]);
   const [resourceColumns, setResourceColumns] = useState<
     Objects.O11yLogResourceColumn[]
   >([]);
@@ -237,6 +250,21 @@ export function LogsExplorer({
     if (selection && results.isSuccess)
       setResourceColumns(results.data.resourceColumns);
   }, [results.data, results.isSuccess, selection]);
+  // Keep the inspected record open across the re-run an attribute column or filter causes.
+  useEffect(() => {
+    const rowId = followRowId.current;
+    if (!selection || !results.isSuccess || rowId === undefined) return;
+    followRowId.current = undefined;
+    const index = results.data.rows.findIndex((row) => row.rowId === rowId);
+    if (index < 0) return;
+    setSelectedRecord({
+      invocation: selection.invocation,
+      commitId: results.data.commitId,
+      versionId: results.data.versionId,
+      rowId,
+      index,
+    });
+  }, [results.data, results.isSuccess, selection]);
   const clearRecord = () => {
     recordTrigger.current = null;
     setSelectedRecord(undefined);
@@ -254,6 +282,49 @@ export function LogsExplorer({
     clearRecord();
     setValidation(undefined);
     setFilters((previous) => ({ ...previous, resourceFilters }));
+  };
+  /** Attribute columns and filters apply at once and keep the inspected record open. */
+  const changeAttributes = (
+    next: Pick<LogFilters, "attributeColumns" | "attributeFilters">,
+  ) => {
+    const merged = { ...filters, ...next };
+    try {
+      validateAttributes(merged.attributeColumns ?? [], merged.attributeFilters ?? []);
+    } catch (error) {
+      setValidation(error instanceof Error ? error.message : "Check the attributes.");
+      return;
+    }
+    importGeneration.current++;
+    setViewMessage(undefined);
+    onCorrelationRetired?.();
+    followRowId.current = inspectedRow?.rowId;
+    setSelection(undefined);
+    setAutoSearch(0);
+    setSelectedRecord(undefined);
+    setValidation(undefined);
+    setFilters(merged);
+  };
+  const attributeActions: AttributeActions = {
+    columns: filters.attributeColumns ?? [],
+    filters: filters.attributeFilters ?? [],
+    toggleColumn: (attribute) => {
+      const columns = filters.attributeColumns ?? [];
+      changeAttributes({
+        attributeColumns: columns.some((column) => sameAttribute(column, attribute))
+          ? columns.filter((column) => !sameAttribute(column, attribute))
+          : [...columns, attribute],
+      });
+    },
+    addFilter: (filter) =>
+      changeAttributes({
+        // One equality per attribute: a second value would match nothing.
+        attributeFilters: [
+          ...(filters.attributeFilters ?? []).filter(
+            (other) => !sameAttribute(other.attribute, filter.attribute),
+          ),
+          filter,
+        ],
+      }),
   };
   /** Choices apply at once; typed text applies after a short pause. */
   const change = (
@@ -435,6 +506,7 @@ export function LogsExplorer({
       return;
     }
     if (trigger) recordTrigger.current = trigger as HTMLButtonElement;
+    if (row.rowId !== inspectedRow?.rowId) setRecordTab("Summary");
     setSelectedRecord({
       invocation: selection.invocation,
       commitId: data.commitId,
@@ -462,6 +534,12 @@ export function LogsExplorer({
         ),
         0,
       ),
+    removeAttributeFilter: (index) =>
+      changeAttributes({
+        attributeFilters: (filters.attributeFilters ?? []).filter(
+          (_value, position) => position !== index,
+        ),
+      }),
   });
   return (
     <section
@@ -883,6 +961,8 @@ export function LogsExplorer({
                   }
                   inspected={inspectedIndex}
                   onInspect={inspect}
+                  attributeColumns={selection.request.attributeColumns ?? []}
+                  onRemoveColumn={attributeActions.toggleColumn}
                 />
               )}
             </>
@@ -953,6 +1033,9 @@ export function LogsExplorer({
                 snapshot={data}
                 row={inspectedRow}
                 onTraceSelected={onTraceSelected}
+                tab={recordTab}
+                onTabChange={setRecordTab}
+                attributeActions={attributeActions}
               />
             ) : null}
           </aside>
@@ -1055,7 +1138,8 @@ export function LogsExplorer({
 function summaryRequest(
   request: Objects.O11ySearchLogsRequest,
 ): Objects.O11ySummarizeLogsRequest {
-  const { limit: _limit, ...filters } = request;
+  // Summaries count matching records; returned columns do not apply.
+  const { limit: _limit, attributeColumns: _columns, ...filters } = request;
   return filters;
 }
 
@@ -1115,6 +1199,7 @@ function filterTokens(
   edit: {
     change: (field: keyof LogFilters, value: string) => void;
     removeResourceFilter: (index: number) => void;
+    removeAttributeFilter: (index: number) => void;
   },
 ): QueryToken[] {
   const tokens: QueryToken[] = [];
@@ -1161,6 +1246,15 @@ function filterTokens(
       clear: () => edit.removeResourceFilter(index),
     }),
   );
+  (filters.attributeFilters ?? []).forEach((filter, index) =>
+    tokens.push({
+      id: `attribute-${index}`,
+      name: attributeLabel(filter.attribute),
+      operator: "=",
+      value: literalText(filter.value),
+      clear: () => edit.removeAttributeFilter(index),
+    }),
+  );
   if (filters.limit !== initialFilters.limit)
     tokens.push({
       id: "limit",
@@ -1183,6 +1277,7 @@ function countAdvancedFilters(filters: LogFilters): number {
 
 
 const recordTabs = ["Summary", "OTLP"] as const;
+type RecordTab = (typeof recordTabs)[number];
 
 function LogRecordTabs({
   runtime,
@@ -1191,6 +1286,9 @@ function LogRecordTabs({
   snapshot,
   row,
   onTraceSelected,
+  tab,
+  onTabChange: setTab,
+  attributeActions,
 }: {
   runtime: BrowserRuntime;
   sinkId: string;
@@ -1198,8 +1296,10 @@ function LogRecordTabs({
   snapshot: Objects.O11ySearchLogsResponse;
   row: Objects.O11yLogRow;
   onTraceSelected?: (id: string) => void;
+  tab: RecordTab;
+  onTabChange: (tab: RecordTab) => void;
+  attributeActions: AttributeActions;
 }) {
-  const [tab, setTab] = useState<(typeof recordTabs)[number]>("Summary");
   const id = useId();
   return (
     <>
@@ -1279,6 +1379,7 @@ function LogRecordTabs({
                 versionId: snapshot.versionId,
                 rowId: row.rowId,
               }}
+              attributeActions={attributeActions}
             />
           </div>
         ) : null}

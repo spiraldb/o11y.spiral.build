@@ -1,9 +1,10 @@
 use std::time::Duration;
 
 use arrow_array::{
-    ArrayRef, BinaryArray, Int32Array, StringArray, StructArray as ArrowStructArray, UInt32Array,
-    UInt64Array,
+    ArrayRef, BinaryArray, BooleanArray, Float64Array, Int32Array, Int64Array, StringArray,
+    StructArray as ArrowStructArray, UInt32Array, UInt64Array,
 };
+use arrow_buffer::NullBuffer;
 use arrow_schema::{DataType, Field, Schema};
 use o11y_model::{
     ClientId, ContractVersion, OrgId, ProcessingRevision, SignalDestination, SinkId, SinkReference,
@@ -37,6 +38,8 @@ fn request() -> SearchLogsRequest {
         resource_filters: vec![],
         minimum_severity: Some(9),
         body_contains: None,
+        attribute_filters: vec![],
+        attribute_columns: vec![],
         max_rows: 2,
         max_response_bytes: 16 * 1024,
         deadline: Instant::now() + Duration::from_secs(30),
@@ -846,5 +849,154 @@ fn resource_byte_arithmetic_overflow_fails_closed() {
     assert_eq!(
         checked_response_bytes(usize::MAX, [1]),
         Err(DomainError::Unavailable)
+    );
+}
+
+fn attribute(source: AttributeSource, key: &str) -> AttributeRef {
+    AttributeRef {
+        source,
+        key: key.into(),
+    }
+}
+
+#[test]
+fn attribute_columns_project_one_decode_per_payload_and_filters_precede_the_limit() {
+    let mut request = request();
+    request.attribute_columns = vec![
+        attribute(AttributeSource::Record, "http.request.method"),
+        attribute(AttributeSource::Resource, "host.name"),
+    ];
+    request.attribute_filters = vec![AttributeFilter {
+        attribute: attribute(AttributeSource::Record, "http.response.status_code"),
+        value: AttributeLiteral::Int(502),
+    }];
+    request.validate().unwrap();
+    let options = scan_options(&request, &sink(), &[]).unwrap();
+    assert_eq!(options.columns, None);
+    assert_eq!(options.limit, Some(3));
+    let projection = options.projection.unwrap();
+    let names: Vec<_> = projection.iter().map(|v| v.name.as_str()).collect();
+    assert_eq!(names[..COLUMNS.len()], COLUMNS);
+    assert_eq!(
+        names[COLUMNS.len()..],
+        ["__o11y_record_attributes", "__o11y_resource_attributes"]
+    );
+    let decode = Expr::decode(
+        projection[COLUMNS.len()]
+            .expression
+            .to_bytes()
+            .unwrap()
+            .as_slice(),
+    )
+    .unwrap();
+    assert_eq!(decode.id, "spql.proto.decode");
+    assert_eq!(
+        decode.children[0],
+        col("log_record_proto").serialize_proto().unwrap()
+    );
+    assert_eq!(
+        decode.children[2],
+        lit("opentelemetry.proto.logs.v1.LogRecord")
+            .serialize_proto()
+            .unwrap()
+    );
+
+    let filter = Expr::decode(options.filter.unwrap().to_bytes().unwrap().as_slice()).unwrap();
+    let equality = filter.children.last().unwrap();
+    assert_eq!(equality.id, "spql.eq");
+    let extracted = &equality.children[0];
+    assert_eq!(extracted.id, "spql.proto.get");
+    assert_eq!(
+        extracted.children[3],
+        lit(r#"attributes[key="http.response.status_code"].value.int_value"#)
+            .serialize_proto()
+            .unwrap()
+    );
+    assert_eq!(
+        equality.children[1],
+        lit(502_i64).serialize_proto().unwrap()
+    );
+}
+
+#[test]
+fn attribute_values_keep_type_and_distinguish_absent_from_non_scalar() {
+    let mut request = request();
+    request.attribute_columns = vec![attribute(AttributeSource::Record, "k")];
+    request.max_rows = 10;
+    let base = batch(vec![Some("a"); 5]);
+    let arms: Vec<(&str, ArrayRef)> = vec![
+        (
+            "c0_key",
+            Arc::new(StringArray::from(vec![
+                Some("k"),
+                Some("k"),
+                None,
+                Some("k"),
+                Some("k"),
+            ])),
+        ),
+        (
+            "c0_string",
+            Arc::new(StringArray::from(vec![Some("200"), None, None, None, None])),
+        ),
+        (
+            "c0_int",
+            Arc::new(Int64Array::from(vec![
+                None,
+                Some(i64::MIN),
+                None,
+                None,
+                None,
+            ])),
+        ),
+        (
+            "c0_double",
+            Arc::new(Float64Array::from(vec![None::<f64>; 5])),
+        ),
+        (
+            "c0_bool",
+            Arc::new(BooleanArray::from(vec![None::<bool>; 5])),
+        ),
+        (
+            "c0_bytes",
+            Arc::new(BinaryArray::from(vec![None::<&[u8]>; 5])),
+        ),
+    ];
+    let decoded = ArrowStructArray::try_new(
+        arms.iter()
+            .map(|(name, array)| Arc::new(Field::new(*name, array.data_type().clone(), true)))
+            .collect(),
+        arms.iter().map(|(_, array)| array.clone()).collect(),
+        // The last row has no Resource-style payload at all.
+        Some(NullBuffer::from(vec![true, true, true, true, false])),
+    )
+    .unwrap();
+    let mut fields: Vec<_> = base.schema().fields().iter().cloned().collect();
+    fields.push(Arc::new(Field::new(
+        "__o11y_record_attributes",
+        decoded.data_type().clone(),
+        true,
+    )));
+    let mut columns = base.columns().to_vec();
+    columns.push(Arc::new(decoded));
+    let batch = RecordBatch::try_new(Arc::new(Schema::new(fields)), columns).unwrap();
+
+    let mut output = result();
+    let mut bytes = RESPONSE_OVERHEAD;
+    consume_batch(&mut output, &batch, &request, &mut bytes, &[]).unwrap();
+    let values: Vec<_> = output
+        .rows
+        .iter()
+        .map(|row| row.attribute_values.clone())
+        .collect();
+    assert_eq!(
+        values,
+        [
+            vec![AttributeValue::String("200".into())],
+            vec![AttributeValue::Int(i64::MIN)],
+            vec![AttributeValue::Absent],
+            vec![AttributeValue::Other],
+            vec![AttributeValue::Absent],
+        ]
     );
 }

@@ -12,13 +12,19 @@ use o11y_model::{
     ResourceStringPromotion, Signal, SinkId, SinkSnapshot, TableId, VersionId,
     validate_resource_string_promotions,
 };
-use spiral::{Error as SdkError, Expression, Project, ScanOptions};
+use spiral::{Error as SdkError, Expression, NamedExpression, Project, ScanOptions};
 use tokio::time::timeout_at;
 use vortex_array::expr::{and, col, eq, gt, gt_eq, lit, lt, or};
 
 use crate::{StorageError, storage_error};
 
+mod attributes;
 mod detail;
+use attributes::AttributeBatch;
+pub use attributes::{
+    AttributeFilter, AttributeLiteral, AttributeRef, AttributeSource, AttributeValue,
+    MAX_ATTRIBUTE_COLUMNS, MAX_ATTRIBUTE_FILTERS,
+};
 pub use detail::{LogDetail, LogDetailError, read_log_detail};
 
 const MAX_ROWS: usize = 2_000;
@@ -70,6 +76,10 @@ pub struct SearchLogsRequest {
     pub minimum_severity: Option<i32>,
     /// Literal, case-sensitive substring; never regex or SQL.
     pub body_contains: Option<String>,
+    /// Exact typed attribute equality, evaluated in the scan before row limits.
+    pub attribute_filters: Vec<AttributeFilter>,
+    /// Attribute values returned with each row, in this order. Only these keys are decoded.
+    pub attribute_columns: Vec<AttributeRef>,
     pub max_rows: usize,
     /// Conservative JSON row budget, including 4096 bytes reserved for result metadata.
     /// The HTTP host must still cap its final serialized wire response.
@@ -78,6 +88,7 @@ pub struct SearchLogsRequest {
 }
 impl SearchLogsRequest {
     pub fn validate(&self) -> Result<(), DomainError> {
+        attributes::validate(&self.attribute_columns, &self.attribute_filters)?;
         let mut names = HashSet::new();
         if self.resource_filters.len() > MAX_RESOURCE_STRING_PROMOTIONS
             || self.resource_filters.iter().any(|filter| {
@@ -126,7 +137,7 @@ impl SearchLogsRequest {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct LogRow {
     /// Stable Spiral row identifier. A detail read also requires the search's snapshot.
     pub row_id: u64,
@@ -145,6 +156,8 @@ pub struct LogRow {
     pub sink_revision: u64,
     /// All configured native columns, including explicit null values.
     pub resource_values: BTreeMap<String, Option<String>>,
+    /// One value per requested attribute column, in request order.
+    pub attribute_values: Vec<AttributeValue>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LogSearchLimit {
@@ -152,7 +165,7 @@ pub enum LogSearchLimit {
     ResponseBytes,
 }
 /// Rows are in stored order at this exact immutable Table version, never latest-first.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct SearchLogsResult {
     pub table_id: TableId,
     pub version_id: VersionId,
@@ -281,6 +294,7 @@ fn consume_batch(
     promotions: &[ResourceStringPromotion],
 ) -> Result<bool, DomainError> {
     let view = LogBatch::new(batch, promotions)?;
+    let attributes = AttributeBatch::new(batch, &request.attribute_columns)?;
     for row in 0..batch.num_rows() {
         if Instant::now() >= request.deadline {
             return Err(DomainError::DeadlineExceeded);
@@ -289,13 +303,22 @@ fn consume_batch(
             result.truncation = Some(LogSearchLimit::Rows);
             return Ok(true);
         }
-        let cost = view.response_bytes(row)?;
+        let values = attributes.values(row);
+        let cost = view
+            .response_bytes(row)?
+            .checked_add(checked_response_bytes(
+                0,
+                values.iter().map(|value| 16 + attributes::value_len(value)),
+            )?)
+            .ok_or(DomainError::Unavailable)?;
         if cost > request.max_response_bytes.saturating_sub(*bytes) {
             result.truncation = Some(LogSearchLimit::ResponseBytes);
             return Ok(true);
         }
         *bytes += cost;
-        result.rows.push(view.row(row)?);
+        let mut log = view.row(row)?;
+        log.attribute_values = values;
+        result.rows.push(log);
     }
     Ok(false)
 }
@@ -316,14 +339,30 @@ fn scan_options(
     sink: &SinkId,
     promotions: &[ResourceStringPromotion],
 ) -> Result<ScanOptions, DomainError> {
+    let columns: Vec<String> = COLUMNS
+        .iter()
+        .map(|v| v.to_string())
+        .chain(promotions.iter().map(|v| v.column_name.clone()))
+        .collect();
+    // `columns` and `projection` are exclusive; attribute decodes need a projection.
+    let (columns, projection) = if request.attribute_columns.is_empty() {
+        (Some(columns), None)
+    } else {
+        let mut outputs = columns
+            .iter()
+            .map(|name| {
+                Ok(NamedExpression::new(
+                    name.as_str(),
+                    Expression::new(col(name.as_str())).map_err(|_| DomainError::Invalid)?,
+                ))
+            })
+            .collect::<Result<Vec<_>, DomainError>>()?;
+        outputs.extend(attributes::projections(&request.attribute_columns)?);
+        (None, Some(outputs))
+    };
     Ok(ScanOptions {
-        columns: Some(
-            COLUMNS
-                .iter()
-                .map(|v| v.to_string())
-                .chain(promotions.iter().map(|v| v.column_name.clone()))
-                .collect(),
-        ),
+        columns,
+        projection,
         filter: Some(log_filter(request, sink)?),
         limit: Some(request.max_rows as u64 + 1),
         batch_rows: Some(128),
@@ -412,6 +451,11 @@ fn log_filter(request: &SearchLogsRequest, sink: &SinkId) -> Result<Expression, 
         ))
         .map_err(|_| DomainError::Invalid)?;
         filter = filter.and(&predicate).map_err(|_| DomainError::Invalid)?;
+    }
+    for attribute in &request.attribute_filters {
+        filter = filter
+            .and(&attributes::filter(attribute)?)
+            .map_err(|_| DomainError::Invalid)?;
     }
     Ok(filter)
 }
@@ -584,6 +628,7 @@ impl<'a> LogBatch<'a> {
                     )
                 })
                 .collect(),
+            attribute_values: Vec::new(),
         })
     }
 }

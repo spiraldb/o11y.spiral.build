@@ -906,6 +906,318 @@
         "type": "object",
         "x-spiral-kind": "object"
       },
+      "o11y.LogAttributeFilter": {
+        "additionalProperties": false,
+        "description": "Exact equality between the first stored value of an attribute and a typed literal, evaluated in the scan before result limits. Absent and non-scalar values do not match.",
+        "properties": {
+          "attribute": {
+            "$ref": "#/components/schemas/o11y.LogAttributeRef"
+          },
+          "value": {
+            "$ref": "#/components/schemas/o11y.LogAttributeLiteral"
+          }
+        },
+        "required": [
+          "attribute",
+          "value"
+        ],
+        "type": "object",
+        "x-spiral-kind": "object"
+      },
+      "o11y.LogAttributeGap": {
+        "description": "absent means no attribute has the key, or the Resource is absent. non_scalar means the key holds an array, key/value list or empty value; inspect the record's OTLP form for it.",
+        "enum": [
+          "absent",
+          "non_scalar"
+        ],
+        "type": "string",
+        "x-spiral-kind": "enum"
+      },
+      "o11y.LogAttributeLiteral": {
+        "description": "A typed literal. It matches only a stored value of the same OTLP type, so the integer 200 does not match the string \"200\". Strings have at most 1024 UTF8 bytes.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "bool": {
+                "type": "boolean"
+              },
+              "type": {
+                "const": "bool"
+              }
+            },
+            "required": [
+              "type",
+              "bool"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "int": {
+                "anyOf": [
+                  {
+                    "pattern": "^-?[0-9]+$",
+                    "type": "string"
+                  },
+                  {
+                    "maximum": 9007199254740991,
+                    "minimum": -9007199254740991,
+                    "type": "integer"
+                  }
+                ],
+                "x-spiral-safelong": "int64",
+                "x-spiral-safelong-output": "string",
+                "x-spiral-wire-type": "int64"
+              },
+              "type": {
+                "const": "int"
+              }
+            },
+            "required": [
+              "type",
+              "int"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "string": {
+                "type": "string"
+              },
+              "type": {
+                "const": "string"
+              }
+            },
+            "required": [
+              "type",
+              "string"
+            ],
+            "type": "object"
+          }
+        ],
+        "x-spiral-kind": "union",
+        "x-spiral-open-union": {
+          "discriminator": "type",
+          "knownArms": [
+            "bool",
+            "int",
+            "string"
+          ]
+        },
+        "x-spiral-union": {
+          "bool": {
+            "type": "boolean"
+          },
+          "int": {
+            "anyOf": [
+              {
+                "pattern": "^-?[0-9]+$",
+                "type": "string"
+              },
+              {
+                "maximum": 9007199254740991,
+                "minimum": -9007199254740991,
+                "type": "integer"
+              }
+            ],
+            "x-spiral-safelong": "int64",
+            "x-spiral-safelong-output": "string",
+            "x-spiral-wire-type": "int64"
+          },
+          "string": {
+            "type": "string"
+          }
+        }
+      },
+      "o11y.LogAttributeRef": {
+        "additionalProperties": false,
+        "description": "One exact, case-sensitive attribute key of at most 1024 UTF8 bytes. When a key repeats, the first occurrence in wire order is used, even when it has no scalar value.",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/components/schemas/o11y.LogAttributeSource"
+          }
+        },
+        "required": [
+          "key",
+          "source"
+        ],
+        "type": "object",
+        "x-spiral-kind": "object"
+      },
+      "o11y.LogAttributeSource": {
+        "description": "The stored OTLP message whose attributes are read. record is LogRecord.attributes; resource is Resource.attributes, absent when the record had no Resource.",
+        "enum": [
+          "record",
+          "resource"
+        ],
+        "type": "string",
+        "x-spiral-kind": "enum"
+      },
+      "o11y.LogAttributeValue": {
+        "description": "The first stored value for a requested key, keeping its OTLP type. double is decimal text, or NaN, Infinity or -Infinity as in OTLP JSON. bytes is standard base64.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "bool": {
+                "type": "boolean"
+              },
+              "type": {
+                "const": "bool"
+              }
+            },
+            "required": [
+              "type",
+              "bool"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "bytes": {
+                "type": "string"
+              },
+              "type": {
+                "const": "bytes"
+              }
+            },
+            "required": [
+              "type",
+              "bytes"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "double": {
+                "type": "string"
+              },
+              "type": {
+                "const": "double"
+              }
+            },
+            "required": [
+              "type",
+              "double"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "gap": {
+                "$ref": "#/components/schemas/o11y.LogAttributeGap"
+              },
+              "type": {
+                "const": "gap"
+              }
+            },
+            "required": [
+              "type",
+              "gap"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "int": {
+                "anyOf": [
+                  {
+                    "pattern": "^-?[0-9]+$",
+                    "type": "string"
+                  },
+                  {
+                    "maximum": 9007199254740991,
+                    "minimum": -9007199254740991,
+                    "type": "integer"
+                  }
+                ],
+                "x-spiral-safelong": "int64",
+                "x-spiral-safelong-output": "string",
+                "x-spiral-wire-type": "int64"
+              },
+              "type": {
+                "const": "int"
+              }
+            },
+            "required": [
+              "type",
+              "int"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "string": {
+                "type": "string"
+              },
+              "type": {
+                "const": "string"
+              }
+            },
+            "required": [
+              "type",
+              "string"
+            ],
+            "type": "object"
+          }
+        ],
+        "x-spiral-kind": "union",
+        "x-spiral-open-union": {
+          "discriminator": "type",
+          "knownArms": [
+            "bool",
+            "bytes",
+            "double",
+            "gap",
+            "int",
+            "string"
+          ]
+        },
+        "x-spiral-union": {
+          "bool": {
+            "type": "boolean"
+          },
+          "bytes": {
+            "type": "string"
+          },
+          "double": {
+            "type": "string"
+          },
+          "gap": {
+            "$ref": "#/components/schemas/o11y.LogAttributeGap"
+          },
+          "int": {
+            "anyOf": [
+              {
+                "pattern": "^-?[0-9]+$",
+                "type": "string"
+              },
+              {
+                "maximum": 9007199254740991,
+                "minimum": -9007199254740991,
+                "type": "integer"
+              }
+            ],
+            "x-spiral-safelong": "int64",
+            "x-spiral-safelong-output": "string",
+            "x-spiral-wire-type": "int64"
+          },
+          "string": {
+            "type": "string"
+          }
+        }
+      },
       "o11y.LogFacet": {
         "additionalProperties": false,
         "description": "The most frequent values, highest count first, with otherCount records holding values not listed. complete is false when the number of distinct values exceeded the tracking bound; listed counts remain exact for the records inspected, and otherCount includes the untracked values.",
@@ -1056,6 +1368,12 @@
         "additionalProperties": false,
         "description": "Stored native values at the response Table version. sinkRevision identifies the admitting configuration for this row; it can differ from the response's mapping revision. Resource values retain null and empty strings. Null is not a backfill-coverage or original-attribute provenance claim.",
         "properties": {
+          "attributeValues": {
+            "items": {
+              "$ref": "#/components/schemas/o11y.LogAttributeValue"
+            },
+            "type": "array"
+          },
           "bodyText": {
             "anyOf": [
               {
@@ -1182,6 +1500,7 @@
           }
         },
         "required": [
+          "attributeValues",
           "eventName",
           "flags",
           "ingestedAtUnixNano",
@@ -2124,8 +2443,34 @@
       },
       "o11y.SearchLogsRequest": {
         "additionalProperties": false,
-        "description": "Search an inclusive start and exclusive end window using event time when nonzero, otherwise observed time, otherwise app ingestion time. Records with all three times zero are outside time-window searches; original timestamp fields are preserved. Text matching is literal and case sensitive. Optional traceId and spanId are exact nonzero hexadecimal IDs of 16 and 8 bytes; spanId requires traceId. An omitted serviceName is unconstrained, while an explicit empty string matches the present empty service name. The optional resourceFilters list accepts at most sixteen distinct configured column names and exact values of at most 1024 UTF8 bytes each. All filters precede result limits. Rows use stored order.",
+        "description": "Search an inclusive start and exclusive end window using event time when nonzero, otherwise observed time, otherwise app ingestion time. Records with all three times zero are outside time-window searches; original timestamp fields are preserved. Text matching is literal and case sensitive. Optional traceId and spanId are exact nonzero hexadecimal IDs of 16 and 8 bytes; spanId requires traceId. An omitted serviceName is unconstrained, while an explicit empty string matches the present empty service name. The optional resourceFilters list accepts at most sixteen distinct configured column names and exact values of at most 1024 UTF8 bytes each. attributeFilters (at most eight) are typed equality on OTLP attributes read from the stored record. attributeColumns (at most sixteen distinct references) are returned in each row's attributeValues, in request order. All filters precede result limits. Rows use stored order.",
         "properties": {
+          "attributeColumns": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/o11y.LogAttributeRef"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "attributeFilters": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/o11y.LogAttributeFilter"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "bodyContains": {
             "anyOf": [
               {
@@ -2815,6 +3160,19 @@
         "additionalProperties": false,
         "description": "Count records matching the same window and filters as SearchLogsRequest, without a row limit. bucketCount equal-width buckets cover the window, from 1 to 240 (default 60); each record is counted in the bucket of the log time used for window filtering. Inspection is bounded; truncation reports a partial summary over the records inspected before a bound.",
         "properties": {
+          "attributeFilters": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/o11y.LogAttributeFilter"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "bodyContains": {
             "anyOf": [
               {
