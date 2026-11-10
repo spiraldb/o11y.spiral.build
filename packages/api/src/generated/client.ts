@@ -64,6 +64,11 @@ export class O11yClient extends RawClient {
     return this.request<Types.O11yHealthResponse>("GET", `/api/health`, undefined, { ...options, authenticated: false });
   }
 
+  /** POST /api/sinks/{sink_id}/logs/otlp. */
+  getLogOtlp(sinkId: Types.O11ySinkId, request: Types.O11yGetLogOtlpRequest, options: CallOptions = {}): Promise<Types.O11yGetLogOtlpResponse> {
+    return this.request<Types.O11yGetLogOtlpResponse>("POST", `/api/sinks/${encodePathSegment(String(sinkId))}/logs/otlp`, request, { ...options, authenticated: true });
+  }
+
   /** GET /api/readiness. */
   getReadiness(options: CallOptions = {}): Promise<null> {
     return this.request<null>("GET", `/api/readiness`, undefined, { ...options, authenticated: false });

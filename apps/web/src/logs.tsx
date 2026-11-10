@@ -1,4 +1,11 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import {
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
 import type { Objects } from "@o11y/api";
 import {
   Button,
@@ -10,6 +17,7 @@ import {
 
 import type { BrowserRuntime } from "./auth.ts";
 import { errorMessage } from "./errors.ts";
+import { LogOtlpDetails } from "./log-otlp.tsx";
 import { bestLogTime } from "./log-time.ts";
 import { validateResourceFilters } from "./log-resource-filters.ts";
 import {
@@ -18,7 +26,11 @@ import {
   logViewDraft,
   MAX_LOG_VIEW_BYTES,
 } from "./log-view.ts";
-import { explicitQueryPolicy, useScopedQuery } from "./queries.ts";
+import {
+  explicitQueryPolicy,
+  ExplorationVisibility,
+  useScopedQuery,
+} from "./queries.ts";
 import {
   correlationIds,
   type LogCorrelationSelection,
@@ -126,6 +138,7 @@ export function LogsExplorer({
   sink: Objects.O11ySink;
   runtime: BrowserRuntime;
 }) {
+  const isVisible = useContext(ExplorationVisibility);
   const [filters, setFilters] = useState<LogFilters>(() =>
     initialCorrelation
       ? {
@@ -162,11 +175,9 @@ export function LogsExplorer({
   const advancedFilters = useRef<HTMLDetailsElement>(null);
   const recordTrigger = useRef<HTMLButtonElement>(null);
   const recordHeading = useRef<HTMLHeadingElement>(null);
-  const [selectedRecord, setSelectedRecord] = useState<{
-    invocation: string;
-    versionId: string;
-    index: number;
-  }>();
+  const [selectedRecord, setSelectedRecord] = useState<
+    Objects.O11yGetLogOtlpRequest & { invocation: string; index: number }
+  >();
   useEffect(
     () => () => {
       importGeneration.current++;
@@ -305,7 +316,9 @@ export function LogsExplorer({
   const inspectedIndex =
     selectedRecord &&
     selection?.invocation === selectedRecord.invocation &&
-    data?.versionId === selectedRecord.versionId
+    data?.commitId === selectedRecord.commitId &&
+    data.versionId === selectedRecord.versionId &&
+    data.rows[selectedRecord.index]?.rowId === selectedRecord.rowId
       ? selectedRecord.index
       : undefined;
   const inspectedRow =
@@ -724,7 +737,7 @@ export function LogsExplorer({
                     <tbody role="rowgroup">
                       {data.rows.map((row, index) => (
                         <LogRow
-                          key={`${selection.invocation}:${data.versionId}:${index}`}
+                          key={`${selection.invocation}:${data.commitId}:${data.versionId}:${row.rowId}`}
                           row={row}
                           index={index}
                           isSelected={inspectedIndex === index}
@@ -736,7 +749,9 @@ export function LogsExplorer({
                             recordTrigger.current = trigger;
                             setSelectedRecord({
                               invocation: selection.invocation,
+                              commitId: data.commitId,
                               versionId: data.versionId,
+                              rowId: row.rowId,
                               index,
                             });
                           }}
@@ -775,11 +790,17 @@ export function LogsExplorer({
                         Close
                       </Button>
                     </div>
-                    <LogRecordDetails
-                      row={inspectedRow}
-                      resourceColumns={data.resourceColumns}
-                      onTraceSelected={onTraceSelected}
-                    />
+                    {isVisible ? (
+                      <LogRecordTabs
+                        key={`${selection.invocation}:${data.commitId}:${data.versionId}:${inspectedRow.rowId}`}
+                        runtime={runtime}
+                        sinkId={sink.id}
+                        invocation={selection.invocation}
+                        snapshot={data}
+                        row={inspectedRow}
+                        onTraceSelected={onTraceSelected}
+                      />
+                    ) : null}
                   </aside>
                 ) : null}
               </div>
@@ -976,6 +997,107 @@ function LogSeverity({ row }: { row: Objects.O11yLogRow }) {
     >
       <span>{row.severityText || severityLabel(row.severityNumber)}</span>
     </span>
+  );
+}
+
+const recordTabs = ["Summary", "OTLP"] as const;
+
+function LogRecordTabs({
+  runtime,
+  sinkId,
+  invocation,
+  snapshot,
+  row,
+  onTraceSelected,
+}: {
+  runtime: BrowserRuntime;
+  sinkId: string;
+  invocation: string;
+  snapshot: Objects.O11ySearchLogsResponse;
+  row: Objects.O11yLogRow;
+  onTraceSelected?: (id: string) => void;
+}) {
+  const [tab, setTab] = useState<(typeof recordTabs)[number]>("Summary");
+  const id = useId();
+  return (
+    <>
+      <div
+        className="log-record-tabs"
+        role="tablist"
+        aria-label="Record details"
+        onKeyDown={(event) => {
+          const tabs = [...event.currentTarget.querySelectorAll("button")];
+          const focused = tabs.findIndex((button) => button === event.target);
+          let next: HTMLButtonElement | undefined;
+          switch (event.key) {
+            case "Home":
+              next = tabs[0];
+              break;
+            case "End":
+              next = tabs.at(-1);
+              break;
+            case "ArrowLeft":
+            case "ArrowRight":
+              next = tabs[(focused + 1) % tabs.length];
+              break;
+          }
+          if (next) {
+            event.preventDefault();
+            next.focus();
+          }
+        }}
+      >
+        {recordTabs.map((name) => (
+          <Button
+            key={name}
+            type="button"
+            role="tab"
+            id={`${id}-${name}-tab`}
+            aria-selected={tab === name}
+            aria-controls={`${id}-${name}-panel`}
+            tabIndex={tab === name ? 0 : -1}
+            variant={tab === name ? "secondary" : "ghost"}
+            size="sm"
+            onClick={() => setTab(name)}
+          >
+            {name}
+          </Button>
+        ))}
+      </div>
+      <div
+        id={`${id}-Summary-panel`}
+        role="tabpanel"
+        aria-labelledby={`${id}-Summary-tab`}
+        hidden={tab !== "Summary"}
+        tabIndex={0}
+      >
+        <LogRecordDetails
+          row={row}
+          resourceColumns={snapshot.resourceColumns}
+          onTraceSelected={onTraceSelected}
+        />
+      </div>
+      <div
+        id={`${id}-OTLP-panel`}
+        role="tabpanel"
+        aria-labelledby={`${id}-OTLP-tab`}
+        hidden={tab !== "OTLP"}
+        tabIndex={0}
+      >
+        {tab === "OTLP" ? (
+          <LogOtlpDetails
+            runtime={runtime}
+            sinkId={sinkId}
+            invocation={invocation}
+            locator={{
+              commitId: snapshot.commitId,
+              versionId: snapshot.versionId,
+              rowId: row.rowId,
+            }}
+          />
+        ) : null}
+      </div>
+    </>
   );
 }
 

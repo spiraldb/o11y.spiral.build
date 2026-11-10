@@ -1,5 +1,8 @@
 // Generated from service contract IR and OpenAPI. Do not edit.
 
+import type { JsonValue } from "./runtime.ts";
+export type { JsonValue } from "./runtime.ts";
+
 export type ErrorEnvelope = { errorCode: string; errorInstanceId: string; errorName: string; parameters?: Record<string, string>; };
 
 export type O11y = null;
@@ -50,6 +53,10 @@ export type O11yEnableTracesRequest = { expectedRevision: O11ySinkRevision; };
 
 export type O11yFloat64Bits = string;
 
+export type O11yGetLogOtlpRequest = { commitId: string; rowId: string; versionId: string; };
+
+export type O11yGetLogOtlpResponse = { record: JsonValue; resource?: (JsonValue) | (null); resourceSchemaUrl: string; scope?: (JsonValue) | (null); scopeSchemaUrl: string; };
+
 export type O11yHealthResponse = { status: O11yHealthStatus; version: string; };
 
 export type O11yHealthStatus = "alive" | (string & {});
@@ -64,7 +71,7 @@ export type O11yLogResourceColumnsResponse = { columns: Array<O11yLogResourceCol
 
 export type O11yLogResourceFilter = { columnName: string; value: string; };
 
-export type O11yLogRow = { bodyText?: (string) | (null); eventName: string; flags: number; ingestedAtUnixNano: string; observedTimeUnixNano: string; resourceValues: Record<string, (string) | (null)>; serviceName?: (string) | (null); severityNumber: number; severityText: string; sinkRevision: O11ySinkRevision; spanId: string; timeUnixNano: string; traceId: string; };
+export type O11yLogRow = { bodyText?: (string) | (null); eventName: string; flags: number; ingestedAtUnixNano: string; observedTimeUnixNano: string; resourceValues: Record<string, (string) | (null)>; rowId: string; serviceName?: (string) | (null); severityNumber: number; severityText: string; sinkRevision: O11ySinkRevision; spanId: string; timeUnixNano: string; traceId: string; };
 
 export type O11yLogTruncation = "rows" | "response_bytes" | (string & {});
 
@@ -110,7 +117,7 @@ export type O11yQueryMetricRangeResponse = { engine: string; infos: Array<string
 
 export type O11ySearchLogsRequest = { bodyContains?: (string) | (null); endTimeUnixNano: string; limit?: (number) | (null); minimumSeverity?: (number) | (null); resourceFilters?: (Array<O11yLogResourceFilter>) | (null); serviceName?: (string) | (null); spanId?: (string) | (null); startTimeUnixNano: string; traceId?: (string) | (null); };
 
-export type O11ySearchLogsResponse = { order: O11yLogOrder; resourceColumns: Array<O11yLogResourceColumn>; rows: Array<O11yLogRow>; sinkRevision: O11ySinkRevision; tableId: string; truncation?: (O11yLogTruncation) | (null); versionId: string; };
+export type O11ySearchLogsResponse = { commitId: string; order: O11yLogOrder; resourceColumns: Array<O11yLogResourceColumn>; rows: Array<O11yLogRow>; sinkRevision: O11ySinkRevision; tableId: string; truncation?: (O11yLogTruncation) | (null); versionId: string; };
 
 export type O11ySearchMetricPointsRequest = { endTimeUnixNano: string; limit?: (number) | (null); metricName?: (string) | (null); seriesKey?: (string) | (null); serviceName?: (string) | (null); startTimeUnixNano: string; };
 

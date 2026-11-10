@@ -171,7 +171,8 @@ The host deadline interrupts long scans with an error rather than a falsely comp
 Search uses the delegated `SpiralLogsSearcher`, including native Sink ID filtering,
 inclusive start/exclusive end nanoseconds, exact service, inclusive minimum severity
 and literal case-sensitive body substring. Default limit is 200; maximum is 1000.
-The result identifies the exact Table version and stored ordering. It reports row or
+The result identifies the pinned Catalog commit, exact Table version, and stored ordering.
+Each row includes its stable RowID as a decimal string. The result reports row or
 response-byte truncation, preserves unsigned timestamps as the generated decimal-string
 wire type, and renders correlation IDs as lowercase hex. The internal conservative
 4 MiB response budget is followed by an actual generated-object serialization size
@@ -183,6 +184,20 @@ denied resources, 409 for CAS/conflicts, 400 for supplied validation errors, 503
 storage/dependency/configuration failures and 504 for deadlines. Persisted corruption
 is a server failure, not a client validation error. Raw SDK bodies, headers, credentials
 and telemetry values are never included in these error shapes.
+
+## Inspecting a log's OTLP payload
+
+`getLogOtlp` (`POST /api/sinks/{sink_id}/logs/otlp`) takes the search response's Catalog
+commit, Table version, and selected RowID. It rechecks current delegated access and resolves
+the sink's configured path at the supplied commit. The path must bind the expected Table
+and version. A native sink predicate and the exact RowID select the row. Missing and denied
+resources share the same 404 response.
+
+The read projects the stored record, Resource and InstrumentationScope protobufs and both
+schema URLs. The app decodes the known fields into OTLP JSON, preserving typed values and
+absent versus present-empty messages. It bounds stored payloads at 1 MiB and serialized
+responses at 4 MiB. Deeply nested or oversized details return `QueryBudgetExceeded`.
+Original export framing and unknown protobuf fields are outside the stored representation.
 
 ## Local qualification
 

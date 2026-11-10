@@ -1,5 +1,8 @@
 //! Lossless OTLP intake and borrowed, typed projections. No aggregation or storage adapter.
 
+mod log_json;
+pub use log_json::{LogPayloadJson, LogPayloadJsonError, decode_log_payload_json};
+
 pub use opentelemetry_proto::tonic as otlp;
 use otlp::collector::{
     logs::v1::ExportLogsServiceRequest, metrics::v1::ExportMetricsServiceRequest,

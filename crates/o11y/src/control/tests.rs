@@ -1227,3 +1227,6 @@ mod log_columns_tests;
 
 #[path = "alert_rules_tests.rs"]
 mod alert_rules_tests;
+
+#[path = "log_otlp_tests.rs"]
+mod log_otlp_tests;

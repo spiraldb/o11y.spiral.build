@@ -46,6 +46,7 @@ fn result() -> SearchLogsResult {
     SearchLogsResult {
         table_id: TableId(Uuid::new_v4()),
         version_id: VersionId(Uuid::new_v4()),
+        catalog_commit_id: ProjectCommitId::new(Uuid::now_v7()).unwrap(),
         rows: vec![],
         truncation: None,
     }
@@ -65,9 +66,13 @@ fn batch(bodies: Vec<Option<&str>>) -> RecordBatch {
         Arc::new(UInt32Array::from(vec![1; len])),
         Arc::new(StringArray::from(vec!["event"; len])),
         Arc::new(UInt64Array::from(vec![1; len])),
+        Arc::new(UInt64Array::from_iter_values(
+            (0..len).map(|i| (1_u64 << 53) + i as u64),
+        )),
     ];
     let fields = COLUMNS
         .iter()
+        .chain([&ROW_ID_COLUMN])
         .zip(&columns)
         .map(|(name, array)| Field::new(*name, array.data_type().clone(), true))
         .collect::<Vec<_>>();
@@ -78,6 +83,14 @@ fn batch(bodies: Vec<Option<&str>>) -> RecordBatch {
 fn actual_public_expression_kernels_enforce_time_service_and_severity_before_limit() {
     let options = scan_options(&request(), &sink(), &[]).unwrap();
     assert_eq!(options.limit, Some(3));
+    assert_eq!(options.row_id_column.as_deref(), Some(ROW_ID_COLUMN));
+    assert!(
+        options
+            .columns
+            .unwrap()
+            .iter()
+            .all(|name| !name.ends_with("_proto"))
+    );
     let array = StructArray::from_fields(&[
         (
             "time_unix_nano",
@@ -168,6 +181,7 @@ fn rows_and_byte_limits_are_honest_and_do_not_allocate_oversized_output() {
     assert_eq!(output.rows.len(), 2);
     assert_eq!(output.truncation, None);
     assert_eq!(output.rows[1].body_text, None);
+    assert_eq!(output.rows[1].row_id, (1_u64 << 53) + 1);
     assert!(
         consume_batch(
             &mut output,

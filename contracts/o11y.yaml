@@ -125,6 +125,7 @@ types:
   LogRow:
     docs: Stored native values at the response Table version. sinkRevision identifies the admitting configuration for this row; it can differ from the response's mapping revision. Resource values retain null and empty strings. Null is not a backfill-coverage or original-attribute provenance claim.
     fields:
+      rowId: uint64
       sinkRevision: SinkRevision
       resourceValues: map<optional<string>>
       timeUnixNano: uint64
@@ -143,15 +144,30 @@ types:
   LogTruncation:
     enum: [rows, response_bytes]
   SearchLogsResponse:
-    docs: One exact immutable Table version and one retained sink mapping revision. Resource columns describe the configured native names returned in every row, not historical backfill coverage or the provenance of adopted existing values. Truncation describes rows omitted by result bounds; no total count or newest-first order is implied.
+    docs: One exact Catalog commit and immutable Table version, with one retained sink mapping revision. Resource columns describe the configured native names returned in every row, not historical backfill coverage or the provenance of adopted existing values. Truncation describes rows omitted by result bounds; no total count or newest-first order is implied.
     fields:
       sinkRevision: SinkRevision
       resourceColumns: list<LogResourceColumn>
       tableId: uuid
       versionId: uuid
+      commitId: uuid
       order: LogOrder
       rows: list<LogRow>
       truncation: optional<LogTruncation>
+  GetLogOtlpRequest:
+    docs: Select one search row by stable RowID at its exact published Catalog commit and Table version.
+    fields:
+      commitId: uuid
+      versionId: uuid
+      rowId: uint64
+  GetLogOtlpResponse:
+    docs: Known stored OTLP LogRecord, Resource and InstrumentationScope messages in OTLP JSON form, with their schema URLs. Absent Resource or Scope is omitted. A present empty message is an object. This is a single record with context, not the original export envelope.
+    fields:
+      record: json
+      resource: optional<json>
+      scope: optional<json>
+      resourceSchemaUrl: string
+      scopeSchemaUrl: string
   LookupTraceRequest:
     docs: Exact nonzero 16-byte trace ID in hexadecimal. Results are committed spans, not a completeness assertion.
     fields:
@@ -536,6 +552,15 @@ services:
         response: SearchLogsResponse
         paginationExemption: A bounded result window reports truncation explicitly; cursor pagination is a separate capability.
         errors: [Unauthenticated, NotFound, InvalidArgument, Unavailable, DeadlineExceeded]
+      get_log_otlp:
+        docs: Inspect one selected log with current delegated sink and Table read authority. Missing and hidden rows have the same response. The payload is bounded and oversized records fail with QueryBudgetExceeded.
+        method: POST
+        path: /api/sinks/{sink_id}/logs/otlp
+        pathParameters:
+          sink_id: SinkId
+        request: GetLogOtlpRequest
+        response: GetLogOtlpResponse
+        errors: [Unauthenticated, NotFound, InvalidArgument, QueryBudgetExceeded, Unavailable, DeadlineExceeded]
       enable_traces:
         docs: Enable traces after checking delegated write authority to the existing sink and newly provisioned Table. Existing trace configuration is returned for a matching retry.
         method: PUT

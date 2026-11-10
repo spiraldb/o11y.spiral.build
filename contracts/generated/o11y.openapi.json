@@ -771,6 +771,85 @@
         "x-spiral-safelong-output": "string",
         "x-spiral-wire-type": "uint64"
       },
+      "o11y.GetLogOtlpRequest": {
+        "additionalProperties": false,
+        "description": "Select one search row by stable RowID at its exact published Catalog commit and Table version.",
+        "properties": {
+          "commitId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "rowId": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9]+$",
+                "type": "string"
+              },
+              {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            ],
+            "x-spiral-safelong": "uint64",
+            "x-spiral-safelong-output": "string",
+            "x-spiral-wire-type": "uint64"
+          },
+          "versionId": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "commitId",
+          "rowId",
+          "versionId"
+        ],
+        "type": "object",
+        "x-spiral-kind": "object"
+      },
+      "o11y.GetLogOtlpResponse": {
+        "additionalProperties": false,
+        "description": "Known stored OTLP LogRecord, Resource and InstrumentationScope messages in OTLP JSON form, with their schema URLs. Absent Resource or Scope is omitted. A present empty message is an object. This is a single record with context, not the original export envelope.",
+        "properties": {
+          "record": {
+            "x-spiral-opaque-json": true
+          },
+          "resource": {
+            "anyOf": [
+              {
+                "x-spiral-opaque-json": true
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "resourceSchemaUrl": {
+            "type": "string"
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "x-spiral-opaque-json": true
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "scopeSchemaUrl": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "record",
+          "resourceSchemaUrl",
+          "scopeSchemaUrl"
+        ],
+        "type": "object",
+        "x-spiral-kind": "object"
+      },
       "o11y.HealthResponse": {
         "additionalProperties": false,
         "description": "Process liveness only. This does not attest to authentication, ingestion, or storage readiness.",
@@ -969,6 +1048,22 @@
             },
             "type": "object"
           },
+          "rowId": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9]+$",
+                "type": "string"
+              },
+              {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            ],
+            "x-spiral-safelong": "uint64",
+            "x-spiral-safelong-output": "string",
+            "x-spiral-wire-type": "uint64"
+          },
           "serviceName": {
             "anyOf": [
               {
@@ -1020,6 +1115,7 @@
           "ingestedAtUnixNano",
           "observedTimeUnixNano",
           "resourceValues",
+          "rowId",
           "severityNumber",
           "severityText",
           "sinkRevision",
@@ -1981,8 +2077,12 @@
       },
       "o11y.SearchLogsResponse": {
         "additionalProperties": false,
-        "description": "One exact immutable Table version and one retained sink mapping revision. Resource columns describe the configured native names returned in every row, not historical backfill coverage or the provenance of adopted existing values. Truncation describes rows omitted by result bounds; no total count or newest-first order is implied.",
+        "description": "One exact Catalog commit and immutable Table version, with one retained sink mapping revision. Resource columns describe the configured native names returned in every row, not historical backfill coverage or the provenance of adopted existing values. Truncation describes rows omitted by result bounds; no total count or newest-first order is implied.",
         "properties": {
+          "commitId": {
+            "format": "uuid",
+            "type": "string"
+          },
           "order": {
             "$ref": "#/components/schemas/o11y.LogOrder"
           },
@@ -2021,6 +2121,7 @@
           }
         },
         "required": [
+          "commitId",
           "order",
           "resourceColumns",
           "rows",
@@ -3938,6 +4039,113 @@
         "x-spiral-request-type": "ConfigureLogResourceColumnRequest",
         "x-spiral-response-body": "json",
         "x-spiral-response-type": "LogResourceColumnsResponse"
+      }
+    },
+    "/api/sinks/{sink_id}/logs/otlp": {
+      "post": {
+        "description": "Inspect one selected log with current delegated sink and Table read authority. Missing and hidden rows have the same response. The payload is bounded and oversized records fail with QueryBudgetExceeded.",
+        "operationId": "o11y.get_log_otlp",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sink_id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/o11y.SinkId"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/o11y.GetLogOtlpRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/o11y.GetLogOtlpResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:InvalidArgument"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:Unauthenticated"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:NotFound"
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:QueryBudgetExceeded"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:Unavailable"
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:DeadlineExceeded"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-spiral-request-body": "json",
+        "x-spiral-request-type": "GetLogOtlpRequest",
+        "x-spiral-response-body": "json",
+        "x-spiral-response-type": "GetLogOtlpResponse"
       }
     },
     "/api/sinks/{sink_id}/logs/search": {

@@ -79,6 +79,13 @@ pub trait O11yApi: Send + Sync + 'static {
     ) -> Result<AlertRuleEvaluationResponse, CallError<O11yError>>;
     /// Report process liveness. This endpoint does not contact tenant resources.
     async fn get_health(&self) -> Result<HealthResponse, CallError<O11yError>>;
+    /// Inspect one selected log with current delegated sink and Table read authority. Missing and hidden rows have the same response. The payload is bounded and oversized records fail with QueryBudgetExceeded.
+    async fn get_log_otlp(
+        &self,
+        auth_header: AuthHeader,
+        sink_id: SinkId,
+        request: GetLogOtlpRequest,
+    ) -> Result<GetLogOtlpResponse, CallError<O11yError>>;
     /// Check that the configured application can read its PostgreSQL migration ledger through the application pool.
     async fn get_readiness(&self) -> Result<(), CallError<O11yError>>;
     /// Read a sink after checking the caller's current delegated access to its destination.

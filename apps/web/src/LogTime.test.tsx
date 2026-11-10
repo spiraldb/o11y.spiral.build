@@ -71,10 +71,10 @@ it("reports malformed or out-of-u64 source data instead of silently inventing a 
 it("shows each best-time source and exact nanoseconds while retaining all raw timestamps including zero", async () => {
   const rows = [
     row("event source"),
-    { ...row("observed source"), timeUnixNano: "0" },
-    { ...row("ingested source"), timeUnixNano: "0", observedTimeUnixNano: "0" },
+    { ...row("observed source", "1"), timeUnixNano: "0" },
+    { ...row("ingested source", "2"), timeUnixNano: "0", observedTimeUnixNano: "0" },
     {
-      ...row("unknown source"),
+      ...row("unknown source", "3"),
       timeUnixNano: "0",
       observedTimeUnixNano: "0",
       ingestedAtUnixNano: "0",
@@ -150,7 +150,7 @@ it("selects duplicate rows separately without a request and retires the inspecto
     if (path === "/api/sinks/list") return Response.json({ sinks: [sink] });
     if (path === `/api/sinks/${sink.id}`) return Response.json(sink);
     if (path.endsWith("/logs/search")) {
-      return Response.json(logResponse([duplicate, duplicate]));
+      return Response.json(logResponse([duplicate, { ...duplicate, rowId: "1" }]));
     }
     return platformResponse(input);
   });

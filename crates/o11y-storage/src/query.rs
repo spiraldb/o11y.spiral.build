@@ -8,8 +8,9 @@ use arrow_array::{
 };
 use arrow_schema::{DataType, Schema};
 use o11y_model::{
-    DomainError, InstallationScope, MAX_RESOURCE_STRING_PROMOTIONS, ResourceStringPromotion,
-    Signal, SinkId, SinkSnapshot, TableId, VersionId, validate_resource_string_promotions,
+    DomainError, InstallationScope, MAX_RESOURCE_STRING_PROMOTIONS, ProjectCommitId,
+    ResourceStringPromotion, Signal, SinkId, SinkSnapshot, TableId, VersionId,
+    validate_resource_string_promotions,
 };
 use spiral::{Error as SdkError, Expression, Project, ScanOptions};
 use tokio::time::timeout_at;
@@ -17,9 +18,13 @@ use vortex_array::expr::{and, col, eq, gt, gt_eq, lit, lt, or};
 
 use crate::{StorageError, storage_error};
 
+mod detail;
+pub use detail::{LogDetail, LogDetailError, read_log_detail};
+
 const MAX_ROWS: usize = 1_000;
 const MAX_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 const RESPONSE_OVERHEAD: usize = 4096;
+const ROW_ID_COLUMN: &str = "__o11y_log_row_id";
 const COLUMNS: [&str; 12] = [
     "time_unix_nano",
     "observed_time_unix_nano",
@@ -123,6 +128,8 @@ impl SearchLogsRequest {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LogRow {
+    /// Stable Spiral row identifier. A detail read also requires the search's snapshot.
+    pub row_id: u64,
     pub time_unix_nanos: u64,
     pub observed_time_unix_nanos: u64,
     pub ingested_at_unix_nanos: u64,
@@ -149,6 +156,7 @@ pub enum LogSearchLimit {
 pub struct SearchLogsResult {
     pub table_id: TableId,
     pub version_id: VersionId,
+    pub catalog_commit_id: ProjectCommitId,
     pub rows: Vec<LogRow>,
     /// None means the matching scan completed at this exact snapshot, not event-time completeness.
     pub truncation: Option<LogSearchLimit>,
@@ -242,6 +250,7 @@ impl SpiralLogsSearcher {
         let mut result = SearchLogsResult {
             table_id: self.table_id.clone(),
             version_id: VersionId(identity.version_id),
+            catalog_commit_id: head.snapshot().commit_id(),
             rows: Vec::new(),
             truncation: None,
         };
@@ -298,6 +307,10 @@ fn query_error(error: SdkError) -> DomainError {
     }
 }
 
+fn sink_filter(sink: &SinkId) -> Result<Expression, DomainError> {
+    Expression::new(eq(col("sink_id"), lit(sink.to_string()))).map_err(|_| DomainError::Invalid)
+}
+
 fn scan_options(
     request: &SearchLogsRequest,
     sink: &SinkId,
@@ -329,10 +342,7 @@ fn scan_options(
     );
     let mut filter = Expression::new(best_available_time).map_err(|_| DomainError::Invalid)?;
     filter = filter
-        .and(
-            &Expression::new(eq(col("sink_id"), lit(sink.to_string())))
-                .map_err(|_| DomainError::Invalid)?,
-        )
+        .and(&sink_filter(sink)?)
         .map_err(|_| DomainError::Invalid)?;
     if let Some(service) = &request.service_name {
         filter = filter
@@ -396,6 +406,7 @@ fn scan_options(
         filter: Some(filter),
         limit: Some(request.max_rows as u64 + 1),
         batch_rows: Some(128),
+        row_id_column: Some(ROW_ID_COLUMN.into()),
         ..Default::default()
     })
 }
@@ -447,6 +458,7 @@ fn column<'a, T: 'static>(batch: &'a RecordBatch, name: &str) -> Result<&'a T, D
         .ok_or(DomainError::Unavailable)
 }
 struct LogBatch<'a> {
+    row_id: &'a UInt64Array,
     time: &'a UInt64Array,
     observed: &'a UInt64Array,
     ingested: &'a UInt64Array,
@@ -468,6 +480,7 @@ impl<'a> LogBatch<'a> {
     ) -> Result<Self, DomainError> {
         validate_resource_schema(batch.schema().as_ref(), promotions)?;
         Ok(Self {
+            row_id: column(batch, ROW_ID_COLUMN)?,
             time: column(batch, "time_unix_nano")?,
             observed: column(batch, "observed_time_unix_nano")?,
             ingested: column(batch, "ingested_at_unix_nano")?,
@@ -492,7 +505,8 @@ impl<'a> LogBatch<'a> {
         })
     }
     fn response_bytes(&self, row: usize) -> Result<usize, DomainError> {
-        let required: [&dyn Array; 10] = [
+        let required: [&dyn Array; 11] = [
+            self.row_id,
             self.time,
             self.observed,
             self.ingested,
@@ -525,7 +539,7 @@ impl<'a> LogBatch<'a> {
             self.trace.value(row).len(),
             self.span.value(row).len(),
         ];
-        let mut bytes = checked_response_bytes(1024, sizes)?;
+        let mut bytes = checked_response_bytes(1056, sizes)?;
         for (name, values) in &self.resources {
             let value_len = if values.is_null(row) {
                 0
@@ -542,6 +556,7 @@ impl<'a> LogBatch<'a> {
 
     fn row(&self, row: usize) -> Result<LogRow, DomainError> {
         Ok(LogRow {
+            row_id: self.row_id.value(row),
             time_unix_nanos: self.time.value(row),
             observed_time_unix_nanos: self.observed.value(row),
             ingested_at_unix_nanos: self.ingested.value(row),

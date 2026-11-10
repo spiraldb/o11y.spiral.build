@@ -2,6 +2,7 @@
 #![doc = "Generated transport-independent contract objects."]
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde_json::Value;
 use spiral_contract::error::{ErrorEnvelope, ServiceError};
 use spiral_contract::safelong::{SafeLong, SafeUnsignedLong};
 use spiral_contract::strict::{DeserializeStrict, Strict};
@@ -939,6 +940,90 @@ impl<'de> DeserializeStrict<'de> for Float64Bits {
     }
 }
 
+/// Select one search row by stable RowID at its exact published Catalog commit and Table version.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GetLogOtlpRequest {
+    /// Contract field commitId.
+    #[serde(rename = "commitId")]
+    pub commit_id: Uuid,
+    /// Contract field rowId.
+    #[serde(rename = "rowId")]
+    pub row_id: SafeUnsignedLong,
+    /// Contract field versionId.
+    #[serde(rename = "versionId")]
+    pub version_id: Uuid,
+}
+impl<'de> DeserializeStrict<'de> for GetLogOtlpRequest {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "commitId")]
+            commit_id: Strict<Uuid>,
+            #[serde(rename = "rowId")]
+            row_id: Strict<SafeUnsignedLong>,
+            #[serde(rename = "versionId")]
+            version_id: Strict<Uuid>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            commit_id: wire.commit_id.0,
+            row_id: wire.row_id.0,
+            version_id: wire.version_id.0,
+        })
+    }
+}
+
+/// Known stored OTLP LogRecord, Resource and InstrumentationScope messages in OTLP JSON form, with their schema URLs. Absent Resource or Scope is omitted. A present empty message is an object. This is a single record with context, not the original export envelope.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GetLogOtlpResponse {
+    /// Contract field record.
+    #[serde(rename = "record")]
+    pub record: Value,
+    /// Contract field resource.
+    #[serde(rename = "resource")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resource: Option<Value>,
+    /// Contract field resourceSchemaUrl.
+    #[serde(rename = "resourceSchemaUrl")]
+    pub resource_schema_url: String,
+    /// Contract field scope.
+    #[serde(rename = "scope")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<Value>,
+    /// Contract field scopeSchemaUrl.
+    #[serde(rename = "scopeSchemaUrl")]
+    pub scope_schema_url: String,
+}
+impl<'de> DeserializeStrict<'de> for GetLogOtlpResponse {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "record")]
+            record: Strict<Value>,
+            #[serde(rename = "resource")]
+            #[serde(default)]
+            resource: Strict<Option<Value>>,
+            #[serde(rename = "resourceSchemaUrl")]
+            resource_schema_url: Strict<String>,
+            #[serde(rename = "scope")]
+            #[serde(default)]
+            scope: Strict<Option<Value>>,
+            #[serde(rename = "scopeSchemaUrl")]
+            scope_schema_url: Strict<String>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            record: wire.record.0,
+            resource: wire.resource.0,
+            resource_schema_url: wire.resource_schema_url.0,
+            scope: wire.scope.0,
+            scope_schema_url: wire.scope_schema_url.0,
+        })
+    }
+}
+
 /// Process liveness only. This does not attest to authentication, ingestion, or storage readiness.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HealthResponse {
@@ -1191,6 +1276,9 @@ pub struct LogRow {
     /// Contract field resourceValues.
     #[serde(rename = "resourceValues")]
     pub resource_values: BTreeMap<String, Option<String>>,
+    /// Contract field rowId.
+    #[serde(rename = "rowId")]
+    pub row_id: SafeUnsignedLong,
     /// Contract field serviceName.
     #[serde(rename = "serviceName")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1232,6 +1320,8 @@ impl<'de> DeserializeStrict<'de> for LogRow {
             observed_time_unix_nano: Strict<SafeUnsignedLong>,
             #[serde(rename = "resourceValues")]
             resource_values: Strict<BTreeMap<String, Option<String>>>,
+            #[serde(rename = "rowId")]
+            row_id: Strict<SafeUnsignedLong>,
             #[serde(rename = "serviceName")]
             #[serde(default)]
             service_name: Strict<Option<String>>,
@@ -1256,6 +1346,7 @@ impl<'de> DeserializeStrict<'de> for LogRow {
             ingested_at_unix_nano: wire.ingested_at_unix_nano.0,
             observed_time_unix_nano: wire.observed_time_unix_nano.0,
             resource_values: wire.resource_values.0,
+            row_id: wire.row_id.0,
             service_name: wire.service_name.0,
             severity_number: wire.severity_number.0,
             severity_text: wire.severity_text.0,
@@ -2354,9 +2445,12 @@ impl<'de> DeserializeStrict<'de> for SearchLogsRequest {
     }
 }
 
-/// One exact immutable Table version and one retained sink mapping revision. Resource columns describe the configured native names returned in every row, not historical backfill coverage or the provenance of adopted existing values. Truncation describes rows omitted by result bounds; no total count or newest-first order is implied.
+/// One exact Catalog commit and immutable Table version, with one retained sink mapping revision. Resource columns describe the configured native names returned in every row, not historical backfill coverage or the provenance of adopted existing values. Truncation describes rows omitted by result bounds; no total count or newest-first order is implied.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SearchLogsResponse {
+    /// Contract field commitId.
+    #[serde(rename = "commitId")]
+    pub commit_id: Uuid,
     /// Contract field order.
     #[serde(rename = "order")]
     pub order: LogOrder,
@@ -2385,6 +2479,8 @@ impl<'de> DeserializeStrict<'de> for SearchLogsResponse {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
         struct __Wire {
+            #[serde(rename = "commitId")]
+            commit_id: Strict<Uuid>,
             #[serde(rename = "order")]
             order: Strict<LogOrder>,
             #[serde(rename = "resourceColumns")]
@@ -2403,6 +2499,7 @@ impl<'de> DeserializeStrict<'de> for SearchLogsResponse {
         }
         let wire = __Wire::deserialize(deserializer)?;
         Ok(Self {
+            commit_id: wire.commit_id.0,
             order: wire.order.0,
             resource_columns: wire.resource_columns.0,
             rows: wire.rows.0,

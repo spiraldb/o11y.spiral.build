@@ -226,6 +226,7 @@
 
 .log-record-trigger:focus-visible,
 .log-result-list:focus-visible,
+.log-record-inspector [role="tabpanel"]:focus-visible,
 .log-record-inspector h3:focus-visible {
   outline: 2px solid var(--sp-accent-ink);
   outline-offset: 2px;
@@ -303,6 +304,54 @@
 .log-record-inspector h4 {
   margin: 14px 0 6px;
   font-size: var(--sp-text-small);
+}
+
+.log-record-tabs {
+  display: flex;
+  gap: 4px;
+  margin-top: 12px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--sp-line);
+}
+
+.log-otlp-details {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+  font-size: var(--sp-text-small);
+}
+
+.log-otlp-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.log-otlp-section {
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--sp-line);
+  border-radius: var(--sp-radius);
+}
+
+.log-otlp-section summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.log-otlp-section pre {
+  margin: 8px 0 0;
+  padding: 8px;
+  border-radius: var(--sp-radius);
+  background: var(--sp-surface);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.log-otlp-section p {
+  margin: 8px 0 0;
 }
 
 .log-record-context {

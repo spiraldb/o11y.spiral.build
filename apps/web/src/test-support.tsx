@@ -56,8 +56,9 @@ export const sink: Objects.O11ySink = {
   logsBinding: { projectId: "project_one", branch: "main", path: "logs" },
   allowedProducerIds: ["work_producer"],
 };
-export function row(body: string): Objects.O11yLogRow {
+export function row(body: string, rowId = "0"): Objects.O11yLogRow {
   return {
+    rowId,
     bodyText: body,
     sinkRevision: "1",
     resourceValues: {},
@@ -80,6 +81,7 @@ export function logResponse(
   return {
     tableId: sink.logsTableId,
     versionId: "00000000-0000-4000-8000-000000000003",
+    commitId: "00000000-0000-4000-8000-000000000004",
     order: "stored",
     rows,
     sinkRevision: "1",

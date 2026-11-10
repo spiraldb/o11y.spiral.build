@@ -95,7 +95,7 @@ it("shows explicit native null/empty/whitespace values and separate exact record
       resourceValues: { attr_team: null, attr_region: "eu" },
     },
     {
-      ...row("empty record"),
+      ...row("empty record", "1"),
       sinkRevision: "2",
       resourceValues: { attr_team: "", attr_region: " eu " },
     },

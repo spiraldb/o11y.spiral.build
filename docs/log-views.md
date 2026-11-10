@@ -12,6 +12,14 @@ Column choices come from the last successful log-search response. Editing or imp
 
 **Native resource values** in each record show stored strings in quotes and native null as `null`. Empty and whitespace strings remain distinguishable. A missing returned field is labelled separately from null. Null can represent missing/non-string source data, an earlier revision or an unfilled column. It does not prove backfill coverage or the absence of the original resource attribute. A compatible column adopted for future writes can contain older values unrelated to its current mapping. Record details show the original row's exact sink revision; snapshot details identify the selected configuration revision/definitions and immutable native Table/version.
 
+## Inspect the stored OTLP record
+
+Select a log row and open **OTLP** to load its body, attributes, resource, scope and
+record metadata. Expand a section to inspect its typed values and schema URLs, or use
+**Copy JSON** for the decoded record and context. The details read uses the exact
+selected row and snapshot. The search results carry only native fields and row identity.
+[Detail API and limits](control-api.md#inspecting-a-logs-otlp-payload)
+
 ## Version 2 format and version 1 compatibility
 
 The UI owns this local file format; it is not an application API contract. Its top-level fields are exactly:
