@@ -2178,6 +2178,8 @@ dependencies = [
  "futures",
  "o11y-model",
  "o11y-rules",
+ "ring",
+ "secrecy",
  "serde",
  "serde_json",
  "sha2 0.10.9",

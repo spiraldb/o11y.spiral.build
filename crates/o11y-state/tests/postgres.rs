@@ -251,7 +251,7 @@ async fn upgrades_existing_v1_database_without_losing_history() {
             .await
             .unwrap()
             .get::<_, i64>(0),
-        4
+        5
     );
     let current = store.named(id.clone()).await.unwrap();
     assert_eq!(current.name, "after rename");
@@ -320,7 +320,7 @@ async fn upgrades_existing_v1_database_without_losing_history() {
 
 #[tokio::test]
 async fn rejects_migration_gaps_and_unknown_future_versions() {
-    for versions in [vec![2_i32], vec![1, 2, 3, 4, 5]] {
+    for versions in [vec![2_i32], vec![1, 2, 3, 4, 5, 6]] {
         let db = Database::start().await;
         let client = db.client().await;
         client.batch_execute("CREATE TABLE o11y_state_migrations (version integer PRIMARY KEY, checksum bytea NOT NULL)").await.unwrap();
@@ -334,6 +334,8 @@ async fn rejects_migration_gaps_and_unknown_future_versions() {
                 ))
                 .to_vec(),
                 4 => Sha256::digest(include_bytes!("../migrations/004_alert_rules.sql")).to_vec(),
+                5 => Sha256::digest(include_bytes!("../migrations/005_browser_sessions.sql"))
+                    .to_vec(),
                 _ => vec![0_u8; 32],
             };
             client

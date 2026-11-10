@@ -8,7 +8,7 @@ use deadpool_postgres::{Hook, HookError, Manager, Object, Pool};
 use o11y_model::DomainError;
 use tokio::sync::{Mutex, MutexGuard};
 use tokio::time::timeout;
-use tokio_postgres::Client;
+use tokio_postgres::{Client, Transaction};
 
 use crate::database_error;
 
@@ -94,6 +94,17 @@ pub(super) async fn configure(client: &Client, policy: Policy) -> Result<(), Dom
         Policy::Operation => OPERATION_SETTINGS,
     };
     client.batch_execute(settings).await.map_err(database_error)
+}
+
+/// Keep state transitions durable even when the database defaults to asynchronous commits.
+pub(super) async fn durable_transaction(
+    client: &mut Client,
+) -> Result<Transaction<'_>, DomainError> {
+    let tx = client.transaction().await.map_err(database_error)?;
+    tx.batch_execute("SET LOCAL synchronous_commit = on")
+        .await
+        .map_err(database_error)?;
+    Ok(tx)
 }
 
 #[cfg(test)]

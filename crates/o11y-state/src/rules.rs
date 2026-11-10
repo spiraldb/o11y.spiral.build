@@ -11,10 +11,10 @@ use o11y_rules::{
     EvaluationFailure, EvaluationInput, EvaluationOutcome, EvaluationState, MAX_RULES_PER_SINK,
     RuleDefinition, RuleError, RuleSpec, apply_evaluation,
 };
-use tokio_postgres::{Client, Row, Transaction};
+use tokio_postgres::{Row, Transaction};
 use uuid::Uuid;
 
-use crate::session::Connections;
+use crate::session::{Connections, durable_transaction};
 use crate::{NamedSink, database_error, decode_row};
 
 const MAX_STATE_BYTES: usize = 2 * 1024 * 1024;
@@ -153,13 +153,6 @@ async fn now(tx: &Transaction<'_>) -> Result<i64, DomainError> {
         .map_err(database_error)?
         .get(0))
 }
-async fn begin(client: &mut Client) -> Result<Transaction<'_>, DomainError> {
-    let tx = client.transaction().await.map_err(database_error)?;
-    tx.batch_execute("SET LOCAL synchronous_commit = on")
-        .await
-        .map_err(database_error)?;
-    Ok(tx)
-}
 async fn parent(
     tx: &Transaction<'_>,
     id: Uuid,
@@ -265,7 +258,7 @@ impl PostgresRuleStore {
         };
         rule.validate().map_err(invalid_rule)?;
         let mut client = self.connections.checkout().await?;
-        let tx = begin(&mut client).await?;
+        let tx = durable_transaction(&mut client).await?;
         parent(&tx, sink_id, Some(&self.scope), true).await?;
         // The parent lock serializes the cap check, including independent database connections.
         if let Some(existing) = tx
@@ -310,7 +303,7 @@ impl PostgresRuleStore {
     }
     pub async fn get(&self, id: Uuid) -> Result<RuleDefinition, DomainError> {
         let mut c = self.connections.checkout().await?;
-        let tx = begin(&mut c).await?;
+        let tx = durable_transaction(&mut c).await?;
         let row = read_identity(&tx, id, &self.scope, false).await?;
         if row.deleted {
             return Err(DomainError::NotFound);
@@ -320,7 +313,7 @@ impl PostgresRuleStore {
     /// Bounded nondeleted definitions, including disabled rules, in stable UUID order.
     pub async fn list_for_sink(&self, sink_id: Uuid) -> Result<Vec<RuleDefinition>, DomainError> {
         let mut c = self.connections.checkout().await?;
-        let tx = begin(&mut c).await?;
+        let tx = durable_transaction(&mut c).await?;
         parent(&tx, sink_id, Some(&self.scope), false).await?;
         let sql = format!(
             "SELECT {DEFINITION_COLUMNS} FROM o11y_state_rules r JOIN o11y_state_rule_revisions d ON d.rule_id=r.rule_id AND d.revision=r.current_revision WHERE r.sink_id=$1 AND NOT r.is_deleted ORDER BY r.rule_id LIMIT 101"
@@ -344,7 +337,7 @@ impl PostgresRuleStore {
             return Err(DomainError::Invalid);
         }
         let mut c = self.connections.checkout().await?;
-        let tx = begin(&mut c).await?;
+        let tx = durable_transaction(&mut c).await?;
         let old = read_identity(&tx, id, &self.scope, true).await?;
         if old.deleted {
             return Err(DomainError::NotFound);
@@ -377,7 +370,7 @@ impl PostgresRuleStore {
             return Err(DomainError::Invalid);
         }
         let mut c = self.connections.checkout().await?;
-        let tx = begin(&mut c).await?;
+        let tx = durable_transaction(&mut c).await?;
         let row = read_identity(&tx, id, &self.scope, true).await?;
         if row.rule.revision != expected_revision {
             return Err(DomainError::Conflict);
@@ -387,7 +380,7 @@ impl PostgresRuleStore {
     }
     pub async fn status(&self, id: Uuid) -> Result<RuleStatus, DomainError> {
         let mut c = self.connections.checkout().await?;
-        let tx = begin(&mut c).await?;
+        let tx = durable_transaction(&mut c).await?;
         let row = read_rule(&tx, id, Some(&self.scope), false).await?;
         if row.deleted {
             return Err(DomainError::NotFound);
@@ -416,7 +409,7 @@ impl PostgresRuleDirectory {
             .map(|v| v.as_str().to_owned())
             .collect::<Vec<_>>();
         let mut c = self.connections.checkout().await?;
-        let tx = begin(&mut c).await?;
+        let tx = durable_transaction(&mut c).await?;
         let clock = now(&tx).await?;
         let row=tx.query_opt("SELECT r.rule_id,r.next_evaluation_at_ms FROM o11y_state_rules r JOIN o11y_state_sinks s USING(sink_id) JOIN o11y_state_rule_revisions d ON d.rule_id=r.rule_id AND d.revision=r.current_revision WHERE NOT r.is_deleted AND d.is_enabled AND r.next_evaluation_at_ms<=$1 AND (r.lease_token IS NULL OR r.lease_until_ms<=$1) AND NOT(s.installation_id=ANY($2::text[])) ORDER BY r.next_evaluation_at_ms,r.rule_id FOR UPDATE OF r SKIP LOCKED LIMIT 1",&[&clock,&skips]).await.map_err(database_error)?;
         let Some(row) = row else { return Ok(None) };
@@ -465,7 +458,7 @@ impl PostgresRuleDirectory {
     ) -> Result<RuleStatus, DomainError> {
         claim.rule.validate().map_err(invalid_rule)?;
         let mut c = self.connections.checkout().await?;
-        let tx = begin(&mut c).await?;
+        let tx = durable_transaction(&mut c).await?;
         let row = read_rule(&tx, claim.rule.id, None, true)
             .await
             .map_err(|e| {
