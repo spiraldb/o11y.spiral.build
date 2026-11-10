@@ -73,6 +73,15 @@ export function attributeNode(value: Objects.O11yLogAttributeValue | undefined):
   }
 }
 
+/** The distinct scalar types among returned values, ignoring absent and nested ones. */
+export function valueKinds(
+  values: readonly (Objects.O11yLogAttributeValue | undefined)[],
+): string[] {
+  const kinds = new Set<string>();
+  for (const value of values) if (value && value.type !== "gap") kinds.add(value.type);
+  return [...kinds].sort();
+}
+
 function fail(): never {
   throw new Error(
     `Attribute keys and string values must fit 1,024 UTF-8 bytes; use at most ${MAX_ATTRIBUTE_COLUMNS} distinct columns and ${MAX_ATTRIBUTE_FILTERS} attribute filters.`,

@@ -109,14 +109,10 @@ it("loads the selected committed row only when its OTLP tab is activated", async
   expect(within(fields).getByText("18446744073709551615").closest("li")!.textContent)
     .toBe("timeUnixNano184467440737095516152554-07-21T23:34:33.709551615Z");
 
-  const resource = within(panel).getByText("Resource").closest("details")!;
-  const scope = within(panel).getByText("Scope").closest("details")!;
-  expect(resource.open).toBe(false);
-  expect(within(resource).getByText("0 attributes")).toBeTruthy();
-  fireEvent.click(within(resource).getByText("Resource"));
-  expect(resource.open).toBe(true);
+  const resource = within(panel).getByRole("region", { name: "Resource" });
   expect(within(resource).getByText("https://example.com/schema/1")).toBeTruthy();
-  expect(within(scope).getByText("Absent")).toBeTruthy();
+  // An empty Scope schema URL is not shown as a row.
+  expect(within(panel).getByRole("region", { name: "Scope" }).textContent).toBe("ScopeAbsent");
 
   const raw = within(panel).getByText("Raw OTLP JSON").closest("details")!;
   expect(raw.querySelector("pre")).toBeNull();
@@ -138,8 +134,8 @@ it("loads the selected committed row only when its OTLP tab is activated", async
   const clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
   try {
-    fireEvent.click(within(panel).getByRole("button", { name: "Copy JSON" }));
-    await within(panel).findByText("OTLP JSON copied.");
+    fireEvent.click(within(raw).getByRole("button", { name: "Copy JSON" }));
+    await within(raw).findByText("OTLP JSON copied.");
     expect(JSON.parse(writeText.mock.calls[0]![0])).toEqual(otlp);
   } finally {
     if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard);
@@ -185,7 +181,7 @@ it.each(["row", "keyboard", "filters", "search", "view", "tab", "session"])(
       await openSinkView("Logs");
       expect(screen.getByRole("tab", { name: "Summary", selected: true })).toBeTruthy();
     }
-    expect(screen.queryByText("Decoded OTLP record")).toBeNull();
+    expect(screen.queryByLabelText("Decoded OTLP record")).toBeNull();
     expect(load).toHaveBeenCalledTimes(1);
   },
 );

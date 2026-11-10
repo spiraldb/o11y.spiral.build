@@ -85,25 +85,18 @@ export function LogOtlpDetails({
     }
   };
   return (
-    <div className="log-otlp-details">
-      <div className="log-otlp-toolbar">
-        <span className="hint">Decoded OTLP record</span>
-        <Button size="sm" variant="secondary" onClick={() => void copyJson()}>
-          Copy JSON
-        </Button>
-      </div>
-      {copyMessage ? <p role="status">{copyMessage}</p> : null}
-      <OtlpSection name="Body" open>
+    <div className="log-otlp-details" aria-label="Decoded OTLP record">
+      <OtlpSection name="Body">
         <OtlpBody value={body} />
       </OtlpSection>
-      <OtlpSection name="Attributes" count={attributeEntries.length} open>
+      <OtlpSection name="Attributes" detail={String(attributeEntries.length)}>
         <ValueTree
           entries={attributeEntries}
           label="Log attributes"
           actions={rowActions("record", attributeActions)}
         />
       </OtlpSection>
-      <OtlpSection name="Record" open>
+      <OtlpSection name="Fields">
         <ValueTree entries={recordEntries(metadata)} label="Log record fields" />
       </OtlpSection>
       <ContextSection
@@ -113,8 +106,25 @@ export function LogOtlpDetails({
         actions={rowActions("resource", attributeActions)}
       />
       <ContextSection name="Scope" value={scope} schemaUrl={scopeSchemaUrl} />
-      <LazyDetails className="log-otlp-section" summary="Raw OTLP JSON">
-        {() => <JsonCode value={detail.data} />}
+      <LazyDetails className="log-otlp-raw" summary="Raw OTLP JSON">
+        {() => (
+          <div className="log-otlp-raw-body">
+            <Button
+              size="sm"
+              variant="secondary"
+              className="log-otlp-copy"
+              onClick={() => void copyJson()}
+            >
+              Copy JSON
+            </Button>
+            {copyMessage ? (
+              <p role="status" className="hint">
+                {copyMessage}
+              </p>
+            ) : null}
+            <JsonCode value={detail.data} />
+          </div>
+        )}
       </LazyDetails>
     </div>
   );
@@ -124,28 +134,27 @@ function isObject(value: JsonValue | undefined): value is { [key: string]: JsonV
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+/**
+ * One part of the OTLP log data model: the record's body, attributes and fields, then the
+ * Resource that produced it and the instrumentation Scope that emitted it.
+ */
 function OtlpSection({
   name,
-  count,
   detail,
-  open,
   children,
 }: {
   name: string;
-  count?: number;
   detail?: string;
-  open?: boolean;
   children: ReactNode;
 }) {
   return (
-    <details className="log-otlp-section" open={open}>
-      <summary>
+    <section className="log-otlp-section" aria-label={name}>
+      <h4>
         {name}
-        {count !== undefined ? <span className="log-otlp-count">{count}</span> : null}
         {detail ? <span className="log-otlp-summary-detail">{detail}</span> : null}
-      </summary>
+      </h4>
       {children}
-    </details>
+    </section>
   );
 }
 
@@ -179,6 +188,7 @@ function recordEntries(fields: Record<string, JsonValue>): ValueEntry[] {
   });
 }
 
+/** Resource and Scope: attributes first, then any other fields; the schema URL only when set. */
 function ContextSection({
   name,
   value,
@@ -192,7 +202,7 @@ function ContextSection({
 }) {
   if (value == null)
     return (
-      <OtlpSection name={name} detail="absent">
+      <OtlpSection name={name}>
         <p className="hint">Absent</p>
       </OtlpSection>
     );
@@ -200,24 +210,21 @@ function ContextSection({
     ? value
     : { value };
   const attributeEntries = fromOtlpKeyValues(attributes);
-  const scopeName =
-    name === "Scope" && typeof rest.name === "string" && rest.name
-      ? [rest.name, typeof rest.version === "string" ? rest.version : ""]
-          .filter(Boolean)
-          .join(" ")
-      : undefined;
+  // The Scope is named by its instrumentation library; that heads the section instead of rows.
+  let detail = attributeEntries.length ? String(attributeEntries.length) : undefined;
+  if (name === "Scope" && typeof rest.name === "string" && rest.name) {
+    detail = [rest.name, typeof rest.version === "string" ? rest.version : ""]
+      .filter(Boolean)
+      .join(" ");
+    delete rest.name;
+    delete rest.version;
+  }
   const fields: ValueEntry[] = [
-    { key: "schemaUrl", value: { kind: "string", value: schemaUrl } },
     ...Object.entries(rest).map(([key, child]) => ({ key, value: fromJson(child) })),
+    ...(schemaUrl ? [{ key: "schemaUrl", value: { kind: "string" as const, value: schemaUrl } }] : []),
   ];
   return (
-    <OtlpSection
-      name={name}
-      detail={
-        scopeName ??
-        `${attributeEntries.length} ${attributeEntries.length === 1 ? "attribute" : "attributes"}`
-      }
-    >
+    <OtlpSection name={name} detail={detail}>
       {attributeEntries.length ? (
         <ValueTree
           entries={attributeEntries}
@@ -225,7 +232,10 @@ function ContextSection({
           actions={actions}
         />
       ) : null}
-      <ValueTree entries={fields} label={`${name} fields`} defaultExpandedDepth={0} />
+      {fields.length ? (
+        <ValueTree entries={fields} label={`${name} fields`} defaultExpandedDepth={0} />
+      ) : null}
+      {!attributeEntries.length && !fields.length && !detail ? <p className="hint">None</p> : null}
     </OtlpSection>
   );
 }
@@ -254,9 +264,8 @@ function rowActions(
       );
     return (
       <>
-        <Button
-          size="sm"
-          variant="ghost"
+        <button
+          type="button"
           className="value-tree-action"
           aria-pressed={added}
           aria-label={added ? `Remove ${label} column` : `Add ${label} as a column`}
@@ -264,11 +273,10 @@ function rowActions(
           onClick={() => actions.toggleColumn(attribute)}
         >
           {added ? "−" : "+"}
-        </Button>
+        </button>
         {literal !== undefined ? (
-          <Button
-            size="sm"
-            variant="ghost"
+          <button
+            type="button"
             className="value-tree-action"
             disabled={filtered}
             aria-label={`Filter to ${label} = ${literalText(literal)}`}
@@ -276,7 +284,7 @@ function rowActions(
             onClick={() => actions.addFilter({ attribute, value: literal })}
           >
             =
-          </Button>
+          </button>
         ) : null}
       </>
     );

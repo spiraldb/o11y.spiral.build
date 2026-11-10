@@ -576,20 +576,31 @@
   min-width: 0;
 }
 
-.log-otlp-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: 6px;
-}
-
 .log-otlp-section {
   min-width: 0;
 }
-.log-otlp-section > summary {
+.log-otlp-section > h4 {
   display: flex;
   align-items: baseline;
+  gap: 6px;
+  margin: 0;
+  padding: 2px 0 4px;
+  color: var(--sp-ink-muted);
+  font-size: 11px;
+  font-weight: 500;
+  text-transform: uppercase;
+}
+.log-otlp-summary-detail {
+  color: var(--sp-ink-faint);
+  font-family: var(--sp-font-mono);
+  text-transform: none;
+}
+.log-otlp-section > p {
+  margin: 0;
+}
+.log-otlp-raw > summary {
+  display: flex;
+  align-items: center;
   gap: 6px;
   padding: 2px 0 4px;
   color: var(--sp-ink-muted);
@@ -599,10 +610,22 @@
   cursor: pointer;
   list-style: none;
 }
-.log-otlp-section > summary::-webkit-details-marker {
+.log-otlp-raw > summary::-webkit-details-marker {
   display: none;
 }
-.log-otlp-section > summary::before,
+.log-otlp-raw-body {
+  position: relative;
+}
+.log-otlp-raw-body > .log-otlp-copy {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+}
+.log-otlp-raw-body > p {
+  margin: 0;
+}
+
+.log-otlp-raw > summary::before,
 .value-tree-branch > details > summary::before {
   content: "";
   flex: none;
@@ -613,18 +636,9 @@
   border-inline-start: 5px solid var(--sp-ink-faint);
   transition: transform var(--sp-duration) var(--sp-ease);
 }
-.log-otlp-section[open] > summary::before,
+.log-otlp-raw[open] > summary::before,
 .value-tree-branch > details[open] > summary::before {
   transform: rotate(90deg);
-}
-.log-otlp-count,
-.log-otlp-summary-detail {
-  color: var(--sp-ink-faint);
-  font-family: var(--sp-font-mono);
-  text-transform: none;
-}
-.log-otlp-section > p {
-  margin: 0;
 }
 
 /* Typed key/value tree, aligned with the Summary tab's field grid. */
@@ -673,13 +687,14 @@
 /* Column and filter controls; on pointer devices they appear with the row. */
 .value-tree-actions {
   display: flex;
+  align-self: center;
   gap: 2px;
-  margin-left: auto;
+  margin: -2px 0 -2px auto;
 }
 .value-tree-action,
 .log-attribute-remove {
-  min-width: 20px;
-  height: 20px;
+  min-width: 18px;
+  height: 18px;
   padding: 0 4px;
   border: 1px solid var(--sp-line);
   border-radius: var(--sp-radius);

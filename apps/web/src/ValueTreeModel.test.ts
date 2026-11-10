@@ -1,6 +1,8 @@
 import type { JsonValue } from "@o11y/api";
 import { expect, it } from "vitest";
 
+import { valueKinds } from "./log-attributes.ts";
+
 import {
   bytesHex,
   fromJson,
@@ -62,4 +64,22 @@ it("maps plain JSON without reinterpreting strings", () => {
       { key: "l", value: { kind: "list", items: [{ kind: "null" }] } },
     ],
   });
+});
+
+it("reports a column's scalar types so only mixed columns tag their cells", () => {
+  expect(
+    valueKinds([
+      { type: "double", double: "1.5" },
+      { type: "gap", gap: "absent" },
+      { type: "double", double: "2" },
+      undefined,
+    ]),
+  ).toEqual(["double"]);
+  expect(
+    valueKinds([
+      { type: "string", string: "200" },
+      { type: "int", int: "200" },
+      { type: "gap", gap: "non_scalar" },
+    ]),
+  ).toEqual(["int", "string"]);
 });

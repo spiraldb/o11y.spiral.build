@@ -3,7 +3,7 @@ import { tableFromArrays } from "apache-arrow";
 import type { Objects } from "@o11y/api";
 import { TableView, type TableColumn } from "@spiraldb/react/table";
 
-import { attributeLabel, attributeNode } from "./log-attributes.ts";
+import { attributeLabel, attributeNode, valueKinds } from "./log-attributes.ts";
 import { bestLogTime } from "./log-time.ts";
 import { ValueScalar } from "./value-tree.tsx";
 
@@ -158,11 +158,15 @@ export function LogTable({
           );
         },
       },
-      ...attributeColumns.map(
-        (column, position): TableColumn => ({
+      ...attributeColumns.map((column, position): TableColumn => {
+        const kinds = valueKinds(rows.map((row) => row.attributeValues[position]));
+        // Tag cells only when the column mixes types, since filters match one type.
+        const typeTag = kinds.length > 1;
+        const title = `${attributeLabel(column)}${kinds.length ? ` (${kinds.join(", ")})` : ""}`;
+        return {
           id: attributeIds[position]!,
           header: (
-            <span className="log-attribute-header" title={attributeLabel(column)}>
+            <span className="log-attribute-header" title={title}>
               <span className="log-attribute-name">{attributeLabel(column)}</span>
               {onRemoveColumn ? (
                 <button
@@ -184,10 +188,11 @@ export function LogTable({
           cell: (row) => (
             <ValueScalar
               node={attributeNode(rows[row.position]!.attributeValues[position])}
+              typeTag={typeTag}
             />
           ),
-        }),
-      ),
+        };
+      }),
       {
         id: "body",
         header: "Message",
