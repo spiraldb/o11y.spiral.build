@@ -37,7 +37,7 @@ it("exports only allowlisted draft state and preserves absent, empty and exact s
       spanId,
       minimumSeverity: 0,
       bodyContains: "literal needle",
-      limit: 100,
+      limit: 2_000,
     },
     time: {
       kind: "fixed",
@@ -99,7 +99,7 @@ it("rejects malformed filters, unsupported ranges and non-exact uint64 decimal v
   const base = view();
   for (const filters of [
     { limit: 0 },
-    { limit: 1001 },
+    { limit: 2_001 },
     { limit: 1.5 },
     { limit: "1" },
     { minimumSeverity: 2 },

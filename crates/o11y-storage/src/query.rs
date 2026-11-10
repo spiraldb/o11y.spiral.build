@@ -17,7 +17,7 @@ use vortex_array::expr::{and, col, eq, gt, gt_eq, lit, lt, or};
 
 use crate::{StorageError, storage_error};
 
-const MAX_ROWS: usize = 1_000;
+const MAX_ROWS: usize = 2_000;
 const MAX_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 const RESPONSE_OVERHEAD: usize = 4096;
 const COLUMNS: [&str; 12] = [

@@ -312,7 +312,7 @@ it("downloads only a validated allowlisted view and refuses an invalid draft", a
   expect(JSON.parse(text)).toEqual({
     schemaVersion: 2,
     sinkId: sink.id,
-    filters: { minimumSeverity: 0, bodyContains: "saved literal", limit: 100 },
+    filters: { minimumSeverity: 0, bodyContains: "saved literal", limit: 2_000 },
     time: { kind: "relative", minutes: 60 },
   });
   expect(text).not.toMatch(

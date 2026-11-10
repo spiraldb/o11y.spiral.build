@@ -210,7 +210,7 @@ from row truncation. A successful result with `truncation: None` means the match
 scan completed at that Table version; it does not establish event-time completeness,
 latest freshness or completeness across other resources.
 
-Bounds are at most 1,000 rows and 4 MiB of conservative response budget. Each row's
+Bounds are at most 2,000 rows and 4 MiB of conservative response budget. Each row's
 budget is checked using borrowed Arrow fields before allocating owned strings/IDs.
 The estimate reserves 4096 bytes for result metadata, 1024 fixed bytes per row and six
 bytes per UTF-8/ID byte for worst-case JSON escaping or common ID encodings. The HTTP

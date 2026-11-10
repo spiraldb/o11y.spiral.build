@@ -182,7 +182,8 @@ The host deadline interrupts long scans with an error rather than a falsely comp
 
 Search uses the delegated `SpiralLogsSearcher`, including native Sink ID filtering,
 inclusive start/exclusive end nanoseconds, exact service, inclusive minimum severity
-and literal case-sensitive body substring. Default limit is 200; maximum is 1000.
+and literal case-sensitive body substring. The API defaults to 200 rows when omitted
+and accepts up to 2,000. The Logs Explorer requests 2,000 rows by default.
 The result identifies the exact Table version and stored ordering. It reports row or
 response-byte truncation, preserves unsigned timestamps as the generated decimal-string
 wire type, and renders correlation IDs as lowercase hex. The internal conservative

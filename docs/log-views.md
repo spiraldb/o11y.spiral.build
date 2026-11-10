@@ -18,7 +18,7 @@ The UI owns this local file format; it is not an application API contract. Its t
 
 - `schemaVersion`: integer `2` for new exports.
 - `sinkId`: a nonzero lowercase UUID matching the selected sink.
-- `filters`: required integer `minimumSeverity` (0, 1, 5, 9, 13, 17 or 21) and `limit` (1–1,000); optional `serviceName`, `bodyContains`, `traceId`, `spanId` and `resourceFilters`.
+- `filters`: required integer `minimumSeverity` (0, 1, 5, 9, 13, 17 or 21) and `limit` (1–2,000); optional `serviceName`, `bodyContains`, `traceId`, `spanId` and `resourceFilters`.
 - `time`: either `{"kind":"relative","minutes":60}` using a supported preset, or `{"kind":"fixed","startTimeUnixNano":"0","endTimeUnixNano":"1"}`.
 
 `resourceFilters` is an array of at most 16 objects with exactly `columnName` and `value` string fields. Names match `attr_[a-z][a-z0-9_]*`, are unique and at most 64 bytes; values may be empty but are at most 1,024 UTF-8 bytes. No attribute mapping, returned value or credential is stored beside a filter.
