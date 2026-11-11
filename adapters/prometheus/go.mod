@@ -2,7 +2,7 @@ module github.com/spiraldb/o11y.spiral.build/adapters/prometheus
 
 go 1.26.7
 
-toolchain go1.27.3
+toolchain go1.27.4
 
 require (
 	github.com/prometheus/otlptranslator v1.0.0

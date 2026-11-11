@@ -104,7 +104,7 @@ jobs:
       - uses: actions/setup-go@v6
         if: steps.diff.outputs.ui_only != 'true'
         with:
-          go-version: '1.27.3'
+          go-version: '1.27.4'
           cache-dependency-path: adapters/prometheus/go.sum
       - name: Check Rust
         if: steps.diff.outputs.ui_only != 'true'
@@ -184,7 +184,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v6
         with:
-          go-version: '1.27.3'
+          go-version: '1.27.4'
           cache-dependency-path: adapters/prometheus/go.sum
       - name: Check pinned reference evaluator
         run: |
