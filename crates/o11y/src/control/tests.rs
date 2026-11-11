@@ -945,6 +945,8 @@ fn log_search() -> SearchLogsRequest {
         minimum_severity: None,
         body_contains: None,
         resource_filters: None,
+        attribute_filters: None,
+        attribute_columns: None,
         trace_id: None,
         span_id: None,
         limit: Some(1),
@@ -1052,6 +1054,7 @@ async fn generated_log_summary_rejects_invalid_requests_before_platform_access_a
         minimum_severity: None,
         body_contains: None,
         resource_filters: None,
+        attribute_filters: None,
         trace_id: None,
         span_id: None,
         bucket_count: None,
@@ -1283,3 +1286,6 @@ mod log_columns_tests;
 
 #[path = "alert_rules_tests.rs"]
 mod alert_rules_tests;
+
+#[path = "log_otlp_tests.rs"]
+mod log_otlp_tests;

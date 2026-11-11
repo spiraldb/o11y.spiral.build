@@ -22,6 +22,7 @@ fn request() -> SummarizeLogsRequest {
         resource_filters: vec![],
         minimum_severity: Some(9),
         body_contains: Some("payment".into()),
+        attribute_filters: vec![],
         bucket_count: 4,
         max_rows: 10,
         soft_deadline: now + Duration::from_secs(10),

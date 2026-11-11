@@ -8,18 +8,29 @@ use arrow_array::{
 };
 use arrow_schema::{DataType, Schema};
 use o11y_model::{
-    DomainError, InstallationScope, MAX_RESOURCE_STRING_PROMOTIONS, ResourceStringPromotion,
-    Signal, SinkId, SinkSnapshot, TableId, VersionId, validate_resource_string_promotions,
+    DomainError, InstallationScope, MAX_RESOURCE_STRING_PROMOTIONS, ProjectCommitId,
+    ResourceStringPromotion, Signal, SinkId, SinkSnapshot, TableId, VersionId,
+    validate_resource_string_promotions,
 };
-use spiral::{Error as SdkError, Expression, Project, ScanOptions};
+use spiral::{Error as SdkError, Expression, NamedExpression, Project, ScanOptions};
 use tokio::time::timeout_at;
 use vortex_array::expr::{and, col, eq, gt, gt_eq, lit, lt, or};
 
 use crate::{StorageError, storage_error};
 
+mod attributes;
+mod detail;
+use attributes::AttributeBatch;
+pub use attributes::{
+    AttributeFilter, AttributeLiteral, AttributeOperator, AttributeRef, AttributeSource,
+    AttributeValue, MAX_ATTRIBUTE_COLUMNS, MAX_ATTRIBUTE_FILTERS,
+};
+pub use detail::{LogDetail, LogDetailError, read_log_detail};
+
 const MAX_ROWS: usize = 2_000;
 const MAX_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 const RESPONSE_OVERHEAD: usize = 4096;
+const ROW_ID_COLUMN: &str = "__o11y_log_row_id";
 const COLUMNS: [&str; 12] = [
     "time_unix_nano",
     "observed_time_unix_nano",
@@ -65,6 +76,10 @@ pub struct SearchLogsRequest {
     pub minimum_severity: Option<i32>,
     /// Literal, case-sensitive substring; never regex or SQL.
     pub body_contains: Option<String>,
+    /// Exact typed attribute equality, evaluated in the scan before row limits.
+    pub attribute_filters: Vec<AttributeFilter>,
+    /// Attribute values returned with each row, in this order. Only these keys are decoded.
+    pub attribute_columns: Vec<AttributeRef>,
     pub max_rows: usize,
     /// Conservative JSON row budget, including 4096 bytes reserved for result metadata.
     /// The HTTP host must still cap its final serialized wire response.
@@ -73,6 +88,7 @@ pub struct SearchLogsRequest {
 }
 impl SearchLogsRequest {
     pub fn validate(&self) -> Result<(), DomainError> {
+        attributes::validate(&self.attribute_columns, &self.attribute_filters)?;
         let mut names = HashSet::new();
         if self.resource_filters.len() > MAX_RESOURCE_STRING_PROMOTIONS
             || self.resource_filters.iter().any(|filter| {
@@ -121,8 +137,10 @@ impl SearchLogsRequest {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct LogRow {
+    /// Stable Spiral row identifier. A detail read also requires the search's snapshot.
+    pub row_id: u64,
     pub time_unix_nanos: u64,
     pub observed_time_unix_nanos: u64,
     pub ingested_at_unix_nanos: u64,
@@ -138,6 +156,8 @@ pub struct LogRow {
     pub sink_revision: u64,
     /// All configured native columns, including explicit null values.
     pub resource_values: BTreeMap<String, Option<String>>,
+    /// One value per requested attribute column, in request order.
+    pub attribute_values: Vec<AttributeValue>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LogSearchLimit {
@@ -145,10 +165,11 @@ pub enum LogSearchLimit {
     ResponseBytes,
 }
 /// Rows are in stored order at this exact immutable Table version, never latest-first.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct SearchLogsResult {
     pub table_id: TableId,
     pub version_id: VersionId,
+    pub catalog_commit_id: ProjectCommitId,
     pub rows: Vec<LogRow>,
     /// None means the matching scan completed at this exact snapshot, not event-time completeness.
     pub truncation: Option<LogSearchLimit>,
@@ -242,6 +263,7 @@ impl SpiralLogsSearcher {
         let mut result = SearchLogsResult {
             table_id: self.table_id.clone(),
             version_id: VersionId(identity.version_id),
+            catalog_commit_id: head.snapshot().commit_id(),
             rows: Vec::new(),
             truncation: None,
         };
@@ -272,6 +294,7 @@ fn consume_batch(
     promotions: &[ResourceStringPromotion],
 ) -> Result<bool, DomainError> {
     let view = LogBatch::new(batch, promotions)?;
+    let attributes = AttributeBatch::new(batch, &request.attribute_columns)?;
     for row in 0..batch.num_rows() {
         if Instant::now() >= request.deadline {
             return Err(DomainError::DeadlineExceeded);
@@ -280,13 +303,22 @@ fn consume_batch(
             result.truncation = Some(LogSearchLimit::Rows);
             return Ok(true);
         }
-        let cost = view.response_bytes(row)?;
+        let values = attributes.values(row);
+        let cost = view
+            .response_bytes(row)?
+            .checked_add(checked_response_bytes(
+                0,
+                values.iter().map(|value| 16 + attributes::value_len(value)),
+            )?)
+            .ok_or(DomainError::Unavailable)?;
         if cost > request.max_response_bytes.saturating_sub(*bytes) {
             result.truncation = Some(LogSearchLimit::ResponseBytes);
             return Ok(true);
         }
         *bytes += cost;
-        result.rows.push(view.row(row)?);
+        let mut log = view.row(row)?;
+        log.attribute_values = values;
+        result.rows.push(log);
     }
     Ok(false)
 }
@@ -298,22 +330,43 @@ fn query_error(error: SdkError) -> DomainError {
     }
 }
 
+fn sink_filter(sink: &SinkId) -> Result<Expression, DomainError> {
+    Expression::new(eq(col("sink_id"), lit(sink.to_string()))).map_err(|_| DomainError::Invalid)
+}
+
 fn scan_options(
     request: &SearchLogsRequest,
     sink: &SinkId,
     promotions: &[ResourceStringPromotion],
 ) -> Result<ScanOptions, DomainError> {
+    let columns: Vec<String> = COLUMNS
+        .iter()
+        .map(|v| v.to_string())
+        .chain(promotions.iter().map(|v| v.column_name.clone()))
+        .collect();
+    // `columns` and `projection` are exclusive; attribute decodes need a projection.
+    let (columns, projection) = if request.attribute_columns.is_empty() {
+        (Some(columns), None)
+    } else {
+        let mut outputs = columns
+            .iter()
+            .map(|name| {
+                Ok(NamedExpression::new(
+                    name.as_str(),
+                    Expression::new(col(name.as_str())).map_err(|_| DomainError::Invalid)?,
+                ))
+            })
+            .collect::<Result<Vec<_>, DomainError>>()?;
+        outputs.extend(attributes::projections(&request.attribute_columns)?);
+        (None, Some(outputs))
+    };
     Ok(ScanOptions {
-        columns: Some(
-            COLUMNS
-                .iter()
-                .map(|v| v.to_string())
-                .chain(promotions.iter().map(|v| v.column_name.clone()))
-                .collect(),
-        ),
+        columns,
+        projection,
         filter: Some(log_filter(request, sink)?),
         limit: Some(request.max_rows as u64 + 1),
         batch_rows: Some(128),
+        row_id_column: Some(ROW_ID_COLUMN.into()),
         ..Default::default()
     })
 }
@@ -346,10 +399,7 @@ fn log_filter(request: &SearchLogsRequest, sink: &SinkId) -> Result<Expression, 
     );
     let mut filter = Expression::new(best_available_time).map_err(|_| DomainError::Invalid)?;
     filter = filter
-        .and(
-            &Expression::new(eq(col("sink_id"), lit(sink.to_string())))
-                .map_err(|_| DomainError::Invalid)?,
-        )
+        .and(&sink_filter(sink)?)
         .map_err(|_| DomainError::Invalid)?;
     if let Some(service) = &request.service_name {
         filter = filter
@@ -402,6 +452,11 @@ fn log_filter(request: &SearchLogsRequest, sink: &SinkId) -> Result<Expression, 
         .map_err(|_| DomainError::Invalid)?;
         filter = filter.and(&predicate).map_err(|_| DomainError::Invalid)?;
     }
+    for attribute in &request.attribute_filters {
+        filter = filter
+            .and(&attributes::filter(attribute)?)
+            .map_err(|_| DomainError::Invalid)?;
+    }
     Ok(filter)
 }
 
@@ -452,6 +507,7 @@ fn column<'a, T: 'static>(batch: &'a RecordBatch, name: &str) -> Result<&'a T, D
         .ok_or(DomainError::Unavailable)
 }
 struct LogBatch<'a> {
+    row_id: &'a UInt64Array,
     time: &'a UInt64Array,
     observed: &'a UInt64Array,
     ingested: &'a UInt64Array,
@@ -473,6 +529,7 @@ impl<'a> LogBatch<'a> {
     ) -> Result<Self, DomainError> {
         validate_resource_schema(batch.schema().as_ref(), promotions)?;
         Ok(Self {
+            row_id: column(batch, ROW_ID_COLUMN)?,
             time: column(batch, "time_unix_nano")?,
             observed: column(batch, "observed_time_unix_nano")?,
             ingested: column(batch, "ingested_at_unix_nano")?,
@@ -497,7 +554,8 @@ impl<'a> LogBatch<'a> {
         })
     }
     fn response_bytes(&self, row: usize) -> Result<usize, DomainError> {
-        let required: [&dyn Array; 10] = [
+        let required: [&dyn Array; 11] = [
+            self.row_id,
             self.time,
             self.observed,
             self.ingested,
@@ -530,7 +588,7 @@ impl<'a> LogBatch<'a> {
             self.trace.value(row).len(),
             self.span.value(row).len(),
         ];
-        let mut bytes = checked_response_bytes(1024, sizes)?;
+        let mut bytes = checked_response_bytes(1056, sizes)?;
         for (name, values) in &self.resources {
             let value_len = if values.is_null(row) {
                 0
@@ -547,6 +605,7 @@ impl<'a> LogBatch<'a> {
 
     fn row(&self, row: usize) -> Result<LogRow, DomainError> {
         Ok(LogRow {
+            row_id: self.row_id.value(row),
             time_unix_nanos: self.time.value(row),
             observed_time_unix_nanos: self.observed.value(row),
             ingested_at_unix_nanos: self.ingested.value(row),
@@ -569,6 +628,7 @@ impl<'a> LogBatch<'a> {
                     )
                 })
                 .collect(),
+            attribute_values: Vec::new(),
         })
     }
 }

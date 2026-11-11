@@ -29,3 +29,14 @@ export function bestLogTime(
   }
   return { kind: "unknown" };
 }
+
+/** Preserve the nanosecond fraction instead of converting the full timestamp to a Number. */
+export function timestamp(value: string): string {
+  try {
+    const nanos = BigInt(value);
+    if (nanos === 0n) return "Unknown time";
+    return `${new Date(Number(nanos / 1_000_000n)).toISOString().split(".")[0]}.${(nanos % 1_000_000_000n).toString().padStart(9, "0")}Z`;
+  } catch {
+    return "Invalid time";
+  }
+}

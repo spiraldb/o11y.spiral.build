@@ -55,6 +55,10 @@ pub fn router<S: O11yApi + ?Sized>(service: Arc<S>) -> Router {
             get(handle_get_alert_rule_evaluation::<S>),
         )
         .route("/api/health", get(handle_get_health::<S>))
+        .route(
+            "/api/sinks/{sink_id}/logs/otlp",
+            post(handle_get_log_otlp::<S>),
+        )
         .route("/api/readiness", get(handle_get_readiness::<S>))
         .route("/api/sinks/{sink_id}", get(handle_get_sink::<S>))
         .route(
@@ -221,6 +225,16 @@ async fn handle_get_health<S: O11yApi + ?Sized>(
     _: EmptyRequest,
 ) -> Result<Response, RequestError> {
     let result = service.get_health().await;
+    Ok(json_response(result))
+}
+
+async fn handle_get_log_otlp<S: O11yApi + ?Sized>(
+    State(service): State<Arc<S>>,
+    Authorization(auth_header): Authorization,
+    ContractPath((sink_id,)): ContractPath<(SinkId,)>,
+    StrictJson(request): StrictJson<GetLogOtlpRequest>,
+) -> Result<Response, RequestError> {
+    let result = service.get_log_otlp(auth_header, sink_id, request).await;
     Ok(json_response(result))
 }
 

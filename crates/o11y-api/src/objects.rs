@@ -2,6 +2,7 @@
 #![doc = "Generated transport-independent contract objects."]
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde_json::Value;
 use spiral_contract::error::{ErrorEnvelope, ServiceError};
 use spiral_contract::safelong::{SafeLong, SafeUnsignedLong};
 use spiral_contract::strict::{DeserializeStrict, Strict};
@@ -939,6 +940,90 @@ impl<'de> DeserializeStrict<'de> for Float64Bits {
     }
 }
 
+/// Select one search row by stable RowID at its exact published Catalog commit and Table version.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GetLogOtlpRequest {
+    /// Contract field commitId.
+    #[serde(rename = "commitId")]
+    pub commit_id: Uuid,
+    /// Contract field rowId.
+    #[serde(rename = "rowId")]
+    pub row_id: SafeUnsignedLong,
+    /// Contract field versionId.
+    #[serde(rename = "versionId")]
+    pub version_id: Uuid,
+}
+impl<'de> DeserializeStrict<'de> for GetLogOtlpRequest {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "commitId")]
+            commit_id: Strict<Uuid>,
+            #[serde(rename = "rowId")]
+            row_id: Strict<SafeUnsignedLong>,
+            #[serde(rename = "versionId")]
+            version_id: Strict<Uuid>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            commit_id: wire.commit_id.0,
+            row_id: wire.row_id.0,
+            version_id: wire.version_id.0,
+        })
+    }
+}
+
+/// Known stored OTLP LogRecord, Resource and InstrumentationScope messages in OTLP JSON form, with their schema URLs. Absent Resource or Scope is omitted. A present empty message is an object. This is a single record with context, not the original export envelope.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GetLogOtlpResponse {
+    /// Contract field record.
+    #[serde(rename = "record")]
+    pub record: Value,
+    /// Contract field resource.
+    #[serde(rename = "resource")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resource: Option<Value>,
+    /// Contract field resourceSchemaUrl.
+    #[serde(rename = "resourceSchemaUrl")]
+    pub resource_schema_url: String,
+    /// Contract field scope.
+    #[serde(rename = "scope")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<Value>,
+    /// Contract field scopeSchemaUrl.
+    #[serde(rename = "scopeSchemaUrl")]
+    pub scope_schema_url: String,
+}
+impl<'de> DeserializeStrict<'de> for GetLogOtlpResponse {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "record")]
+            record: Strict<Value>,
+            #[serde(rename = "resource")]
+            #[serde(default)]
+            resource: Strict<Option<Value>>,
+            #[serde(rename = "resourceSchemaUrl")]
+            resource_schema_url: Strict<String>,
+            #[serde(rename = "scope")]
+            #[serde(default)]
+            scope: Strict<Option<Value>>,
+            #[serde(rename = "scopeSchemaUrl")]
+            scope_schema_url: Strict<String>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            record: wire.record.0,
+            resource: wire.resource.0,
+            resource_schema_url: wire.resource_schema_url.0,
+            scope: wire.scope.0,
+            scope_schema_url: wire.scope_schema_url.0,
+        })
+    }
+}
+
 /// Process liveness only. This does not attest to authentication, ingestion, or storage readiness.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HealthResponse {
@@ -1032,6 +1117,677 @@ impl<'de> DeserializeStrict<'de> for ListSinksRequest {
         Ok(Self {
             page_size: wire.page_size.0,
             page_token: wire.page_token.0,
+        })
+    }
+}
+
+/// A comparison between the first stored value of an attribute and a typed literal, evaluated in the scan before result limits. Absent and non-scalar values, and values of another type, never match, including for neq.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LogAttributeFilter {
+    /// Contract field attribute.
+    #[serde(rename = "attribute")]
+    pub attribute: LogAttributeRef,
+    /// Contract field operator.
+    #[serde(rename = "operator")]
+    pub operator: LogAttributeOperator,
+    /// Contract field value.
+    #[serde(rename = "value")]
+    pub value: LogAttributeLiteral,
+}
+impl<'de> DeserializeStrict<'de> for LogAttributeFilter {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "attribute")]
+            attribute: Strict<LogAttributeRef>,
+            #[serde(rename = "operator")]
+            operator: Strict<LogAttributeOperator>,
+            #[serde(rename = "value")]
+            value: Strict<LogAttributeLiteral>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            attribute: wire.attribute.0,
+            operator: wire.operator.0,
+            value: wire.value.0,
+        })
+    }
+}
+
+/// absent means no attribute has the key, or the Resource is absent. non_scalar means the key holds an array, key/value list or empty value; inspect the record's OTLP form for it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LogAttributeGap {
+    /// A known contract value.
+    Absent,
+    /// A known contract value.
+    NonScalar,
+    /// A value introduced by a newer server.
+    Unknown(String),
+}
+impl Serialize for LogAttributeGap {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(match self {
+            Self::Absent => "absent",
+            Self::NonScalar => "non_scalar",
+            Self::Unknown(value) => value,
+        })
+    }
+}
+impl<'de> Deserialize<'de> for LogAttributeGap {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(match String::deserialize(deserializer)?.as_str() {
+            "absent" => Self::Absent,
+            "non_scalar" => Self::NonScalar,
+            value => Self::Unknown(value.to_owned()),
+        })
+    }
+}
+impl<'de> DeserializeStrict<'de> for LogAttributeGap {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        enum __Known {
+            #[serde(rename = "absent")]
+            Absent,
+            #[serde(rename = "non_scalar")]
+            NonScalar,
+        }
+        Ok(match __Known::deserialize(deserializer)? {
+            __Known::Absent => Self::Absent,
+            __Known::NonScalar => Self::NonScalar,
+        })
+    }
+}
+
+/// A typed literal. It matches only a stored value of the same OTLP type, so the integer 200 does not match the string "200". Strings have at most 1024 UTF8 bytes. double is finite decimal text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LogAttributeLiteral {
+    /// A known union arm.
+    Bool(bool),
+    /// A known union arm.
+    Double(String),
+    /// A known union arm.
+    Int(SafeLong),
+    /// A known union arm.
+    String(String),
+    /// An unknown discriminator and its complete wire object.
+    Unknown { tag: String, value: Value },
+}
+impl Serialize for LogAttributeLiteral {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Bool(value) => {
+                let mut object = serde_json::Map::new();
+                object.insert("type".into(), Value::String("bool".into()));
+                object.insert(
+                    "bool".into(),
+                    serde_json::to_value(value).map_err(serde::ser::Error::custom)?,
+                );
+                Value::Object(object).serialize(serializer)
+            }
+            Self::Double(value) => {
+                let mut object = serde_json::Map::new();
+                object.insert("type".into(), Value::String("double".into()));
+                object.insert(
+                    "double".into(),
+                    serde_json::to_value(value).map_err(serde::ser::Error::custom)?,
+                );
+                Value::Object(object).serialize(serializer)
+            }
+            Self::Int(value) => {
+                let mut object = serde_json::Map::new();
+                object.insert("type".into(), Value::String("int".into()));
+                object.insert(
+                    "int".into(),
+                    serde_json::to_value(value).map_err(serde::ser::Error::custom)?,
+                );
+                Value::Object(object).serialize(serializer)
+            }
+            Self::String(value) => {
+                let mut object = serde_json::Map::new();
+                object.insert("type".into(), Value::String("string".into()));
+                object.insert(
+                    "string".into(),
+                    serde_json::to_value(value).map_err(serde::ser::Error::custom)?,
+                );
+                Value::Object(object).serialize(serializer)
+            }
+            Self::Unknown { tag, value } => {
+                if value.get("type").and_then(Value::as_str) != Some(tag.as_str()) {
+                    return Err(serde::ser::Error::custom(
+                        "unknown union discriminator mismatch",
+                    ));
+                }
+                value.serialize(serializer)
+            }
+        }
+    }
+}
+impl<'de> Deserialize<'de> for LogAttributeLiteral {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = Value::deserialize(deserializer)?;
+        let tag = value
+            .get("type")
+            .and_then(Value::as_str)
+            .ok_or_else(|| serde::de::Error::custom("union requires type"))?;
+        match tag {
+            "bool" => Ok(Self::Bool(
+                serde_json::from_value(
+                    value
+                        .get("bool")
+                        .cloned()
+                        .ok_or_else(|| serde::de::Error::custom("union requires matching arm"))?,
+                )
+                .map_err(serde::de::Error::custom)?,
+            )),
+            "double" => Ok(Self::Double(
+                serde_json::from_value(
+                    value
+                        .get("double")
+                        .cloned()
+                        .ok_or_else(|| serde::de::Error::custom("union requires matching arm"))?,
+                )
+                .map_err(serde::de::Error::custom)?,
+            )),
+            "int" => Ok(Self::Int(
+                serde_json::from_value(
+                    value
+                        .get("int")
+                        .cloned()
+                        .ok_or_else(|| serde::de::Error::custom("union requires matching arm"))?,
+                )
+                .map_err(serde::de::Error::custom)?,
+            )),
+            "string" => Ok(Self::String(
+                serde_json::from_value(
+                    value
+                        .get("string")
+                        .cloned()
+                        .ok_or_else(|| serde::de::Error::custom("union requires matching arm"))?,
+                )
+                .map_err(serde::de::Error::custom)?,
+            )),
+            tag => Ok(Self::Unknown {
+                tag: tag.to_owned(),
+                value,
+            }),
+        }
+    }
+}
+impl<'de> DeserializeStrict<'de> for LogAttributeLiteral {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        enum __Tag0 {
+            #[serde(rename = "bool")]
+            Value,
+        }
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Arm0 {
+            #[serde(rename = "type")]
+            _tag: __Tag0,
+            #[serde(rename = "bool")]
+            value: Strict<bool>,
+        }
+        #[derive(Deserialize)]
+        enum __Tag1 {
+            #[serde(rename = "double")]
+            Value,
+        }
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Arm1 {
+            #[serde(rename = "type")]
+            _tag: __Tag1,
+            #[serde(rename = "double")]
+            value: Strict<String>,
+        }
+        #[derive(Deserialize)]
+        enum __Tag2 {
+            #[serde(rename = "int")]
+            Value,
+        }
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Arm2 {
+            #[serde(rename = "type")]
+            _tag: __Tag2,
+            #[serde(rename = "int")]
+            value: Strict<SafeLong>,
+        }
+        #[derive(Deserialize)]
+        enum __Tag3 {
+            #[serde(rename = "string")]
+            Value,
+        }
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Arm3 {
+            #[serde(rename = "type")]
+            _tag: __Tag3,
+            #[serde(rename = "string")]
+            value: Strict<String>,
+        }
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum __Known {
+            Bool(Box<__Arm0>),
+            Double(Box<__Arm1>),
+            Int(Box<__Arm2>),
+            String(Box<__Arm3>),
+        }
+        Ok(match __Known::deserialize(deserializer)? {
+            __Known::Bool(arm) => Self::Bool(arm.value.0),
+            __Known::Double(arm) => Self::Double(arm.value.0),
+            __Known::Int(arm) => Self::Int(arm.value.0),
+            __Known::String(arm) => Self::String(arm.value.0),
+        })
+    }
+}
+
+/// How a stored value compares with the literal. Strings and booleans support eq and neq; integers and doubles support all six. Ordering is numeric.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LogAttributeOperator {
+    /// A known contract value.
+    Eq,
+    /// A known contract value.
+    Neq,
+    /// A known contract value.
+    Lt,
+    /// A known contract value.
+    Lte,
+    /// A known contract value.
+    Gt,
+    /// A known contract value.
+    Gte,
+    /// A value introduced by a newer server.
+    Unknown(String),
+}
+impl Serialize for LogAttributeOperator {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(match self {
+            Self::Eq => "eq",
+            Self::Neq => "neq",
+            Self::Lt => "lt",
+            Self::Lte => "lte",
+            Self::Gt => "gt",
+            Self::Gte => "gte",
+            Self::Unknown(value) => value,
+        })
+    }
+}
+impl<'de> Deserialize<'de> for LogAttributeOperator {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(match String::deserialize(deserializer)?.as_str() {
+            "eq" => Self::Eq,
+            "neq" => Self::Neq,
+            "lt" => Self::Lt,
+            "lte" => Self::Lte,
+            "gt" => Self::Gt,
+            "gte" => Self::Gte,
+            value => Self::Unknown(value.to_owned()),
+        })
+    }
+}
+impl<'de> DeserializeStrict<'de> for LogAttributeOperator {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        enum __Known {
+            #[serde(rename = "eq")]
+            Eq,
+            #[serde(rename = "neq")]
+            Neq,
+            #[serde(rename = "lt")]
+            Lt,
+            #[serde(rename = "lte")]
+            Lte,
+            #[serde(rename = "gt")]
+            Gt,
+            #[serde(rename = "gte")]
+            Gte,
+        }
+        Ok(match __Known::deserialize(deserializer)? {
+            __Known::Eq => Self::Eq,
+            __Known::Neq => Self::Neq,
+            __Known::Lt => Self::Lt,
+            __Known::Lte => Self::Lte,
+            __Known::Gt => Self::Gt,
+            __Known::Gte => Self::Gte,
+        })
+    }
+}
+
+/// One exact, case-sensitive attribute key of at most 1024 UTF8 bytes. When a key repeats, the first occurrence in wire order is used, even when it has no scalar value.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LogAttributeRef {
+    /// Contract field key.
+    #[serde(rename = "key")]
+    pub key: String,
+    /// Contract field source.
+    #[serde(rename = "source")]
+    pub source: LogAttributeSource,
+}
+impl<'de> DeserializeStrict<'de> for LogAttributeRef {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "key")]
+            key: Strict<String>,
+            #[serde(rename = "source")]
+            source: Strict<LogAttributeSource>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            key: wire.key.0,
+            source: wire.source.0,
+        })
+    }
+}
+
+/// The stored OTLP message whose attributes are read. record is LogRecord.attributes; resource is Resource.attributes and scope is InstrumentationScope.attributes, each absent when the record had no such message.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LogAttributeSource {
+    /// A known contract value.
+    Record,
+    /// A known contract value.
+    Resource,
+    /// A known contract value.
+    Scope,
+    /// A value introduced by a newer server.
+    Unknown(String),
+}
+impl Serialize for LogAttributeSource {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(match self {
+            Self::Record => "record",
+            Self::Resource => "resource",
+            Self::Scope => "scope",
+            Self::Unknown(value) => value,
+        })
+    }
+}
+impl<'de> Deserialize<'de> for LogAttributeSource {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(match String::deserialize(deserializer)?.as_str() {
+            "record" => Self::Record,
+            "resource" => Self::Resource,
+            "scope" => Self::Scope,
+            value => Self::Unknown(value.to_owned()),
+        })
+    }
+}
+impl<'de> DeserializeStrict<'de> for LogAttributeSource {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        enum __Known {
+            #[serde(rename = "record")]
+            Record,
+            #[serde(rename = "resource")]
+            Resource,
+            #[serde(rename = "scope")]
+            Scope,
+        }
+        Ok(match __Known::deserialize(deserializer)? {
+            __Known::Record => Self::Record,
+            __Known::Resource => Self::Resource,
+            __Known::Scope => Self::Scope,
+        })
+    }
+}
+
+/// The first stored value for a requested key, keeping its OTLP type. double is decimal text, or NaN, Infinity or -Infinity as in OTLP JSON. bytes is standard base64.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LogAttributeValue {
+    /// A known union arm.
+    Bool(bool),
+    /// A known union arm.
+    Bytes(String),
+    /// A known union arm.
+    Double(String),
+    /// A known union arm.
+    Gap(LogAttributeGap),
+    /// A known union arm.
+    Int(SafeLong),
+    /// A known union arm.
+    String(String),
+    /// An unknown discriminator and its complete wire object.
+    Unknown { tag: String, value: Value },
+}
+impl Serialize for LogAttributeValue {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Bool(value) => {
+                let mut object = serde_json::Map::new();
+                object.insert("type".into(), Value::String("bool".into()));
+                object.insert(
+                    "bool".into(),
+                    serde_json::to_value(value).map_err(serde::ser::Error::custom)?,
+                );
+                Value::Object(object).serialize(serializer)
+            }
+            Self::Bytes(value) => {
+                let mut object = serde_json::Map::new();
+                object.insert("type".into(), Value::String("bytes".into()));
+                object.insert(
+                    "bytes".into(),
+                    serde_json::to_value(value).map_err(serde::ser::Error::custom)?,
+                );
+                Value::Object(object).serialize(serializer)
+            }
+            Self::Double(value) => {
+                let mut object = serde_json::Map::new();
+                object.insert("type".into(), Value::String("double".into()));
+                object.insert(
+                    "double".into(),
+                    serde_json::to_value(value).map_err(serde::ser::Error::custom)?,
+                );
+                Value::Object(object).serialize(serializer)
+            }
+            Self::Gap(value) => {
+                let mut object = serde_json::Map::new();
+                object.insert("type".into(), Value::String("gap".into()));
+                object.insert(
+                    "gap".into(),
+                    serde_json::to_value(value).map_err(serde::ser::Error::custom)?,
+                );
+                Value::Object(object).serialize(serializer)
+            }
+            Self::Int(value) => {
+                let mut object = serde_json::Map::new();
+                object.insert("type".into(), Value::String("int".into()));
+                object.insert(
+                    "int".into(),
+                    serde_json::to_value(value).map_err(serde::ser::Error::custom)?,
+                );
+                Value::Object(object).serialize(serializer)
+            }
+            Self::String(value) => {
+                let mut object = serde_json::Map::new();
+                object.insert("type".into(), Value::String("string".into()));
+                object.insert(
+                    "string".into(),
+                    serde_json::to_value(value).map_err(serde::ser::Error::custom)?,
+                );
+                Value::Object(object).serialize(serializer)
+            }
+            Self::Unknown { tag, value } => {
+                if value.get("type").and_then(Value::as_str) != Some(tag.as_str()) {
+                    return Err(serde::ser::Error::custom(
+                        "unknown union discriminator mismatch",
+                    ));
+                }
+                value.serialize(serializer)
+            }
+        }
+    }
+}
+impl<'de> Deserialize<'de> for LogAttributeValue {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = Value::deserialize(deserializer)?;
+        let tag = value
+            .get("type")
+            .and_then(Value::as_str)
+            .ok_or_else(|| serde::de::Error::custom("union requires type"))?;
+        match tag {
+            "bool" => Ok(Self::Bool(
+                serde_json::from_value(
+                    value
+                        .get("bool")
+                        .cloned()
+                        .ok_or_else(|| serde::de::Error::custom("union requires matching arm"))?,
+                )
+                .map_err(serde::de::Error::custom)?,
+            )),
+            "bytes" => Ok(Self::Bytes(
+                serde_json::from_value(
+                    value
+                        .get("bytes")
+                        .cloned()
+                        .ok_or_else(|| serde::de::Error::custom("union requires matching arm"))?,
+                )
+                .map_err(serde::de::Error::custom)?,
+            )),
+            "double" => Ok(Self::Double(
+                serde_json::from_value(
+                    value
+                        .get("double")
+                        .cloned()
+                        .ok_or_else(|| serde::de::Error::custom("union requires matching arm"))?,
+                )
+                .map_err(serde::de::Error::custom)?,
+            )),
+            "gap" => Ok(Self::Gap(
+                serde_json::from_value(
+                    value
+                        .get("gap")
+                        .cloned()
+                        .ok_or_else(|| serde::de::Error::custom("union requires matching arm"))?,
+                )
+                .map_err(serde::de::Error::custom)?,
+            )),
+            "int" => Ok(Self::Int(
+                serde_json::from_value(
+                    value
+                        .get("int")
+                        .cloned()
+                        .ok_or_else(|| serde::de::Error::custom("union requires matching arm"))?,
+                )
+                .map_err(serde::de::Error::custom)?,
+            )),
+            "string" => Ok(Self::String(
+                serde_json::from_value(
+                    value
+                        .get("string")
+                        .cloned()
+                        .ok_or_else(|| serde::de::Error::custom("union requires matching arm"))?,
+                )
+                .map_err(serde::de::Error::custom)?,
+            )),
+            tag => Ok(Self::Unknown {
+                tag: tag.to_owned(),
+                value,
+            }),
+        }
+    }
+}
+impl<'de> DeserializeStrict<'de> for LogAttributeValue {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        enum __Tag0 {
+            #[serde(rename = "bool")]
+            Value,
+        }
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Arm0 {
+            #[serde(rename = "type")]
+            _tag: __Tag0,
+            #[serde(rename = "bool")]
+            value: Strict<bool>,
+        }
+        #[derive(Deserialize)]
+        enum __Tag1 {
+            #[serde(rename = "bytes")]
+            Value,
+        }
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Arm1 {
+            #[serde(rename = "type")]
+            _tag: __Tag1,
+            #[serde(rename = "bytes")]
+            value: Strict<String>,
+        }
+        #[derive(Deserialize)]
+        enum __Tag2 {
+            #[serde(rename = "double")]
+            Value,
+        }
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Arm2 {
+            #[serde(rename = "type")]
+            _tag: __Tag2,
+            #[serde(rename = "double")]
+            value: Strict<String>,
+        }
+        #[derive(Deserialize)]
+        enum __Tag3 {
+            #[serde(rename = "gap")]
+            Value,
+        }
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Arm3 {
+            #[serde(rename = "type")]
+            _tag: __Tag3,
+            #[serde(rename = "gap")]
+            value: Strict<LogAttributeGap>,
+        }
+        #[derive(Deserialize)]
+        enum __Tag4 {
+            #[serde(rename = "int")]
+            Value,
+        }
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Arm4 {
+            #[serde(rename = "type")]
+            _tag: __Tag4,
+            #[serde(rename = "int")]
+            value: Strict<SafeLong>,
+        }
+        #[derive(Deserialize)]
+        enum __Tag5 {
+            #[serde(rename = "string")]
+            Value,
+        }
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Arm5 {
+            #[serde(rename = "type")]
+            _tag: __Tag5,
+            #[serde(rename = "string")]
+            value: Strict<String>,
+        }
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum __Known {
+            Bool(Box<__Arm0>),
+            Bytes(Box<__Arm1>),
+            Double(Box<__Arm2>),
+            Gap(Box<__Arm3>),
+            Int(Box<__Arm4>),
+            String(Box<__Arm5>),
+        }
+        Ok(match __Known::deserialize(deserializer)? {
+            __Known::Bool(arm) => Self::Bool(arm.value.0),
+            __Known::Bytes(arm) => Self::Bytes(arm.value.0),
+            __Known::Double(arm) => Self::Double(arm.value.0),
+            __Known::Gap(arm) => Self::Gap(arm.value.0),
+            __Known::Int(arm) => Self::Int(arm.value.0),
+            __Known::String(arm) => Self::String(arm.value.0),
         })
     }
 }
@@ -1264,6 +2020,9 @@ impl<'de> DeserializeStrict<'de> for LogResourceFilter {
 /// Stored native values at the response Table version. sinkRevision identifies the admitting configuration for this row; it can differ from the response's mapping revision. Resource values retain null and empty strings. Null is not a backfill-coverage or original-attribute provenance claim.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LogRow {
+    /// Contract field attributeValues.
+    #[serde(rename = "attributeValues")]
+    pub attribute_values: Vec<LogAttributeValue>,
     /// Contract field bodyText.
     #[serde(rename = "bodyText")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1283,6 +2042,9 @@ pub struct LogRow {
     /// Contract field resourceValues.
     #[serde(rename = "resourceValues")]
     pub resource_values: BTreeMap<String, Option<String>>,
+    /// Contract field rowId.
+    #[serde(rename = "rowId")]
+    pub row_id: SafeUnsignedLong,
     /// Contract field serviceName.
     #[serde(rename = "serviceName")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1311,6 +2073,8 @@ impl<'de> DeserializeStrict<'de> for LogRow {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
         struct __Wire {
+            #[serde(rename = "attributeValues")]
+            attribute_values: Strict<Vec<LogAttributeValue>>,
             #[serde(rename = "bodyText")]
             #[serde(default)]
             body_text: Strict<Option<String>>,
@@ -1324,6 +2088,8 @@ impl<'de> DeserializeStrict<'de> for LogRow {
             observed_time_unix_nano: Strict<SafeUnsignedLong>,
             #[serde(rename = "resourceValues")]
             resource_values: Strict<BTreeMap<String, Option<String>>>,
+            #[serde(rename = "rowId")]
+            row_id: Strict<SafeUnsignedLong>,
             #[serde(rename = "serviceName")]
             #[serde(default)]
             service_name: Strict<Option<String>>,
@@ -1342,12 +2108,14 @@ impl<'de> DeserializeStrict<'de> for LogRow {
         }
         let wire = __Wire::deserialize(deserializer)?;
         Ok(Self {
+            attribute_values: wire.attribute_values.0,
             body_text: wire.body_text.0,
             event_name: wire.event_name.0,
             flags: wire.flags.0,
             ingested_at_unix_nano: wire.ingested_at_unix_nano.0,
             observed_time_unix_nano: wire.observed_time_unix_nano.0,
             resource_values: wire.resource_values.0,
+            row_id: wire.row_id.0,
             service_name: wire.service_name.0,
             severity_number: wire.severity_number.0,
             severity_text: wire.severity_text.0,
@@ -2492,9 +3260,17 @@ impl<'de> DeserializeStrict<'de> for QueryMetricRangeResponse {
     }
 }
 
-/// Search an inclusive start and exclusive end window using event time when nonzero, otherwise observed time, otherwise app ingestion time. Records with all three times zero are outside time-window searches; original timestamp fields are preserved. Text matching is literal and case sensitive. Optional traceId and spanId are exact nonzero hexadecimal IDs of 16 and 8 bytes; spanId requires traceId. An omitted serviceName is unconstrained, while an explicit empty string matches the present empty service name. The optional resourceFilters list accepts at most sixteen distinct configured column names and exact values of at most 1024 UTF8 bytes each. All filters precede result limits. Rows use stored order.
+/// Search an inclusive start and exclusive end window using event time when nonzero, otherwise observed time, otherwise app ingestion time. Records with all three times zero are outside time-window searches; original timestamp fields are preserved. Text matching is literal and case sensitive. Optional traceId and spanId are exact nonzero hexadecimal IDs of 16 and 8 bytes; spanId requires traceId. An omitted serviceName is unconstrained, while an explicit empty string matches the present empty service name. The optional resourceFilters list accepts at most sixteen distinct configured column names and exact values of at most 1024 UTF8 bytes each. attributeFilters (at most eight) are typed comparisons on OTLP attributes read from the stored record. attributeColumns (at most sixteen distinct references) are returned in each row's attributeValues, in request order. All filters precede result limits. Rows use stored order.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SearchLogsRequest {
+    /// Contract field attributeColumns.
+    #[serde(rename = "attributeColumns")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attribute_columns: Option<Vec<LogAttributeRef>>,
+    /// Contract field attributeFilters.
+    #[serde(rename = "attributeFilters")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attribute_filters: Option<Vec<LogAttributeFilter>>,
     /// Contract field bodyContains.
     #[serde(rename = "bodyContains")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2535,6 +3311,12 @@ impl<'de> DeserializeStrict<'de> for SearchLogsRequest {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
         struct __Wire {
+            #[serde(rename = "attributeColumns")]
+            #[serde(default)]
+            attribute_columns: Strict<Option<Vec<LogAttributeRef>>>,
+            #[serde(rename = "attributeFilters")]
+            #[serde(default)]
+            attribute_filters: Strict<Option<Vec<LogAttributeFilter>>>,
             #[serde(rename = "bodyContains")]
             #[serde(default)]
             body_contains: Strict<Option<String>>,
@@ -2563,6 +3345,8 @@ impl<'de> DeserializeStrict<'de> for SearchLogsRequest {
         }
         let wire = __Wire::deserialize(deserializer)?;
         Ok(Self {
+            attribute_columns: wire.attribute_columns.0,
+            attribute_filters: wire.attribute_filters.0,
             body_contains: wire.body_contains.0,
             end_time_unix_nano: wire.end_time_unix_nano.0,
             limit: wire.limit.0,
@@ -2576,9 +3360,12 @@ impl<'de> DeserializeStrict<'de> for SearchLogsRequest {
     }
 }
 
-/// One exact immutable Table version and one retained sink mapping revision. Resource columns describe the configured native names returned in every row, not historical backfill coverage or the provenance of adopted existing values. Truncation describes rows omitted by result bounds; no total count or newest-first order is implied.
+/// One exact Catalog commit and immutable Table version, with one retained sink mapping revision. Resource columns describe the configured native names returned in every row, not historical backfill coverage or the provenance of adopted existing values. Truncation describes rows omitted by result bounds; no total count or newest-first order is implied.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SearchLogsResponse {
+    /// Contract field commitId.
+    #[serde(rename = "commitId")]
+    pub commit_id: Uuid,
     /// Contract field order.
     #[serde(rename = "order")]
     pub order: LogOrder,
@@ -2607,6 +3394,8 @@ impl<'de> DeserializeStrict<'de> for SearchLogsResponse {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
         struct __Wire {
+            #[serde(rename = "commitId")]
+            commit_id: Strict<Uuid>,
             #[serde(rename = "order")]
             order: Strict<LogOrder>,
             #[serde(rename = "resourceColumns")]
@@ -2625,6 +3414,7 @@ impl<'de> DeserializeStrict<'de> for SearchLogsResponse {
         }
         let wire = __Wire::deserialize(deserializer)?;
         Ok(Self {
+            commit_id: wire.commit_id.0,
             order: wire.order.0,
             resource_columns: wire.resource_columns.0,
             rows: wire.rows.0,
@@ -3206,6 +3996,10 @@ impl<'de> DeserializeStrict<'de> for SpanRow {
 /// Count records matching the same window and filters as SearchLogsRequest, without a row limit. bucketCount equal-width buckets cover the window, from 1 to 240 (default 60); each record is counted in the bucket of the log time used for window filtering. Inspection is bounded; truncation reports a partial summary over the records inspected before a bound.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SummarizeLogsRequest {
+    /// Contract field attributeFilters.
+    #[serde(rename = "attributeFilters")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attribute_filters: Option<Vec<LogAttributeFilter>>,
     /// Contract field bodyContains.
     #[serde(rename = "bodyContains")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -3246,6 +4040,9 @@ impl<'de> DeserializeStrict<'de> for SummarizeLogsRequest {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
         struct __Wire {
+            #[serde(rename = "attributeFilters")]
+            #[serde(default)]
+            attribute_filters: Strict<Option<Vec<LogAttributeFilter>>>,
             #[serde(rename = "bodyContains")]
             #[serde(default)]
             body_contains: Strict<Option<String>>,
@@ -3274,6 +4071,7 @@ impl<'de> DeserializeStrict<'de> for SummarizeLogsRequest {
         }
         let wire = __Wire::deserialize(deserializer)?;
         Ok(Self {
+            attribute_filters: wire.attribute_filters.0,
             body_contains: wire.body_contains.0,
             bucket_count: wire.bucket_count.0,
             end_time_unix_nano: wire.end_time_unix_nano.0,

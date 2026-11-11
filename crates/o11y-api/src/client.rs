@@ -416,6 +416,40 @@ impl O11yClient {
         serde_json::from_slice(&bytes)
             .map_err(|_| CallError::protocol_response(status, "invalid JSON response"))
     }
+    /// Inspect one selected log with current delegated sink and Table read authority. Missing and hidden rows have the same response. The payload is bounded and oversized records fail with QueryBudgetExceeded.
+    pub async fn get_log_otlp_http(
+        &self,
+        auth_header: AuthHeader,
+        sink_id: SinkId,
+        request: GetLogOtlpRequest,
+    ) -> Result<GetLogOtlpResponse, CallError<O11yError>> {
+        let mut url = self.base.clone();
+        {
+            let mut path = url.path_segments_mut().map_err(|_| {
+                CallError::<O11yError>::protocol("base URL cannot contain path segments")
+            })?;
+            path.pop_if_empty();
+            path.push("api");
+            path.push("sinks");
+            let segment = sink_id.to_string();
+            if matches!(segment.as_str(), "." | "..") {
+                return Err(CallError::<O11yError>::protocol("dot path segment"));
+            }
+            path.push(&segment);
+            path.push("logs");
+            path.push("otlp");
+        }
+        let builder = self.http.post(url).header("accept", "application/json");
+        let builder = builder.header("authorization", auth_header.as_str());
+        let builder = builder
+            .header("content-type", "application/json")
+            .json(&request);
+        let response = self.send(builder, "application/json").await?;
+        let status = response.status().as_u16();
+        let bytes = bounded_body(response, 8 * 1024 * 1024).await?;
+        serde_json::from_slice(&bytes)
+            .map_err(|_| CallError::protocol_response(status, "invalid JSON response"))
+    }
     /// Check that the configured application can read its PostgreSQL migration ledger through the application pool.
     pub async fn get_readiness_http(&self) -> Result<(), CallError<O11yError>> {
         let mut url = self.base.clone();
@@ -1120,6 +1154,15 @@ impl O11yApi for O11yClient {
     }
     async fn get_health(&self) -> Result<HealthResponse, CallError<O11yError>> {
         let response = Self::get_health_http(self).await?;
+        Ok(response)
+    }
+    async fn get_log_otlp(
+        &self,
+        auth_header: AuthHeader,
+        sink_id: SinkId,
+        request: GetLogOtlpRequest,
+    ) -> Result<GetLogOtlpResponse, CallError<O11yError>> {
+        let response = Self::get_log_otlp_http(self, auth_header, sink_id, request).await?;
         Ok(response)
     }
     async fn get_readiness(&self) -> Result<(), CallError<O11yError>> {

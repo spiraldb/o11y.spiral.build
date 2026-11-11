@@ -28,6 +28,7 @@ o11y-auth = { path = "../o11y-auth" }
 o11y-model = { path = "../o11y-model" }
 o11y-state = { path = "../o11y-state" }
 o11y-storage = { path = "../o11y-storage" }
+base64 = "0.22"
 o11y-query = { path = "../o11y-query" }
 o11y-ingest = { path = "../o11y-ingest" }
 o11y-telemetry = { path = "../o11y-telemetry" }
@@ -50,7 +51,7 @@ uuid.workspace = true
 
 [dev-dependencies]
 reqwest.workspace = true
-vortex-array = { git = "https://github.com/vortex-data/vortex.git", rev = "7d003295d19d3ba14cbf22e3cc556f656851c2a4" }
+vortex-array = { git = "https://github.com/vortex-data/vortex.git", rev = "d92f4674b68b0b562e17f93c4cb0c364f0bf4544" }
 wiremock = "0.6"
 
 tower.workspace = true

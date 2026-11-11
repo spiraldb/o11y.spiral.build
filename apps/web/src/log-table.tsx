@@ -3,12 +3,15 @@ import { tableFromArrays } from "apache-arrow";
 import type { Objects } from "@o11y/api";
 import { TableView, type TableColumn } from "@spiraldb/react/table";
 
+import { attributeLabel, attributeNode, valueKinds } from "./log-attributes.ts";
 import { bestLogTime } from "./log-time.ts";
+import { ValueScalar } from "./value-tree.tsx";
 
 export type LogLines = "one" | "three";
 
 const FIXED_WIDTHS = { time: 196, level: 64, service: 136 };
 const MIN_BODY_WIDTH = 320;
+const ATTRIBUTE_WIDTH = 140;
 
 export function severityLabel(number: number): string {
   if (number < 0 || number > 24) return String(number);
@@ -90,6 +93,8 @@ export function LogTable({
   inspected,
   onInspect,
   footer,
+  attributeColumns = [],
+  onRemoveColumn,
 }: {
   rows: Objects.O11yLogRow[];
   caption: string;
@@ -97,6 +102,9 @@ export function LogTable({
   inspected: number | undefined;
   onInspect: (index: number | undefined, trigger?: HTMLElement) => void;
   footer?: ReactNode;
+  /** The attribute columns this search requested; each row's values follow this order. */
+  attributeColumns?: readonly Objects.O11yLogAttributeRef[];
+  onRemoveColumn?: (attribute: Objects.O11yLogAttributeRef) => void;
 }) {
   const data = useMemo(
     () => tableFromArrays({ row: Int32Array.from(rows, (_row, index) => index) }),
@@ -104,9 +112,20 @@ export function LogTable({
   );
   const [frame, width] = useWidth<HTMLDivElement>();
   const [widths, setWidths] = useState<Record<string, number>>(FIXED_WIDTHS);
-  const fixed = (widths.time ?? 0) + (widths.level ?? 0) + (widths.service ?? 0);
+  const attributeIds = attributeColumns.map(
+    (column) => `attribute:${column.source}:${column.key}`,
+  );
+  const attributeWidths = Object.fromEntries(
+    attributeIds.map((id) => [id, widths[id] ?? ATTRIBUTE_WIDTH]),
+  );
+  const fixed =
+    (widths.time ?? 0) +
+    (widths.level ?? 0) +
+    (widths.service ?? 0) +
+    Object.values(attributeWidths).reduce((sum, value) => sum + value, 0);
   const columnWidths = {
     ...widths,
+    ...attributeWidths,
     body: Math.max(MIN_BODY_WIDTH, width - fixed - 2),
   };
   const latest = useRef({ inspected, onInspect });
@@ -139,6 +158,41 @@ export function LogTable({
           );
         },
       },
+      ...attributeColumns.map((column, position): TableColumn => {
+        const kinds = valueKinds(rows.map((row) => row.attributeValues[position]));
+        // Tag cells only when the column mixes types, since filters match one type.
+        const typeTag = kinds.length > 1;
+        const title = `${attributeLabel(column)}${kinds.length ? ` (${kinds.join(", ")})` : ""}`;
+        return {
+          id: attributeIds[position]!,
+          header: (
+            <span className="log-attribute-header" title={title}>
+              <span className="log-attribute-name">{attributeLabel(column)}</span>
+              {onRemoveColumn ? (
+                <button
+                  type="button"
+                  className="log-attribute-remove"
+                  aria-label={`Remove ${attributeLabel(column)} column`}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onRemoveColumn(column);
+                  }}
+                >
+                  ×
+                </button>
+              ) : null}
+            </span>
+          ),
+          mono: true,
+          sortable: false,
+          cell: (row) => (
+            <ValueScalar
+              node={attributeNode(rows[row.position]!.attributeValues[position])}
+              typeTag={typeTag}
+            />
+          ),
+        };
+      }),
       {
         id: "body",
         header: "Message",
@@ -173,7 +227,7 @@ export function LogTable({
       },
     ],
     // The inspected row changes the trigger's expanded state.
-    [rows, inspected],
+    [rows, inspected, attributeColumns, onRemoveColumn],
   );
   const selected = useMemo(
     () => new Set(inspected === undefined ? [] : [String(inspected)]),

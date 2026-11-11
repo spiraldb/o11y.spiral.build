@@ -11,7 +11,9 @@ use o11y_storage::{
     MAX_SUMMARY_ROWS, ResourceStringFilter,
 };
 
-use super::{ControlResult, DomainSummaryRequest, domain_error, invalid, parse_hex_id};
+use super::{
+    ControlResult, DomainSummaryRequest, domain_error, invalid, log_attributes, parse_hex_id,
+};
 
 const DEFAULT_BUCKETS: i32 = 60;
 /// Stop scanning and return a partial summary well before the request deadline.
@@ -45,6 +47,7 @@ pub(super) fn request(request: SummarizeLogsRequest) -> ControlResult<DomainSumm
                 value: filter.value,
             })
             .collect(),
+        attribute_filters: log_attributes::filters(request.attribute_filters)?,
         trace_id,
         span_id,
         bucket_count: usize::try_from(request.bucket_count.unwrap_or(DEFAULT_BUCKETS))
@@ -132,6 +135,7 @@ mod tests {
             minimum_severity: None,
             body_contains: None,
             resource_filters: None,
+            attribute_filters: None,
             trace_id: Some("0af7651916cd43dd8448eb211c80319c".into()),
             span_id: None,
             bucket_count: None,

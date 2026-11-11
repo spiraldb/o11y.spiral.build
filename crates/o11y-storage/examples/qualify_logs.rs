@@ -357,6 +357,8 @@ async fn qualify() -> Result<(), &'static str> {
         minimum_severity: Some(9),
         body_contains,
         resource_filters: vec![],
+        attribute_filters: vec![],
+        attribute_columns: vec![],
         max_rows: 1,
         max_response_bytes: 128 * 1024,
         deadline: Instant::now() + Duration::from_secs(20),

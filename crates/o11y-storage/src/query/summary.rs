@@ -34,6 +34,7 @@ pub struct SummarizeLogsRequest {
     pub resource_filters: Vec<ResourceStringFilter>,
     pub minimum_severity: Option<i32>,
     pub body_contains: Option<String>,
+    pub attribute_filters: Vec<AttributeFilter>,
     /// Requested equal-width buckets across the window, from 1 to [`MAX_SUMMARY_BUCKETS`].
     pub bucket_count: usize,
     /// Stop after this many matching records and report [`LogSummaryLimit::Rows`].
@@ -55,6 +56,8 @@ impl SummarizeLogsRequest {
             resource_filters: self.resource_filters.clone(),
             minimum_severity: self.minimum_severity,
             body_contains: self.body_contains.clone(),
+            attribute_filters: self.attribute_filters.clone(),
+            attribute_columns: Vec::new(),
             max_rows: 1,
             max_response_bytes: RESPONSE_OVERHEAD,
             deadline: self.deadline,

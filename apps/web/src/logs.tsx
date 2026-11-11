@@ -1,4 +1,11 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import {
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
 import type { Objects } from "@o11y/api";
 import {
   Button,
@@ -10,28 +17,45 @@ import {
 } from "@spiraldb/react/controls";
 
 import {
-  LogMessage,
   LogSeverity,
   LogTable,
   severityLabel,
   type LogLines,
 } from "./log-table.tsx";
 import { LogFacets, LogVolume } from "./log-summary.tsx";
-import { QueryField, TimeRange, type QueryToken } from "./query-bar.tsx";
+import { QueryField, TimeRange, type QueryDraft, type QueryToken } from "./query-bar.tsx";
 import { PageActions } from "./shell.tsx";
 
 import type { BrowserRuntime } from "./auth.ts";
 import { errorMessage } from "./errors.ts";
-import { bestLogTime } from "./log-time.ts";
+import { LogRecordPanel, type AttributeActions, type FilterSeed } from "./log-otlp.tsx";
+import { InspectorResizeHandle, useInspectorWidth } from "./inspector-resize.tsx";
+import { timestamp } from "./log-time.ts";
 import { MAX_LOG_SEARCH_ROWS } from "./log-search-limits.ts";
 import { validateResourceFilters } from "./log-resource-filters.ts";
+import {
+  attributeLabel,
+  literalText,
+  sameAttribute,
+  validateAttributes,
+  type LiteralType,
+  OPERATOR_SYMBOLS,
+  literalInput,
+  operatorsFor,
+  parseLiteral,
+  sameFilter,
+} from "./log-attributes.ts";
 import {
   exportLogView,
   importLogView,
   logViewDraft,
   MAX_LOG_VIEW_BYTES,
 } from "./log-view.ts";
-import { explicitQueryPolicy, useScopedQuery } from "./queries.ts";
+import {
+  explicitQueryPolicy,
+  ExplorationVisibility,
+  useScopedQuery,
+} from "./queries.ts";
 import {
   correlationIds,
   type LogCorrelationSelection,
@@ -48,6 +72,8 @@ export interface LogFilters {
   body: string;
   limit: string;
   resourceFilters?: Objects.O11yLogResourceFilter[];
+  attributeFilters?: Objects.O11yLogAttributeFilter[];
+  attributeColumns?: Objects.O11yLogAttributeRef[];
 }
 /** Pause after typing before the edit runs as a search. */
 const TYPING_DELAY_MS = 400;
@@ -85,6 +111,7 @@ export function searchRequest(
     throw new Error("Choose a supported minimum severity.");
   const ids = correlationIds(filters.traceId ?? "", filters.spanId ?? "");
   validateResourceFilters(filters.resourceFilters ?? []);
+  validateAttributes(filters.attributeColumns ?? [], filters.attributeFilters ?? []);
   for (const value of [filters.service, filters.body]) {
     if (value !== undefined && new TextEncoder().encode(value).length > 1024)
       throw new Error("Service and body filters must fit 1,024 UTF-8 bytes.");
@@ -115,19 +142,16 @@ export function searchRequest(
     ...(filters.resourceFilters?.length
       ? { resourceFilters: filters.resourceFilters }
       : {}),
+    ...(filters.attributeFilters?.length
+      ? { attributeFilters: filters.attributeFilters }
+      : {}),
+    ...(filters.attributeColumns?.length
+      ? { attributeColumns: filters.attributeColumns }
+      : {}),
   };
 }
 
-/** Preserve the nanosecond fraction instead of converting the full timestamp to a Number. */
-export function timestamp(value: string): string {
-  try {
-    const nanos = BigInt(value);
-    if (nanos === 0n) return "Unknown time";
-    return `${new Date(Number(nanos / 1_000_000n)).toISOString().split(".")[0]}.${(nanos % 1_000_000_000n).toString().padStart(9, "0")}Z`;
-  } catch {
-    return "Invalid time";
-  }
-}
+export { timestamp };
 
 export function LogsExplorer({
   sink,
@@ -144,6 +168,7 @@ export function LogsExplorer({
   sink: Objects.O11ySink;
   runtime: BrowserRuntime;
 }) {
+  const isVisible = useContext(ExplorationVisibility);
   const [filters, setFilters] = useState<LogFilters>(() =>
     initialCorrelation
       ? {
@@ -181,17 +206,23 @@ export function LogsExplorer({
   const formId = useId();
   const recordTrigger = useRef<HTMLButtonElement>(null);
   const recordHeading = useRef<HTMLHeadingElement>(null);
-  const [selectedRecord, setSelectedRecord] = useState<{
-    invocation: string;
-    versionId: string;
-    index: number;
-  }>();
+  const [selectedRecord, setSelectedRecord] = useState<
+    Objects.O11yGetLogOtlpRequest & { invocation: string; index: number }
+  >();
   useEffect(
     () => () => {
       importGeneration.current++;
     },
     [],
   );
+  /** The record to reopen once a search re-run for an attribute change returns. */
+  const followRowId = useRef<string>(undefined);
+  const [draft, setDraft] = useState<{
+    seed: FilterSeed;
+    operator: string;
+    text: string;
+    error?: string;
+  }>();
   const [resourceColumns, setResourceColumns] = useState<
     Objects.O11yLogResourceColumn[]
   >([]);
@@ -226,6 +257,21 @@ export function LogsExplorer({
     if (selection && results.isSuccess)
       setResourceColumns(results.data.resourceColumns);
   }, [results.data, results.isSuccess, selection]);
+  // Keep the inspected record open across the re-run an attribute column or filter causes.
+  useEffect(() => {
+    const rowId = followRowId.current;
+    if (!selection || !results.isSuccess || rowId === undefined) return;
+    followRowId.current = undefined;
+    const index = results.data.rows.findIndex((row) => row.rowId === rowId);
+    if (index < 0) return;
+    setSelectedRecord({
+      invocation: selection.invocation,
+      commitId: results.data.commitId,
+      versionId: results.data.versionId,
+      rowId,
+      index,
+    });
+  }, [results.data, results.isSuccess, selection]);
   const clearRecord = () => {
     recordTrigger.current = null;
     setSelectedRecord(undefined);
@@ -244,6 +290,115 @@ export function LogsExplorer({
     setValidation(undefined);
     setFilters((previous) => ({ ...previous, resourceFilters }));
   };
+  /**
+   * Changes made from the record inspector apply at once and keep the inspected record open:
+   * attribute columns and filters, and the trace/span filters.
+   */
+  const changeAttributes = (
+    next: Partial<
+      Pick<LogFilters, "attributeColumns" | "attributeFilters" | "traceId" | "spanId">
+    >,
+  ): boolean => {
+    const merged = { ...filters, ...next };
+    try {
+      validateAttributes(merged.attributeColumns ?? [], merged.attributeFilters ?? []);
+    } catch (error) {
+      setValidation(error instanceof Error ? error.message : "Check the attributes.");
+      return false;
+    }
+    importGeneration.current++;
+    setViewMessage(undefined);
+    onCorrelationRetired?.();
+    followRowId.current = inspectedRow?.rowId;
+    setSelection(undefined);
+    setAutoSearch(0);
+    setSelectedRecord(undefined);
+    setValidation(undefined);
+    setFilters(merged);
+    return true;
+  };
+  const attributeActions: AttributeActions = {
+    columns: filters.attributeColumns ?? [],
+    toggleColumn: (attribute) => {
+      const columns = filters.attributeColumns ?? [];
+      changeAttributes({
+        attributeColumns: columns.some((column) => sameAttribute(column, attribute))
+          ? columns.filter((column) => !sameAttribute(column, attribute))
+          : [...columns, attribute],
+      });
+    },
+    startFilter: (seed) =>
+      setDraft(
+        seed.kind === "attribute"
+          ? {
+              seed,
+              operator: seed.operator ?? "eq",
+              text: literalInput(seed.literal),
+            }
+          : { seed, operator: "eq", text: seed.spanId ?? seed.traceId },
+      ),
+  };
+  /** Apply the draft when it parses; otherwise keep it open with the reason. */
+  const applyDraft = () => {
+    if (!draft) return;
+    const { seed, operator, text } = draft;
+    if (seed.kind === "correlation") {
+      try {
+        const ids = seed.spanId
+          ? correlationIds(seed.traceId, text)
+          : correlationIds(text, "");
+        if (!ids.traceId) throw new Error("Enter a trace ID.");
+        if (changeAttributes({ traceId: ids.traceId, spanId: ids.spanId ?? "" }))
+          setDraft(undefined);
+      } catch (error) {
+        setDraft({ ...draft, error: error instanceof Error ? error.message : String(error) });
+      }
+      return;
+    }
+    const type = seed.literal.type as LiteralType;
+    const value = parseLiteral(type, text);
+    if (!value) {
+      setDraft({ ...draft, error: `Enter a valid ${type === "bool" ? "true or false" : type} value.` });
+      return;
+    }
+    const filter = {
+      attribute: seed.attribute,
+      operator: operator as Objects.O11yLogAttributeOperator,
+      value,
+    };
+    const others = (filters.attributeFilters ?? []).filter(
+      (_value, index) => index !== seed.replaces,
+    );
+    if (
+      changeAttributes({
+        attributeFilters: others.some((other) => sameFilter(other, filter))
+          ? others
+          : [...others, filter],
+      })
+    )
+      setDraft(undefined);
+  };
+  const queryDraft: QueryDraft | undefined = draft
+    ? {
+        name:
+          draft.seed.kind === "attribute"
+            ? attributeLabel(draft.seed.attribute)
+            : draft.seed.spanId
+              ? "span_id"
+              : "trace_id",
+        operators: (draft.seed.kind === "attribute"
+          ? operatorsFor(draft.seed.literal.type as LiteralType)
+          : (["eq"] as const)
+        ).map((value) => ({ value, label: OPERATOR_SYMBOLS[value]! })),
+        operator: draft.operator,
+        text: draft.text,
+        error: draft.error,
+        onOperator: (operator) => setDraft({ ...draft, operator, error: undefined }),
+        onText: (text) => setDraft({ ...draft, text, error: undefined }),
+        onApply: applyDraft,
+        onCancel: () => setDraft(undefined),
+      }
+    : undefined;
   /** Choices apply at once; typed text applies after a short pause. */
   const change = (
     field: keyof LogFilters,
@@ -357,7 +512,9 @@ export function LogsExplorer({
   const inspectedIndex =
     selectedRecord &&
     selection?.invocation === selectedRecord.invocation &&
-    data?.versionId === selectedRecord.versionId
+    data?.commitId === selectedRecord.commitId &&
+    data.versionId === selectedRecord.versionId &&
+    data.rows[selectedRecord.index]?.rowId === selectedRecord.rowId
       ? selectedRecord.index
       : undefined;
   const inspectedRow =
@@ -392,6 +549,19 @@ export function LogsExplorer({
       ? "The summary response was not recognized."
       : undefined;
   const [lines, setLines] = useState<LogLines>("one");
+  /**
+   * The windows the volume chart zoomed in from, innermost last, each with the window it
+   * zoomed into. Zooming out returns to the last only while that is still the searched
+   * window; any other window change makes the history stale and it is discarded.
+   */
+  const zoomHistory = useRef<
+    {
+      from: LogTimeWindow | undefined;
+      context: typeof windowContext;
+      to: LogTimeWindow;
+    }[]
+  >([]);
+  const inspector = useInspectorWidth();
   const results$ = useRef<HTMLDivElement>(null);
   /** Apply a facet or zoom immediately: a deliberate click is a new search. */
   const searchWith = (next: LogFilters, nextWindow: LogTimeWindow | undefined) => {
@@ -416,14 +586,17 @@ export function LogsExplorer({
     }
   };
   const inspect = (index: number | undefined, trigger?: HTMLElement) => {
-    if (index === undefined || !selection || !data) {
+    const row = index === undefined ? undefined : data?.rows[index];
+    if (index === undefined || !selection || !data || !row) {
       closeRecord();
       return;
     }
     if (trigger) recordTrigger.current = trigger as HTMLButtonElement;
     setSelectedRecord({
       invocation: selection.invocation,
+      commitId: data.commitId,
       versionId: data.versionId,
+      rowId: row.rowId,
       index,
     });
   };
@@ -446,6 +619,23 @@ export function LogsExplorer({
         ),
         0,
       ),
+    editAttributeFilter: (index) => {
+      const filter = filters.attributeFilters?.[index];
+      if (filter)
+        attributeActions.startFilter({
+          kind: "attribute",
+          attribute: filter.attribute,
+          literal: filter.value,
+          operator: filter.operator,
+          replaces: index,
+        });
+    },
+    removeAttributeFilter: (index) =>
+      changeAttributes({
+        attributeFilters: (filters.attributeFilters ?? []).filter(
+          (_value, position) => position !== index,
+        ),
+      }),
   });
   return (
     <section
@@ -456,7 +646,7 @@ export function LogsExplorer({
         Explore logs
       </h2>
       <form id={formId} className="query-row" onSubmit={submit} noValidate>
-        <QueryField tokens={tokens} onEdit={openFilters}>
+        <QueryField tokens={tokens} onEdit={openFilters} draft={queryDraft}>
           <input
             aria-label="Body contains"
             aria-description="Literal, case-sensitive text"
@@ -745,13 +935,31 @@ export function LogsExplorer({
           pending={summary.isPending}
           error={summaryError ? `Volume unavailable: ${summaryError}` : undefined}
           onZoom={(window) => {
+            zoomHistory.current.push({ from: timeWindow, context: windowContext, to: window });
             setWindowContext("zoom");
             setCorrelationNotes([]);
             searchWith(filters, window);
           }}
+          onZoomOut={() => {
+            const last = zoomHistory.current.at(-1);
+            if (last && timeWindow && sameWindow(last.to, timeWindow)) {
+              zoomHistory.current.pop();
+              setWindowContext(last.context);
+              searchWith(filters, last.from);
+              return;
+            }
+            zoomHistory.current = [];
+            setWindowContext("zoom");
+            setCorrelationNotes([]);
+            searchWith(filters, widened(selection.request, BigInt(Date.now()) * 1_000_000n));
+          }}
         />
       ) : null}
-      <div className="log-workspace" data-inspecting={inspectedRow !== undefined}>
+      <div
+        className="log-workspace"
+        data-inspecting={inspectedRow !== undefined}
+        style={inspector.style}
+      >
         <LogFacets
           summary={selection ? summaryData : undefined}
           pending={selection ? summary.isPending : autoSearch !== undefined}
@@ -857,7 +1065,7 @@ export function LogsExplorer({
                 </div>
               ) : (
                 <LogTable
-                  key={`${selection.invocation}:${data.versionId}`}
+                  key={`${selection.invocation}:${data.commitId}:${data.versionId}`}
                   rows={data.rows}
                   lines={lines}
                   caption={
@@ -867,12 +1075,14 @@ export function LogsExplorer({
                   }
                   inspected={inspectedIndex}
                   onInspect={inspect}
+                  attributeColumns={selection.request.attributeColumns ?? []}
+                  onRemoveColumn={attributeActions.toggleColumn}
                 />
               )}
             </>
           ) : null}
         </div>
-        {inspectedRow && inspectedIndex !== undefined && data ? (
+        {inspectedRow && inspectedIndex !== undefined && selection && data ? (
           <aside
             className="log-record-inspector"
             id="log-record-inspector"
@@ -889,6 +1099,11 @@ export function LogsExplorer({
               }
             }}
           >
+            <InspectorResizeHandle
+              width={inspector.width}
+              onResize={inspector.setWidth}
+              onCommit={inspector.save}
+            />
             <div className="log-inspector-heading">
               <LogSeverity row={inspectedRow} />
               <h3 id="log-record-heading" ref={recordHeading} tabIndex={-1}>
@@ -928,11 +1143,18 @@ export function LogsExplorer({
                 ✕
               </Button>
             </div>
-            <LogRecordDetails
-              row={inspectedRow}
-              resourceColumns={data.resourceColumns}
-              onTraceSelected={onTraceSelected}
-            />
+            {isVisible ? (
+              <LogRecordPanel
+                key={`${selection.invocation}:${data.commitId}:${data.versionId}:${inspectedRow.rowId}`}
+                runtime={runtime}
+                sinkId={sink.id}
+                invocation={selection.invocation}
+                snapshot={data}
+                row={inspectedRow}
+                onTraceSelected={onTraceSelected}
+                attributeActions={attributeActions}
+              />
+            ) : null}
           </aside>
         ) : null}
       </div>
@@ -1033,7 +1255,8 @@ export function LogsExplorer({
 function summaryRequest(
   request: Objects.O11ySearchLogsRequest,
 ): Objects.O11ySummarizeLogsRequest {
-  const { limit: _limit, ...filters } = request;
+  // Summaries count matching records; returned columns do not apply.
+  const { limit: _limit, attributeColumns: _columns, ...filters } = request;
   return filters;
 }
 
@@ -1065,6 +1288,24 @@ function LogResultsSkeleton() {
 
 const skeletonWidths = ["72%", "54%", "81%", "63%", "47%", "76%", "58%", "69%", "51%", "79%", "61%", "44%"];
 
+const sameWindow = (a: LogTimeWindow, b: LogTimeWindow) =>
+  a.startTimeUnixNano === b.startTimeUnixNano && a.endTimeUnixNano === b.endTimeUnixNano;
+
+/** Twice the span around the same center, shifted back so it does not end after `now`. */
+export function widened(window: LogTimeWindow, now: bigint): LogTimeWindow {
+  const start = BigInt(window.startTimeUnixNano);
+  const end = BigInt(window.endTimeUnixNano);
+  const span = end - start;
+  let to = end + span / 2n;
+  const latest = now > end ? now : end;
+  if (to > latest) to = latest;
+  const from = to - span * 2n;
+  return {
+    startTimeUnixNano: (from < 0n ? 0n : from).toString(),
+    endTimeUnixNano: to.toString(),
+  };
+}
+
 function compactLogWindow(window: LogTimeWindow): string {
   const start = windowBound(window.startTimeUnixNano);
   const end = windowBound(window.endTimeUnixNano);
@@ -1093,6 +1334,8 @@ function filterTokens(
   edit: {
     change: (field: keyof LogFilters, value: string) => void;
     removeResourceFilter: (index: number) => void;
+    removeAttributeFilter: (index: number) => void;
+    editAttributeFilter: (index: number) => void;
   },
 ): QueryToken[] {
   const tokens: QueryToken[] = [];
@@ -1139,6 +1382,16 @@ function filterTokens(
       clear: () => edit.removeResourceFilter(index),
     }),
   );
+  (filters.attributeFilters ?? []).forEach((filter, index) =>
+    tokens.push({
+      id: `attribute-${index}`,
+      name: attributeLabel(filter.attribute),
+      operator: OPERATOR_SYMBOLS[filter.operator] ?? filter.operator,
+      value: literalText(filter.value),
+      clear: () => edit.removeAttributeFilter(index),
+      edit: () => edit.editAttributeFilter(index),
+    }),
+  );
   if (filters.limit !== initialFilters.limit)
     tokens.push({
       id: "limit",
@@ -1160,133 +1413,3 @@ function countAdvancedFilters(filters: LogFilters): number {
 }
 
 
-function LogRecordDetails({
-  row,
-  onTraceSelected,
-  resourceColumns,
-}: {
-  row: Objects.O11yLogRow;
-  resourceColumns: Objects.O11yLogResourceColumn[];
-  onTraceSelected?: (id: string) => void;
-}) {
-  const [copied, setCopied] = useState<string>();
-  const time = bestLogTime(row);
-  return (
-    <div className="log-record-body">
-      <p className="log-record-meta">
-        {time.kind === "known" ? (
-          <span>
-            {timestamp(time.unixNano)} · {time.source.toLowerCase()} time
-          </span>
-        ) : null}
-        {row.serviceName != null ? (
-          <span>
-            Service <code>{JSON.stringify(row.serviceName)}</code>
-          </span>
-        ) : null}
-      </p>
-      <h4 className="sr-only">Message</h4>
-      <pre className="log-record-message">
-        <LogMessage text={row.bodyText} />
-      </pre>
-      <div className="inline-actions">
-        {onTraceSelected &&
-        /^[0-9a-f]{32}$/i.test(row.traceId) &&
-        !/^0+$/.test(row.traceId) ? (
-          <Button
-            className="log-trace-action"
-            size="sm"
-            variant="secondary"
-            aria-label={`Open trace ${row.traceId}`}
-            onClick={() => onTraceSelected(row.traceId)}
-          >
-            Open trace
-          </Button>
-        ) : null}
-        <Button
-          size="sm"
-          variant="ghost"
-          onClick={() => {
-            void navigator.clipboard
-              ?.writeText(JSON.stringify(row, null, 2))
-              .then(
-                () => setCopied("Record JSON copied."),
-                () => setCopied("Clipboard unavailable."),
-              );
-          }}
-        >
-          Copy JSON
-        </Button>
-        {copied ? <span role="status" className="hint">{copied}</span> : null}
-      </div>
-      <h4>Record fields</h4>
-      <dl className="log-fields">
-        <dt>Event time</dt>
-        <dd>
-          {timestamp(row.timeUnixNano)} · {row.timeUnixNano} ns
-        </dd>
-        <dt>Observed time</dt>
-        <dd>
-          {timestamp(row.observedTimeUnixNano)} · {row.observedTimeUnixNano}{" "}
-          ns
-        </dd>
-        <dt>Ingested time</dt>
-        <dd>
-          {timestamp(row.ingestedAtUnixNano)} · {row.ingestedAtUnixNano} ns
-        </dd>
-        <dt>Severity number</dt>
-        <dd>{row.severityNumber}</dd>
-        {row.eventName ? (
-          <>
-            <dt>Event</dt>
-            <dd>{row.eventName}</dd>
-          </>
-        ) : null}
-        {row.traceId ? (
-          <>
-            <dt>Trace ID</dt>
-            <dd>{row.traceId}</dd>
-          </>
-        ) : null}
-        {row.spanId ? (
-          <>
-            <dt>Span ID</dt>
-            <dd>{row.spanId}</dd>
-          </>
-        ) : null}
-        <dt>Flags</dt>
-        <dd>{row.flags}</dd>
-        <dt>Record sink revision</dt>
-        <dd>{row.sinkRevision}</dd>
-      </dl>
-      {resourceColumns.length ? (
-        <details open>
-          <summary>Native resource values</summary>
-          <p className="hint">
-            Stored native values at this snapshot. Null can reflect a
-            missing/non-string attribute, an earlier revision or unfilled
-            data; it does not establish backfill coverage. Existing adopted
-            columns can contain older values unrelated to the current
-            definition.
-          </p>
-          <dl className="log-fields">
-            {resourceColumns.map((column) => (
-              <div key={column.columnName}>
-                <dt title={column.columnName}>{column.attributeKey}</dt>
-                <dd>
-                  <code style={{ whiteSpace: "pre-wrap" }}>
-                    {Object.hasOwn(row.resourceValues, column.columnName)
-                      ? row.resourceValues[column.columnName] === null
-                        ? "null"
-                        : JSON.stringify(row.resourceValues[column.columnName])
-                      : "Value not returned"}
-                  </code>
-                </dd>
-              </div>
-            ))}
-          </dl>
-        </details>
-      ) : null}
-    </div>
-  );
-}

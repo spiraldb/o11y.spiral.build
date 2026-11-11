@@ -146,3 +146,52 @@
 .query-time select option {
   background: var(--sp-surface);
 }
+
+/* A filter being composed: key, operator and value, with apply and discard. */
+.query-draft {
+  gap: 4px;
+  padding-left: 8px;
+  border-color: var(--sp-accent, var(--sp-ink-muted));
+}
+.query-draft[data-invalid] {
+  border-color: var(--sp-status-error);
+}
+.query-draft select,
+.query-draft input {
+  height: 20px;
+  padding: 0 4px;
+  border: 1px solid var(--sp-line);
+  border-radius: 2px;
+  background: var(--sp-surface);
+  color: var(--sp-ink);
+  font: inherit;
+}
+.query-draft input {
+  min-width: 4ch;
+}
+.query-draft-apply {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 2px;
+  background: none;
+  color: var(--sp-ink-muted);
+  cursor: pointer;
+}
+.query-draft-apply svg {
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.query-draft-apply:hover {
+  color: var(--sp-ink);
+  background: var(--sp-surface-hover);
+}

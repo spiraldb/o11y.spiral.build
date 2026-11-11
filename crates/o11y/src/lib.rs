@@ -12,13 +12,14 @@ use o11y_api::objects::{
     AlertRule, AlertRuleEvaluationResponse, AlertRuleId, AlertRulesResponse,
     ConfigureLogResourceColumnRequest, CreateAlertRuleRequest, CreateSinkRequest,
     DeleteAlertRuleRequest, DescribeMetricRequest, DiscoverMetricNamesRequest,
-    DiscoverMetricNamesResponse, EnableMetricsRequest, EnableTracesRequest, HealthResponse,
-    HealthStatus, ListSinksRequest, LogResourceColumnsResponse, LookupTraceRequest,
-    MetricDefinitionResponse, O11yError, PreviewAlertRuleRequest, PreviewAlertRuleResponse,
-    QueryMetricInstantRequest, QueryMetricInstantResponse, QueryMetricRangeRequest,
-    QueryMetricRangeResponse, SearchLogsRequest, SearchLogsResponse, SearchMetricPointsRequest,
-    SearchMetricPointsResponse, SearchTracesRequest, SearchTracesResponse, Sink, SinkId, SinkPage,
-    SummarizeLogsRequest, SummarizeLogsResponse, UpdateAlertRuleRequest, UpdateSinkRequest,
+    DiscoverMetricNamesResponse, EnableMetricsRequest, EnableTracesRequest, GetLogOtlpRequest,
+    GetLogOtlpResponse, HealthResponse, HealthStatus, ListSinksRequest, LogResourceColumnsResponse,
+    LookupTraceRequest, MetricDefinitionResponse, O11yError, PreviewAlertRuleRequest,
+    PreviewAlertRuleResponse, QueryMetricInstantRequest, QueryMetricInstantResponse,
+    QueryMetricRangeRequest, QueryMetricRangeResponse, SearchLogsRequest, SearchLogsResponse,
+    SearchMetricPointsRequest, SearchMetricPointsResponse, SearchTracesRequest,
+    SearchTracesResponse, Sink, SinkId, SinkPage, SummarizeLogsRequest, SummarizeLogsResponse,
+    UpdateAlertRuleRequest, UpdateSinkRequest,
 };
 use o11y_api::server;
 use spiral_contract::auth::AuthHeader;
@@ -185,6 +186,14 @@ impl O11yApi for Application {
         _: AuthHeader,
         _: ListSinksRequest,
     ) -> Result<SinkPage, CallError<O11yError>> {
+        Err(O11yError::Unavailable {}.into())
+    }
+    async fn get_log_otlp(
+        &self,
+        _: AuthHeader,
+        _: SinkId,
+        _: GetLogOtlpRequest,
+    ) -> Result<GetLogOtlpResponse, CallError<O11yError>> {
         Err(O11yError::Unavailable {}.into())
     }
     async fn search_logs(

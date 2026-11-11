@@ -1,4 +1,5 @@
 //! Delegated resource API implementation. Generated contracts own every wire object.
+mod log_attributes;
 mod log_columns;
 mod log_summary;
 use std::ops::Deref;
@@ -13,31 +14,32 @@ use o11y_api::objects::{
     ConfigureLogResourceColumnRequest, CreateAlertRuleRequest, CreateSinkRequest,
     DeleteAlertRuleRequest, DescribeMetricRequest, DiscoverMetricNamesRequest,
     DiscoverMetricNamesResponse, EditableSinkLifecycle, EnableMetricsRequest, EnableTracesRequest,
-    Float64Bits, HealthResponse, HealthStatus, ListSinksRequest, LogOrder, LogResourceColumn,
-    LogResourceColumnsResponse, LogRow, LogTruncation, LogsBinding as WireLogsBinding,
-    LookupTraceRequest, MetricDefinitionResponse, MetricFamily, MetricOrder, MetricPoint,
-    MetricTruncation, MetricsDestination, O11yError, PreviewAlertRuleRequest,
-    PreviewAlertRuleResponse, QueryMetricInstantRequest, QueryMetricInstantResponse,
-    QueryMetricRangeRequest, QueryMetricRangeResponse, SearchLogsRequest, SearchLogsResponse,
-    SearchMetricPointsRequest, SearchMetricPointsResponse, SearchTracesRequest,
-    SearchTracesResponse, Sink, SinkId, SinkLifecycle as WireLifecycle, SinkPage, SpanRow,
-    SummarizeLogsRequest, SummarizeLogsResponse, TraceDestination, TraceOrder, TraceTruncation,
-    UpdateAlertRuleRequest, UpdateSinkRequest,
+    Float64Bits, GetLogOtlpRequest, GetLogOtlpResponse, HealthResponse, HealthStatus,
+    ListSinksRequest, LogOrder, LogResourceColumn, LogResourceColumnsResponse, LogRow,
+    LogTruncation, LogsBinding as WireLogsBinding, LookupTraceRequest, MetricDefinitionResponse,
+    MetricFamily, MetricOrder, MetricPoint, MetricTruncation, MetricsDestination, O11yError,
+    PreviewAlertRuleRequest, PreviewAlertRuleResponse, QueryMetricInstantRequest,
+    QueryMetricInstantResponse, QueryMetricRangeRequest, QueryMetricRangeResponse,
+    SearchLogsRequest, SearchLogsResponse, SearchMetricPointsRequest, SearchMetricPointsResponse,
+    SearchTracesRequest, SearchTracesResponse, Sink, SinkId, SinkLifecycle as WireLifecycle,
+    SinkPage, SpanRow, SummarizeLogsRequest, SummarizeLogsResponse, TraceDestination, TraceOrder,
+    TraceTruncation, UpdateAlertRuleRequest, UpdateSinkRequest,
 };
 use o11y_auth::{DelegatedAuthError, DelegatedAuthenticator, DelegatedContext};
 use o11y_model::{
-    ContractVersion, CurrentSink, DomainError, LOGS_PROCESSOR_V1, ProcessingRevision, Signal,
-    SignalDestination, SinkLifecycle, SinkReference, SinkRevision, SinkSnapshot, TableId,
-    VersionId, WorkloadId,
+    ContractVersion, CurrentSink, DomainError, LOGS_PROCESSOR_V1, ProcessingRevision,
+    ProjectCommitId, Signal, SignalDestination, SinkLifecycle, SinkReference, SinkRevision,
+    SinkSnapshot, TableId, VersionId, WorkloadId,
 };
 use o11y_query::QueryHost;
 use o11y_state::{LogsBinding, NamedSink, PostgresSinkDatabase};
 use o11y_storage::{
-    LogSearchLimit, MetricPointRow, MetricSearchLimit, MetricSelection, ResourceStringFilter,
-    SearchLogsRequest as DomainSearchRequest, SearchMetricsRequest as DomainMetricRequest,
-    SearchMetricsResult, SearchTracesRequest as DomainTraceRequest, SpiralLogsSearcher,
-    SpiralMetricsSearcher, SpiralTracesSearcher, SummarizeLogsRequest as DomainSummaryRequest,
-    TraceSearchLimit, TraceSelection, logs_schema, metrics_schema, traces_schema,
+    LogDetailError, LogSearchLimit, MetricPointRow, MetricSearchLimit, MetricSelection,
+    ResourceStringFilter, SearchLogsRequest as DomainSearchRequest,
+    SearchMetricsRequest as DomainMetricRequest, SearchMetricsResult,
+    SearchTracesRequest as DomainTraceRequest, SpiralLogsSearcher, SpiralMetricsSearcher,
+    SpiralTracesSearcher, SummarizeLogsRequest as DomainSummaryRequest, TraceSearchLimit,
+    TraceSelection, logs_schema, metrics_schema, read_log_detail, traces_schema,
 };
 use spiral::api::scandal::objects::ScandalError;
 use spiral::{Error as SdkError, PublishError, ScanOptions, Table};
@@ -49,6 +51,7 @@ use uuid::Uuid;
 type ApiResult<T> = Result<T, CallError<O11yError>>;
 type ControlResult<T> = Result<T, O11yError>;
 const MAX_SEARCH_BYTES: usize = 4 * 1024 * 1024;
+const MAX_LOG_OTLP_BYTES: usize = 4 * 1024 * 1024;
 // App-owned identities for the fixed storage::logs_schema and initial OTLP projection.
 // Change deliberately when those definitions change, not on each sink or retry.
 const LOGS_SCHEMA_V1: Uuid = Uuid::from_u128(0x914b1e43_7696_4dbb_9b65_6137b10f753c);
@@ -639,6 +642,66 @@ impl ControlPlane {
         }
         Ok(response)
     }
+    async fn get_log_otlp_inner(
+        &self,
+        auth: AuthHeader,
+        id: SinkId,
+        request: GetLogOtlpRequest,
+    ) -> ControlResult<GetLogOtlpResponse> {
+        let commit = ProjectCommitId::new(request.commit_id).map_err(|_| invalid())?;
+        let deadline = Instant::now() + Duration::from_secs(20);
+        timeout_at(deadline.into(), async {
+            let mut context = self.context(&auth).await?;
+            let (named, _) = self.load(&context, id).await?;
+            let sink = &named.sink.snapshot.reference.id;
+            context.admit_sink(sink)?;
+            let (binding, destination) = configuration(&named, Signal::Logs)?;
+            let project = context
+                .client()
+                .map_err(auth_error)?
+                .project(&binding.project_id)
+                .map_err(|_| unavailable())?;
+            // Resolve the configured path through Catalog. Arbor may know a prepared
+            // version even if the writer never published it.
+            let table = project
+                .snapshot_at(commit)
+                .table(&binding.path)
+                .await
+                .map_err(sdk_error)?;
+            let identity = table.identity();
+            if identity.resource_id != destination.table_id.0
+                || identity.version_id != request.version_id
+            {
+                return Err(not_found());
+            }
+
+            let detail = read_log_detail(&table, sink, request.row_id.0, deadline)
+                .await
+                .map_err(|error| match error {
+                    LogDetailError::NotFound => not_found(),
+                    LogDetailError::Unavailable => unavailable(),
+                    LogDetailError::DeadlineExceeded => O11yError::DeadlineExceeded {},
+                    LogDetailError::ResponseTooLarge => O11yError::QueryBudgetExceeded {},
+                })?;
+            let response = GetLogOtlpResponse {
+                record: detail.record,
+                resource: detail.resource,
+                scope: detail.scope,
+                resource_schema_url: detail.resource_schema_url,
+                scope_schema_url: detail.scope_schema_url,
+            };
+            if serde_json::to_vec(&response)
+                .map_err(|_| unavailable())?
+                .len()
+                > MAX_LOG_OTLP_BYTES
+            {
+                return Err(O11yError::QueryBudgetExceeded {});
+            }
+            Ok(response)
+        })
+        .await
+        .map_err(|_| O11yError::DeadlineExceeded {})?
+    }
     async fn search_logs_inner(
         &self,
         auth_header: AuthHeader,
@@ -703,6 +766,7 @@ impl ControlPlane {
                 resource_columns,
                 table_id: result.table_id.0,
                 version_id: result.version_id.0,
+                commit_id: result.catalog_commit_id.as_uuid(),
                 order: LogOrder::Stored,
                 rows: Vec::new(),
                 truncation: result.truncation.map(|value| match value {
@@ -715,8 +779,14 @@ impl ControlPlane {
                 .len();
             for row in result.rows {
                 let row = LogRow {
+                    row_id: row.row_id.into(),
                     sink_revision: SinkRevision(row.sink_revision.into()),
                     resource_values: row.resource_values,
+                    attribute_values: row
+                        .attribute_values
+                        .into_iter()
+                        .map(log_attributes::value)
+                        .collect(),
                     time_unix_nano: row.time_unix_nanos.into(),
                     observed_time_unix_nano: row.observed_time_unix_nanos.into(),
                     ingested_at_unix_nano: row.ingested_at_unix_nanos.into(),
@@ -1020,6 +1090,16 @@ impl O11yApi for ControlPlane {
             .await
             .map_err(Into::into)
     }
+    async fn get_log_otlp(
+        &self,
+        auth: AuthHeader,
+        id: SinkId,
+        request: GetLogOtlpRequest,
+    ) -> ApiResult<GetLogOtlpResponse> {
+        self.get_log_otlp_inner(auth, id, request)
+            .await
+            .map_err(Into::into)
+    }
     async fn search_logs(
         &self,
         auth: AuthHeader,
@@ -1215,6 +1295,8 @@ fn log_request(request: SearchLogsRequest) -> ControlResult<DomainSearchRequest>
                 value: filter.value,
             })
             .collect(),
+        attribute_filters: log_attributes::filters(request.attribute_filters)?,
+        attribute_columns: log_attributes::columns(request.attribute_columns)?,
         trace_id,
         span_id,
         max_rows: usize::try_from(request.limit.unwrap_or(200)).map_err(|_| invalid())?,

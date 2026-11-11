@@ -526,6 +526,8 @@ async fn verify(f: &Fixture, key: &str, run: &Path) -> Result<()> {
             .unwrap_or_default(),
         minimum_severity: None,
         body_contains: None,
+        attribute_filters: vec![],
+        attribute_columns: vec![],
         max_rows: 1,
         max_response_bytes: 16384,
         deadline: Instant::now() + Duration::from_secs(20),

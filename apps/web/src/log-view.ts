@@ -1,6 +1,7 @@
 import type { Objects } from "@o11y/api";
 import type { LogFilters } from "./logs.tsx";
 import { validateResourceFilters } from "./log-resource-filters.ts";
+import { parseAttributes } from "./log-attributes.ts";
 import { MAX_LOG_SEARCH_ROWS } from "./log-search-limits.ts";
 import { correlationIds, type LogTimeWindow } from "./log-correlation.ts";
 
@@ -10,7 +11,8 @@ type ViewTime =
   | { kind: "relative"; minutes: 15 | 60 | 360 | 1440 }
   | ({ kind: "fixed" } & LogTimeWindow);
 export interface LogView {
-  schemaVersion: 1 | 2;
+  /** Version 3 adds OTLP attribute columns and filters; plain views still export as 2. */
+  schemaVersion: 1 | 2 | 3;
   sinkId: string;
   filters: {
     serviceName?: string;
@@ -20,6 +22,8 @@ export interface LogView {
     bodyContains?: string;
     limit: number;
     resourceFilters?: Objects.O11yLogResourceFilter[];
+    attributeFilters?: Objects.O11yLogAttributeFilter[];
+    attributeColumns?: Objects.O11yLogAttributeRef[];
   };
   time: ViewTime;
 }
@@ -58,7 +62,7 @@ function nano(value: unknown): string {
 function validate(value: unknown, selectedSinkId: string): LogView {
   const view = object(value, ["schemaVersion", "sinkId", "filters", "time"]);
   if (
-    (view.schemaVersion !== 1 && view.schemaVersion !== 2) ||
+    (view.schemaVersion !== 1 && view.schemaVersion !== 2 && view.schemaVersion !== 3) ||
     typeof view.sinkId !== "string" ||
     !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(
       view.sinkId,
@@ -77,8 +81,16 @@ function validate(value: unknown, selectedSinkId: string): LogView {
     "minimumSeverity",
     "bodyContains",
     "limit",
-    ...(view.schemaVersion === 2 ? ["resourceFilters"] : []),
+    ...(view.schemaVersion !== 1 ? ["resourceFilters"] : []),
+    ...(view.schemaVersion === 3 ? ["attributeFilters", "attributeColumns"] : []),
   ]);
+  let attributes: ReturnType<typeof parseAttributes>;
+  try {
+    attributes = parseAttributes(filters.attributeColumns, filters.attributeFilters);
+  } catch {
+    invalid();
+  }
+  const { attributeColumns, attributeFilters } = attributes;
   let resourceFilters: Objects.O11yLogResourceFilter[] = [];
   if (filters.resourceFilters !== undefined) {
     if (
@@ -159,6 +171,8 @@ function validate(value: unknown, selectedSinkId: string): LogView {
       ...(bodyContains !== undefined ? { bodyContains } : {}),
       limit: filters.limit,
       ...(resourceFilters.length ? { resourceFilters } : {}),
+      ...(attributeFilters.length ? { attributeFilters } : {}),
+      ...(attributeColumns.length ? { attributeColumns } : {}),
     },
     time: checkedTime,
   };
@@ -186,9 +200,12 @@ export function exportLogView(
   timeWindow?: LogTimeWindow,
 ): string {
   const ids = correlationIds(filters.traceId ?? "", filters.spanId ?? "");
+  const usesAttributes = Boolean(
+    filters.attributeFilters?.length || filters.attributeColumns?.length,
+  );
   const view = validate(
     {
-      schemaVersion: 2,
+      schemaVersion: usesAttributes ? 3 : 2,
       sinkId,
       filters: {
         ...(filters.service !== undefined
@@ -201,6 +218,12 @@ export function exportLogView(
         limit: Number(filters.limit),
         ...(filters.resourceFilters?.length
           ? { resourceFilters: filters.resourceFilters }
+          : {}),
+        ...(filters.attributeFilters?.length
+          ? { attributeFilters: filters.attributeFilters }
+          : {}),
+        ...(filters.attributeColumns?.length
+          ? { attributeColumns: filters.attributeColumns }
           : {}),
       },
       time: timeWindow
@@ -229,6 +252,12 @@ export function logViewDraft(view: LogView): {
       limit: String(view.filters.limit),
       ...(view.filters.resourceFilters?.length
         ? { resourceFilters: view.filters.resourceFilters }
+        : {}),
+      ...(view.filters.attributeFilters?.length
+        ? { attributeFilters: view.filters.attributeFilters }
+        : {}),
+      ...(view.filters.attributeColumns?.length
+        ? { attributeColumns: view.filters.attributeColumns }
         : {}),
     },
     ...(view.time.kind === "fixed"

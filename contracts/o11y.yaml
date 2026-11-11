@@ -110,8 +110,44 @@ types:
     fields:
       columnName: string
       value: string
+  LogAttributeSource:
+    docs: The stored OTLP message whose attributes are read. record is LogRecord.attributes; resource is Resource.attributes and scope is InstrumentationScope.attributes, each absent when the record had no such message.
+    enum: [record, resource, scope]
+  LogAttributeRef:
+    docs: One exact, case-sensitive attribute key of at most 1024 UTF8 bytes. When a key repeats, the first occurrence in wire order is used, even when it has no scalar value.
+    fields:
+      source: LogAttributeSource
+      key: string
+  LogAttributeLiteral:
+    docs: A typed literal. It matches only a stored value of the same OTLP type, so the integer 200 does not match the string "200". Strings have at most 1024 UTF8 bytes. double is finite decimal text.
+    union:
+      string: string
+      int: int64
+      double: string
+      bool: boolean
+  LogAttributeOperator:
+    docs: How a stored value compares with the literal. Strings and booleans support eq and neq; integers and doubles support all six. Ordering is numeric.
+    enum: [eq, neq, lt, lte, gt, gte]
+  LogAttributeFilter:
+    docs: A comparison between the first stored value of an attribute and a typed literal, evaluated in the scan before result limits. Absent and non-scalar values, and values of another type, never match, including for neq.
+    fields:
+      attribute: LogAttributeRef
+      operator: LogAttributeOperator
+      value: LogAttributeLiteral
+  LogAttributeGap:
+    docs: absent means no attribute has the key, or the Resource is absent. non_scalar means the key holds an array, key/value list or empty value; inspect the record's OTLP form for it.
+    enum: [absent, non_scalar]
+  LogAttributeValue:
+    docs: The first stored value for a requested key, keeping its OTLP type. double is decimal text, or NaN, Infinity or -Infinity as in OTLP JSON. bytes is standard base64.
+    union:
+      string: string
+      int: int64
+      double: string
+      bool: boolean
+      bytes: string
+      gap: LogAttributeGap
   SearchLogsRequest:
-    docs: Search an inclusive start and exclusive end window using event time when nonzero, otherwise observed time, otherwise app ingestion time. Records with all three times zero are outside time-window searches; original timestamp fields are preserved. Text matching is literal and case sensitive. Optional traceId and spanId are exact nonzero hexadecimal IDs of 16 and 8 bytes; spanId requires traceId. An omitted serviceName is unconstrained, while an explicit empty string matches the present empty service name. The optional resourceFilters list accepts at most sixteen distinct configured column names and exact values of at most 1024 UTF8 bytes each. All filters precede result limits. Rows use stored order.
+    docs: Search an inclusive start and exclusive end window using event time when nonzero, otherwise observed time, otherwise app ingestion time. Records with all three times zero are outside time-window searches; original timestamp fields are preserved. Text matching is literal and case sensitive. Optional traceId and spanId are exact nonzero hexadecimal IDs of 16 and 8 bytes; spanId requires traceId. An omitted serviceName is unconstrained, while an explicit empty string matches the present empty service name. The optional resourceFilters list accepts at most sixteen distinct configured column names and exact values of at most 1024 UTF8 bytes each. attributeFilters (at most eight) are typed comparisons on OTLP attributes read from the stored record. attributeColumns (at most sixteen distinct references) are returned in each row's attributeValues, in request order. All filters precede result limits. Rows use stored order.
     fields:
       startTimeUnixNano: uint64
       endTimeUnixNano: uint64
@@ -119,14 +155,18 @@ types:
       minimumSeverity: optional<int32>
       bodyContains: optional<string>
       resourceFilters: optional<list<LogResourceFilter>>
+      attributeFilters: optional<list<LogAttributeFilter>>
+      attributeColumns: optional<list<LogAttributeRef>>
       traceId: optional<string>
       spanId: optional<string>
       limit: optional<int32>
   LogRow:
     docs: Stored native values at the response Table version. sinkRevision identifies the admitting configuration for this row; it can differ from the response's mapping revision. Resource values retain null and empty strings. Null is not a backfill-coverage or original-attribute provenance claim.
     fields:
+      rowId: uint64
       sinkRevision: SinkRevision
       resourceValues: map<optional<string>>
+      attributeValues: list<LogAttributeValue>
       timeUnixNano: uint64
       observedTimeUnixNano: uint64
       ingestedAtUnixNano: uint64
@@ -143,15 +183,30 @@ types:
   LogTruncation:
     enum: [rows, response_bytes]
   SearchLogsResponse:
-    docs: One exact immutable Table version and one retained sink mapping revision. Resource columns describe the configured native names returned in every row, not historical backfill coverage or the provenance of adopted existing values. Truncation describes rows omitted by result bounds; no total count or newest-first order is implied.
+    docs: One exact Catalog commit and immutable Table version, with one retained sink mapping revision. Resource columns describe the configured native names returned in every row, not historical backfill coverage or the provenance of adopted existing values. Truncation describes rows omitted by result bounds; no total count or newest-first order is implied.
     fields:
       sinkRevision: SinkRevision
       resourceColumns: list<LogResourceColumn>
       tableId: uuid
       versionId: uuid
+      commitId: uuid
       order: LogOrder
       rows: list<LogRow>
       truncation: optional<LogTruncation>
+  GetLogOtlpRequest:
+    docs: Select one search row by stable RowID at its exact published Catalog commit and Table version.
+    fields:
+      commitId: uuid
+      versionId: uuid
+      rowId: uint64
+  GetLogOtlpResponse:
+    docs: Known stored OTLP LogRecord, Resource and InstrumentationScope messages in OTLP JSON form, with their schema URLs. Absent Resource or Scope is omitted. A present empty message is an object. This is a single record with context, not the original export envelope.
+    fields:
+      record: json
+      resource: optional<json>
+      scope: optional<json>
+      resourceSchemaUrl: string
+      scopeSchemaUrl: string
   SummarizeLogsRequest:
     docs: Count records matching the same window and filters as SearchLogsRequest, without a row limit. bucketCount equal-width buckets cover the window, from 1 to 240 (default 60); each record is counted in the bucket of the log time used for window filtering. Inspection is bounded; truncation reports a partial summary over the records inspected before a bound.
     fields:
@@ -161,6 +216,7 @@ types:
       minimumSeverity: optional<int32>
       bodyContains: optional<string>
       resourceFilters: optional<list<LogResourceFilter>>
+      attributeFilters: optional<list<LogAttributeFilter>>
       traceId: optional<string>
       spanId: optional<string>
       bucketCount: optional<int32>
@@ -593,6 +649,15 @@ services:
         response: SearchLogsResponse
         paginationExemption: A bounded result window reports truncation explicitly; cursor pagination is a separate capability.
         errors: [Unauthenticated, NotFound, InvalidArgument, Unavailable, DeadlineExceeded]
+      get_log_otlp:
+        docs: Inspect one selected log with current delegated sink and Table read authority. Missing and hidden rows have the same response. The payload is bounded and oversized records fail with QueryBudgetExceeded.
+        method: POST
+        path: /api/sinks/{sink_id}/logs/otlp
+        pathParameters:
+          sink_id: SinkId
+        request: GetLogOtlpRequest
+        response: GetLogOtlpResponse
+        errors: [Unauthenticated, NotFound, InvalidArgument, QueryBudgetExceeded, Unavailable, DeadlineExceeded]
       summarize_logs:
         docs: Count a filtered window's records by time bucket and severity, with the most frequent service and configured resource-column values, from the sink's exact committed Table version using current delegated user authority.
         method: POST
