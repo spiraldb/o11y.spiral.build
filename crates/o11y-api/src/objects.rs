@@ -1792,7 +1792,7 @@ impl<'de> DeserializeStrict<'de> for LogAttributeValue {
     }
 }
 
-/// The most frequent values, highest count first, with otherCount records holding values not listed. complete is false when the number of distinct values exceeded the tracking bound; listed counts remain exact for the records inspected, and otherCount includes the untracked values.
+/// The most frequent values, highest count first, with otherCount records holding values not listed. complete is false when more than 1024 distinct values matched; listed values are then the most frequent of those counted and their counts can be low, while otherCount and the listed counts still sum to every matching record.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LogFacet {
     /// Contract field complete.
@@ -1800,7 +1800,7 @@ pub struct LogFacet {
     pub complete: bool,
     /// Contract field otherCount.
     #[serde(rename = "otherCount")]
-    pub other_count: u32,
+    pub other_count: SafeUnsignedLong,
     /// Contract field values.
     #[serde(rename = "values")]
     pub values: Vec<LogFacetValue>,
@@ -1813,7 +1813,7 @@ impl<'de> DeserializeStrict<'de> for LogFacet {
             #[serde(rename = "complete")]
             complete: Strict<bool>,
             #[serde(rename = "otherCount")]
-            other_count: Strict<u32>,
+            other_count: Strict<SafeUnsignedLong>,
             #[serde(rename = "values")]
             values: Strict<Vec<LogFacetValue>>,
         }
@@ -1831,7 +1831,7 @@ impl<'de> DeserializeStrict<'de> for LogFacet {
 pub struct LogFacetValue {
     /// Contract field count.
     #[serde(rename = "count")]
-    pub count: u32,
+    pub count: SafeUnsignedLong,
     /// Contract field value.
     #[serde(rename = "value")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1843,7 +1843,7 @@ impl<'de> DeserializeStrict<'de> for LogFacetValue {
         #[serde(deny_unknown_fields)]
         struct __Wire {
             #[serde(rename = "count")]
-            count: Strict<u32>,
+            count: Strict<SafeUnsignedLong>,
             #[serde(rename = "value")]
             #[serde(default)]
             value: Strict<Option<String>>,
@@ -2132,25 +2132,25 @@ impl<'de> DeserializeStrict<'de> for LogRow {
 pub struct LogSeverityCounts {
     /// Contract field debug.
     #[serde(rename = "debug")]
-    pub debug: u32,
+    pub debug: SafeUnsignedLong,
     /// Contract field error.
     #[serde(rename = "error")]
-    pub error: u32,
+    pub error: SafeUnsignedLong,
     /// Contract field fatal.
     #[serde(rename = "fatal")]
-    pub fatal: u32,
+    pub fatal: SafeUnsignedLong,
     /// Contract field info.
     #[serde(rename = "info")]
-    pub info: u32,
+    pub info: SafeUnsignedLong,
     /// Contract field trace.
     #[serde(rename = "trace")]
-    pub trace: u32,
+    pub trace: SafeUnsignedLong,
     /// Contract field unspecified.
     #[serde(rename = "unspecified")]
-    pub unspecified: u32,
+    pub unspecified: SafeUnsignedLong,
     /// Contract field warn.
     #[serde(rename = "warn")]
-    pub warn: u32,
+    pub warn: SafeUnsignedLong,
 }
 impl<'de> DeserializeStrict<'de> for LogSeverityCounts {
     fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
@@ -2158,19 +2158,19 @@ impl<'de> DeserializeStrict<'de> for LogSeverityCounts {
         #[serde(deny_unknown_fields)]
         struct __Wire {
             #[serde(rename = "debug")]
-            debug: Strict<u32>,
+            debug: Strict<SafeUnsignedLong>,
             #[serde(rename = "error")]
-            error: Strict<u32>,
+            error: Strict<SafeUnsignedLong>,
             #[serde(rename = "fatal")]
-            fatal: Strict<u32>,
+            fatal: Strict<SafeUnsignedLong>,
             #[serde(rename = "info")]
-            info: Strict<u32>,
+            info: Strict<SafeUnsignedLong>,
             #[serde(rename = "trace")]
-            trace: Strict<u32>,
+            trace: Strict<SafeUnsignedLong>,
             #[serde(rename = "unspecified")]
-            unspecified: Strict<u32>,
+            unspecified: Strict<SafeUnsignedLong>,
             #[serde(rename = "warn")]
-            warn: Strict<u32>,
+            warn: Strict<SafeUnsignedLong>,
         }
         let wire = __Wire::deserialize(deserializer)?;
         Ok(Self {
@@ -2181,50 +2181,6 @@ impl<'de> DeserializeStrict<'de> for LogSeverityCounts {
             trace: wire.trace.0,
             unspecified: wire.unspecified.0,
             warn: wire.warn.0,
-        })
-    }
-}
-
-/// LogSummaryTruncation contract value.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum LogSummaryTruncation {
-    /// A known contract value.
-    RowsInspected,
-    /// A known contract value.
-    Time,
-    /// A value introduced by a newer server.
-    Unknown(String),
-}
-impl Serialize for LogSummaryTruncation {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(match self {
-            Self::RowsInspected => "rows_inspected",
-            Self::Time => "time",
-            Self::Unknown(value) => value,
-        })
-    }
-}
-impl<'de> Deserialize<'de> for LogSummaryTruncation {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Ok(match String::deserialize(deserializer)?.as_str() {
-            "rows_inspected" => Self::RowsInspected,
-            "time" => Self::Time,
-            value => Self::Unknown(value.to_owned()),
-        })
-    }
-}
-impl<'de> DeserializeStrict<'de> for LogSummaryTruncation {
-    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        #[derive(Deserialize)]
-        enum __Known {
-            #[serde(rename = "rows_inspected")]
-            RowsInspected,
-            #[serde(rename = "time")]
-            Time,
-        }
-        Ok(match __Known::deserialize(deserializer)? {
-            __Known::RowsInspected => Self::RowsInspected,
-            __Known::Time => Self::Time,
         })
     }
 }
@@ -3993,7 +3949,7 @@ impl<'de> DeserializeStrict<'de> for SpanRow {
     }
 }
 
-/// Count records matching the same window and filters as SearchLogsRequest, without a row limit. bucketCount equal-width buckets cover the window, from 1 to 240 (default 60); each record is counted in the bucket of the log time used for window filtering. Inspection is bounded; truncation reports a partial summary over the records inspected before a bound.
+/// Count every record matching the same window and filters as SearchLogsRequest, without a row limit. bucketCount equal-width buckets cover the window, from 1 to 240 (default 60); each record is counted in the bucket of the log time used for window filtering. Counting runs in the scan; a request that cannot finish before its deadline fails rather than returning partial counts.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SummarizeLogsRequest {
     /// Contract field attributeFilters.
@@ -4085,7 +4041,7 @@ impl<'de> DeserializeStrict<'de> for SummarizeLogsRequest {
     }
 }
 
-/// Counts over one exact immutable Table version. matchedRows counts records inspected that matched every filter. With truncation, every count covers only the records inspected before the bound, in stored order, and is not an estimate of the full window.
+/// Exact counts over one immutable Table version. matchedRows counts every record that matched every filter.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SummarizeLogsResponse {
     /// Contract field bucketWidthNanos.
@@ -4096,7 +4052,7 @@ pub struct SummarizeLogsResponse {
     pub buckets: Vec<LogVolumeBucket>,
     /// Contract field matchedRows.
     #[serde(rename = "matchedRows")]
-    pub matched_rows: u32,
+    pub matched_rows: SafeUnsignedLong,
     /// Contract field resourceFacets.
     #[serde(rename = "resourceFacets")]
     pub resource_facets: Vec<LogResourceFacet>,
@@ -4112,10 +4068,6 @@ pub struct SummarizeLogsResponse {
     /// Contract field tableId.
     #[serde(rename = "tableId")]
     pub table_id: Uuid,
-    /// Contract field truncation.
-    #[serde(rename = "truncation")]
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub truncation: Option<LogSummaryTruncation>,
     /// Contract field versionId.
     #[serde(rename = "versionId")]
     pub version_id: Uuid,
@@ -4130,7 +4082,7 @@ impl<'de> DeserializeStrict<'de> for SummarizeLogsResponse {
             #[serde(rename = "buckets")]
             buckets: Strict<Vec<LogVolumeBucket>>,
             #[serde(rename = "matchedRows")]
-            matched_rows: Strict<u32>,
+            matched_rows: Strict<SafeUnsignedLong>,
             #[serde(rename = "resourceFacets")]
             resource_facets: Strict<Vec<LogResourceFacet>>,
             #[serde(rename = "services")]
@@ -4141,9 +4093,6 @@ impl<'de> DeserializeStrict<'de> for SummarizeLogsResponse {
             sink_revision: Strict<SinkRevision>,
             #[serde(rename = "tableId")]
             table_id: Strict<Uuid>,
-            #[serde(rename = "truncation")]
-            #[serde(default)]
-            truncation: Strict<Option<LogSummaryTruncation>>,
             #[serde(rename = "versionId")]
             version_id: Strict<Uuid>,
         }
@@ -4157,7 +4106,6 @@ impl<'de> DeserializeStrict<'de> for SummarizeLogsResponse {
             severities: wire.severities.0,
             sink_revision: wire.sink_revision.0,
             table_id: wire.table_id.0,
-            truncation: wire.truncation.0,
             version_id: wire.version_id.0,
         })
     }

@@ -46,11 +46,15 @@ inside the outer 30-second HTTP request bound.
 selects records with the same native predicates. It returns equal-width time buckets (1 to
 240, default 60) counted by OpenTelemetry severity range, overall severity counts, and the ten
 most frequent `service.name` and configured resource-column values with an `otherCount`.
-Each record is bucketed by the log time used for window filtering. A facet reports
-`complete: false` when more than 1,024 distinct values appeared; listed counts stay exact for
-the records inspected. The scan stops after one million matching records or ten seconds and
-reports `rows_inspected` or `time` truncation. A truncated summary covers only the records
-inspected before the bound, in stored order; it is not an estimate of the full window.
+Each record is bucketed by the log time used for window filtering. Counts are exact `uint64`
+totals over every matching record: each count is a grouped aggregate (Spiral scan `emit`)
+computed inside the scan, so no rows reach the app. The volume groups by bucket and severity
+range in one scan; each facet column groups in its own scan, and they run concurrently. A
+facet reports `complete: false` when more than 1,024 distinct values matched. Its listed
+values are then the most frequent of those the scan kept, and their counts can be low; the
+listed counts and `otherCount` still add up to every matching record. A summary that cannot
+finish within its 20-second deadline fails with `deadline_exceeded`; there are no partial
+summaries.
 
 ## Authority and visibility
 

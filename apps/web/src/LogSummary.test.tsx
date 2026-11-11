@@ -28,25 +28,25 @@ function summary(
     buckets: [
       {
         startTimeUnixNano: "5000",
-        counts: { ...base.severities, error: 0, info: 3 },
+        counts: { ...base.severities, error: "0", info: "3" },
       },
       {
         startTimeUnixNano: "6000",
-        counts: { ...base.severities, error: 9 },
+        counts: { ...base.severities, error: "9" },
       },
     ],
     services: {
       values: [
-        { value: "checkout", count: 9 },
-        { value: null, count: 3 },
+        { value: "checkout", count: "9" },
+        { value: null, count: "3" },
       ],
-      otherCount: 0,
+      otherCount: "0",
       complete: true,
     },
     resourceFacets: [
       {
         columnName: "attr_environment",
-        facet: { values: [{ value: "", count: 12 }], otherCount: 4, complete: false },
+        facet: { values: [{ value: "", count: "12" }], otherCount: "4", complete: false },
       },
     ],
     ...overrides,
@@ -121,7 +121,7 @@ it("applies a facet value as an exact filter and searches immediately", async ()
     { columnName: "attr_environment", value: "" },
   ]);
   expect(within(facets).getByText(/4 in other values/).textContent).toContain(
-    "more distinct values than tracked",
+    "more than 1,024 distinct values; listed counts can be low",
   );
 
   fireEvent.click(within(facets).getByTitle("Show Warn and more severe"));
@@ -234,10 +234,10 @@ it("widens a fixed window around its center when there is no zoom to return to",
   });
 });
 
-it("labels partial summaries and keeps search usable when counting fails", async () => {
-  const partial = explorer(summary({ truncation: "time" }));
-  show(partial.runtime);
-  expect(await screen.findByText(/Partial: counting stopped after 10 seconds/)).toBeTruthy();
+it("prints exact counts past the old row cap and keeps search usable when counting fails", async () => {
+  const large = explorer(summary({ matchedRows: "5000000000" }));
+  show(large.runtime);
+  expect(await screen.findByText("5,000,000,000 matching logs")).toBeTruthy();
   resetRuntimeFixtures();
   document.body.innerHTML = "";
 

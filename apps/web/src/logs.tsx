@@ -540,7 +540,7 @@ export function LogsExplorer({
   const summaryData =
     summary.data &&
     Array.isArray(summary.data.buckets) &&
-    typeof summary.data.matchedRows === "number"
+    typeof summary.data.matchedRows === "string"
       ? summary.data
       : undefined;
   const summaryError = summary.isError
