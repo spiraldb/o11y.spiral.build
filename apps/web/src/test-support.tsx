@@ -93,17 +93,25 @@ export function logResponse(
 export function summaryResponse(
   matched = 0,
 ): Objects.O11ySummarizeLogsResponse {
-  const none = { unspecified: 0, trace: 0, debug: 0, info: 0, warn: 0, error: 0, fatal: 0 };
+  const none = {
+    unspecified: "0",
+    trace: "0",
+    debug: "0",
+    info: "0",
+    warn: "0",
+    error: "0",
+    fatal: "0",
+  };
   return {
     sinkRevision: "1",
     tableId: sink.logsTableId,
     versionId: "00000000-0000-4000-8000-000000000003",
     bucketWidthNanos: "60000000000",
     buckets: [],
-    severities: { ...none, error: matched },
-    services: { values: [], otherCount: 0, complete: true },
+    severities: { ...none, error: String(matched) },
+    services: { values: [], otherCount: "0", complete: true },
     resourceFacets: [],
-    matchedRows: matched,
+    matchedRows: String(matched),
   };
 }
 export async function platformResponse(

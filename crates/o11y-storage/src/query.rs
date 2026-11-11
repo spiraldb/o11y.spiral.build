@@ -635,8 +635,7 @@ impl<'a> LogBatch<'a> {
 
 mod summary;
 pub use summary::{
-    LogFacetCounts, LogSeverityCounts, LogSummary, LogSummaryLimit, MAX_SUMMARY_BUCKETS,
-    MAX_SUMMARY_ROWS, SummarizeLogsRequest,
+    LogFacetCounts, LogSeverityCounts, LogSummary, MAX_SUMMARY_BUCKETS, SummarizeLogsRequest,
 };
 
 #[cfg(test)]

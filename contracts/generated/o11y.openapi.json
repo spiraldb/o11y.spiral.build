@@ -1258,16 +1258,26 @@
       },
       "o11y.LogFacet": {
         "additionalProperties": false,
-        "description": "The most frequent values, highest count first, with otherCount records holding values not listed. complete is false when the number of distinct values exceeded the tracking bound; listed counts remain exact for the records inspected, and otherCount includes the untracked values.",
+        "description": "The most frequent values, highest count first, with otherCount records holding values not listed. complete is false when more than 1024 distinct values matched; listed values are then the most frequent of those counted and their counts can be low, while otherCount and the listed counts still sum to every matching record.",
         "properties": {
           "complete": {
             "type": "boolean"
           },
           "otherCount": {
-            "format": "uint32",
-            "maximum": 4294967295,
-            "minimum": 0,
-            "type": "integer"
+            "anyOf": [
+              {
+                "pattern": "^[0-9]+$",
+                "type": "string"
+              },
+              {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            ],
+            "x-spiral-safelong": "uint64",
+            "x-spiral-safelong-output": "string",
+            "x-spiral-wire-type": "uint64"
           },
           "values": {
             "items": {
@@ -1289,10 +1299,20 @@
         "description": "An exact stored string value and its record count. A null value means the stored value was null.",
         "properties": {
           "count": {
-            "format": "uint32",
-            "maximum": 4294967295,
-            "minimum": 0,
-            "type": "integer"
+            "anyOf": [
+              {
+                "pattern": "^[0-9]+$",
+                "type": "string"
+              },
+              {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            ],
+            "x-spiral-safelong": "uint64",
+            "x-spiral-safelong-output": "string",
+            "x-spiral-wire-type": "uint64"
           },
           "value": {
             "anyOf": [
@@ -1560,46 +1580,116 @@
         "description": "Record counts by OpenTelemetry severity range. unspecified counts severity number 0 and values outside 1 to 24.",
         "properties": {
           "debug": {
-            "format": "uint32",
-            "maximum": 4294967295,
-            "minimum": 0,
-            "type": "integer"
+            "anyOf": [
+              {
+                "pattern": "^[0-9]+$",
+                "type": "string"
+              },
+              {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            ],
+            "x-spiral-safelong": "uint64",
+            "x-spiral-safelong-output": "string",
+            "x-spiral-wire-type": "uint64"
           },
           "error": {
-            "format": "uint32",
-            "maximum": 4294967295,
-            "minimum": 0,
-            "type": "integer"
+            "anyOf": [
+              {
+                "pattern": "^[0-9]+$",
+                "type": "string"
+              },
+              {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            ],
+            "x-spiral-safelong": "uint64",
+            "x-spiral-safelong-output": "string",
+            "x-spiral-wire-type": "uint64"
           },
           "fatal": {
-            "format": "uint32",
-            "maximum": 4294967295,
-            "minimum": 0,
-            "type": "integer"
+            "anyOf": [
+              {
+                "pattern": "^[0-9]+$",
+                "type": "string"
+              },
+              {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            ],
+            "x-spiral-safelong": "uint64",
+            "x-spiral-safelong-output": "string",
+            "x-spiral-wire-type": "uint64"
           },
           "info": {
-            "format": "uint32",
-            "maximum": 4294967295,
-            "minimum": 0,
-            "type": "integer"
+            "anyOf": [
+              {
+                "pattern": "^[0-9]+$",
+                "type": "string"
+              },
+              {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            ],
+            "x-spiral-safelong": "uint64",
+            "x-spiral-safelong-output": "string",
+            "x-spiral-wire-type": "uint64"
           },
           "trace": {
-            "format": "uint32",
-            "maximum": 4294967295,
-            "minimum": 0,
-            "type": "integer"
+            "anyOf": [
+              {
+                "pattern": "^[0-9]+$",
+                "type": "string"
+              },
+              {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            ],
+            "x-spiral-safelong": "uint64",
+            "x-spiral-safelong-output": "string",
+            "x-spiral-wire-type": "uint64"
           },
           "unspecified": {
-            "format": "uint32",
-            "maximum": 4294967295,
-            "minimum": 0,
-            "type": "integer"
+            "anyOf": [
+              {
+                "pattern": "^[0-9]+$",
+                "type": "string"
+              },
+              {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            ],
+            "x-spiral-safelong": "uint64",
+            "x-spiral-safelong-output": "string",
+            "x-spiral-wire-type": "uint64"
           },
           "warn": {
-            "format": "uint32",
-            "maximum": 4294967295,
-            "minimum": 0,
-            "type": "integer"
+            "anyOf": [
+              {
+                "pattern": "^[0-9]+$",
+                "type": "string"
+              },
+              {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            ],
+            "x-spiral-safelong": "uint64",
+            "x-spiral-safelong-output": "string",
+            "x-spiral-wire-type": "uint64"
           }
         },
         "required": [
@@ -1613,14 +1703,6 @@
         ],
         "type": "object",
         "x-spiral-kind": "object"
-      },
-      "o11y.LogSummaryTruncation": {
-        "enum": [
-          "rows_inspected",
-          "time"
-        ],
-        "type": "string",
-        "x-spiral-kind": "enum"
       },
       "o11y.LogTruncation": {
         "enum": [
@@ -3196,7 +3278,7 @@
       },
       "o11y.SummarizeLogsRequest": {
         "additionalProperties": false,
-        "description": "Count records matching the same window and filters as SearchLogsRequest, without a row limit. bucketCount equal-width buckets cover the window, from 1 to 240 (default 60); each record is counted in the bucket of the log time used for window filtering. Inspection is bounded; truncation reports a partial summary over the records inspected before a bound.",
+        "description": "Count every record matching the same window and filters as SearchLogsRequest, without a row limit. bucketCount equal-width buckets cover the window, from 1 to 240 (default 60); each record is counted in the bucket of the log time used for window filtering. Counting runs in the scan; a request that cannot finish before its deadline fails rather than returning partial counts.",
         "properties": {
           "attributeFilters": {
             "anyOf": [
@@ -3332,7 +3414,7 @@
       },
       "o11y.SummarizeLogsResponse": {
         "additionalProperties": false,
-        "description": "Counts over one exact immutable Table version. matchedRows counts records inspected that matched every filter. With truncation, every count covers only the records inspected before the bound, in stored order, and is not an estimate of the full window.",
+        "description": "Exact counts over one immutable Table version. matchedRows counts every record that matched every filter.",
         "properties": {
           "bucketWidthNanos": {
             "anyOf": [
@@ -3357,10 +3439,20 @@
             "type": "array"
           },
           "matchedRows": {
-            "format": "uint32",
-            "maximum": 4294967295,
-            "minimum": 0,
-            "type": "integer"
+            "anyOf": [
+              {
+                "pattern": "^[0-9]+$",
+                "type": "string"
+              },
+              {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            ],
+            "x-spiral-safelong": "uint64",
+            "x-spiral-safelong-output": "string",
+            "x-spiral-wire-type": "uint64"
           },
           "resourceFacets": {
             "items": {
@@ -3380,16 +3472,6 @@
           "tableId": {
             "format": "uuid",
             "type": "string"
-          },
-          "truncation": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/o11y.LogSummaryTruncation"
-              },
-              {
-                "type": "null"
-              }
-            ]
           },
           "versionId": {
             "format": "uuid",

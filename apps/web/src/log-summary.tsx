@@ -6,29 +6,32 @@ import type { LogTimeWindow } from "./log-correlation.ts";
 
 type Counts = Objects.O11yLogSeverityCounts;
 
+/** A wire uint64 count as a number: exact for any count below 2^53. */
+const n = (count: string) => Number(count);
+
 /** Stacked from the bottom: the most severe first, so errors stay visible in small bars. */
 const bands = [
   {
     key: "error",
     label: "Error",
-    count: (c: Counts) => c.error + c.fatal,
+    count: (c: Counts) => n(c.error) + n(c.fatal),
   },
-  { key: "warn", label: "Warn", count: (c: Counts) => c.warn },
-  { key: "info", label: "Info", count: (c: Counts) => c.info },
+  { key: "warn", label: "Warn", count: (c: Counts) => n(c.warn) },
+  { key: "info", label: "Info", count: (c: Counts) => n(c.info) },
   {
     key: "other",
     label: "Other",
-    count: (c: Counts) => c.debug + c.trace + c.unspecified,
+    count: (c: Counts) => n(c.debug) + n(c.trace) + n(c.unspecified),
   },
 ] as const;
 
 export const severityFacet = [
-  { label: "Fatal", minimum: 21, count: (c: Counts) => c.fatal },
-  { label: "Error", minimum: 17, count: (c: Counts) => c.error },
-  { label: "Warn", minimum: 13, count: (c: Counts) => c.warn },
-  { label: "Info", minimum: 9, count: (c: Counts) => c.info },
-  { label: "Debug", minimum: 5, count: (c: Counts) => c.debug },
-  { label: "Trace", minimum: 1, count: (c: Counts) => c.trace },
+  { label: "Fatal", minimum: 21, count: (c: Counts) => n(c.fatal) },
+  { label: "Error", minimum: 17, count: (c: Counts) => n(c.error) },
+  { label: "Warn", minimum: 13, count: (c: Counts) => n(c.warn) },
+  { label: "Info", minimum: 9, count: (c: Counts) => n(c.info) },
+  { label: "Debug", minimum: 5, count: (c: Counts) => n(c.debug) },
+  { label: "Trace", minimum: 1, count: (c: Counts) => n(c.trace) },
 ] as const;
 
 function total(c: Counts): number {
@@ -42,17 +45,6 @@ function clock(unixNano: bigint): string {
 
 function day(unixNano: bigint): string {
   return new Date(Number(unixNano / 1_000_000n)).toISOString().slice(5, 10);
-}
-
-export function truncationText(
-  truncation: Objects.O11ySummarizeLogsResponse["truncation"],
-): string | undefined {
-  if (truncation === "rows_inspected")
-    return "Partial: counts cover the first 1,000,000 matching records in stored order.";
-  if (truncation === "time")
-    return "Partial: counting stopped after 10 seconds; counts cover the records read so far.";
-  if (truncation) return "Partial: a summary bound was reached.";
-  return undefined;
 }
 
 /** Wall-clock time of day, to the second; with the date when the window spans days. */
@@ -110,7 +102,6 @@ export function LogVolume({
   const width = BigInt(summary?.bucketWidthNanos ?? "1");
   const spansDays = end - start > 86_400_000_000_000n - 1n;
   const ticks = [0n, 1n, 2n, 3n, 4n].map((part) => start + ((end - start) * part) / 4n);
-  const partial = truncationText(summary?.truncation);
   const bounds = (index: number) => {
     const from = BigInt(buckets[index]!.startTimeUnixNano);
     return { from, to: from + width > end ? end : from + width };
@@ -198,7 +189,7 @@ export function LogVolume({
   const interactive = buckets.length > 0;
   const selected = drag?.moved ? rangeOf(drag.anchor, drag.at) : undefined;
   let readoutShown = false;
-  let note: string = error ?? partial ?? (summary ? "Drag to zoom in, double-click to zoom out" : "");
+  let note: string = error ?? (summary ? "Drag to zoom in, double-click to zoom out" : "");
   if (selected) {
     const from = BigInt(selected.startTimeUnixNano);
     const to = BigInt(selected.endTimeUnixNano);
@@ -216,7 +207,7 @@ export function LogVolume({
       <div className="log-volume-head">
         <strong>
           {summary
-            ? `${summary.matchedRows.toLocaleString()} matching ${summary.matchedRows === 1 ? "log" : "logs"}`
+            ? `${n(summary.matchedRows).toLocaleString()} matching ${summary.matchedRows === "1" ? "log" : "logs"}`
             : pending
               ? "Counting logs…"
               : "Log volume"}
@@ -373,7 +364,7 @@ function FacetValues({
       {otherCount ? (
         <p className="log-facet-other">
           {otherCount.toLocaleString()} in other values
-          {complete ? "" : " (more distinct values than tracked)"}
+          {complete ? "" : " (more than 1,024 distinct values; listed counts can be low)"}
         </p>
       ) : null}
     </>
@@ -427,7 +418,7 @@ export function LogFacets({
         )}
       </aside>
     );
-  const matched = summary.matchedRows;
+  const matched = n(summary.matchedRows);
   return (
     <aside className="log-facets" aria-label="Field values">
       <section>
@@ -469,9 +460,9 @@ export function LogFacets({
           values={summary.services.values.map((item) => ({
             ...facetLabel(item.value),
             value: item.value ?? null,
-            count: item.count,
+            count: n(item.count),
           }))}
-          otherCount={summary.services.otherCount}
+          otherCount={n(summary.services.otherCount)}
           complete={summary.services.complete}
           matched={matched}
           selected={service}
@@ -491,9 +482,9 @@ export function LogFacets({
               values={facet.facet.values.map((item) => ({
                 ...facetLabel(item.value),
                 value: item.value ?? null,
-                count: item.count,
+                count: n(item.count),
               }))}
-              otherCount={facet.facet.otherCount}
+              otherCount={n(facet.facet.otherCount)}
               complete={facet.facet.complete}
               matched={matched}
               selected={

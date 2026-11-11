@@ -1,27 +1,27 @@
-//! Bounded log counts for the explorer's volume chart and value facets. A summary uses the
+//! Exact log counts for the explorer's volume chart and value facets. A summary uses the
 //! same native predicates and delegated authority as search, so it counts exactly the records
-//! a search of the same window would select. Counts are exact for the records inspected;
-//! inspection bounds are reported, never extrapolated.
-use std::collections::HashMap;
+//! a search of the same window would select. Counting runs inside the scan as grouped
+//! aggregates over every matching record; no rows are returned to the app.
+use arrow_array::{BooleanArray, StringViewArray, UInt8Array};
+use spiral::Table;
+use spiral::case_when;
+use spiral::emit::{Aggregate, Emit, OTHER_COLUMN, ROWS_COLUMN};
+use vortex_array::expr::{Expression as VortexExpression, binary, lt_eq};
+use vortex_array::scalar_fn::fns::operators::Operator;
 
 use super::*;
 
 /// Most buckets one summary returns.
 pub const MAX_SUMMARY_BUCKETS: usize = 240;
-/// Most matching records one summary inspects before it reports a partial result.
-pub const MAX_SUMMARY_ROWS: usize = 1_000_000;
-/// Distinct values tracked per facet; later new values count toward `other`.
-const MAX_TRACKED_VALUES: usize = 1_024;
+/// Distinct values counted per facet; a facet with more is incomplete.
+const MAX_TRACKED_VALUES: u32 = 1_024;
 /// Values listed per facet, highest count first.
 const LISTED_VALUES: usize = 10;
-const SUMMARY_BATCH_ROWS: usize = 8_192;
-const SUMMARY_COLUMNS: [&str; 5] = [
-    "time_unix_nano",
-    "observed_time_unix_nano",
-    "ingested_at_unix_nano",
-    "severity_number",
-    "service_name",
-];
+/// Output columns of the volume aggregate; no log Table column has these names.
+const BUCKET: &str = "summary_bucket";
+const BAND: &str = "summary_band";
+/// Unspecified, then the six OpenTelemetry severity ranges.
+const SEVERITY_BANDS: usize = 7;
 
 /// Domain request, not an HTTP DTO. Filters have the same meaning as [`SearchLogsRequest`].
 #[derive(Clone, Debug)]
@@ -37,11 +37,7 @@ pub struct SummarizeLogsRequest {
     pub attribute_filters: Vec<AttributeFilter>,
     /// Requested equal-width buckets across the window, from 1 to [`MAX_SUMMARY_BUCKETS`].
     pub bucket_count: usize,
-    /// Stop after this many matching records and report [`LogSummaryLimit::Rows`].
-    pub max_rows: usize,
-    /// Stop reading further batches after this instant and report [`LogSummaryLimit::Time`].
-    pub soft_deadline: Instant,
-    /// Fail with `DeadlineExceeded` when a read is still outstanding at this instant.
+    /// Fail with `DeadlineExceeded` when counting is still outstanding at this instant.
     pub deadline: Instant,
 }
 impl SummarizeLogsRequest {
@@ -64,12 +60,7 @@ impl SummarizeLogsRequest {
         }
     }
     pub fn validate(&self) -> Result<(), DomainError> {
-        if self.bucket_count == 0
-            || self.bucket_count > MAX_SUMMARY_BUCKETS
-            || self.max_rows == 0
-            || self.max_rows > MAX_SUMMARY_ROWS
-            || self.soft_deadline > self.deadline
-        {
+        if self.bucket_count == 0 || self.bucket_count > MAX_SUMMARY_BUCKETS {
             return Err(DomainError::Invalid);
         }
         self.filter().validate()
@@ -78,32 +69,40 @@ impl SummarizeLogsRequest {
     fn bucket_width(&self) -> u64 {
         (self.end_time_unix_nanos - self.start_time_unix_nanos).div_ceil(self.bucket_count as u64)
     }
+    /// Buckets that cover the window at [`Self::bucket_width`]; can be fewer than requested.
+    fn buckets(&self) -> usize {
+        (self.end_time_unix_nanos - self.start_time_unix_nanos).div_ceil(self.bucket_width())
+            as usize
+    }
 }
 
 /// Record counts by OpenTelemetry severity range.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct LogSeverityCounts {
     /// Severity number 0, or a value outside 1 to 24.
-    pub unspecified: u32,
-    pub trace: u32,
-    pub debug: u32,
-    pub info: u32,
-    pub warn: u32,
-    pub error: u32,
-    pub fatal: u32,
+    pub unspecified: u64,
+    pub trace: u64,
+    pub debug: u64,
+    pub info: u64,
+    pub warn: u64,
+    pub error: u64,
+    pub fatal: u64,
 }
 impl LogSeverityCounts {
-    fn add(&mut self, severity: i32) {
-        let count = match severity {
-            1..=4 => &mut self.trace,
-            5..=8 => &mut self.debug,
-            9..=12 => &mut self.info,
-            13..=16 => &mut self.warn,
-            17..=20 => &mut self.error,
-            21..=24 => &mut self.fatal,
-            _ => &mut self.unspecified,
+    /// Add `rows` to a band of [`severity_band`]; `None` for a band outside it.
+    fn add(&mut self, band: u8, rows: u64) -> Option<()> {
+        let count = match band {
+            0 => &mut self.unspecified,
+            1 => &mut self.trace,
+            2 => &mut self.debug,
+            3 => &mut self.info,
+            4 => &mut self.warn,
+            5 => &mut self.error,
+            6 => &mut self.fatal,
+            _ => return None,
         };
-        *count += 1;
+        *count = count.checked_add(rows)?;
+        Some(())
     }
 }
 
@@ -111,21 +110,15 @@ impl LogSeverityCounts {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LogFacetCounts {
     /// At most ten values. `None` counts stored nulls.
-    pub values: Vec<(Option<String>, u32)>,
-    /// Records whose values are not listed, including untracked values.
-    pub other: u32,
-    /// False when more distinct values appeared than the tracking bound.
+    pub values: Vec<(Option<String>, u64)>,
+    /// Records whose values are not listed.
+    pub other: u64,
+    /// False when more distinct values appeared than the counting bound. Listed values are
+    /// then the most frequent of those counted, and their counts can be low.
     pub complete: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LogSummaryLimit {
-    Rows,
-    Time,
-}
-
-/// Counts over one exact Table version. With a limit, counts cover only the records
-/// inspected before it, in stored order.
+/// Exact counts over one Table version.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LogSummary {
     pub table_id: TableId,
@@ -137,8 +130,7 @@ pub struct LogSummary {
     pub services: LogFacetCounts,
     /// Configured resource columns, in configuration order.
     pub resources: Vec<(String, LogFacetCounts)>,
-    pub matched_rows: u32,
-    pub truncation: Option<LogSummaryLimit>,
+    pub matched_rows: u64,
 }
 
 impl SpiralLogsSearcher {
@@ -183,206 +175,242 @@ impl SpiralLogsSearcher {
         }
         // Membership is checked only after the delegated read and exact Table identity check.
         validate_filter_membership(&request.resource_filters, &self.resource_promotions)?;
-        let scan = table
-            .scan(summary_scan_options(
-                &request,
-                &sink,
-                &self.resource_promotions,
-            )?)
-            .await
-            .map_err(query_error)?;
-        validate_resource_schema(scan.schema().as_ref(), &self.resource_promotions)?;
-        let mut summary = SummaryAccumulator::new(&request, &self.resource_promotions);
-        let mut stream = scan.into_stream();
-        let mut truncation = None;
-        loop {
-            if Instant::now() >= request.soft_deadline {
-                truncation = Some(LogSummaryLimit::Time);
-                break;
+        let resources = async {
+            let mut facets = Vec::with_capacity(self.resource_promotions.len());
+            for promotion in &self.resource_promotions {
+                let column = &promotion.column_name;
+                let counts = facet(&table, &request, &sink, column, true).await?;
+                facets.push((column.clone(), counts));
             }
-            let Some(batch) = stream.next_batch().await else {
-                break;
-            };
-            if summary.consume(&batch.map_err(query_error)?, request.max_rows)? {
-                truncation = Some(LogSummaryLimit::Rows);
-                break;
-            }
-        }
-        Ok(summary.finish(
-            self.table_id.clone(),
-            VersionId(identity.version_id),
-            truncation,
-        ))
+            Ok::<_, DomainError>(facets)
+        };
+        let ((buckets, severities, matched_rows), services, resources) = tokio::try_join!(
+            volume(&table, &request, &sink),
+            facet(&table, &request, &sink, "service_name", false),
+            resources,
+        )?;
+        Ok(LogSummary {
+            table_id: self.table_id.clone(),
+            version_id: VersionId(identity.version_id),
+            start_time_unix_nanos: request.start_time_unix_nanos,
+            bucket_width_nanos: request.bucket_width(),
+            buckets,
+            severities,
+            services,
+            resources,
+            matched_rows,
+        })
     }
 }
 
-fn summary_scan_options(
+/// The scan's single merged aggregate result.
+async fn aggregate(table: &Table, options: ScanOptions) -> Result<RecordBatch, DomainError> {
+    let mut stream = table
+        .scan(options)
+        .await
+        .map_err(query_error)?
+        .into_stream();
+    let result = stream
+        .next_batch()
+        .await
+        .ok_or(DomainError::Unavailable)?
+        .map_err(query_error)?;
+    if stream.next_batch().await.is_some() {
+        return Err(DomainError::Unavailable);
+    }
+    Ok(result)
+}
+
+/// Counts by bucket and severity band, the window's severity totals and its total.
+async fn volume(
+    table: &Table,
     request: &SummarizeLogsRequest,
     sink: &SinkId,
-    promotions: &[ResourceStringPromotion],
+) -> Result<(Vec<LogSeverityCounts>, LogSeverityCounts, u64), DomainError> {
+    let result = aggregate(table, volume_scan_options(request, sink)?).await?;
+    volume_counts(&result, request.buckets())
+}
+
+fn volume_scan_options(
+    request: &SummarizeLogsRequest,
+    sink: &SinkId,
 ) -> Result<ScanOptions, DomainError> {
+    let expression = |expression| Expression::new(expression).map_err(|_| DomainError::Invalid);
     Ok(ScanOptions {
-        columns: Some(
-            SUMMARY_COLUMNS
-                .iter()
-                .map(|v| v.to_string())
-                .chain(promotions.iter().map(|v| v.column_name.clone()))
-                .collect(),
-        ),
+        projection: Some(vec![
+            NamedExpression::new(BUCKET, expression(bucket_index(request)?)?),
+            NamedExpression::new(BAND, expression(severity_band()?)?),
+        ]),
         filter: Some(log_filter(&request.filter(), sink)?),
-        // One extra record distinguishes an exact count from a reached bound.
-        limit: Some(request.max_rows as u64 + 1),
-        batch_rows: Some(SUMMARY_BATCH_ROWS),
+        emit: Some(Emit::Aggregate(Aggregate {
+            groups: vec![BUCKET.into(), BAND.into()],
+            aggregates: Vec::new(),
+            // Every possible group, so none fold into the other row.
+            max_groups: Some((request.buckets() * SEVERITY_BANDS) as u32),
+        })),
         ..Default::default()
     })
 }
 
-#[derive(Default)]
-struct FacetAccumulator {
-    values: HashMap<String, u32>,
-    nulls: u32,
-    untracked: u32,
-}
-impl FacetAccumulator {
-    fn add(&mut self, value: Option<&str>) {
-        match value {
-            None => self.nulls += 1,
-            Some(value) => {
-                if let Some(count) = self.values.get_mut(value) {
-                    *count += 1;
-                } else if self.values.len() < MAX_TRACKED_VALUES {
-                    self.values.insert(value.to_owned(), 1);
-                } else {
-                    self.untracked += 1;
-                }
-            }
-        }
-    }
-    fn finish(self) -> LogFacetCounts {
-        let mut values = self
-            .values
-            .into_iter()
-            .map(|(value, count)| (Some(value), count))
-            .chain((self.nulls > 0).then_some((None, self.nulls)))
-            .collect::<Vec<_>>();
-        values.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-        let other = values
-            .iter()
-            .skip(LISTED_VALUES)
-            .map(|(_, count)| *count)
-            .sum::<u32>()
-            + self.untracked;
-        values.truncate(LISTED_VALUES);
-        LogFacetCounts {
-            values,
-            other,
-            complete: self.untracked == 0,
-        }
-    }
+/// The record's bucket: the log time used for window filtering (nonzero event time, then
+/// observed time, then ingestion time), as whole bucket widths from the window start.
+fn bucket_index(request: &SummarizeLogsRequest) -> Result<VortexExpression, DomainError> {
+    let invalid = |_| DomainError::Invalid;
+    let start = request.start_time_unix_nanos;
+    let time = case_when(
+        vec![
+            (gt(col("time_unix_nano"), lit(0_u64)), col("time_unix_nano")),
+            (
+                gt(col("observed_time_unix_nano"), lit(0_u64)),
+                col("observed_time_unix_nano"),
+            ),
+        ],
+        Some(col("ingested_at_unix_nano")),
+    )
+    .map_err(invalid)?;
+    // The filter admits only records in the window. Clamping keeps the subtraction defined
+    // for any row the projection might see before the filter applies.
+    let from_start =
+        case_when(vec![(lt(time.clone(), lit(start)), lit(start))], Some(time)).map_err(invalid)?;
+    Ok(binary(
+        Operator::Div,
+        binary(Operator::Sub, from_start, lit(start)),
+        lit(request.bucket_width()),
+    ))
 }
 
-struct SummaryAccumulator {
-    start: u64,
-    end: u64,
-    width: u64,
-    buckets: Vec<LogSeverityCounts>,
-    severities: LogSeverityCounts,
-    services: FacetAccumulator,
-    resources: Vec<(String, FacetAccumulator)>,
-    matched: usize,
+/// 0 for severity number 0 or outside 1 to 24, then 1 to 6 for TRACE to FATAL.
+fn severity_band() -> Result<VortexExpression, DomainError> {
+    let severity = || col("severity_number");
+    let branches = (1_u8..=6)
+        .map(|band| {
+            let low = i32::from(band) * 4 - 3;
+            (
+                and(gt_eq(severity(), lit(low)), lt_eq(severity(), lit(low + 3))),
+                lit(band),
+            )
+        })
+        .collect();
+    case_when(branches, Some(lit(0_u8))).map_err(|_| DomainError::Invalid)
 }
-impl SummaryAccumulator {
-    fn new(request: &SummarizeLogsRequest, promotions: &[ResourceStringPromotion]) -> Self {
-        let width = request.bucket_width();
-        let span = request.end_time_unix_nanos - request.start_time_unix_nanos;
-        Self {
-            start: request.start_time_unix_nanos,
-            end: request.end_time_unix_nanos,
-            width,
-            buckets: vec![LogSeverityCounts::default(); span.div_ceil(width) as usize],
-            severities: LogSeverityCounts::default(),
-            services: FacetAccumulator::default(),
-            resources: promotions
-                .iter()
-                .map(|value| (value.column_name.clone(), FacetAccumulator::default()))
-                .collect(),
-            matched: 0,
-        }
-    }
 
-    /// Count a batch's records. Returns true when a record past `max_rows` was seen.
-    fn consume(&mut self, batch: &RecordBatch, max_rows: usize) -> Result<bool, DomainError> {
-        let time: &UInt64Array = column(batch, "time_unix_nano")?;
-        let observed: &UInt64Array = column(batch, "observed_time_unix_nano")?;
-        let ingested: &UInt64Array = column(batch, "ingested_at_unix_nano")?;
-        let severity: &Int32Array = column(batch, "severity_number")?;
-        let service: &StringArray = column(batch, "service_name")?;
-        let resources = self
-            .resources
-            .iter()
-            .map(|(name, _)| column::<StringArray>(batch, name))
-            .collect::<Result<Vec<_>, _>>()?;
-        for row in 0..batch.num_rows() {
-            if self.matched == max_rows {
-                return Ok(true);
-            }
-            if [
-                time.is_null(row),
-                observed.is_null(row),
-                ingested.is_null(row),
-            ]
-            .into_iter()
-            .any(|null| null)
-                || severity.is_null(row)
-            {
-                return Err(DomainError::Unavailable);
-            }
-            // The same clock priority the native window predicate used to select the record.
-            let at = [time.value(row), observed.value(row), ingested.value(row)]
-                .into_iter()
-                .find(|value| *value != 0)
-                .unwrap_or(0);
-            if at < self.start || at >= self.end {
-                // The native predicate admitted a record outside the window: never miscount it.
-                return Err(DomainError::Unavailable);
-            }
-            let level = severity.value(row);
-            self.buckets[((at - self.start) / self.width) as usize].add(level);
-            self.severities.add(level);
-            self.services
-                .add((!service.is_null(row)).then(|| service.value(row)));
-            for ((_, facet), values) in self.resources.iter_mut().zip(&resources) {
-                facet.add((!values.is_null(row)).then(|| values.value(row)));
-            }
-            self.matched += 1;
+fn volume_counts(
+    result: &RecordBatch,
+    buckets: usize,
+) -> Result<(Vec<LogSeverityCounts>, LogSeverityCounts, u64), DomainError> {
+    let bucket: &UInt64Array = column(result, BUCKET)?;
+    let band: &UInt8Array = column(result, BAND)?;
+    let rows: &UInt64Array = column(result, ROWS_COLUMN)?;
+    let other: &BooleanArray = column(result, OTHER_COLUMN)?;
+    let mut counts = vec![LogSeverityCounts::default(); buckets];
+    let mut severities = LogSeverityCounts::default();
+    let mut matched = 0_u64;
+    for row in 0..result.num_rows() {
+        // Every group fits under the cap, and the filter admits only in-window clocks: a
+        // folded, null or out-of-range group means the counts cannot be trusted.
+        if other.is_null(row) || other.value(row) || bucket.is_null(row) || band.is_null(row) {
+            return Err(DomainError::Unavailable);
         }
-        Ok(false)
+        let n = rows.value(row);
+        let index = usize::try_from(bucket.value(row)).map_err(|_| DomainError::Unavailable)?;
+        counts
+            .get_mut(index)
+            .and_then(|counts| counts.add(band.value(row), n))
+            .ok_or(DomainError::Unavailable)?;
+        severities
+            .add(band.value(row), n)
+            .ok_or(DomainError::Unavailable)?;
+        matched = matched.checked_add(n).ok_or(DomainError::Unavailable)?;
     }
+    Ok((counts, severities, matched))
+}
 
-    fn finish(
-        self,
-        table_id: TableId,
-        version_id: VersionId,
-        truncation: Option<LogSummaryLimit>,
-    ) -> LogSummary {
-        LogSummary {
-            table_id,
-            version_id,
-            start_time_unix_nanos: self.start,
-            bucket_width_nanos: self.width,
-            buckets: self.buckets,
-            severities: self.severities,
-            services: self.services.finish(),
-            resources: self
-                .resources
-                .into_iter()
-                .map(|(name, facet)| (name, facet.finish()))
-                .collect(),
-            // Bounded by MAX_SUMMARY_ROWS, which fits u32.
-            matched_rows: self.matched as u32,
-            truncation,
+/// The most frequent values of a string column among matching records.
+async fn facet(
+    table: &Table,
+    request: &SummarizeLogsRequest,
+    sink: &SinkId,
+    column_name: &str,
+    require_nullable: bool,
+) -> Result<LogFacetCounts, DomainError> {
+    let result = aggregate(table, facet_scan_options(request, sink, column_name)?).await?;
+    let field = result
+        .schema()
+        .field_with_name(column_name)
+        .map_err(|_| DomainError::Unavailable)?
+        .clone();
+    // A promoted resource column is a nullable string, as search requires.
+    if require_nullable && !field.is_nullable() {
+        return Err(DomainError::Unavailable);
+    }
+    facet_counts(&result, column_name)
+}
+
+fn facet_scan_options(
+    request: &SummarizeLogsRequest,
+    sink: &SinkId,
+    column_name: &str,
+) -> Result<ScanOptions, DomainError> {
+    Ok(ScanOptions {
+        columns: Some(vec![column_name.into()]),
+        filter: Some(log_filter(&request.filter(), sink)?),
+        emit: Some(Emit::Aggregate(Aggregate {
+            groups: vec![column_name.into()],
+            aggregates: Vec::new(),
+            max_groups: Some(MAX_TRACKED_VALUES),
+        })),
+        ..Default::default()
+    })
+}
+
+fn facet_counts(result: &RecordBatch, column_name: &str) -> Result<LogFacetCounts, DomainError> {
+    let values = strings(result, column_name)?;
+    let rows: &UInt64Array = column(result, ROWS_COLUMN)?;
+    let other: &BooleanArray = column(result, OTHER_COLUMN)?;
+    let mut counts = LogFacetCounts {
+        complete: true,
+        ..Default::default()
+    };
+    let mut listed = Vec::with_capacity(values.len());
+    for (row, value) in values.into_iter().enumerate() {
+        let n = rows.value(row);
+        if other.is_null(row) {
+            return Err(DomainError::Unavailable);
+        }
+        if other.value(row) {
+            counts.complete = false;
+            counts.other = counts
+                .other
+                .checked_add(n)
+                .ok_or(DomainError::Unavailable)?;
+        } else {
+            listed.push((value, n));
         }
     }
+    listed.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    for (_, n) in listed.iter().skip(LISTED_VALUES) {
+        counts.other = counts
+            .other
+            .checked_add(*n)
+            .ok_or(DomainError::Unavailable)?;
+    }
+    listed.truncate(LISTED_VALUES);
+    counts.values = listed;
+    Ok(counts)
+}
+
+/// A string group column, whether the result carries it as Utf8 or Utf8View.
+fn strings(result: &RecordBatch, name: &str) -> Result<Vec<Option<String>>, DomainError> {
+    let array = result
+        .column_by_name(name)
+        .ok_or(DomainError::Unavailable)?;
+    if let Some(values) = array.as_any().downcast_ref::<StringArray>() {
+        return Ok(values.iter().map(|v| v.map(str::to_owned)).collect());
+    }
+    if let Some(values) = array.as_any().downcast_ref::<StringViewArray>() {
+        return Ok(values.iter().map(|v| v.map(str::to_owned)).collect());
+    }
+    Err(DomainError::Unavailable)
 }
 
 #[cfg(test)]

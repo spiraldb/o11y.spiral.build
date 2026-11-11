@@ -1,14 +1,13 @@
-//! Wire mapping for bounded log summaries. Filters share the search request's meaning.
+//! Wire mapping for exact log summaries. Filters share the search request's meaning.
 use std::time::{Duration, Instant};
 
 use o11y_api::objects::{
-    LogFacet, LogFacetValue, LogResourceFacet, LogSeverityCounts, LogSummaryTruncation,
-    LogVolumeBucket, SummarizeLogsRequest, SummarizeLogsResponse,
+    LogFacet, LogFacetValue, LogResourceFacet, LogSeverityCounts, LogVolumeBucket,
+    SummarizeLogsRequest, SummarizeLogsResponse,
 };
 use o11y_model::SinkRevision;
 use o11y_storage::{
-    LogFacetCounts, LogSeverityCounts as DomainSeverityCounts, LogSummary, LogSummaryLimit,
-    MAX_SUMMARY_ROWS, ResourceStringFilter,
+    LogFacetCounts, LogSeverityCounts as DomainSeverityCounts, LogSummary, ResourceStringFilter,
 };
 
 use super::{
@@ -16,8 +15,6 @@ use super::{
 };
 
 const DEFAULT_BUCKETS: i32 = 60;
-/// Stop scanning and return a partial summary well before the request deadline.
-const SCAN_BUDGET: Duration = Duration::from_secs(10);
 const REQUEST_DEADLINE: Duration = Duration::from_secs(20);
 
 pub(super) fn request(request: SummarizeLogsRequest) -> ControlResult<DomainSummaryRequest> {
@@ -31,7 +28,6 @@ pub(super) fn request(request: SummarizeLogsRequest) -> ControlResult<DomainSumm
         .as_deref()
         .map(parse_hex_id::<8>)
         .transpose()?;
-    let now = Instant::now();
     let request = DomainSummaryRequest {
         start_time_unix_nanos: request.start_time_unix_nano.0,
         end_time_unix_nanos: request.end_time_unix_nano.0,
@@ -52,9 +48,7 @@ pub(super) fn request(request: SummarizeLogsRequest) -> ControlResult<DomainSumm
         span_id,
         bucket_count: usize::try_from(request.bucket_count.unwrap_or(DEFAULT_BUCKETS))
             .map_err(|_| invalid())?,
-        max_rows: MAX_SUMMARY_ROWS,
-        soft_deadline: now + SCAN_BUDGET,
-        deadline: now + REQUEST_DEADLINE,
+        deadline: Instant::now() + REQUEST_DEADLINE,
     };
     request.validate().map_err(domain_error)?;
     Ok(request)
@@ -87,23 +81,19 @@ pub(super) fn response(revision: SinkRevision, summary: LogSummary) -> Summarize
                 facet: facet(counts),
             })
             .collect(),
-        matched_rows: summary.matched_rows,
-        truncation: summary.truncation.map(|limit| match limit {
-            LogSummaryLimit::Rows => LogSummaryTruncation::RowsInspected,
-            LogSummaryLimit::Time => LogSummaryTruncation::Time,
-        }),
+        matched_rows: summary.matched_rows.into(),
     }
 }
 
 fn severity_counts(counts: DomainSeverityCounts) -> LogSeverityCounts {
     LogSeverityCounts {
-        unspecified: counts.unspecified,
-        trace: counts.trace,
-        debug: counts.debug,
-        info: counts.info,
-        warn: counts.warn,
-        error: counts.error,
-        fatal: counts.fatal,
+        unspecified: counts.unspecified.into(),
+        trace: counts.trace.into(),
+        debug: counts.debug.into(),
+        info: counts.info.into(),
+        warn: counts.warn.into(),
+        error: counts.error.into(),
+        fatal: counts.fatal.into(),
     }
 }
 
@@ -112,9 +102,12 @@ fn facet(counts: LogFacetCounts) -> LogFacet {
         values: counts
             .values
             .into_iter()
-            .map(|(value, count)| LogFacetValue { value, count })
+            .map(|(value, count)| LogFacetValue {
+                value,
+                count: count.into(),
+            })
             .collect(),
-        other_count: counts.other,
+        other_count: counts.other.into(),
         complete: counts.complete,
     }
 }
@@ -146,10 +139,8 @@ mod tests {
     fn requests_default_to_sixty_buckets_and_the_shared_filter_bounds() {
         let parsed = request(wire()).unwrap();
         assert_eq!(parsed.bucket_count, 60);
-        assert_eq!(parsed.max_rows, MAX_SUMMARY_ROWS);
         assert_eq!(parsed.service_name.as_deref(), Some(""));
         assert_eq!(parsed.trace_id.unwrap()[0], 0x0a);
-        assert!(parsed.soft_deadline < parsed.deadline);
 
         for change in [
             (|r: &mut SummarizeLogsRequest| r.bucket_count = Some(0))
@@ -170,7 +161,7 @@ mod tests {
     }
 
     #[test]
-    fn responses_place_buckets_on_the_window_and_name_partial_results() {
+    fn responses_place_buckets_on_the_window() {
         let summary = LogSummary {
             table_id: TableId(Uuid::nil()),
             version_id: VersionId(Uuid::nil()),
@@ -188,7 +179,6 @@ mod tests {
             },
             resources: vec![("resource_env".into(), LogFacetCounts::default())],
             matched_rows: 2,
-            truncation: Some(LogSummaryLimit::Time),
         };
         let response = response(SinkRevision(7_u64.into()), summary);
         let starts = response
@@ -197,9 +187,8 @@ mod tests {
             .map(|bucket| bucket.start_time_unix_nano.0)
             .collect::<Vec<_>>();
         assert_eq!(starts, [1_000, 1_400, 1_800]);
-        assert_eq!(response.severities.error, 2);
+        assert_eq!(response.severities.error.0, 2);
         assert_eq!(response.services.values[0].value, None);
         assert_eq!(response.resource_facets[0].column_name, "resource_env");
-        assert_eq!(response.truncation, Some(LogSummaryTruncation::Time));
     }
 }
