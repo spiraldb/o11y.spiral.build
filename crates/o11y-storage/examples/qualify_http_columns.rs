@@ -534,6 +534,10 @@ async fn seed(c: &Config, state: &Path) -> Result<()> {
             .create_table(&path, &table)
             .map_err(|_| "create staging")?;
         commit.publish().await.map_err(|_| "create publication")?;
+        let table = project
+            .table("main", &path)
+            .await
+            .map_err(|_| "initial bound Table reopen")?;
         let id = table.identity().resource_id;
         let snap = snapshot(c, id);
         let writer = SpiralLogsWriter::new(
