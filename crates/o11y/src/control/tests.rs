@@ -14,7 +14,11 @@ use spiral::api::catalog::objects::{
     ResolvePathRequest, ResolvePathResponse, ResourceDescriptor, ResourceId, ResourceKind,
     ResourceServiceId, ResourceState,
 };
-use spiral::api::tables::objects::ReadVersionResponse;
+use spiral::api::scandal::objects::{ArrowSchema, PlanScanRequest, ScanInfo, ScanPlan};
+use spiral::api::tables::objects::{
+    ReadVersionResponse, SecretToken, SignedAccess, StorageAccess, StorageBinding, StorageMode,
+};
+use spiral::arrow_schema::{DataType, Field, Schema};
 use tokio::net::TcpListener;
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
@@ -22,7 +26,7 @@ use tokio::time::timeout;
 use url::Url;
 use wiremock::{
     Mock, MockServer, Request as MockRequest, ResponseTemplate,
-    matchers::{body_json, header, method, path},
+    matchers::{body_json, body_string_contains, header, method, path},
 };
 
 use super::*;
@@ -74,6 +78,62 @@ impl Fixture {
     }
     async fn new_with_remote_scandal() -> Self {
         Self::with_remote_scandal(true).await
+    }
+    async fn with_http_columns() -> Self {
+        let fixture = Self::new_with_remote_scandal().await;
+        Mock::given(method("POST"))
+            .and(path("/oauth/token"))
+            .and(body_string_contains("subject_token=delegate-a&"))
+            .and(body_string_contains("resource=https%3A%2F%2Fscandal.spiraldb.dev&resource="))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "access_token": "inert-delegate-a-scandal", "token_type": "Bearer", "expires_in": 900,
+            })))
+            .mount(&fixture.platform)
+            .await;
+        let mut fields = logs_schema().fields().to_vec();
+        fields.extend([
+            Arc::new(Field::new(HTTP_METHOD_COLUMN, DataType::Utf8, true)),
+            Arc::new(Field::new(HTTP_STATUS_COLUMN, DataType::Int64, true)),
+        ]);
+        let schema = Schema::new(fields);
+        Mock::given(method("POST"))
+            .and(path("/scans/plan"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(ScanPlan {
+                info: ScanInfo {
+                    schema: ArrowSchema::from_schema(&schema).unwrap(),
+                    derived_columns: Some(vec![
+                        HTTP_METHOD_COLUMN.into(),
+                        HTTP_STATUS_COLUMN.into(),
+                    ]),
+                    final_schema: None,
+                    source_fields: None,
+                    filter_clauses: vec![],
+                    write_layout: None,
+                    statistics: None,
+                },
+                splits: vec![],
+                metrics: None,
+            }))
+            .mount(&fixture.platform)
+            .await;
+        for named in &fixture.named {
+            let table = &named.sink.snapshot.destinations[0].table_id;
+            Mock::given(method("POST"))
+                .and(path(format!("/api/tables/{table}/storage-binding")))
+                .respond_with(ResponseTemplate::new(200).set_body_json(StorageBinding {
+                    root_uri: "spfsu://fixture/".into(),
+                    mode: StorageMode::ReadWrite,
+                    expires_at: u64::MAX.into(),
+                    access: StorageAccess::Signed(SignedAccess {
+                        endpoint: String::new(),
+                        token: SecretToken("inert-fixture-capability".into()),
+                        direct_read: None,
+                    }),
+                }))
+                .mount(&fixture.platform)
+                .await;
+        }
+        fixture
     }
     async fn with_remote_scandal(remote_scandal: bool) -> Self {
         let database = Database::start().await;
@@ -388,7 +448,7 @@ async fn generated_clients_filter_authority_before_pagination_and_conceal_hidden
 
 #[tokio::test]
 async fn updates_check_old_destination_then_cas_and_retain_old_configuration() {
-    let fixture = Fixture::new().await;
+    let fixture = Fixture::with_http_columns().await;
     let original = fixture.named[1].clone();
     let id = original.sink.snapshot.reference.id.clone();
     let update = |name: &str| UpdateSinkRequest {
@@ -405,8 +465,53 @@ async fn updates_check_old_destination_then_cas_and_retain_old_configuration() {
             .client
             .update_sink(auth("delegate-a"), id.clone(), update("second"))
     );
-    assert_eq!(usize::from(one.is_ok()) + usize::from(two.is_ok()), 1);
+    assert_eq!(
+        usize::from(one.is_ok()) + usize::from(two.is_ok()),
+        1,
+        "one={one:?}, two={two:?}, paths={:?}",
+        fixture
+            .platform
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .map(|request| request.url.path())
+            .collect::<Vec<_>>()
+    );
     assert_eq!(error_status(if one.is_err() { one } else { two }), 409);
+    let requests = fixture.platform.received_requests().await.unwrap();
+    let plans = requests
+        .iter()
+        .filter(|request| request.url.path() == "/scans/plan")
+        .collect::<Vec<_>>();
+    assert!(!plans.is_empty());
+    let metadata_request_count = plans.len();
+    for request in plans {
+        assert_eq!(
+            request.headers.get("authorization").unwrap(),
+            "Bearer inert-delegate-a-scandal"
+        );
+        let request: PlanScanRequest = serde_json::from_slice(&request.body).unwrap();
+        assert_eq!(request.scan.limit.map(|value| value.0), Some(0));
+        let expected = request
+            .scan
+            .schema_definition
+            .unwrap()
+            .expected_derived_columns;
+        assert_eq!(
+            expected
+                .iter()
+                .map(|value| value.name.as_str())
+                .collect::<Vec<_>>(),
+            [HTTP_METHOD_COLUMN, HTTP_STATUS_COLUMN]
+        );
+    }
+    assert!(
+        !requests
+            .iter()
+            .any(|request| request.url.path().starts_with("/writes/")),
+        "an unchanged declaration must not publish a new Table version"
+    );
     let current = fixture
         .db
         .installation(scope())
@@ -441,6 +546,18 @@ async fn updates_check_old_destination_then_cas_and_retain_old_configuration() {
         )
         .await;
     assert_eq!(error_status(denied), 404);
+    assert_eq!(
+        fixture
+            .platform
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .filter(|request| request.url.path() == "/scans/plan")
+            .count(),
+        metadata_request_count,
+        "a denied update must not inspect the Table schema"
+    );
     assert_eq!(
         fixture
             .db
@@ -942,6 +1059,8 @@ fn log_search() -> SearchLogsRequest {
         start_time_unix_nano: 1_u64.into(),
         end_time_unix_nano: 10_u64.into(),
         service_name: None,
+        http_method: None,
+        http_status_code: None,
         minimum_severity: None,
         body_contains: None,
         resource_filters: None,
@@ -959,6 +1078,8 @@ fn log_correlation_preserves_exact_binary_ids_and_literal_context() {
     request.trace_id = Some("0123456789ABCDEF0123456789abcdef".into());
     request.span_id = Some("0123456789ABCDEF".into());
     request.service_name = Some(" checkout_%\\雪 ".into());
+    request.http_method = Some("GET".into());
+    request.http_status_code = Some(200_i64.into());
     request.body_contains = Some("%_'\\雪".into());
     let native = log_request(request).unwrap();
     assert_eq!(
@@ -968,6 +1089,8 @@ fn log_correlation_preserves_exact_binary_ids_and_literal_context() {
         ])
     );
     assert_eq!(native.span_id, Some([1, 35, 69, 103, 137, 171, 205, 239]));
+    assert_eq!(native.http_method.as_deref(), Some("GET"));
+    assert_eq!(native.http_status_code, Some(200));
     assert_eq!(native.service_name.as_deref(), Some(" checkout_%\\雪 "));
     assert_eq!(native.body_contains.as_deref(), Some("%_'\\雪"));
     let native = log_request(log_search()).unwrap();
@@ -1051,6 +1174,8 @@ async fn generated_log_summary_rejects_invalid_requests_before_platform_access_a
         start_time_unix_nano: 1_u64.into(),
         end_time_unix_nano: 10_u64.into(),
         service_name: None,
+        http_method: None,
+        http_status_code: None,
         minimum_severity: None,
         body_contains: None,
         resource_filters: None,

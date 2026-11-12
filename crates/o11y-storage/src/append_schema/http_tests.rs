@@ -1,4 +1,5 @@
 //! Public generated service fixtures exercise the real SDK writer orchestration.
+use std::io::Cursor;
 use std::sync::Arc;
 
 use arrow_schema::{DataType, Field, Schema, SchemaRef};
@@ -22,6 +23,7 @@ use spiral::api::tables::objects::{
     CreateVersionResponse, ReadVersionResponse, SecretToken, SignedAccess, StorageAccess,
     StorageBinding, StorageMode,
 };
+use spiral::arrow_ipc::reader::StreamReader;
 use spiral::{Client, RemoteScandal};
 use uuid::Uuid;
 use wiremock::{
@@ -29,9 +31,11 @@ use wiremock::{
     matchers::{body_json, method, path},
 };
 
+use crate::http_columns::validate_http_log_column_definitions;
 use crate::{
-    LogWrite, SpiralLogsWriter, SpiralMetricsWriter, SpiralTracesWriter, StorageError, logs_schema,
-    metrics_schema, resource_string_column, traces_schema,
+    HTTP_METHOD_COLUMN, HTTP_STATUS_COLUMN, LogWrite, SpiralLogsWriter, SpiralMetricsWriter,
+    SpiralTracesWriter, StorageError, logs_schema, metrics_schema, resource_string_column,
+    traces_schema,
 };
 
 const PROJECT: &str = "project_append_fixture";
@@ -127,10 +131,31 @@ impl Fixture {
             }))
             .mount(&server)
             .await;
+        let derived_columns = if signal == Signal::Logs {
+            Some(vec![
+                HTTP_METHOD_COLUMN.into(),
+                HTTP_STATUS_COLUMN.into(),
+                "customer_computed".into(),
+            ])
+        } else {
+            None
+        };
+        let target = if signal == Signal::Logs {
+            let mut fields = target.fields().to_vec();
+            fields.extend([
+                Arc::new(Field::new(HTTP_METHOD_COLUMN, DataType::Utf8, true)),
+                Arc::new(Field::new(HTTP_STATUS_COLUMN, DataType::Int64, true)),
+                Arc::new(Field::new("customer_computed", DataType::Utf8, true)),
+            ]);
+            Arc::new(Schema::new(fields))
+        } else {
+            target
+        };
         let plan = ResponseTemplate::new(schema_status);
         let plan = if schema_status == 200 {
             plan.set_body_json(ScanPlan {
                 info: ScanInfo {
+                    derived_columns,
                     filter_clauses: vec![],
                     final_schema: None,
                     schema: ArrowSchema::from_schema(&target).unwrap(),
@@ -361,12 +386,32 @@ async fn each_writer_fetches_exact_schema_before_one_append_and_commit() {
             .position(|r| r.url.path().ends_with("/operations/publish"))
             .unwrap();
         assert!(schema < append && append < publish);
+        if signal == Signal::Logs {
+            assert_eq!(
+                planned
+                    .scan
+                    .schema_definition
+                    .unwrap()
+                    .expected_derived_columns
+                    .len(),
+                2
+            );
+            let input = StreamReader::try_new(Cursor::new(&requests[append].body), None).unwrap();
+            let schema = input.schema();
+            for name in [HTTP_METHOD_COLUMN, HTTP_STATUS_COLUMN, "customer_computed"] {
+                assert!(
+                    schema.field_with_name(name).is_err(),
+                    "computed input {name}"
+                );
+            }
+            assert!(schema.field_with_name("customer_promoted").is_ok());
+        }
         assert_eq!(
             requests
                 .iter()
                 .filter(|r| r.url.path() == "/scans/plan")
                 .count(),
-            1
+            if signal == Signal::Logs { 2 } else { 1 }
         );
         assert_eq!(
             requests
@@ -485,7 +530,7 @@ async fn grouped_logs_with_configured_promotion_use_one_append_and_catalog_publi
             .iter()
             .filter(|r| r.url.path() == "/scans/plan")
             .count(),
-        1
+        2
     );
     assert_eq!(
         requests
@@ -538,5 +583,67 @@ async fn grouped_logs_with_configured_promotion_use_one_append_and_catalog_publi
     assert_eq!(
         missing.server.received_requests().await.unwrap().len(),
         previous
+    );
+}
+
+#[tokio::test]
+async fn same_type_recipe_replacement_fails_read_validation_without_writes() {
+    struct ExpectedDefinitions;
+    impl wiremock::Match for ExpectedDefinitions {
+        fn matches(&self, request: &wiremock::Request) -> bool {
+            serde_json::from_slice::<PlanScanRequest>(&request.body).is_ok_and(|request| {
+                request
+                    .scan
+                    .schema_definition
+                    .is_some_and(|schema| !schema.expected_derived_columns.is_empty())
+            })
+        }
+    }
+    let fixture = Fixture::new(Signal::Logs, logs_schema(), 200).await;
+    Mock::given(method("POST"))
+        .and(path("/scans/plan"))
+        .and(ExpectedDefinitions)
+        .respond_with(
+            ResponseTemplate::new(400).set_body_json(
+                ScandalError::InvalidArgument {
+                    message: "different pinned definition".into(),
+                }
+                .envelope(Uuid::new_v4().to_string()),
+            ),
+        )
+        .with_priority(1)
+        .mount(&fixture.server)
+        .await;
+    let head = fixture
+        .client
+        .project(PROJECT)
+        .unwrap()
+        .branch("main")
+        .await
+        .unwrap();
+    let table = head.table("telemetry").await.unwrap();
+    // Names, roles and output types alone look configured; the host must check the recipe.
+    assert_eq!(
+        table
+            .schema_definition()
+            .await
+            .unwrap()
+            .derived_columns
+            .len(),
+        3
+    );
+    assert_eq!(
+        validate_http_log_column_definitions(&table).await,
+        Err(StorageError::Unavailable)
+    );
+    assert!(
+        !fixture
+            .server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .any(|request| request.url.path().starts_with("/writes/")
+                || request.url.path().ends_with("/operations/publish"))
     );
 }

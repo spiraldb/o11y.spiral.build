@@ -1,6 +1,8 @@
 //! Containerized PostgreSQL for app tests; PostgresSinkDatabase applies committed migrations.
 use std::process::Command;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+use tokio::time::{sleep, timeout};
 use tokio_postgres::{Client, NoTls};
 use uuid::Uuid;
 
@@ -52,17 +54,31 @@ impl Database {
             .next()
             .unwrap()
             .to_string();
-        for _ in 0..100 {
-            if let Ok((client, connection)) = tokio_postgres::connect(&db.dsn(), NoTls).await {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while Instant::now() < deadline {
+            if let Ok(Ok((client, connection))) = timeout(
+                Duration::from_secs(1),
+                tokio_postgres::connect(&db.dsn(), NoTls),
+            )
+            .await
+            {
                 tokio::spawn(async move {
                     let _ = connection.await;
                 });
                 drop(client);
                 return db;
             }
-            tokio::time::sleep(Duration::from_millis(100)).await;
+            sleep(Duration::from_millis(100)).await;
         }
-        panic!("isolated PostgreSQL did not start");
+        let logs = Command::new("docker")
+            .args(["logs", "--tail", "30", &db.container_id])
+            .output()
+            .unwrap();
+        panic!(
+            "isolated PostgreSQL did not start: {}{}",
+            String::from_utf8_lossy(&logs.stdout),
+            String::from_utf8_lossy(&logs.stderr)
+        );
     }
     pub(crate) fn dsn(&self) -> String {
         format!(

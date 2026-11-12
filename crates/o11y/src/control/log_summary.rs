@@ -2,8 +2,8 @@
 use std::time::{Duration, Instant};
 
 use o11y_api::objects::{
-    LogFacet, LogFacetValue, LogResourceFacet, LogSeverityCounts, LogVolumeBucket,
-    SummarizeLogsRequest, SummarizeLogsResponse,
+    LogFacet, LogFacetValue, LogHttpStatusCounts, LogHttpStatusValue, LogResourceFacet,
+    LogSeverityCounts, LogVolumeBucket, SummarizeLogsRequest, SummarizeLogsResponse,
 };
 use o11y_model::SinkRevision;
 use o11y_storage::{
@@ -32,6 +32,8 @@ pub(super) fn request(request: SummarizeLogsRequest) -> ControlResult<DomainSumm
         start_time_unix_nanos: request.start_time_unix_nano.0,
         end_time_unix_nanos: request.end_time_unix_nano.0,
         service_name: request.service_name,
+        http_method: request.http_method,
+        http_status_code: request.http_status_code.map(|value| value.0),
         minimum_severity: request.minimum_severity,
         body_contains: request.body_contains,
         resource_filters: request
@@ -73,6 +75,18 @@ pub(super) fn response(revision: SinkRevision, summary: LogSummary) -> Summarize
             .collect(),
         severities: severity_counts(summary.severities),
         services: facet(summary.services),
+        http_status_codes: summary.http_status_codes.map(|counts| LogHttpStatusCounts {
+            values: counts
+                .values
+                .into_iter()
+                .map(|(status_code, count)| LogHttpStatusValue {
+                    status_code: status_code.map(Into::into),
+                    count: count.into(),
+                })
+                .collect(),
+            other_count: counts.other.into(),
+            complete: counts.complete,
+        }),
         resource_facets: summary
             .resources
             .into_iter()
@@ -116,6 +130,7 @@ fn facet(counts: LogFacetCounts) -> LogFacet {
 mod tests {
     use o11y_api::objects::O11yError;
     use o11y_model::{TableId, VersionId};
+    use o11y_storage::LogHttpStatusCounts as DomainHttpStatusCounts;
     use uuid::Uuid;
 
     use super::*;
@@ -125,6 +140,8 @@ mod tests {
             start_time_unix_nano: 1_000_u64.into(),
             end_time_unix_nano: 2_000_u64.into(),
             service_name: Some("".into()),
+            http_method: None,
+            http_status_code: None,
             minimum_severity: None,
             body_contains: None,
             resource_filters: None,
@@ -177,6 +194,11 @@ mod tests {
                 other: 0,
                 complete: true,
             },
+            http_status_codes: Some(DomainHttpStatusCounts {
+                values: vec![(Some(i64::MAX), 1), (None, 1)],
+                other: 0,
+                complete: true,
+            }),
             resources: vec![("resource_env".into(), LogFacetCounts::default())],
             matched_rows: 2,
         };
@@ -188,6 +210,17 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(starts, [1_000, 1_400, 1_800]);
         assert_eq!(response.severities.error.0, 2);
+        assert_eq!(
+            response.http_status_codes.as_ref().unwrap().values[0]
+                .status_code
+                .unwrap()
+                .0,
+            i64::MAX
+        );
+        assert_eq!(
+            response.http_status_codes.as_ref().unwrap().values[1].status_code,
+            None
+        );
         assert_eq!(response.services.values[0].value, None);
         assert_eq!(response.resource_facets[0].column_name, "resource_env");
     }

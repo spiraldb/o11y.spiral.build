@@ -1331,6 +1331,94 @@
         "type": "object",
         "x-spiral-kind": "object"
       },
+      "o11y.LogHttpStatusCounts": {
+        "additionalProperties": false,
+        "description": "Counts over the complete filtered scan, bounded to 1024 distinct statuses with the same completeness semantics as LogFacet.",
+        "properties": {
+          "complete": {
+            "type": "boolean"
+          },
+          "otherCount": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9]+$",
+                "type": "string"
+              },
+              {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            ],
+            "x-spiral-safelong": "uint64",
+            "x-spiral-safelong-output": "string",
+            "x-spiral-wire-type": "uint64"
+          },
+          "values": {
+            "items": {
+              "$ref": "#/components/schemas/o11y.LogHttpStatusValue"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "complete",
+          "otherCount",
+          "values"
+        ],
+        "type": "object",
+        "x-spiral-kind": "object"
+      },
+      "o11y.LogHttpStatusValue": {
+        "additionalProperties": false,
+        "description": "A derived HTTP status and its count. Null includes absent and wrong-type OTLP values.",
+        "properties": {
+          "count": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9]+$",
+                "type": "string"
+              },
+              {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            ],
+            "x-spiral-safelong": "uint64",
+            "x-spiral-safelong-output": "string",
+            "x-spiral-wire-type": "uint64"
+          },
+          "statusCode": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "pattern": "^-?[0-9]+$",
+                    "type": "string"
+                  },
+                  {
+                    "maximum": 9007199254740991,
+                    "minimum": -9007199254740991,
+                    "type": "integer"
+                  }
+                ],
+                "x-spiral-safelong": "int64",
+                "x-spiral-safelong-output": "string",
+                "x-spiral-wire-type": "int64"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "count"
+        ],
+        "type": "object",
+        "x-spiral-kind": "object"
+      },
       "o11y.LogOrder": {
         "enum": [
           "stored"
@@ -1450,6 +1538,39 @@
             "maximum": 4294967295,
             "minimum": 0,
             "type": "integer"
+          },
+          "httpMethod": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "httpStatusCode": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "pattern": "^-?[0-9]+$",
+                    "type": "string"
+                  },
+                  {
+                    "maximum": 9007199254740991,
+                    "minimum": -9007199254740991,
+                    "type": "integer"
+                  }
+                ],
+                "x-spiral-safelong": "int64",
+                "x-spiral-safelong-output": "string",
+                "x-spiral-wire-type": "int64"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "ingestedAtUnixNano": {
             "anyOf": [
@@ -2563,7 +2684,7 @@
       },
       "o11y.SearchLogsRequest": {
         "additionalProperties": false,
-        "description": "Search an inclusive start and exclusive end window using event time when nonzero, otherwise observed time, otherwise app ingestion time. Records with all three times zero are outside time-window searches; original timestamp fields are preserved. Text matching is literal and case sensitive. Optional traceId and spanId are exact nonzero hexadecimal IDs of 16 and 8 bytes; spanId requires traceId. An omitted serviceName is unconstrained, while an explicit empty string matches the present empty service name. The optional resourceFilters list accepts at most sixteen distinct configured column names and exact values of at most 1024 UTF8 bytes each. attributeFilters (at most eight) are typed comparisons on OTLP attributes read from the stored record. attributeColumns (at most sixteen distinct references) are returned in each row's attributeValues, in request order. All filters precede result limits. Rows use stored order.",
+        "description": "Search an inclusive start and exclusive end window using event time when nonzero, otherwise observed time, otherwise app ingestion time. Records with all three times zero are outside time-window searches; original timestamp fields are preserved. Text matching is literal and case sensitive. Optional traceId and spanId are exact nonzero hexadecimal IDs of 16 and 8 bytes; spanId requires traceId. An omitted serviceName is unconstrained, while an explicit empty string matches the present empty service name. The optional resourceFilters list accepts at most sixteen distinct configured column names and exact values of at most 1024 UTF8 bytes each. attributeFilters (at most eight) are typed comparisons on OTLP attributes read from the stored record. attributeColumns (at most sixteen distinct references) are returned in each row's attributeValues, in request order. httpMethod and httpStatusCode compare the built-in Derived Columns exactly, preserving OTLP string/int types and first-duplicate-key semantics. HTTP filters require columns declared by provisioning, an authorized sink save or a publication; ordinary searches remain available before declaration. All filters precede result limits. Rows use stored order.",
         "properties": {
           "attributeColumns": {
             "anyOf": [
@@ -2616,6 +2737,39 @@
             "x-spiral-safelong": "uint64",
             "x-spiral-safelong-output": "string",
             "x-spiral-wire-type": "uint64"
+          },
+          "httpMethod": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "httpStatusCode": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "pattern": "^-?[0-9]+$",
+                    "type": "string"
+                  },
+                  {
+                    "maximum": 9007199254740991,
+                    "minimum": -9007199254740991,
+                    "type": "integer"
+                  }
+                ],
+                "x-spiral-safelong": "int64",
+                "x-spiral-safelong-output": "string",
+                "x-spiral-wire-type": "int64"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "limit": {
             "anyOf": [
@@ -2718,6 +2872,9 @@
             "format": "uuid",
             "type": "string"
           },
+          "httpColumnsAvailable": {
+            "type": "boolean"
+          },
           "order": {
             "$ref": "#/components/schemas/o11y.LogOrder"
           },
@@ -2757,6 +2914,7 @@
         },
         "required": [
           "commitId",
+          "httpColumnsAvailable",
           "order",
           "resourceColumns",
           "rows",
@@ -3332,6 +3490,39 @@
             "x-spiral-safelong-output": "string",
             "x-spiral-wire-type": "uint64"
           },
+          "httpMethod": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "httpStatusCode": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "pattern": "^-?[0-9]+$",
+                    "type": "string"
+                  },
+                  {
+                    "maximum": 9007199254740991,
+                    "minimum": -9007199254740991,
+                    "type": "integer"
+                  }
+                ],
+                "x-spiral-safelong": "int64",
+                "x-spiral-safelong-output": "string",
+                "x-spiral-wire-type": "int64"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "minimumSeverity": {
             "anyOf": [
               {
@@ -3437,6 +3628,16 @@
               "$ref": "#/components/schemas/o11y.LogVolumeBucket"
             },
             "type": "array"
+          },
+          "httpStatusCodes": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/o11y.LogHttpStatusCounts"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "matchedRows": {
             "anyOf": [

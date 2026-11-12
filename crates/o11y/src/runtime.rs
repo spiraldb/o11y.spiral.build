@@ -920,3 +920,6 @@ fn bounded_api(router: Router) -> Router {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod http_columns_tests;

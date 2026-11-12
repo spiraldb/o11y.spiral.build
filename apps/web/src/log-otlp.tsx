@@ -152,6 +152,10 @@ export function LogRecordPanel({
           />
         </>
       ) : null}
+      {snapshot.httpColumnsAvailable ? <OtlpSection name="HTTP columns" count={2}>
+        <dl><dt>http_request_method</dt><dd>{row.httpMethod == null ? "null" : JSON.stringify(row.httpMethod)}</dd>
+          <dt>http_response_status_code</dt><dd>{row.httpStatusCode ?? "null"}</dd></dl>
+      </OtlpSection> : null}
       {snapshot.resourceColumns.length ? (
         <OtlpSection name="Resource columns" count={snapshot.resourceColumns.length}>
           <ValueTree

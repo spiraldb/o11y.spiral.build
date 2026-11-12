@@ -57,6 +57,7 @@ function explorer(
   response:
     | Objects.O11ySummarizeLogsResponse
     | ((request: { startTimeUnixNano: string; endTimeUnixNano: string }) => Objects.O11ySummarizeLogsResponse) = summary(),
+  httpColumnsAvailable = true,
 ) {
   const f = fixture(signedIn, async (input, init) => {
     const path = new URL(String(input)).pathname;
@@ -65,6 +66,7 @@ function explorer(
     if (path.endsWith("/logs/search"))
       return Response.json({
         ...logResponse([row("summarized record")]),
+        httpColumnsAvailable,
         resourceColumns: [
           { columnName: "attr_environment", attributeKey: "deployment.environment" },
         ],
@@ -254,4 +256,33 @@ it("prints exact counts past the old row cap and keeps search usable when counti
   show(f.runtime);
   await screen.findByText("still searchable");
   expect(await screen.findByText(/^Volume unavailable:/)).toBeTruthy();
+});
+
+it("groups HTTP statuses over the filtered summary and applies an exact integer filter", async () => {
+  const f = explorer(summary({
+    httpStatusCodes: {
+      values: [{ statusCode: "200", count: "11" }, { statusCode: null, count: "1" }],
+      otherCount: "0",
+      complete: true,
+    },
+  }));
+  show(f.runtime);
+  const facets = await screen.findByRole("complementary", { name: "Field values" });
+  await within(facets).findByText("HTTP status");
+  fireEvent.click(within(facets).getByRole("button", { name: /200.*11/ }));
+  await waitFor(() => expect(f.bodies("/logs/search").at(-1)?.httpStatusCode).toBe("200"));
+  await waitFor(() => expect(f.bodies("/logs/summary").at(-1)?.httpStatusCode).toBe("200"));
+});
+
+
+it("keeps ordinary exploration available and disables HTTP controls before schema declaration", async () => {
+  const f = explorer(summary({ httpStatusCodes: undefined }), false);
+  show(f.runtime);
+  await screen.findByText("12 matching logs");
+  await screen.findByText("summarized record");
+  expect(screen.queryByRole("heading", { name: "HTTP status" })).toBeNull();
+  fireEvent.click(screen.getByText("Filter", { selector: "summary" }));
+  expect((screen.getByRole("textbox", { name: "HTTP method" }) as HTMLInputElement).disabled).toBe(true);
+  expect((screen.getByRole("textbox", { name: "HTTP status" }) as HTMLInputElement).disabled).toBe(true);
+  expect(screen.getByText(/Ordinary log searches remain available/)).toBeTruthy();
 });

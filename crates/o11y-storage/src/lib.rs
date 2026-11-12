@@ -4,6 +4,11 @@
 //! success means the Table append and Catalog publish returned successfully. Ambiguous failures
 //! may produce duplicate logs when the caller retries. The host owns admission and retries.
 
+mod http_columns;
+pub use http_columns::{
+    HTTP_METHOD_COLUMN, HTTP_STATUS_COLUMN, ensure_http_log_columns, http_log_column_definitions,
+};
+
 mod append_schema;
 use append_schema::align_append;
 
@@ -168,7 +173,12 @@ impl SpiralLogsWriter {
         if table.identity().resource_id != self.table_id.0 {
             return Err(StorageError::NotFound);
         }
-        let target_schema = table.schema().await.map_err(storage_error)?;
+        let table = ensure_http_log_columns(&table).await?;
+        let target_schema = table
+            .schema_definition()
+            .await
+            .map_err(storage_error)?
+            .input_schema();
         let batch = project_resource_columns(
             writes.iter().map(|write| write.logs),
             batch,

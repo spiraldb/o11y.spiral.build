@@ -1856,6 +1856,70 @@ impl<'de> DeserializeStrict<'de> for LogFacetValue {
     }
 }
 
+/// Counts over the complete filtered scan, bounded to 1024 distinct statuses with the same completeness semantics as LogFacet.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LogHttpStatusCounts {
+    /// Contract field complete.
+    #[serde(rename = "complete")]
+    pub complete: bool,
+    /// Contract field otherCount.
+    #[serde(rename = "otherCount")]
+    pub other_count: SafeUnsignedLong,
+    /// Contract field values.
+    #[serde(rename = "values")]
+    pub values: Vec<LogHttpStatusValue>,
+}
+impl<'de> DeserializeStrict<'de> for LogHttpStatusCounts {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "complete")]
+            complete: Strict<bool>,
+            #[serde(rename = "otherCount")]
+            other_count: Strict<SafeUnsignedLong>,
+            #[serde(rename = "values")]
+            values: Strict<Vec<LogHttpStatusValue>>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            complete: wire.complete.0,
+            other_count: wire.other_count.0,
+            values: wire.values.0,
+        })
+    }
+}
+
+/// A derived HTTP status and its count. Null includes absent and wrong-type OTLP values.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LogHttpStatusValue {
+    /// Contract field count.
+    #[serde(rename = "count")]
+    pub count: SafeUnsignedLong,
+    /// Contract field statusCode.
+    #[serde(rename = "statusCode")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status_code: Option<SafeLong>,
+}
+impl<'de> DeserializeStrict<'de> for LogHttpStatusValue {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "count")]
+            count: Strict<SafeUnsignedLong>,
+            #[serde(rename = "statusCode")]
+            #[serde(default)]
+            status_code: Strict<Option<SafeLong>>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            count: wire.count.0,
+            status_code: wire.status_code.0,
+        })
+    }
+}
+
 /// LogOrder contract value.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LogOrder {
@@ -2033,6 +2097,14 @@ pub struct LogRow {
     /// Contract field flags.
     #[serde(rename = "flags")]
     pub flags: u32,
+    /// Contract field httpMethod.
+    #[serde(rename = "httpMethod")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub http_method: Option<String>,
+    /// Contract field httpStatusCode.
+    #[serde(rename = "httpStatusCode")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub http_status_code: Option<SafeLong>,
     /// Contract field ingestedAtUnixNano.
     #[serde(rename = "ingestedAtUnixNano")]
     pub ingested_at_unix_nano: SafeUnsignedLong,
@@ -2082,6 +2154,12 @@ impl<'de> DeserializeStrict<'de> for LogRow {
             event_name: Strict<String>,
             #[serde(rename = "flags")]
             flags: Strict<u32>,
+            #[serde(rename = "httpMethod")]
+            #[serde(default)]
+            http_method: Strict<Option<String>>,
+            #[serde(rename = "httpStatusCode")]
+            #[serde(default)]
+            http_status_code: Strict<Option<SafeLong>>,
             #[serde(rename = "ingestedAtUnixNano")]
             ingested_at_unix_nano: Strict<SafeUnsignedLong>,
             #[serde(rename = "observedTimeUnixNano")]
@@ -2112,6 +2190,8 @@ impl<'de> DeserializeStrict<'de> for LogRow {
             body_text: wire.body_text.0,
             event_name: wire.event_name.0,
             flags: wire.flags.0,
+            http_method: wire.http_method.0,
+            http_status_code: wire.http_status_code.0,
             ingested_at_unix_nano: wire.ingested_at_unix_nano.0,
             observed_time_unix_nano: wire.observed_time_unix_nano.0,
             resource_values: wire.resource_values.0,
@@ -3216,7 +3296,7 @@ impl<'de> DeserializeStrict<'de> for QueryMetricRangeResponse {
     }
 }
 
-/// Search an inclusive start and exclusive end window using event time when nonzero, otherwise observed time, otherwise app ingestion time. Records with all three times zero are outside time-window searches; original timestamp fields are preserved. Text matching is literal and case sensitive. Optional traceId and spanId are exact nonzero hexadecimal IDs of 16 and 8 bytes; spanId requires traceId. An omitted serviceName is unconstrained, while an explicit empty string matches the present empty service name. The optional resourceFilters list accepts at most sixteen distinct configured column names and exact values of at most 1024 UTF8 bytes each. attributeFilters (at most eight) are typed comparisons on OTLP attributes read from the stored record. attributeColumns (at most sixteen distinct references) are returned in each row's attributeValues, in request order. All filters precede result limits. Rows use stored order.
+/// Search an inclusive start and exclusive end window using event time when nonzero, otherwise observed time, otherwise app ingestion time. Records with all three times zero are outside time-window searches; original timestamp fields are preserved. Text matching is literal and case sensitive. Optional traceId and spanId are exact nonzero hexadecimal IDs of 16 and 8 bytes; spanId requires traceId. An omitted serviceName is unconstrained, while an explicit empty string matches the present empty service name. The optional resourceFilters list accepts at most sixteen distinct configured column names and exact values of at most 1024 UTF8 bytes each. attributeFilters (at most eight) are typed comparisons on OTLP attributes read from the stored record. attributeColumns (at most sixteen distinct references) are returned in each row's attributeValues, in request order. httpMethod and httpStatusCode compare the built-in Derived Columns exactly, preserving OTLP string/int types and first-duplicate-key semantics. HTTP filters require columns declared by provisioning, an authorized sink save or a publication; ordinary searches remain available before declaration. All filters precede result limits. Rows use stored order.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SearchLogsRequest {
     /// Contract field attributeColumns.
@@ -3234,6 +3314,14 @@ pub struct SearchLogsRequest {
     /// Contract field endTimeUnixNano.
     #[serde(rename = "endTimeUnixNano")]
     pub end_time_unix_nano: SafeUnsignedLong,
+    /// Contract field httpMethod.
+    #[serde(rename = "httpMethod")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub http_method: Option<String>,
+    /// Contract field httpStatusCode.
+    #[serde(rename = "httpStatusCode")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub http_status_code: Option<SafeLong>,
     /// Contract field limit.
     #[serde(rename = "limit")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -3278,6 +3366,12 @@ impl<'de> DeserializeStrict<'de> for SearchLogsRequest {
             body_contains: Strict<Option<String>>,
             #[serde(rename = "endTimeUnixNano")]
             end_time_unix_nano: Strict<SafeUnsignedLong>,
+            #[serde(rename = "httpMethod")]
+            #[serde(default)]
+            http_method: Strict<Option<String>>,
+            #[serde(rename = "httpStatusCode")]
+            #[serde(default)]
+            http_status_code: Strict<Option<SafeLong>>,
             #[serde(rename = "limit")]
             #[serde(default)]
             limit: Strict<Option<i32>>,
@@ -3305,6 +3399,8 @@ impl<'de> DeserializeStrict<'de> for SearchLogsRequest {
             attribute_filters: wire.attribute_filters.0,
             body_contains: wire.body_contains.0,
             end_time_unix_nano: wire.end_time_unix_nano.0,
+            http_method: wire.http_method.0,
+            http_status_code: wire.http_status_code.0,
             limit: wire.limit.0,
             minimum_severity: wire.minimum_severity.0,
             resource_filters: wire.resource_filters.0,
@@ -3322,6 +3418,9 @@ pub struct SearchLogsResponse {
     /// Contract field commitId.
     #[serde(rename = "commitId")]
     pub commit_id: Uuid,
+    /// Contract field httpColumnsAvailable.
+    #[serde(rename = "httpColumnsAvailable")]
+    pub http_columns_available: bool,
     /// Contract field order.
     #[serde(rename = "order")]
     pub order: LogOrder,
@@ -3352,6 +3451,8 @@ impl<'de> DeserializeStrict<'de> for SearchLogsResponse {
         struct __Wire {
             #[serde(rename = "commitId")]
             commit_id: Strict<Uuid>,
+            #[serde(rename = "httpColumnsAvailable")]
+            http_columns_available: Strict<bool>,
             #[serde(rename = "order")]
             order: Strict<LogOrder>,
             #[serde(rename = "resourceColumns")]
@@ -3371,6 +3472,7 @@ impl<'de> DeserializeStrict<'de> for SearchLogsResponse {
         let wire = __Wire::deserialize(deserializer)?;
         Ok(Self {
             commit_id: wire.commit_id.0,
+            http_columns_available: wire.http_columns_available.0,
             order: wire.order.0,
             resource_columns: wire.resource_columns.0,
             rows: wire.rows.0,
@@ -3967,6 +4069,14 @@ pub struct SummarizeLogsRequest {
     /// Contract field endTimeUnixNano.
     #[serde(rename = "endTimeUnixNano")]
     pub end_time_unix_nano: SafeUnsignedLong,
+    /// Contract field httpMethod.
+    #[serde(rename = "httpMethod")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub http_method: Option<String>,
+    /// Contract field httpStatusCode.
+    #[serde(rename = "httpStatusCode")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub http_status_code: Option<SafeLong>,
     /// Contract field minimumSeverity.
     #[serde(rename = "minimumSeverity")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -4007,6 +4117,12 @@ impl<'de> DeserializeStrict<'de> for SummarizeLogsRequest {
             bucket_count: Strict<Option<i32>>,
             #[serde(rename = "endTimeUnixNano")]
             end_time_unix_nano: Strict<SafeUnsignedLong>,
+            #[serde(rename = "httpMethod")]
+            #[serde(default)]
+            http_method: Strict<Option<String>>,
+            #[serde(rename = "httpStatusCode")]
+            #[serde(default)]
+            http_status_code: Strict<Option<SafeLong>>,
             #[serde(rename = "minimumSeverity")]
             #[serde(default)]
             minimum_severity: Strict<Option<i32>>,
@@ -4031,6 +4147,8 @@ impl<'de> DeserializeStrict<'de> for SummarizeLogsRequest {
             body_contains: wire.body_contains.0,
             bucket_count: wire.bucket_count.0,
             end_time_unix_nano: wire.end_time_unix_nano.0,
+            http_method: wire.http_method.0,
+            http_status_code: wire.http_status_code.0,
             minimum_severity: wire.minimum_severity.0,
             resource_filters: wire.resource_filters.0,
             service_name: wire.service_name.0,
@@ -4050,6 +4168,10 @@ pub struct SummarizeLogsResponse {
     /// Contract field buckets.
     #[serde(rename = "buckets")]
     pub buckets: Vec<LogVolumeBucket>,
+    /// Contract field httpStatusCodes.
+    #[serde(rename = "httpStatusCodes")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub http_status_codes: Option<LogHttpStatusCounts>,
     /// Contract field matchedRows.
     #[serde(rename = "matchedRows")]
     pub matched_rows: SafeUnsignedLong,
@@ -4081,6 +4203,9 @@ impl<'de> DeserializeStrict<'de> for SummarizeLogsResponse {
             bucket_width_nanos: Strict<SafeUnsignedLong>,
             #[serde(rename = "buckets")]
             buckets: Strict<Vec<LogVolumeBucket>>,
+            #[serde(rename = "httpStatusCodes")]
+            #[serde(default)]
+            http_status_codes: Strict<Option<LogHttpStatusCounts>>,
             #[serde(rename = "matchedRows")]
             matched_rows: Strict<SafeUnsignedLong>,
             #[serde(rename = "resourceFacets")]
@@ -4100,6 +4225,7 @@ impl<'de> DeserializeStrict<'de> for SummarizeLogsResponse {
         Ok(Self {
             bucket_width_nanos: wire.bucket_width_nanos.0,
             buckets: wire.buckets.0,
+            http_status_codes: wire.http_status_codes.0,
             matched_rows: wire.matched_rows.0,
             resource_facets: wire.resource_facets.0,
             services: wire.services.0,

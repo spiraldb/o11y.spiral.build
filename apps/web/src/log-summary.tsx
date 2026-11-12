@@ -384,6 +384,8 @@ export function LogFacets({
   service,
   severity,
   resourceFilters,
+  httpStatusCode,
+  onHttpStatus,
   onService,
   onSeverity,
   onResource,
@@ -395,6 +397,8 @@ export function LogFacets({
   service: string | undefined;
   severity: string;
   resourceFilters: Objects.O11yLogResourceFilter[];
+  httpStatusCode?: string;
+  onHttpStatus: (value: string) => void;
   onService: (value: string) => void;
   onSeverity: (minimum: number) => void;
   onResource: (columnName: string, value: string) => void;
@@ -469,6 +473,21 @@ export function LogFacets({
           onSelect={onService}
         />
       </section>
+      {summary.httpStatusCodes ? <section>
+        <h3>HTTP status</h3>
+        <FacetValues
+          values={summary.httpStatusCodes.values.map((item) => ({
+            ...facetLabel(item.statusCode == null ? null : item.statusCode),
+            value: item.statusCode ?? null,
+            count: n(item.count),
+          }))}
+          otherCount={n(summary.httpStatusCodes.otherCount)}
+          complete={summary.httpStatusCodes.complete}
+          matched={matched}
+          selected={httpStatusCode}
+          onSelect={onHttpStatus}
+        />
+      </section> : null}
       {summary.resourceFacets.map((facet) => {
         const column = resourceColumns.find(
           (value) => value.columnName === facet.columnName,

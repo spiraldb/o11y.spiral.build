@@ -377,6 +377,7 @@ function GeneralSettings({
       title="Sink settings"
       description="Producers are Workloads allowed to send to this sink. They cannot query data. Suspending stops new intake; stored data stays in the Project."
     >
+      <p className="hint">Saving also enables the built-in HTTP method and status columns on an existing logs Table. Historical records become queryable immediately; no telemetry rewrite is needed.</p>
       <form className="settings-form" onSubmit={submit}>
         <Field label="Sink name">
           <TextField

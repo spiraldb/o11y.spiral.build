@@ -33,6 +33,8 @@ fn request() -> SearchLogsRequest {
         start_time_unix_nanos: 10,
         end_time_unix_nanos: 20,
         service_name: Some("checkout".into()),
+        http_method: None,
+        http_status_code: None,
         trace_id: None,
         span_id: None,
         resource_filters: vec![],
@@ -50,6 +52,7 @@ fn result() -> SearchLogsResult {
         table_id: TableId(Uuid::new_v4()),
         version_id: VersionId(Uuid::new_v4()),
         catalog_commit_id: ProjectCommitId::new(Uuid::now_v7()).unwrap(),
+        http_columns_available: true,
         rows: vec![],
         truncation: None,
     }
@@ -69,6 +72,8 @@ fn batch(bodies: Vec<Option<&str>>) -> RecordBatch {
         Arc::new(UInt32Array::from(vec![1; len])),
         Arc::new(StringArray::from(vec!["event"; len])),
         Arc::new(UInt64Array::from(vec![1; len])),
+        Arc::new(StringArray::from(vec![None::<&str>; len])),
+        Arc::new(Int64Array::from(vec![None; len])),
         Arc::new(UInt64Array::from_iter_values(
             (0..len).map(|i| (1_u64 << 53) + i as u64),
         )),
@@ -84,7 +89,7 @@ fn batch(bodies: Vec<Option<&str>>) -> RecordBatch {
 
 #[test]
 fn actual_public_expression_kernels_enforce_time_service_and_severity_before_limit() {
-    let options = scan_options(&request(), &sink(), &[]).unwrap();
+    let options = scan_options(&request(), &sink(), &[], true).unwrap();
     assert_eq!(options.limit, Some(3));
     assert_eq!(options.row_id_column.as_deref(), Some(ROW_ID_COLUMN));
     assert!(
@@ -152,7 +157,7 @@ fn actual_public_expression_kernels_enforce_time_service_and_severity_before_lim
 fn body_contains_is_explicitly_literal_and_parameters_never_become_syntax() {
     let mut request = request();
     request.body_contains = Some(".*' OR true --".into());
-    let expression = scan_options(&request, &sink(), &[])
+    let expression = scan_options(&request, &sink(), &[], true)
         .unwrap()
         .filter
         .unwrap();
@@ -250,7 +255,7 @@ fn null_required_fields_fail_instead_of_inventing_defaults() {
     let mut columns = original.columns().to_vec();
     columns[0] = Arc::new(UInt64Array::from(vec![None::<u64>]));
     let corrupt = RecordBatch::try_new(original.schema(), columns).unwrap();
-    let view = LogBatch::new(&corrupt, &[]).unwrap();
+    let view = LogBatch::new(&corrupt, &[], true).unwrap();
     assert_eq!(view.response_bytes(0), Err(DomainError::Unavailable));
 }
 
@@ -366,7 +371,7 @@ fn correlation_batch() -> RecordBatch {
 
 // Apply the actual public expression, then its native N+1 limit. No residual Rust filter.
 fn correlated_selection(batch: &RecordBatch, request: &SearchLogsRequest) -> RecordBatch {
-    let options = scan_options(request, &sink(), &[]).unwrap();
+    let options = scan_options(request, &sink(), &[], true).unwrap();
     assert_eq!(options.batch_rows, Some(128));
     let session = VortexSession::empty();
     let mut context = session.create_execution_ctx();
@@ -511,7 +516,7 @@ fn body_and_binary_correlation_are_one_native_conjunction() {
     request.body_contains = Some("literal.*[]".into());
     request.trace_id = Some([1; 16]);
     request.span_id = Some([2; 8]);
-    let options = scan_options(&request, &sink(), &[]).unwrap();
+    let options = scan_options(&request, &sink(), &[], true).unwrap();
     let proto = Expr::decode(options.filter.unwrap().to_bytes().unwrap().as_slice()).unwrap();
     fn contains<'a>(node: &'a Expr, id: &str, found: &mut Vec<&'a Expr>) {
         if node.id == id {
@@ -700,7 +705,7 @@ fn stored_null_clocks_are_not_zero_sentinels_and_selected_corruption_fails_close
         selected_events(&selected),
         ["row_3", "row_4", "row_5", "row_6"]
     );
-    let view = LogBatch::new(&selected, &[]).unwrap();
+    let view = LogBatch::new(&selected, &[], true).unwrap();
     for row in 0..3 {
         assert_eq!(view.response_bytes(row), Err(DomainError::Unavailable));
     }
@@ -748,7 +753,7 @@ fn resource_filters_are_native_before_sparse_limit_and_empty_excludes_null() {
     }];
     let selected = correlated_selection(&source, &request);
     assert_eq!(selected_events(&selected), ["row_131", "row_132"]);
-    let options = scan_options(&request, &sink(), &promotions()).unwrap();
+    let options = scan_options(&request, &sink(), &promotions(), true).unwrap();
     assert!(options.columns.unwrap().contains(&"attr_zone".into()));
     let mut output = result();
     let mut bytes = RESPONSE_OVERHEAD;
@@ -820,11 +825,11 @@ fn resource_request_validation_and_visible_membership_are_distinct() {
 fn resource_names_values_and_nulls_are_budgeted_before_clone() {
     let definitions = promotions();
     let source = promoted_batch(vec![Some("\"\\\n")]);
-    let baseline = LogBatch::new(&source, &[])
+    let baseline = LogBatch::new(&source, &[], true)
         .unwrap()
         .response_bytes(0)
         .unwrap();
-    let view = LogBatch::new(&source, &definitions).unwrap();
+    let view = LogBatch::new(&source, &definitions, true).unwrap();
     let cost = view.response_bytes(0).unwrap();
     assert_eq!(
         cost - baseline,
@@ -872,7 +877,7 @@ fn attribute_columns_project_one_decode_per_payload_and_filters_precede_the_limi
         value: AttributeLiteral::Double(250.5),
     }];
     request.validate().unwrap();
-    let options = scan_options(&request, &sink(), &[]).unwrap();
+    let options = scan_options(&request, &sink(), &[], true).unwrap();
     assert_eq!(options.columns, None);
     assert_eq!(options.limit, Some(3));
     let projection = options.projection.unwrap();
@@ -1000,4 +1005,107 @@ fn attribute_values_keep_type_and_distinguish_absent_from_non_scalar() {
             vec![AttributeValue::Absent],
         ]
     );
+}
+
+#[test]
+fn http_predicates_use_native_columns_before_the_scan_limit() {
+    let mut request = request();
+    request.http_method = Some("GET".into());
+    request.http_status_code = Some(200);
+    request.max_rows = 1;
+    let options = scan_options(&request, &sink(), &[], true).unwrap();
+    assert_eq!(options.limit, Some(2));
+    let array = StructArray::from_fields(&[
+        (
+            "time_unix_nano",
+            PrimitiveArray::from_iter([11_u64; 4]).into_array(),
+        ),
+        (
+            "observed_time_unix_nano",
+            PrimitiveArray::from_iter([0_u64; 4]).into_array(),
+        ),
+        (
+            "ingested_at_unix_nano",
+            PrimitiveArray::from_iter([0_u64; 4]).into_array(),
+        ),
+        (
+            "sink_id",
+            VarBinArray::from(vec![sink().to_string(); 4]).into_array(),
+        ),
+        (
+            "service_name",
+            VarBinArray::from(vec!["checkout"; 4]).into_array(),
+        ),
+        (
+            "severity_number",
+            PrimitiveArray::from_iter([9_i32; 4]).into_array(),
+        ),
+        (
+            HTTP_METHOD_COLUMN,
+            VarBinArray::from(vec!["POST", "GET", "GET", "GET"]).into_array(),
+        ),
+        (
+            HTTP_STATUS_COLUMN,
+            PrimitiveArray::from_iter([200_i64, 500, 200, 200]).into_array(),
+        ),
+    ])
+    .unwrap()
+    .into_array();
+    let session = VortexSession::empty();
+    let matched = array
+        .apply(&options.filter.unwrap().to_vortex(&session).unwrap())
+        .unwrap()
+        .execute::<BoolArray>(&mut session.create_execution_ctx())
+        .unwrap();
+    assert_eq!(
+        matched.to_bit_buffer(),
+        BoolArray::from_iter([false, false, true, true]).to_bit_buffer()
+    );
+}
+
+#[test]
+fn legacy_schema_keeps_ordinary_queries_and_distinguishes_unconfigured_http() {
+    let source = batch(vec![Some("legacy")]);
+    let legacy = source
+        .project(
+            &(0..source.num_columns())
+                .filter(|i| ![12, 13].contains(i))
+                .collect::<Vec<_>>(),
+        )
+        .unwrap();
+    let description = TableSchema {
+        schema: legacy.schema(),
+        derived_columns: vec![],
+    };
+    assert!(!http_columns_available(&description));
+    let options = scan_options(&request(), &sink(), &[], false).unwrap();
+    assert!(
+        !options
+            .columns
+            .unwrap()
+            .iter()
+            .any(|name| [HTTP_METHOD_COLUMN, HTTP_STATUS_COLUMN].contains(&name.as_str()))
+    );
+    let mut output = result();
+    output.http_columns_available = false;
+    let mut bytes = RESPONSE_OVERHEAD;
+    assert!(!consume_batch(&mut output, &legacy, &request(), &mut bytes, &[]).unwrap());
+    assert_eq!(output.rows[0].body_text.as_deref(), Some("legacy"));
+    assert!(!output.http_columns_available);
+    let mut filtered = request();
+    filtered.http_status_code = Some(200);
+    assert_eq!(
+        validate_http_filters(&filtered, false),
+        Err(DomainError::Invalid)
+    );
+    let declared = TableSchema {
+        schema: source.schema(),
+        derived_columns: vec![HTTP_METHOD_COLUMN.into(), HTTP_STATUS_COLUMN.into()],
+    };
+    assert!(http_columns_available(&declared));
+    let stored_collision = TableSchema {
+        schema: source.schema(),
+        derived_columns: vec![],
+    };
+    assert!(!http_columns_available(&stored_collision));
 }

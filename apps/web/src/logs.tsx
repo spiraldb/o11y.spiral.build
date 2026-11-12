@@ -68,6 +68,8 @@ export interface LogFilters {
   service: string | undefined;
   traceId?: string;
   spanId?: string;
+  httpMethod?: string;
+  httpStatusCode?: string;
   severity: string;
   body: string;
   limit: string;
@@ -109,6 +111,10 @@ export function searchRequest(
   const minimumSeverity = Number(filters.severity);
   if (![0, 1, 5, 9, 13, 17, 21].includes(minimumSeverity))
     throw new Error("Choose a supported minimum severity.");
+  if (filters.httpMethod !== undefined && new TextEncoder().encode(filters.httpMethod).length > 1024)
+    throw new Error("HTTP method must fit 1,024 UTF-8 bytes.");
+  if (filters.httpStatusCode && (!/^-?(0|[1-9][0-9]*)$/.test(filters.httpStatusCode) || BigInt(filters.httpStatusCode) < -(1n << 63n) || BigInt(filters.httpStatusCode) >= (1n << 63n)))
+    throw new Error("HTTP status must be an int64 integer.");
   const ids = correlationIds(filters.traceId ?? "", filters.spanId ?? "");
   validateResourceFilters(filters.resourceFilters ?? []);
   validateAttributes(filters.attributeColumns ?? [], filters.attributeFilters ?? []);
@@ -134,6 +140,8 @@ export function searchRequest(
   return {
     ...bounds,
     serviceName: filters.service,
+    httpMethod: filters.httpMethod,
+    httpStatusCode: filters.httpStatusCode || undefined,
     minimumSeverity: minimumSeverity || undefined,
     bodyContains: filters.body || undefined,
     ...(ids.traceId ? { traceId: ids.traceId } : {}),
@@ -416,7 +424,7 @@ export function LogsExplorer({
     if (field === "minutes") setTimeWindow(undefined);
     setFilters((previous) => ({
       ...previous,
-      [field]: field === "service" ? value || undefined : value,
+      [field]: (field === "service" || field === "httpMethod") ? value || undefined : value,
     }));
   };
   const clearCorrelation = () => {
@@ -680,6 +688,13 @@ export function LogsExplorer({
                   }
                   spellCheck={false}
                 />
+              </Field>
+              {data && !data.httpColumnsAvailable ? <p className="hint">HTTP columns are not enabled for this Table. A sink owner can enable them for historical and future records with General → Save settings. Ordinary log searches remain available.</p> : null}
+              <Field label="HTTP method" hint="Exact and case sensitive. For an older sink, save its settings first to enable HTTP columns.">
+                <TextField mono disabled={!data?.httpColumnsAvailable} value={filters.httpMethod ?? ""} placeholder="All methods" onChange={(event) => change("httpMethod", event.target.value)} />
+              </Field>
+              <Field label="HTTP status" hint="Exact integer status from record attributes; wrong-type values are null.">
+                <TextField mono disabled={!data?.httpColumnsAvailable} value={filters.httpStatusCode ?? ""} placeholder="All statuses" onChange={(event) => change("httpStatusCode", event.target.value)} />
               </Field>
               <Field label="Minimum severity">
                 <NativeSelect
@@ -966,6 +981,8 @@ export function LogsExplorer({
           resourceColumns={data?.resourceColumns ?? resourceColumns}
           service={filters.service}
           severity={filters.severity}
+          httpStatusCode={filters.httpStatusCode}
+          onHttpStatus={(httpStatusCode) => searchWith({ ...filters, httpStatusCode }, timeWindow)}
           resourceFilters={filters.resourceFilters ?? []}
           onService={(service) => searchWith({ ...filters, service }, timeWindow)}
           onSeverity={(minimum) =>
@@ -1357,6 +1374,10 @@ function filterTokens(
         filters.severity,
       clear: () => edit.change("severity", "0"),
     });
+  for (const [field, name] of [["httpMethod", "http.method"], ["httpStatusCode", "http.status_code"]] as const) {
+    const value = filters[field];
+    if (value !== undefined && (field === "httpMethod" || value !== "")) tokens.push({ id: field, name, operator: "=", value: value === "" ? '""' : value, clear: () => edit.change(field, "") });
+  }
   if (filters.traceId)
     tokens.push({
       id: "trace",

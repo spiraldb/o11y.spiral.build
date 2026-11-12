@@ -514,6 +514,8 @@ async fn verify(f: &Fixture, key: &str, run: &Path) -> Result<()> {
         start_time_unix_nanos: p.timestamp,
         end_time_unix_nanos: p.timestamp + 1000,
         service_name: Some("resource-proof".into()),
+        http_method: None,
+        http_status_code: None,
         trace_id: None,
         span_id: None,
         resource_filters: value

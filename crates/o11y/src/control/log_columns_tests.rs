@@ -77,6 +77,7 @@ async fn schemas(fixture: &Fixture, original: SchemaRef, next: Option<(Uuid, Sch
             };
             ResponseTemplate::new(200).set_body_json(ScanPlan {
                 info: ScanInfo {
+                    derived_columns: None,
                     filter_clauses: vec![],
                     final_schema: None,
                     schema: ArrowSchema::from_schema(schema).unwrap(),
