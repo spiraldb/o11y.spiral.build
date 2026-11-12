@@ -24,7 +24,7 @@ use spiral::{ScanOptions, Table};
 use std::{
     collections::BTreeMap,
     fs,
-    net::{TcpListener, TcpStream},
+    net::TcpListener,
     path::PathBuf,
     process::{Child, Command, Stdio},
 };
@@ -464,7 +464,12 @@ async fn local_stock_collector_preserves_http_derived_columns() {
     let address = mapped.trim();
     let mut ready = false;
     for _ in 0..100 {
-        if TcpStream::connect(address).is_ok() {
+        if http
+            .get(format!("http://{address}/v1/logs"))
+            .send()
+            .await
+            .is_ok_and(|response| response.status() == reqwest::StatusCode::METHOD_NOT_ALLOWED)
+        {
             ready = true;
             break;
         }
