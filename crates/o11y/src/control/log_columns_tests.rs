@@ -795,5 +795,46 @@ async fn log_search_refuses_missing_or_incompatible_configured_fields_even_witho
             1
         );
         assert_eq!(writes(&requests), 0);
+        let before_summary = requests.len();
+        assert_eq!(
+            error_status(
+                fixture
+                    .client
+                    .summarize_logs(
+                        auth("delegate-a"),
+                        fixture.named[1].sink.snapshot.reference.id.clone(),
+                        SummarizeLogsRequest {
+                            start_time_unix_nano: 1_u64.into(),
+                            end_time_unix_nano: 10_u64.into(),
+                            service_name: None,
+                            http_method: None,
+                            http_status_code: None,
+                            minimum_severity: None,
+                            body_contains: None,
+                            resource_filters: None,
+                            attribute_filters: None,
+                            trace_id: None,
+                            span_id: None,
+                            bucket_count: None,
+                        }
+                    )
+                    .await
+            ),
+            503
+        );
+        let requests = fixture.platform.received_requests().await.unwrap();
+        let plans = requests[before_summary..]
+            .iter()
+            .filter(|request| request.url.path() == "/scans/plan")
+            .collect::<Vec<_>>();
+        assert_eq!(
+            plans.len(),
+            1,
+            "invalid configuration must not plan summary data scans"
+        );
+        let plan: PlanScanRequest = serde_json::from_slice(&plans[0].body).unwrap();
+        assert_eq!(plan.scan.limit.map(u64::from), Some(0));
+        assert!(plan.scan.schema_definition.is_some());
+        assert_eq!(writes(&requests), 0);
     }
 }

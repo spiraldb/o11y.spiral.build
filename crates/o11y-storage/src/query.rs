@@ -274,6 +274,7 @@ impl SpiralLogsSearcher {
         // Membership is checked only after the delegated read and exact Table identity check.
         validate_filter_membership(&request.resource_filters, &self.resource_promotions)?;
         let description = table.schema_definition().await.map_err(query_error)?;
+        validate_resource_schema(description.schema.as_ref(), &self.resource_promotions)?;
         let http_columns_available = http_columns_available(&description);
         validate_http_definitions_if_configured(&table, http_columns_available).await?;
         let scan = table

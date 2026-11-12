@@ -33,10 +33,12 @@ use prost::Message;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value as Json, json};
 use spiral::{
-    Client, Expression, ScanOptions, Table,
+    CallError, Client, Error as SdkError, Expression, ScanOptions, Table,
+    api::scandal::objects::ScandalError,
     api::tasks::{
         DerivedColumnFillDefinition, TaskDefinition, TaskReadTarget, TaskReadTargetLatestOnBranch,
     },
+    auth::CredentialError,
 };
 use uuid::Uuid;
 use vortex_array::expr::col;
@@ -450,6 +452,52 @@ fn snapshot(c: &Config, id: Uuid) -> SinkSnapshot {
         }],
     }
 }
+// Only constant labels leave the process: SDK error bodies can contain credential context.
+fn empty_table_error(error: SdkError) -> &'static str {
+    match error {
+        SdkError::Credentials(CredentialError::Rejected { status, .. }) => match status.as_u16() {
+            400 => "empty table: credential400",
+            401 => "empty table: credential401",
+            500 => "empty table: credential500",
+            _ => "empty table: credential rejection",
+        },
+        SdkError::Credentials(_) => "empty table: credential source",
+        SdkError::Scandal(ScandalError::InvalidArgument { message })
+            if message == "this scandal signs at no SPFS endpoint but its own" =>
+        {
+            "empty table: SPFS endpoint differs from host"
+        }
+        SdkError::Scandal(ScandalError::InvalidArgument { message })
+            if message == "this scandal reaches no S3 endpoint a session names" =>
+        {
+            "empty table: host refuses custom S3 endpoint"
+        }
+        SdkError::Scandal(ScandalError::InvalidArgument { .. }) => {
+            "empty table: scandal invalid argument"
+        }
+        SdkError::Scandal(ScandalError::Unauthenticated { .. }) => {
+            "empty table: scandal unauthenticated"
+        }
+        SdkError::Scandal(ScandalError::PermissionDenied { .. }) => {
+            "empty table: scandal permission denied"
+        }
+        SdkError::Scandal(ScandalError::StorageUnavailable { .. }) => {
+            "empty table: scandal storage unavailable"
+        }
+        SdkError::Scandal(ScandalError::Unavailable { .. }) => "empty table: scandal unavailable",
+        SdkError::Scandal(ScandalError::Internal { .. }) => "empty table: scandal internal",
+        SdkError::Scandal(_) => "empty table: scandal error",
+        SdkError::Arbor(error) => match error.as_ref() {
+            CallError::Service(failure) if failure.status() == 500 => "empty table: tables500",
+            CallError::Service(failure) if failure.status() == 404 => "empty table: tables404",
+            CallError::Service(failure) if failure.status() == 400 => "empty table: tables400",
+            _ => "empty table: tables service",
+        },
+        SdkError::Storage(_) => "empty table: storage service",
+        SdkError::Http(_) => "empty table: HTTP transport",
+        _ => "empty table: other SDK error",
+    }
+}
 async fn seed(c: &Config, state: &Path) -> Result<()> {
     if state.exists() {
         return Err("refuse existing proof state");
@@ -473,7 +521,7 @@ async fn seed(c: &Config, state: &Path) -> Result<()> {
         let table = project
             .write_table(RecordBatch::new_empty(logs_schema()))
             .await
-            .map_err(|_| "empty table")?;
+            .map_err(empty_table_error)?;
         let table = if is_historical {
             table
         } else {
