@@ -405,7 +405,7 @@ async fn local_stock_collector_preserves_http_derived_columns() {
     let mut ready = false;
     for _ in 0..100 {
         if http
-            .get(format!("http://127.0.0.1:{port}/health"))
+            .get(format!("http://127.0.0.1:{port}/api/health"))
             .send()
             .await
             .is_ok_and(|response| response.status().is_success())
