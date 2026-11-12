@@ -169,7 +169,7 @@ async fn metrics_enable_retries_and_mutations_recheck_all_destinations() {
 }
 #[tokio::test]
 async fn metrics_configuration_cas_uses_real_pg_and_generated_clients() {
-    let fixture = Fixture::new().await;
+    let fixture = Fixture::with_http_columns().await;
     let enabled = completed_metrics(&fixture).await;
     let id = enabled.sink.snapshot.reference.id.clone();
     let request = UpdateSinkRequest {

@@ -77,7 +77,7 @@ async fn schemas(fixture: &Fixture, original: SchemaRef, next: Option<(Uuid, Sch
             };
             ResponseTemplate::new(200).set_body_json(ScanPlan {
                 info: ScanInfo {
-                    derived_columns: None,
+                    derived_columns: Some(vec![]),
                     filter_clauses: vec![],
                     final_schema: None,
                     schema: ArrowSchema::from_schema(schema).unwrap(),
@@ -689,7 +689,7 @@ async fn published_schema_then_state_cas_conflict_can_be_adopted_at_fresh_revisi
 }
 
 #[tokio::test]
-async fn log_search_returns_retained_mapping_and_validates_selected_schema_without_an_extra_scan() {
+async fn log_search_returns_retained_mapping_with_one_metadata_request_and_one_data_scan() {
     let fixture = Fixture::new_with_remote_scandal().await;
     schemas(&fixture, column_schema(), None).await;
     let id = fixture.named[1].sink.snapshot.reference.id.clone();
@@ -726,17 +726,23 @@ async fn log_search_returns_retained_mapping_and_validates_selected_schema_witho
         .collect();
     assert_eq!(
         plans.len(),
-        1,
-        "search uses its projected schema, not another schema scan"
+        2,
+        "one schema capability request and one data scan"
     );
-    let plan: PlanScanRequest = serde_json::from_slice(&plans[0].body).unwrap();
+    let metadata: PlanScanRequest = serde_json::from_slice(&plans[0].body).unwrap();
+    assert_eq!(metadata.scan.limit.map(u64::from), Some(0));
+    assert!(metadata.scan.schema_definition.is_some());
+    assert!(metadata.scan.columns.is_none());
+    let plan: PlanScanRequest = serde_json::from_slice(&plans[1].body).unwrap();
     assert_eq!(plan.scan.limit.map(u64::from), Some(2));
+    assert!(plan.scan.schema_definition.is_none());
     assert!(
         plan.scan
             .columns
             .unwrap()
             .contains(&"attr_environment".into())
     );
+    assert!(!result.http_columns_available);
 }
 
 #[tokio::test]
