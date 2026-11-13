@@ -621,6 +621,102 @@ impl<'de> DeserializeStrict<'de> for ConfigureLogResourceColumnRequest {
     }
 }
 
+/// ConversationCount contract value.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConversationCount {
+    /// Contract field conversationId.
+    #[serde(rename = "conversationId")]
+    pub conversation_id: String,
+    /// Contract field lastSeenUnixNano.
+    #[serde(rename = "lastSeenUnixNano")]
+    pub last_seen_unix_nano: SafeUnsignedLong,
+    /// Contract field rows.
+    #[serde(rename = "rows")]
+    pub rows: SafeUnsignedLong,
+}
+impl<'de> DeserializeStrict<'de> for ConversationCount {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "conversationId")]
+            conversation_id: Strict<String>,
+            #[serde(rename = "lastSeenUnixNano")]
+            last_seen_unix_nano: Strict<SafeUnsignedLong>,
+            #[serde(rename = "rows")]
+            rows: Strict<SafeUnsignedLong>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            conversation_id: wire.conversation_id.0,
+            last_seen_unix_nano: wire.last_seen_unix_nano.0,
+            rows: wire.rows.0,
+        })
+    }
+}
+
+/// Stored row counts by conversation at one Table version. When truncated, unlisted groups may exist and listed counts may be lower bounds.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConversationGroups {
+    /// Contract field groups.
+    #[serde(rename = "groups")]
+    pub groups: Vec<ConversationCount>,
+    /// Contract field truncated.
+    #[serde(rename = "truncated")]
+    pub truncated: bool,
+    /// Contract field versionId.
+    #[serde(rename = "versionId")]
+    pub version_id: Uuid,
+}
+impl<'de> DeserializeStrict<'de> for ConversationGroups {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "groups")]
+            groups: Strict<Vec<ConversationCount>>,
+            #[serde(rename = "truncated")]
+            truncated: Strict<bool>,
+            #[serde(rename = "versionId")]
+            version_id: Strict<Uuid>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            groups: wire.groups.0,
+            truncated: wire.truncated.0,
+            version_id: wire.version_id.0,
+        })
+    }
+}
+
+/// Inclusive start and exclusive end, up to 24 hours. Attribute IDs are nonempty, case-sensitive strings up to 1024 UTF-8 bytes.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConversationWindow {
+    /// Contract field endTimeUnixNano.
+    #[serde(rename = "endTimeUnixNano")]
+    pub end_time_unix_nano: SafeUnsignedLong,
+    /// Contract field startTimeUnixNano.
+    #[serde(rename = "startTimeUnixNano")]
+    pub start_time_unix_nano: SafeUnsignedLong,
+}
+impl<'de> DeserializeStrict<'de> for ConversationWindow {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "endTimeUnixNano")]
+            end_time_unix_nano: Strict<SafeUnsignedLong>,
+            #[serde(rename = "startTimeUnixNano")]
+            start_time_unix_nano: Strict<SafeUnsignedLong>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            end_time_unix_nano: wire.end_time_unix_nano.0,
+            start_time_unix_nano: wire.start_time_unix_nano.0,
+        })
+    }
+}
+
 /// Create the globally addressed rule in the identified sink. An exact retry can return the existing definition after current delegated write authorization.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CreateAlertRuleRequest {
@@ -1085,6 +1181,36 @@ impl<'de> DeserializeStrict<'de> for HealthStatus {
         }
         Ok(match __Known::deserialize(deserializer)? {
             __Known::Alive => Self::Alive,
+        })
+    }
+}
+
+/// ListConversationsResponse contract value.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ListConversationsResponse {
+    /// Contract field logs.
+    #[serde(rename = "logs")]
+    pub logs: ConversationGroups,
+    /// Contract field spans.
+    #[serde(rename = "spans")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spans: Option<ConversationGroups>,
+}
+impl<'de> DeserializeStrict<'de> for ListConversationsResponse {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "logs")]
+            logs: Strict<ConversationGroups>,
+            #[serde(rename = "spans")]
+            #[serde(default)]
+            spans: Strict<Option<ConversationGroups>>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            logs: wire.logs.0,
+            spans: wire.spans.0,
         })
     }
 }
@@ -3216,7 +3342,7 @@ impl<'de> DeserializeStrict<'de> for QueryMetricRangeResponse {
     }
 }
 
-/// Search an inclusive start and exclusive end window using event time when nonzero, otherwise observed time, otherwise app ingestion time. Records with all three times zero are outside time-window searches; original timestamp fields are preserved. Text matching is literal and case sensitive. Optional traceId and spanId are exact nonzero hexadecimal IDs of 16 and 8 bytes; spanId requires traceId. An omitted serviceName is unconstrained, while an explicit empty string matches the present empty service name. The optional resourceFilters list accepts at most sixteen distinct configured column names and exact values of at most 1024 UTF8 bytes each. attributeFilters (at most eight) are typed comparisons on OTLP attributes read from the stored record. attributeColumns (at most sixteen distinct references) are returned in each row's attributeValues, in request order. All filters precede result limits. Rows use stored order.
+/// Search an inclusive start and exclusive end window using event time when nonzero, otherwise observed time, otherwise app ingestion time. Records with all three times zero are outside time-window searches; original timestamp fields are preserved. Text matching is literal and case sensitive. Optional traceId and spanId are exact nonzero hexadecimal IDs of 16 and 8 bytes; spanId requires traceId. An omitted serviceName is unconstrained, while an explicit empty string matches the present empty service name. The optional resourceFilters list accepts at most sixteen distinct configured column names and exact values of at most 1024 UTF8 bytes each. attributeFilters (at most eight) are typed comparisons on OTLP attributes read from the stored record. attributeColumns (at most sixteen distinct references) are returned in each row's attributeValues, in request order. Optional conversationId matches the resolved conversation attribute exactly. All filters precede result limits. Rows use stored order.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SearchLogsRequest {
     /// Contract field attributeColumns.
@@ -3231,6 +3357,10 @@ pub struct SearchLogsRequest {
     #[serde(rename = "bodyContains")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub body_contains: Option<String>,
+    /// Contract field conversationId.
+    #[serde(rename = "conversationId")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation_id: Option<String>,
     /// Contract field endTimeUnixNano.
     #[serde(rename = "endTimeUnixNano")]
     pub end_time_unix_nano: SafeUnsignedLong,
@@ -3276,6 +3406,9 @@ impl<'de> DeserializeStrict<'de> for SearchLogsRequest {
             #[serde(rename = "bodyContains")]
             #[serde(default)]
             body_contains: Strict<Option<String>>,
+            #[serde(rename = "conversationId")]
+            #[serde(default)]
+            conversation_id: Strict<Option<String>>,
             #[serde(rename = "endTimeUnixNano")]
             end_time_unix_nano: Strict<SafeUnsignedLong>,
             #[serde(rename = "limit")]
@@ -3304,6 +3437,7 @@ impl<'de> DeserializeStrict<'de> for SearchLogsRequest {
             attribute_columns: wire.attribute_columns.0,
             attribute_filters: wire.attribute_filters.0,
             body_contains: wire.body_contains.0,
+            conversation_id: wire.conversation_id.0,
             end_time_unix_nano: wire.end_time_unix_nano.0,
             limit: wire.limit.0,
             minimum_severity: wire.minimum_severity.0,
@@ -3490,9 +3624,13 @@ impl<'de> DeserializeStrict<'de> for SearchMetricPointsResponse {
     }
 }
 
-/// Search span start time in an inclusive start and exclusive end window, with optional exact service name.
+/// Search span start time in an inclusive start and exclusive end window, with optional exact service name and conversation ID.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SearchTracesRequest {
+    /// Contract field conversationId.
+    #[serde(rename = "conversationId")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation_id: Option<String>,
     /// Contract field endTimeUnixNano.
     #[serde(rename = "endTimeUnixNano")]
     pub end_time_unix_nano: SafeUnsignedLong,
@@ -3513,6 +3651,9 @@ impl<'de> DeserializeStrict<'de> for SearchTracesRequest {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
         struct __Wire {
+            #[serde(rename = "conversationId")]
+            #[serde(default)]
+            conversation_id: Strict<Option<String>>,
             #[serde(rename = "endTimeUnixNano")]
             end_time_unix_nano: Strict<SafeUnsignedLong>,
             #[serde(rename = "limit")]
@@ -3526,6 +3667,7 @@ impl<'de> DeserializeStrict<'de> for SearchTracesRequest {
         }
         let wire = __Wire::deserialize(deserializer)?;
         Ok(Self {
+            conversation_id: wire.conversation_id.0,
             end_time_unix_nano: wire.end_time_unix_nano.0,
             limit: wire.limit.0,
             service_name: wire.service_name.0,

@@ -70,6 +70,7 @@ fn actual_public_window_kernels_use_start_time_half_open_and_exact_service() {
     let sink = SinkId(Uuid::new_v4());
     let sink_text = sink.to_string();
     let request = request(TraceSelection::Window {
+        conversation_id: None,
         start_time_unix_nanos: 10,
         end_time_unix_nanos: 20,
         service_name: Some("checkout".into()),
@@ -156,6 +157,7 @@ fn lookup_ids_windows_and_expired_deadlines_are_validated() {
     );
     assert_eq!(
         request(TraceSelection::Window {
+            conversation_id: None,
             start_time_unix_nanos: 10,
             end_time_unix_nanos: 10,
             service_name: None

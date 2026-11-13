@@ -15,7 +15,7 @@ use vortex_array::scalar::Scalar;
 
 /// Compiled from the `.proto` files of the locked `opentelemetry-proto` crate that encodes
 /// the stored payloads. `scripts/otlp_descriptor.py --check` keeps it current.
-const OTLP_LOGS_DESCRIPTOR: &[u8] = include_bytes!("../../proto/otlp-logs.fds");
+pub(super) const OTLP_DESCRIPTOR: &[u8] = include_bytes!("../../proto/otlp-signals.fds");
 
 pub const MAX_ATTRIBUTE_COLUMNS: usize = 16;
 pub const MAX_ATTRIBUTE_FILTERS: usize = 8;
@@ -186,7 +186,7 @@ fn proto_call(
         vec![
             Expression::new(col(source.column())).map_err(invalid)?,
             Expression::new(lit(Scalar::binary(
-                OTLP_LOGS_DESCRIPTOR.to_vec(),
+                OTLP_DESCRIPTOR.to_vec(),
                 Nullability::NonNullable,
             )))
             .map_err(invalid)?,

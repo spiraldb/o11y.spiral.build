@@ -1,4 +1,5 @@
 //! Delegated resource API implementation. Generated contracts own every wire object.
+mod conversations;
 mod log_attributes;
 mod log_columns;
 mod log_summary;
@@ -25,6 +26,7 @@ use o11y_api::objects::{
     SinkPage, SpanRow, SummarizeLogsRequest, SummarizeLogsResponse, TraceDestination, TraceOrder,
     TraceTruncation, UpdateAlertRuleRequest, UpdateSinkRequest,
 };
+use o11y_api::objects::{ConversationWindow, ListConversationsResponse};
 use o11y_auth::{DelegatedAuthError, DelegatedAuthenticator, DelegatedContext};
 use o11y_model::{
     ContractVersion, CurrentSink, DomainError, LOGS_PROCESSOR_V1, ProcessingRevision,
@@ -1044,6 +1046,7 @@ impl O11yApi for ControlPlane {
             auth,
             id,
             TraceSelection::Window {
+                conversation_id: request.conversation_id,
                 start_time_unix_nanos: request.start_time_unix_nano.0,
                 end_time_unix_nanos: request.end_time_unix_nano.0,
                 service_name: request.service_name,
@@ -1097,6 +1100,16 @@ impl O11yApi for ControlPlane {
         request: GetLogOtlpRequest,
     ) -> ApiResult<GetLogOtlpResponse> {
         self.get_log_otlp_inner(auth, id, request)
+            .await
+            .map_err(Into::into)
+    }
+    async fn list_conversations(
+        &self,
+        auth: AuthHeader,
+        id: SinkId,
+        request: ConversationWindow,
+    ) -> ApiResult<ListConversationsResponse> {
+        conversations::list(self, auth, id, request)
             .await
             .map_err(Into::into)
     }
@@ -1281,6 +1294,7 @@ fn log_request(request: SearchLogsRequest) -> ControlResult<DomainSearchRequest>
         .map(parse_hex_id::<8>)
         .transpose()?;
     let request = DomainSearchRequest {
+        conversation_id: request.conversation_id,
         start_time_unix_nanos: request.start_time_unix_nano.0,
         end_time_unix_nanos: request.end_time_unix_nano.0,
         service_name: request.service_name,

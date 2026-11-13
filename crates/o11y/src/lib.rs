@@ -21,6 +21,7 @@ use o11y_api::objects::{
     SearchTracesResponse, Sink, SinkId, SinkPage, SummarizeLogsRequest, SummarizeLogsResponse,
     UpdateAlertRuleRequest, UpdateSinkRequest,
 };
+use o11y_api::objects::{ConversationWindow, ListConversationsResponse};
 use o11y_api::server;
 use spiral_contract::auth::AuthHeader;
 use spiral_contract::call::CallError;
@@ -194,6 +195,14 @@ impl O11yApi for Application {
         _: SinkId,
         _: GetLogOtlpRequest,
     ) -> Result<GetLogOtlpResponse, CallError<O11yError>> {
+        Err(O11yError::Unavailable {}.into())
+    }
+    async fn list_conversations(
+        &self,
+        _: AuthHeader,
+        _: SinkId,
+        _: ConversationWindow,
+    ) -> Result<ListConversationsResponse, CallError<O11yError>> {
         Err(O11yError::Unavailable {}.into())
     }
     async fn search_logs(

@@ -84,6 +84,11 @@ export class O11yClient extends RawClient {
     return this.request<Types.O11yAlertRulesResponse>("GET", `/api/sinks/${encodePathSegment(String(sinkId))}/alert-rules`, undefined, { ...options, authenticated: true });
   }
 
+  /** POST /api/sinks/{sink_id}/conversations. */
+  listConversations(sinkId: Types.O11ySinkId, request: Types.O11yConversationWindow, options: CallOptions = {}): Promise<Types.O11yListConversationsResponse> {
+    return this.request<Types.O11yListConversationsResponse>("POST", `/api/sinks/${encodePathSegment(String(sinkId))}/conversations`, request, { ...options, authenticated: true });
+  }
+
   /** GET /api/sinks/{sink_id}/logs/columns. */
   listLogResourceColumns(sinkId: Types.O11ySinkId, options: CallOptions = {}): Promise<Types.O11yLogResourceColumnsResponse> {
     return this.request<Types.O11yLogResourceColumnsResponse>("GET", `/api/sinks/${encodePathSegment(String(sinkId))}/logs/columns`, undefined, { ...options, authenticated: true });

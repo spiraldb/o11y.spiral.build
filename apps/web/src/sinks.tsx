@@ -35,6 +35,7 @@ import {
   type SinkView,
 } from "./routes.ts";
 import { ConsoleShell, SinkSwitcher, type ConsoleAccount } from "./shell.tsx";
+import { ConversationsExplorer } from "./conversations.tsx";
 import { TracesExplorer } from "./traces.tsx";
 import { LogsExplorer } from "./logs.tsx";
 import { SinkSettings } from "./sink-settings.tsx";
@@ -128,7 +129,9 @@ export function SinkWorkspace({
         ? currentSink.traces?.binding
         : route.view === "Metrics"
           ? currentSink.metrics?.binding
-          : currentSink.logsBinding
+          : route.view === "Conversations"
+            ? undefined
+            : currentSink.logsBinding
       : undefined;
   const title =
     route.kind === "sink"
@@ -365,6 +368,16 @@ function SelectedSink({
           ) : (
             <SignalSetup signal="Traces" onManage={() => manage()} />
           )}
+        </ExplorationPanel>
+      ) : null}
+      {view === "Conversations" || visited.has("Conversations") ? (
+        <ExplorationPanel isVisible={view === "Conversations"}>
+          <ConversationsExplorer
+            sink={sink}
+            runtime={runtime}
+            onTraceSelected={trace}
+            onLogsSelected={logs}
+          />
         </ExplorationPanel>
       ) : null}
       {view === "Metrics" || visited.has("Metrics") ? (

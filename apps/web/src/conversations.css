@@ -1,0 +1,44 @@
+.conversations .query-row input {
+  flex: 1;
+  min-width: 0;
+}
+.conversation-content {
+  padding: 14px 18px;
+  overflow: auto;
+}
+.conversation-content table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 13px;
+}
+.conversation-content caption,
+.conversation-content th {
+  color: var(--sp-ink-muted);
+  text-align: left;
+  font-weight: 500;
+}
+.conversation-content caption {
+  padding-bottom: 12px;
+}
+.conversation-content th,
+.conversation-content td {
+  padding: 8px;
+  border-bottom: 1px solid var(--sp-edge);
+  vertical-align: top;
+}
+.conversation-content code,
+.conversation-link {
+  overflow-wrap: anywhere;
+}
+.conversation-link {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--sp-accent);
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
+}
+.conversation-link:hover {
+  text-decoration: underline;
+}

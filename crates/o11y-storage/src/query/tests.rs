@@ -32,6 +32,7 @@ fn request() -> SearchLogsRequest {
     SearchLogsRequest {
         start_time_unix_nanos: 10,
         end_time_unix_nanos: 20,
+        conversation_id: None,
         service_name: Some("checkout".into()),
         trace_id: None,
         span_id: None,

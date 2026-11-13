@@ -46,6 +46,7 @@ pub enum TraceSelection {
         start_time_unix_nanos: u64,
         end_time_unix_nanos: u64,
         service_name: Option<String>,
+        conversation_id: Option<String>,
     },
 }
 #[derive(Clone, Debug)]
@@ -65,7 +66,9 @@ impl SearchTracesRequest {
                 start_time_unix_nanos,
                 end_time_unix_nanos,
                 service_name,
+                conversation_id,
             } => {
+                crate::query::validate_id(conversation_id.as_deref())?;
                 start_time_unix_nanos >= end_time_unix_nanos
                     || service_name
                         .as_ref()
@@ -230,7 +233,16 @@ fn scan_options(request: &SearchTracesRequest, sink: &SinkId) -> Result<ScanOpti
             start_time_unix_nanos,
             end_time_unix_nanos,
             service_name,
+            conversation_id,
         } => {
+            if let Some(id) = conversation_id {
+                filter = filter
+                    .and(&crate::query::exact_conversation(
+                        crate::ConversationSignal::Spans,
+                        id,
+                    )?)
+                    .map_err(|_| DomainError::Invalid)?;
+            }
             filter = filter
                 .and(
                     &Expression::new(and(

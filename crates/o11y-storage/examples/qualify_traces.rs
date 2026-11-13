@@ -344,6 +344,7 @@ async fn qualify() -> Result<(), &'static str> {
             &snapshot,
             query(
                 TraceSelection::Window {
+                    conversation_id: None,
                     start_time_unix_nanos: start,
                     end_time_unix_nanos: start + 1_000_001,
                     service_name: Some(SERVICE.into()),

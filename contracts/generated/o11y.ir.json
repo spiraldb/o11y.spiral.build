@@ -552,6 +552,123 @@
       "type": "object",
       "x-spiral-kind": "object"
     },
+    "o11y.ConversationCount": {
+      "additionalProperties": false,
+      "properties": {
+        "conversationId": {
+          "type": "string"
+        },
+        "lastSeenUnixNano": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9]+$",
+              "type": "string"
+            },
+            {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            }
+          ],
+          "x-spiral-safelong": "uint64",
+          "x-spiral-safelong-output": "string",
+          "x-spiral-wire-type": "uint64"
+        },
+        "rows": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9]+$",
+              "type": "string"
+            },
+            {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            }
+          ],
+          "x-spiral-safelong": "uint64",
+          "x-spiral-safelong-output": "string",
+          "x-spiral-wire-type": "uint64"
+        }
+      },
+      "required": [
+        "conversationId",
+        "lastSeenUnixNano",
+        "rows"
+      ],
+      "type": "object",
+      "x-spiral-kind": "object"
+    },
+    "o11y.ConversationGroups": {
+      "additionalProperties": false,
+      "description": "Stored row counts by conversation at one Table version. When truncated, unlisted groups may exist and listed counts may be lower bounds.",
+      "properties": {
+        "groups": {
+          "items": {
+            "$ref": "#/components/schemas/o11y.ConversationCount"
+          },
+          "type": "array"
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "versionId": {
+          "format": "uuid",
+          "type": "string"
+        }
+      },
+      "required": [
+        "groups",
+        "truncated",
+        "versionId"
+      ],
+      "type": "object",
+      "x-spiral-kind": "object"
+    },
+    "o11y.ConversationWindow": {
+      "additionalProperties": false,
+      "description": "Inclusive start and exclusive end, up to 24 hours. Attribute IDs are nonempty, case-sensitive strings up to 1024 UTF-8 bytes.",
+      "properties": {
+        "endTimeUnixNano": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9]+$",
+              "type": "string"
+            },
+            {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            }
+          ],
+          "x-spiral-safelong": "uint64",
+          "x-spiral-safelong-output": "string",
+          "x-spiral-wire-type": "uint64"
+        },
+        "startTimeUnixNano": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9]+$",
+              "type": "string"
+            },
+            {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            }
+          ],
+          "x-spiral-safelong": "uint64",
+          "x-spiral-safelong-output": "string",
+          "x-spiral-wire-type": "uint64"
+        }
+      },
+      "required": [
+        "endTimeUnixNano",
+        "startTimeUnixNano"
+      ],
+      "type": "object",
+      "x-spiral-kind": "object"
+    },
     "o11y.CreateAlertRuleRequest": {
       "additionalProperties": false,
       "description": "Create the globally addressed rule in the identified sink. An exact retry can return the existing definition after current delegated write authorization.",
@@ -911,6 +1028,29 @@
       ],
       "type": "string",
       "x-spiral-kind": "enum"
+    },
+    "o11y.ListConversationsResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "logs": {
+          "$ref": "#/components/schemas/o11y.ConversationGroups"
+        },
+        "spans": {
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/o11y.ConversationGroups"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "logs"
+      ],
+      "type": "object",
+      "x-spiral-kind": "object"
     },
     "o11y.ListSinksRequest": {
       "additionalProperties": false,
@@ -2600,7 +2740,7 @@
     },
     "o11y.SearchLogsRequest": {
       "additionalProperties": false,
-      "description": "Search an inclusive start and exclusive end window using event time when nonzero, otherwise observed time, otherwise app ingestion time. Records with all three times zero are outside time-window searches; original timestamp fields are preserved. Text matching is literal and case sensitive. Optional traceId and spanId are exact nonzero hexadecimal IDs of 16 and 8 bytes; spanId requires traceId. An omitted serviceName is unconstrained, while an explicit empty string matches the present empty service name. The optional resourceFilters list accepts at most sixteen distinct configured column names and exact values of at most 1024 UTF8 bytes each. attributeFilters (at most eight) are typed comparisons on OTLP attributes read from the stored record. attributeColumns (at most sixteen distinct references) are returned in each row's attributeValues, in request order. All filters precede result limits. Rows use stored order.",
+      "description": "Search an inclusive start and exclusive end window using event time when nonzero, otherwise observed time, otherwise app ingestion time. Records with all three times zero are outside time-window searches; original timestamp fields are preserved. Text matching is literal and case sensitive. Optional traceId and spanId are exact nonzero hexadecimal IDs of 16 and 8 bytes; spanId requires traceId. An omitted serviceName is unconstrained, while an explicit empty string matches the present empty service name. The optional resourceFilters list accepts at most sixteen distinct configured column names and exact values of at most 1024 UTF8 bytes each. attributeFilters (at most eight) are typed comparisons on OTLP attributes read from the stored record. attributeColumns (at most sixteen distinct references) are returned in each row's attributeValues, in request order. Optional conversationId matches the resolved conversation attribute exactly. All filters precede result limits. Rows use stored order.",
       "properties": {
         "attributeColumns": {
           "anyOf": [
@@ -2629,6 +2769,16 @@
           ]
         },
         "bodyContains": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "conversationId": {
           "anyOf": [
             {
               "type": "string"
@@ -2934,8 +3084,18 @@
     },
     "o11y.SearchTracesRequest": {
       "additionalProperties": false,
-      "description": "Search span start time in an inclusive start and exclusive end window, with optional exact service name.",
+      "description": "Search span start time in an inclusive start and exclusive end window, with optional exact service name and conversation ID.",
       "properties": {
+        "conversationId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "endTimeUnixNano": {
           "anyOf": [
             {
@@ -4000,6 +4160,32 @@
           "request": null,
           "requestBody": "json",
           "response": "AlertRulesResponse",
+          "responseBody": "json"
+        },
+        {
+          "auth": "bearer",
+          "description": "Group tagged records by exact conversation ID in each enabled log and span Table using current delegated authority. The first nonempty string from gen_ai.conversation.id, session.id, conversation.id, or thread.id is used, checking the record before the Resource. The window is at most 24 hours and each signal returns up to 128 groups. IDs are at most 1024 UTF-8 bytes.",
+          "error": "O11YError",
+          "errors": [
+            "O11Y:Unauthenticated",
+            "O11Y:NotFound",
+            "O11Y:InvalidArgument",
+            "O11Y:Unavailable",
+            "O11Y:DeadlineExceeded"
+          ],
+          "method": "POST",
+          "name": "list_conversations",
+          "paginationExemption": "At most 128 IDs per signal. Overflow is reported per signal. Search by exact ID independently of the listed groups.",
+          "path": "/api/sinks/{sink_id}/conversations",
+          "pathParameters": [
+            {
+              "name": "sink_id",
+              "type": "SinkId"
+            }
+          ],
+          "request": "ConversationWindow",
+          "requestBody": "json",
+          "response": "ListConversationsResponse",
           "responseBody": "json"
         },
         {

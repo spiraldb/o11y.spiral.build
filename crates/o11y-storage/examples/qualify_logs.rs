@@ -349,6 +349,7 @@ async fn qualify() -> Result<(), &'static str> {
     )
     .map_err(|_| "search target invalid")?;
     let request = |body_contains| SearchLogsRequest {
+        conversation_id: None,
         start_time_unix_nanos: 1_700_000_000_000_000_000,
         end_time_unix_nanos: 1_700_000_000_000_000_010,
         service_name: Some("o11y-qualification".into()),

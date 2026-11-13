@@ -66,6 +66,10 @@ pub fn router<S: O11yApi + ?Sized>(service: Arc<S>) -> Router {
             get(handle_list_alert_rules::<S>),
         )
         .route(
+            "/api/sinks/{sink_id}/conversations",
+            post(handle_list_conversations::<S>),
+        )
+        .route(
             "/api/sinks/{sink_id}/logs/columns",
             get(handle_list_log_resource_columns::<S>),
         )
@@ -263,6 +267,18 @@ async fn handle_list_alert_rules<S: O11yApi + ?Sized>(
     _: EmptyRequest,
 ) -> Result<Response, RequestError> {
     let result = service.list_alert_rules(auth_header, sink_id).await;
+    Ok(json_response(result))
+}
+
+async fn handle_list_conversations<S: O11yApi + ?Sized>(
+    State(service): State<Arc<S>>,
+    Authorization(auth_header): Authorization,
+    ContractPath((sink_id,)): ContractPath<(SinkId,)>,
+    StrictJson(request): StrictJson<ConversationWindow>,
+) -> Result<Response, RequestError> {
+    let result = service
+        .list_conversations(auth_header, sink_id, request)
+        .await;
     Ok(json_response(result))
 }
 

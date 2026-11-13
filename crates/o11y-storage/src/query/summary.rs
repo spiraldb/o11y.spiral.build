@@ -47,6 +47,7 @@ impl SummarizeLogsRequest {
             start_time_unix_nanos: self.start_time_unix_nanos,
             end_time_unix_nanos: self.end_time_unix_nanos,
             service_name: self.service_name.clone(),
+            conversation_id: None,
             trace_id: self.trace_id,
             span_id: self.span_id,
             resource_filters: self.resource_filters.clone(),
@@ -204,7 +205,10 @@ impl SpiralLogsSearcher {
 }
 
 /// The scan's single merged aggregate result.
-async fn aggregate(table: &Table, options: ScanOptions) -> Result<RecordBatch, DomainError> {
+pub(super) async fn aggregate(
+    table: &Table,
+    options: ScanOptions,
+) -> Result<RecordBatch, DomainError> {
     let mut stream = table
         .scan(options)
         .await
@@ -261,17 +265,7 @@ fn volume_scan_options(
 fn bucket_index(request: &SummarizeLogsRequest) -> Result<VortexExpression, DomainError> {
     let invalid = |_| DomainError::Invalid;
     let start = request.start_time_unix_nanos;
-    let time = case_when(
-        vec![
-            (gt(col("time_unix_nano"), lit(0_u64)), col("time_unix_nano")),
-            (
-                gt(col("observed_time_unix_nano"), lit(0_u64)),
-                col("observed_time_unix_nano"),
-            ),
-        ],
-        Some(col("ingested_at_unix_nano")),
-    )
-    .map_err(invalid)?;
+    let time = super::effective_log_time()?;
     // The filter admits only records in the window. Clamping keeps the subtraction defined
     // for any row the projection might see before the filter applies.
     let from_start =
@@ -414,7 +408,10 @@ fn facet_counts(result: &RecordBatch, column_name: &str) -> Result<LogFacetCount
 }
 
 /// A string group column, whether the result carries it as Utf8 or Utf8View.
-fn strings(result: &RecordBatch, name: &str) -> Result<Vec<Option<String>>, DomainError> {
+pub(super) fn strings(
+    result: &RecordBatch,
+    name: &str,
+) -> Result<Vec<Option<String>>, DomainError> {
     let array = result
         .column_by_name(name)
         .ok_or(DomainError::Unavailable)?;
