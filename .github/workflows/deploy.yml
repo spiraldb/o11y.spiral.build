@@ -1,0 +1,179 @@
+name: Deploy
+run-name: Deploy develop's newest commit with passing CI
+
+# Ships the newest develop commit whose CI push run passed to Cloud Run. A green CI run on develop
+# starts it; a manual run redeploys. The job resolves its commit when it starts, so the one pending
+# run GitHub keeps behind an active deploy ships the newest green commit, whichever CI run queued
+# it, and release.py refuses to move the serving revision backwards. Nothing here builds on a
+# pull request's cache: the backend compiles with a Rust cache only develop deploys write.
+# See deploy/gcp/README.md.
+
+on:
+  # Safe here: the job runs only for push runs of this repository's develop, checks out develop
+  # and builds a commit on it, never a pull request's code or artifacts.
+  workflow_run:  # zizmor: ignore[dangerous-triggers]
+    workflows: [CI]
+    branches: [develop]
+    types: [completed]
+  workflow_dispatch: {}
+
+permissions: {}
+
+concurrency:
+  group: deploy-gcp
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: >-
+      github.repository == 'spiraldb/o11y.spiral.build' && (
+        github.event_name == 'workflow_dispatch' || (
+          github.event.workflow_run.conclusion == 'success' &&
+          github.event.workflow_run.event == 'push' &&
+          github.event.workflow_run.head_repository.id == github.event.repository.id))
+    # On demand, with no S3 cache: actions/cache here is GitHub's, scoped to develop, so no pull
+    # request can write what this build reads.
+    runs-on: runs-on=${{ github.run_id }}-${{ github.run_attempt }}-deploy/family=c8a+m8a/cpu=32/image=ubuntu24-full-x64/spot=false/volume=100gb:gp3:1000mbs:16000iops
+    timeout-minutes: 45
+    environment: gcp
+    permissions:
+      actions: read  # Find CI runs.
+      contents: read
+      id-token: write  # Google Cloud Workload Identity Federation.
+    defaults:
+      run:
+        shell: bash
+    env:
+      GCP_PROJECT: ${{ vars.GCP_PROJECT }}
+      GCP_REGION: ${{ vars.GCP_REGION }}
+      GCP_CLOUD_RUN_SERVICE: ${{ vars.GCP_CLOUD_RUN_SERVICE }}
+      GCP_ARTIFACT_REGISTRY: ${{ vars.GCP_ARTIFACT_REGISTRY }}
+      O11Y_PUBLIC_ORIGIN: ${{ vars.O11Y_PUBLIC_ORIGIN }}
+      O11Y_APP_CLIENT_ID: ${{ vars.O11Y_APP_CLIENT_ID }}
+      O11Y_PLATFORM_API_URL: ${{ vars.O11Y_PLATFORM_API_URL }}
+      O11Y_PLATFORM_AUTH_URL: ${{ vars.O11Y_PLATFORM_AUTH_URL }}
+      O11Y_PLATFORM_RESOURCE_URL: ${{ vars.O11Y_PLATFORM_RESOURCE_URL }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: develop
+          # release.py checks ancestry against the serving revision's commit.
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Pin develop's newest commit with passing CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # Newest by ancestry, not by when its run finished: CI runs can finish out of order.
+        # develop's history is linear, so the commit furthest from the root is the newest. The
+        # environment file gets only a commit ID checked to be 40 hex digits.
+        run: |  # zizmor: ignore[github-env]
+          sha=
+          depth=-1
+          for candidate in $(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=develop&event=push&status=success&per_page=30" \
+              --jq '.workflow_runs[].head_sha' | sort -u); do
+            git merge-base --is-ancestor "$candidate" origin/develop 2>/dev/null || continue
+            count=$(git rev-list --count "$candidate")
+            if (( count > depth )); then sha=$candidate depth=$count; fi
+          done
+          if [[ ! "$sha" =~ ^[a-f0-9]{40}$ ]]; then
+            echo '::error::No develop commit has a passing CI push run.'
+            exit 1
+          fi
+          git checkout --detach "$sha"
+          printf 'O11Y_RELEASE_SHA=%s\n' "$sha" >> "$GITHUB_ENV"
+          printf 'Deploying %s.\n' "$sha" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Check the deploy configuration
+        run: |
+          if [[ ! "$GCP_ARTIFACT_REGISTRY" =~ ^[a-z0-9-]+-docker\.pkg\.dev/[a-z0-9-]+/[a-z0-9-]+$ ]]; then
+            echo '::error::Set GCP_ARTIFACT_REGISTRY to LOCATION-docker.pkg.dev/PROJECT/REPOSITORY.'
+            exit 1
+          fi
+          if [[ "$GCP_ARTIFACT_REGISTRY" != "$GCP_REGION-docker.pkg.dev/$GCP_PROJECT/"* ]]; then
+            echo '::error::Use an Artifact Registry repository in the target project and region.'
+            exit 1
+          fi
+          : "${O11Y_PLATFORM_API_URL:?Set O11Y_PLATFORM_API_URL in the gcp environment}"
+          : "${O11Y_PLATFORM_AUTH_URL:?Set O11Y_PLATFORM_AUTH_URL in the gcp environment}"
+          : "${O11Y_PLATFORM_RESOURCE_URL:?Set O11Y_PLATFORM_RESOURCE_URL in the gcp environment}"
+      - name: Authenticate for rollout preflight
+        id: preflight-auth
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        with:
+          project_id: ${{ vars.GCP_PROJECT }}
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
+          token_format: access_token
+          create_credentials_file: false
+          export_environment_variables: false
+      - name: Set up gcloud
+        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3
+      - name: Check rollout and pull a reusable backend
+        id: preflight
+        env:
+          CLOUDSDK_AUTH_ACCESS_TOKEN: ${{ steps.preflight-auth.outputs.access_token }}
+        run: python3 deploy/gcp/release.py preflight
+      - name: Check out the pinned Spiral source
+        if: steps.preflight.outputs.deploy == 'true' && steps.preflight.outputs.backend == ''
+        uses: ./.github/actions/spiral-source
+        with:
+          token: ${{ secrets.SPIRAL_SOURCE_READ_TOKEN }}
+      - name: Install the pinned Rust toolchain
+        if: steps.preflight.outputs.deploy == 'true' && steps.preflight.outputs.backend == ''
+        uses: ./.github/actions/rust-toolchain
+      - name: Set up Rust
+        if: steps.preflight.outputs.deploy == 'true' && steps.preflight.outputs.backend == ''
+        uses: spiraldb/actions/.github/actions/setup-rust@a746510eafaa926484c354541cfc49b2ec06cc63 # 0.18.6
+        with:
+          sccache: "false"
+          dependency_cache: "false"
+      - name: Restore the release build
+        # GitHub's cache, scoped to develop: a pull request can neither write nor replace it.
+        if: steps.preflight.outputs.deploy == 'true' && steps.preflight.outputs.backend == ''
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: deploy-release
+          save-if: ${{ github.ref == 'refs/heads/develop' }}
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        if: steps.preflight.outputs.deploy == 'true' && steps.preflight.outputs.backend == ''
+        with:
+          go-version-file: adapters/prometheus/go.mod
+          cache-dependency-path: adapters/prometheus/go.sum
+      - name: Build and smoke-test the image pair
+        if: steps.preflight.outputs.deploy == 'true'
+        id: build
+        env:
+          O11Y_REUSED_BACKEND: ${{ steps.preflight.outputs.backend }}
+        run: |
+          deploy/container/build-images.sh "$O11Y_RELEASE_SHA" | tee "$RUNNER_TEMP/images"
+          tail -n 2 "$RUNNER_TEMP/images" >> "$GITHUB_OUTPUT"
+      - name: Refresh Google Cloud authentication after the build
+        if: steps.preflight.outputs.deploy == 'true'
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        with:
+          project_id: ${{ vars.GCP_PROJECT }}
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
+      - name: Publish and resolve the image pair
+        if: steps.preflight.outputs.deploy == 'true'
+        id: images
+        env:
+          O11Y_REUSED_BACKEND: ${{ steps.preflight.outputs.backend }}
+          BACKEND_IMAGE: ${{ steps.build.outputs.backend }}
+          WEB_IMAGE: ${{ steps.build.outputs.web }}
+        run: |
+          gcloud auth configure-docker "${GCP_ARTIFACT_REGISTRY%%/*}" --quiet
+          if [[ -n "$O11Y_REUSED_BACKEND" ]]; then
+            printf 'backend=%s\n' "$O11Y_REUSED_BACKEND" >> "$GITHUB_OUTPUT"
+          else
+            published=$(bash deploy/gcp/publish-image.sh "$BACKEND_IMAGE" "$GCP_ARTIFACT_REGISTRY/o11y-backend" "$O11Y_RELEASE_SHA")
+            printf 'backend=%s\n' "$published" >> "$GITHUB_OUTPUT"
+          fi
+          published=$(bash deploy/gcp/publish-image.sh "$WEB_IMAGE" "$GCP_ARTIFACT_REGISTRY/o11y-web" "$O11Y_RELEASE_SHA")
+          printf 'web=%s\n' "$published" >> "$GITHUB_OUTPUT"
+      - name: Roll out the matching Cloud Run revision
+        if: steps.preflight.outputs.deploy == 'true'
+        env:
+          O11Y_BACKEND_IMAGE: ${{ steps.images.outputs.backend }}
+          O11Y_WEB_IMAGE: ${{ steps.images.outputs.web }}
+          O11Y_REUSED_BACKEND_REVISION: ${{ steps.preflight.outputs.backend_revision }}
+        run: python3 deploy/gcp/release.py

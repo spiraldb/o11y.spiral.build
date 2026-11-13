@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Runs independent checks at once and prints each one's output, grouped, after all finish.
+#
+#   tools/ci/concurrently NAME 'COMMAND' [NAME 'COMMAND' ...]
+#
+# Fails, naming the failed checks, when any check fails. Every check runs to completion, so one
+# run reports every failure.
+set -uo pipefail
+
+if (( $# == 0 || $# % 2 )); then
+  echo "usage: $0 NAME 'COMMAND' [NAME 'COMMAND' ...]" >&2
+  exit 2
+fi
+logs=$(mktemp -d)
+trap 'rm -rf "$logs"' EXIT
+names=()
+while (( $# )); do
+  name=$1 command=$2
+  shift 2
+  names+=("$name")
+  (
+    start=$SECONDS
+    bash -euo pipefail -c "$command" >"$logs/$name.log" 2>&1
+    echo "$? $((SECONDS - start))" >"$logs/$name.result"
+  ) &
+done
+wait
+
+failed=()
+for name in "${names[@]}"; do
+  read -r status seconds <"$logs/$name.result"
+  if [[ -n "${GITHUB_ACTIONS:-}" ]]; then echo "::group::$name (${seconds}s)"; else echo "── $name (${seconds}s)"; fi
+  cat "$logs/$name.log"
+  if [[ -n "${GITHUB_ACTIONS:-}" ]]; then echo "::endgroup::"; fi
+  if (( status != 0 )); then
+    if [[ -n "${GITHUB_ACTIONS:-}" ]]; then echo "::error title=$name::$name failed"; fi
+    failed+=("$name")
+  fi
+done
+if (( ${#failed[@]} )); then
+  echo "Failed: ${failed[*]}" >&2
+  exit 1
+fi

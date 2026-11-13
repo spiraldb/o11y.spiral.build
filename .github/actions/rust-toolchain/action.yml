@@ -1,0 +1,22 @@
+name: Install the pinned Rust toolchain
+description: >-
+  Installs rust-toolchain.toml's toolchain with a deadline and retries. On RunsOn machines a
+  cold rustup download has stalled indefinitely, so each attempt gets five minutes and downloads
+  one component at a time. A toolchain restored from the cache makes this a no-op.
+
+runs:
+  using: composite
+  steps:
+    - name: Install the pinned Rust toolchain
+      shell: bash
+      env:
+        RUSTUP_CONCURRENT_DOWNLOADS: "1"
+      run: |
+        rustup --version
+        for attempt in 1 2 3; do
+          if timeout 300 rustup toolchain install --no-self-update; then
+            exit 0
+          fi
+          echo "::warning::rustup toolchain install failed or stalled (attempt $attempt of 3)"
+        done
+        exit 1

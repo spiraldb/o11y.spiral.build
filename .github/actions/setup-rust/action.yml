@@ -1,0 +1,43 @@
+name: Rust with a compiler cache
+description: >-
+  The pinned toolchain, sccache on RunsOn's S3 cache bucket, and Cargo's downloads and the
+  toolchain from actions/cache, which RunsOn also keeps in S3. Needs a RunsOn runner labelled
+  extras=s3-cache. Pull requests write this cache, so nothing that ships may read it: deploy.yml
+  builds with its own develop-only cache.
+
+inputs:
+  key:
+    description: >-
+      The cache scope for Cargo's downloads and the toolchain: jobs that build different graphs
+      keep their own.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    # Exports SCCACHE_BUCKET, SCCACHE_REGION and a per-repository key prefix. sccache ranks S3
+    # above the GitHub Actions cache that setup-rust also enables. Nothing may start the sccache
+    # server before this step: a running server keeps its startup configuration.
+    - uses: runs-on/action@13fbb6a39310a0dac9ab4716da2c4e74a3326dfc # v2.7.0
+      with:
+        sccache: s3
+    - name: Restore Cargo's downloads and the toolchain
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      with:
+        path: |
+          ~/.cargo/registry/index/
+          ~/.cargo/registry/cache/
+          ~/.cargo/git/db/
+          ~/.rustup/toolchains/
+          ~/.rustup/update-hashes/
+        key: rust-${{ inputs.key }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+        restore-keys: rust-${{ inputs.key }}-${{ runner.os }}-${{ runner.arch }}-
+    - uses: ./.github/actions/rust-toolchain
+    - uses: spiraldb/actions/.github/actions/setup-rust@a746510eafaa926484c354541cfc49b2ec06cc63 # 0.18.6
+      with:
+        sccache: "true"
+        dependency_cache: "false"
+    # sccache cannot cache incremental builds; the ci profile disables them too.
+    - name: Configure the compiler cache
+      shell: bash
+      run: echo "CARGO_INCREMENTAL=0" >> "$GITHUB_ENV"

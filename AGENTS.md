@@ -139,7 +139,9 @@ facility must have explicit ownership, bounds, source versions and authorization
 
 Use scoped Rust checks/tests during iteration; format changed Rust and run scoped clippy for
 nontrivial changes. Regenerate contracts and run `python3 scripts/contracts.py --check`.
-Run TypeScript typecheck/tests/build for UI/client changes.
+Run TypeScript typecheck/tests/build for UI/client changes. `just` lists the recipes; each CI
+job runs one `just ci-<job>` recipe ([CI and deploys](docs/ci.md)). A new file must be claimed
+in `tools/ci/jobs.toml` by the jobs that read it.
 
 Database tests use containerized PostgreSQL with committed app migrations, never SQLite or a
 hand-written alternate test schema. Integration uses real local Spiral services or explicitly
