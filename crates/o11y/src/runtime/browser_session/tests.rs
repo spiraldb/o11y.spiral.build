@@ -2,7 +2,7 @@ use super::*;
 use axum::http::Request as HttpRequest;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use ring::digest;
-use serde_json::{Value, json};
+use serde_json::json;
 use std::{collections::HashMap, ffi::OsString};
 use tower::ServiceExt;
 use wiremock::{
@@ -29,7 +29,7 @@ fn session_app(server: &MockServer) -> Sessions {
     let config = RuntimeConfig::read(|k| values.get(k).cloned())
         .unwrap()
         .unwrap();
-    Sessions::new(ORIGIN.into(), cookie::Key::generate(), &config, TEST_KEY).unwrap()
+    Sessions::new(ORIGIN.into(), cookie::Key::generate(), &config).unwrap()
 }
 
 fn browser_cookie(response: &Response, name: &str) -> String {
@@ -97,7 +97,7 @@ async fn cookie_login_api_and_logout_use_the_delegated_identity() {
     let location = Url::parse(response.headers()[header::LOCATION].to_str().unwrap()).unwrap();
     let params: HashMap<_, _> = location.query_pairs().into_owned().collect();
     assert_eq!(params["code_challenge_method"], "S256");
-    let mut callback = Url::parse(&format!("{ORIGIN}/oauth/cookie/callback")).unwrap();
+    let mut callback = Url::parse(&format!("{ORIGIN}/oauth/callback")).unwrap();
     callback.query_pairs_mut().extend_pairs([
         ("iss", server.uri().as_str()),
         ("state", &params["state"]),
@@ -312,17 +312,20 @@ async fn cookie_login_api_and_logout_use_the_delegated_identity() {
     let revoke = form("/oauth/revoke");
     assert_eq!(revoke["token"], "rotated-grant");
     assert_eq!(revoke["token_type_hint"], "refresh_token");
-    assert_ne!(exchange["client_assertion"], revoke["client_assertion"]);
-    let registered = josekit::jwk::Jwk::from_bytes(TEST_KEY).unwrap();
-    let public = registered.to_public_key().unwrap();
-    let verifier = josekit::jws::RS256.verifier_from_jwk(&public).unwrap();
-    for form in [exchange, revoke] {
-        let (payload, header) =
-            josekit::jws::deserialize_compact(&form["client_assertion"], &verifier).unwrap();
-        assert_eq!(header.key_id(), registered.key_id());
-        let claims: Value = serde_json::from_slice(&payload).unwrap();
-        assert_eq!(claims["aud"], format!("{}/oauth/token", server.uri()));
-        assert_eq!(claims["sub"], "client_test");
+    assert_eq!(exchange["redirect_uri"], params["redirect_uri"]);
+    for call in calls
+        .iter()
+        .filter(|r| matches!(r.url.path(), "/oauth/token" | "/oauth/revoke"))
+    {
+        let fields: HashMap<_, _> = url::form_urlencoded::parse(&call.body).collect();
+        assert_eq!(
+            fields.get("client_id").map(|id| id.as_ref()),
+            Some("client_test")
+        );
+        assert!(!call.headers.contains_key(header::AUTHORIZATION));
+        for credential in ["client_assertion", "client_assertion_type", "client_secret"] {
+            assert!(!fields.contains_key(credential));
+        }
     }
 }
 

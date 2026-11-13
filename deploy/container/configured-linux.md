@@ -1,5 +1,10 @@
 # Historical configured Linux intake qualification
 
+> Historical qualification: recorded runs used per-sink token audiences. Current fixtures
+> request the application origin and explicitly route gRPC with `x-o11y-sink-id`. A fresh run
+> is required to qualify the static-audience migration.
+
+
 `qualify_configured.py` reproduces a historical proof with a pinned Linux arm64 backend image
 that packaged the token-file helper. For current deployments, follow the
 [stock Collector credential guide](../../docs/collector-credentials.md). The historical harness

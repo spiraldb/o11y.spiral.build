@@ -37,7 +37,7 @@ export class CookieAuth extends BrowserAuth {
     super({
       clientId,
       storage: "memory",
-      redirectUri: `${origin}/oauth/cookie/callback`,
+      redirectUri: `${origin}/oauth/callback`,
       scopes: ["openid"],
       resources: [],
       fetch: transport,

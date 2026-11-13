@@ -854,12 +854,7 @@ async fn build_with_http(
 ) -> Result<Router, RuntimeError> {
     // Background workers share RuntimeConfig but never serve browser sessions.
     let (origin, key) = config.cookie.as_ref().ok_or(RuntimeError::Configuration)?;
-    let browser = browser_session::Sessions::new(
-        origin.clone(),
-        key.clone(),
-        &config,
-        &config.application_key.read()?,
-    )?;
+    let browser = browser_session::Sessions::new(origin.clone(), key.clone(), &config)?;
     let buffer = match config.pubsub.as_ref() {
         None => None,
         Some(pubsub) => {

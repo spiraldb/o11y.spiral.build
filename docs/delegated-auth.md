@@ -1,6 +1,6 @@
 # Delegated interactive authentication
 
-The Rust HTTP host handles the confidential OAuth callback, seals the delegated credentials in
+The Rust HTTP host handles the registered OAuth callback, seals the delegated credentials in
 HttpOnly cookies, and handles refresh and revocation. Interactive handlers verify and forward
 the same user credential to the public Spiral API. Programmatic delegated bearer calls follow
 the same authorization path. [Browser sessions](../apps/web/README.md#seven-day-httponly-cookie-sessions)

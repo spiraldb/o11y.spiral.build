@@ -338,9 +338,7 @@ def run(args):
         manifests = [first, second]
         client.workloads.update_workload(
             first["resources"]["workload_id"],
-            workloads_wire.WorkloadsUpdateWorkloadRequest(
-                name=first["name"], audiences=[origin + "/sinks/" + m["sink_id"] for m in manifests]
-            ),
+            workloads_wire.WorkloadsUpdateWorkloadRequest(name=first["name"], audiences=[origin]),
         )
         evidence["owned_cloud_ids"] = dict(first["resources"])
         evidence["extra_project_id"] = extra_project
@@ -482,7 +480,7 @@ def run(args):
                     manifest["auth_url"],
                     first["resources"]["workload_id"],
                     str(private / "producer-private.json"),
-                    origin + "/sinks/" + manifest["sink_id"],
+                    origin,
                     str(runs[i][1]),
                 ],
                 os.environ.copy(),
@@ -566,6 +564,11 @@ http {{
                     "endpoint": f"https://proxy:8443/sinks/{manifest['sink_id']}"
                     if transport == "http"
                     else "proxy:8443",
+                    **(
+                        {"headers": {"x-o11y-sink-id": manifest["sink_id"]}}
+                        if transport == "grpc"
+                        else {}
+                    ),
                     "tls": {"ca_file": "/run/ca.pem"},
                     "auth": {"authenticator": auth},
                     "compression": "none",

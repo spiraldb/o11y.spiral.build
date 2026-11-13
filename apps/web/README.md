@@ -8,15 +8,15 @@ for `/docs`, as the included nginx configuration does.
 
 ### Seven-day HttpOnly cookie sessions
 
-For an HTTPS deployment with confidential managed-Application authorization enabled in Spiral,
-register the exact callback `https://YOUR_WEB_HOST/oauth/cookie/callback`. Give the backend the
-registered Application signing key and a separate `O11Y_BROWSER_COOKIE_KEY` secret containing
-64 random bytes encoded as standard base64. All web-serving replicas use the same secret.
+Use the managed Application's public OAuth registration with the exact callback
+`https://YOUR_WEB_HOST/oauth/callback`. The backend and all its web-serving replicas share
+`O11Y_BROWSER_COOKIE_KEY`, a secret containing 64 random bytes encoded as standard base64.
 `O11Y_BROWSER_ORIGIN` defaults to `O11Y_PUBLIC_ORIGIN`. Set it to the exact browser HTTPS
 origin if the ingest origin differs. The backend requests `O11Y_PLATFORM_API_URL` as its
 resource and uses `O11Y_PLATFORM_AUTH_URL` as its issuer.
 
-The server exchanges the authorization code using PKCE and a registered-key assertion.
+The backend exchanges the code with its PKCE verifier. It identifies the public client by
+`client_id` when exchanging the code, refreshing tokens and revoking the grant.
 One sign-in lasts up to seven days from its original callback. The backend seals the session
 identity, short-lived access credential and rotating refresh grant in separate host-only
 `Secure`, `HttpOnly`, `SameSite=Strict` cookies. The OAuth transaction cookie uses `SameSite=Lax`
@@ -33,14 +33,16 @@ token's lifetime. A lost refresh response can require a new sign-in. The browser
 tabs sharing the same cookie jar; a copied credential is subject to the issuer's replay policy.
 
 Cookie-authenticated mutations check the browser origin and the resource request's session
-binding. Logout clears the active cookies and attempts issuer revocation. A copied grant can
-remain usable up to the original deadline if the issuer cannot process revocation. Rotating
+binding. Logout clears the active cookies and attempts issuer revocation. A copied raw
+refresh token can be redeemed directly at Spiral until the issuer expires or revokes it.
+The seven-day deadline limits the o11y cookies. Rotating
 the sealing key invalidates cookies encrypted under the old key. Session handling creates no
 SQL rows. The public Spiral Project picker uses the same-origin credential adapters.
 
-The production release requires confidential user grants for managed Applications, the exact
-callback registration and the sealing secret before the new images serve traffic. Qualify the
-actual grant size, sign-in and renewal against that origin. [Platform dependency](https://github.com/spiraldb/spiraldb/issues/9904)
+Verify the registered callback, credential sizes, sign-in, renewal and logout on the hosted
+origin when rolling out the paired images. A later rollout can authenticate these requests
+with the Application signing key after Spiral supports confidential managed clients.
+Existing users can sign in again when their earlier grant stops working. [Spiral #9912](https://github.com/spiraldb/spiraldb/pull/9912)
 
 ### Web build configuration
 
@@ -54,7 +56,7 @@ Configure public build-time settings before running Vite or building the static 
 
 Use the same Application ID in `VITE_SPIRAL_CLIENT_ID` and `O11Y_APP_CLIENT_ID`. Its approved
 scopes must cover `openid profile email projects:read catalog:read catalog:write tables:read tables:write`.
-Proxy `/oauth/cookie/`, `/api/` and `/sinks/` to the backend. To test browser sign-in locally,
+Proxy `/oauth/callback`, `/oauth/cookie/`, `/api/` and `/sinks/` to the backend. To test browser sign-in locally,
 serve the Vite app through an HTTPS origin matching the callback registered with Spiral.
 
 ```sh
@@ -100,7 +102,8 @@ The generated **Collector setup** configuration targets OpenTelemetry Collector 
 key in PEM format. Mount that key read-only at `/etc/otelcol/collector.pem` and set
 `SPIRAL_WORKLOAD_KEY_ID` to the registered key ID. If the configuration references
 `SPIRAL_WORKLOAD_ID`, set it to the allowed Workload to use. The assertion's audience is
-Spiral's token endpoint, and the grant's `resource` is the exact sink URL. The
+Spiral's token endpoint, and the grant's `resource` is the canonical application origin.
+The exporter endpoint still names the sink, whose current Workload grant authorizes intake. The
 [credential guide](../../docs/collector-credentials.md) covers key registration and renewal.
 
 The minimal forwarding configuration

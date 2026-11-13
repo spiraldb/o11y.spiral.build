@@ -31,6 +31,11 @@ docker buildx build --load --platform linux/arm64 \
   -f deploy/container/web.Dockerfile -t o11y-web:local .
 ```
 
+CI and deploys build the same images with `deploy/container/build-images.sh SHA` on a
+linux/amd64 runner: it compiles the backend's binaries there, with the runner's compiler cache,
+and replaces `backend.Dockerfile`'s `binaries` stage with them, so the in-image Rust build does
+not run. It then smoke-tests the pair with `smoke.py`.
+
 Run these commands at the app repository root. The root `.dockerignore` admits only build
 source and excludes host `target`, `node_modules`, `.upstream`, local env files and private
 JWKs. The Spiral context is named explicitly and materialized from Git, not followed through a
@@ -48,7 +53,7 @@ other dependencies. The tested graph needs no protoc, flatc, FFmpeg or CUDA inst
 The UI uses Node 24.14.1, npm 11.11.0, `npm ci`, typecheck, and Vite build. Browser settings are
 public build arguments compiled into JavaScript. Rebuild the UI to change them. Do not pass
 JWKs, bearer tokens, database DSNs or private environment files as build arguments. An omitted
-client ID produces the existing explicit "setup needed" screen. Register `/oauth/cookie/callback` on the confidential managed Application and supply the browser sealing key to the backend.
+client ID produces the existing explicit "setup needed" screen. Use the managed Application’s registered `/oauth/callback` and supply the cookie sealing key to the backend.
 
 Base image **index digests** and package/source locks are pinned in the Dockerfiles. Debian
 APT package indexes remain live, so this is a repeatable locked-source build, not a claim of
@@ -75,7 +80,7 @@ secret store as `O11Y_APP_JWK_JSON`.
 
 Use stock OpenTelemetry Collector Contrib 0.165.0 with its JWT bearer authenticator.
 Mount the producer Workload's private RSA PEM on the Collector and give the Workload
-the exact sink audience. The Collector obtains and renews its own access token.
+the exact application-origin audience. The Collector obtains and renews its own access token.
 See the [Collector credential guide](../../docs/collector-credentials.md).
 
 ### Run the credentialless Prometheus worker
@@ -121,7 +126,7 @@ that the configured platform/DB path works.
 
 The web image uses unprivileged nginx UID/GID 101 on port 8080. Its runtime
 `O11Y_BACKEND_ORIGIN` defaults to `http://backend:8080`; that host must resolve when nginx
-starts. The operator supplies an internal backend origin if different. `/oauth/cookie/`, `/api/` and `/sinks/`
+starts. The operator supplies an internal backend origin if different. `/oauth/callback`, `/oauth/cookie/`, `/api/` and `/sinks/`
 are proxied to the backend. Page routes serve `index.html` and missing assets return 404.
 Configure public HTTPS,
 external routing and the canonical app origin outside these images. This nginx configuration

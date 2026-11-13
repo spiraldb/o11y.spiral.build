@@ -9,7 +9,8 @@ o11y configuration and state.
 
 1. Pick the GCP service name and canonical HTTPS origin. Use the same origin for the
    browser build, backend and Spiral Application registration. Register
-   `<origin>/oauth/cookie/callback` on the confidential managed Application. Deploy Authn support for signed user code exchange and refresh before rolling out the o11y image pair.
+   `<origin>/oauth/callback` on the managed Application. The backend uses its public OAuth
+   registration for user sign-in and refresh.
    Use a dedicated Application key and a dedicated PostgreSQL database.
 2. Build the two Linux/amd64 images from one commit with the
    [container build instructions](../container/README.md), including the public browser
@@ -89,9 +90,13 @@ repository ID principal set to impersonate the deploy account.
 assertion.repository_owner_id == '119983202' &&
 assertion.repository_id == '1447737818' &&
 assertion.ref == 'refs/heads/develop' &&
-assertion.event_name == 'push' &&
-assertion.workflow_ref == 'spiraldb/o11y.spiral.build/.github/workflows/foundation.yml@refs/heads/develop'
+assertion.event_name in ['workflow_run', 'workflow_dispatch'] &&
+assertion.workflow_ref == 'spiraldb/o11y.spiral.build/.github/workflows/deploy.yml@refs/heads/develop' &&
+assertion.environment == 'gcp'
 ```
+
+`deploy.yml` runs from `develop` after CI (`workflow_run`) or by hand (`workflow_dispatch`); the
+`gcp` environment admits only `develop`.
 
 Grant that account Artifact Registry Writer on the image repository, Cloud Run Developer
 on the prepared service and Service Account User on its runtime account. Grant the
@@ -100,30 +105,30 @@ federated repository principal set Workload Identity User on the deploy account.
 
 ## Automatic rollout
 
-A `develop` push qualifies after all six foundation checks pass. A short job records the
-qualified source in the fast-forward-only `o11y-qualified-develop` branch. The branch contains
-metadata-only commits, so out-of-order CI completions can record progress without moving the
-qualified source backwards or updating workflow files.
-
-GitHub retains one active deployment job and one pending job. When a job starts, it reads the
-latest qualified source and pins it for the entire build and rollout. New qualified commits can
-replace the pending job while the active release runs to completion. The pending job can pick up
-a newer qualified source even if an older CI run queued it.
+`.github/workflows/deploy.yml` starts when a `CI` run for a `develop` push passes, and can be run
+by hand. When its job starts, it pins the newest `develop` commit with a passing `CI` push run,
+by ancestry rather than by when the run finished, and builds and rolls out that commit. GitHub
+keeps one active deploy and one pending one; a newer green commit replaces the pending run, and
+whichever CI run queued it, it ships the newest green commit.
 [GitHub Actions concurrency](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency).
+[CI and deploys](../../docs/ci.md) describes the CI run it waits for.
 
 The deploy job reads the exact revision serving 100% of traffic. If it already serves the
-qualified source, the job checks public readiness and docs and skips the build. It requires
+pinned commit, the job checks public readiness and docs and skips the build. It requires
 a forward Git ancestry relationship before building or staging a newer source. New revisions
 record their full release SHA in `o11y-release-sha`, which the job verifies on the candidate
 revision before promotion. Previously deployed revisions resolve their recorded short SHA
 against Git history.
 
-Leave the qualification branch managed by CI. If a run stops after qualification but before
-a deployment job queues, rerun that workflow to queue the latest qualified source.
+The backend's binaries compile on the runner (`deploy/container/build-images.sh`), restoring the
+release build from GitHub's Actions cache. Only `develop` writes those entries; no pull request
+can, so a pull request cannot change what a deploy compiles. `backend.Dockerfile` then assembles
+the runtime image from the binaries.
 
 When changes are limited to `apps/web/index.html` and files under `apps/web/src/` or
 `apps/web/public/`, the job can reuse the exact Linux/amd64 backend digest from the revision
-serving 100% of traffic. It requires the reviewed backend build recipe and compares the pinned
+serving 100% of traffic. It requires the reviewed backend build recipe (`REVIEWED_BACKEND_RECIPE`
+in `release.py`, a hash of the files that decide how the backend is built) and compares the pinned
 source with the build commit recorded in the image. Changes outside those paths or an
 unverifiable serving image or provenance require both images to be built.
 

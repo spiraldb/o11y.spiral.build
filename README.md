@@ -17,7 +17,7 @@ The accepted architecture is in [DESIGN.md](DESIGN.md); reusable platform owners
 
 The configured Rust service exposes delegated sink create/read/update/list, opt-in signal
 configuration, bounded log/trace search, raw metric-point selection and optional reference
-Prometheus metric evaluation. Exact-sink-authenticated
+Prometheus metric evaluation. Workload-authorized
 OTLP HTTP/protobuf and standard gRPC intake accept logs, traces and metrics. It uses PostgreSQL
 configuration and renewable installation credentials to publish to stable customer-owned
 Tables through the public SDK. Without runtime configuration, only liveness is usable and
@@ -76,7 +76,7 @@ Project. Trace-ID and service/time searches return bounded committed spans, incl
 limits and missing-parent relationships. Native predicates precede result limits; no indexed
 lookup latency or physical scan-cost guarantee is claimed. The app's Collector setup uses
 stock Contrib 0.165.0 and its JWT bearer grant to obtain and renew a Workload token for
-the exact sink. The [historical trace publication proof](docs/traces-runtime-qualification.md)
+the application origin, with independent per-sink Workload grants. The [historical trace publication proof](docs/traces-runtime-qualification.md)
 records renewal with the earlier token-file fixture and independent SDK reads of new exports
 after the original credential expired.
 

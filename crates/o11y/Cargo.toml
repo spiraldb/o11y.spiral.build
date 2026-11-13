@@ -15,7 +15,6 @@ async-trait.workspace = true
 axum.workspace = true
 bytes.workspace = true
 cookie = { version = "0.18", features = ["private"] }
-josekit = "0.10.3"
 ring = "0.17"
 reqwest = { workspace = true, features = ["form"] }
 o11y-api.workspace = true

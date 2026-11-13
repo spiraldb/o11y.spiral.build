@@ -1,4 +1,4 @@
-//! Confidential OAuth transport for same-origin browser requests.
+//! OAuth authorization code flow with PKCE for same-origin browser requests.
 mod cookies;
 mod oauth;
 
@@ -17,7 +17,7 @@ use cookies::{Cookies, LOGIN, SESSION, WEEK, clear, now};
 use o11y_api::objects::BrowserSession;
 use o11y_api::objects::O11yError;
 use o11y_auth::DelegatedAuthenticator;
-use oauth::{ClientKey, Pending};
+use oauth::Pending;
 use serde::{Deserialize, Serialize};
 use spiral::AuthHeader;
 use spiral::auth::{OAuth2Grant, OAuth2TokenResponse};
@@ -35,7 +35,6 @@ pub(super) struct Sessions {
     resource: String,
     client_id: String,
     cookies: Cookies,
-    signing: ClientKey,
     http: reqwest::Client,
     delegated: DelegatedAuthenticator,
 }
@@ -75,7 +74,6 @@ impl Sessions {
         origin: String,
         key: cookie::Key,
         config: &RuntimeConfig,
-        jwk: &str,
     ) -> Result<Self, RuntimeError> {
         let issuer = config.auth.as_str().trim_end_matches('/').to_owned();
         let resource = config.api.as_str().trim_end_matches('/').to_owned();
@@ -90,8 +88,7 @@ impl Sessions {
             .build()
             .map_err(|_| RuntimeError::Configuration)?;
         Ok(Self {
-            callback: format!("{origin}/oauth/cookie/callback"),
-            signing: ClientKey::new(jwk)?,
+            callback: format!("{origin}/oauth/callback"),
             http,
             cookies,
             client_id,
@@ -123,7 +120,7 @@ impl Sessions {
             .merge(
                 Router::new()
                     .route("/oauth/cookie/login", post(login))
-                    .route("/oauth/cookie/callback", get(callback))
+                    .route("/oauth/callback", get(callback))
                     .with_state(state),
             )
             .layer(middleware::from_fn(|req: Request, next: Next| async move {

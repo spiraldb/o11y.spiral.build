@@ -315,7 +315,7 @@ async fn qualify() -> Result<(), &'static str> {
             .map_err(|_| "fixture sink create failed; no overwrite attempted")?,
         Err(_) => return Err("fixture sink lookup failed"),
     }
-    let audience = format!("{}/sinks/{}", fixture.origin, fixture.sink_id);
+    let audience = fixture.origin.clone();
     let source: TokenSource = CredentialChain::new(vec![
         provider(&fixture, &fixture.resources.workload_id, &producer_key)?
             .with_resource(audience)

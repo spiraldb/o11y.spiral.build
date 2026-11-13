@@ -19,6 +19,7 @@ from uuid import uuid4
 STATE = Path("/state")
 TOKEN_URL = os.environ["SPIRAL_AUTH_TOKEN_URL"]
 SINK_URL = os.environ["O11Y_SINK_ENDPOINT"]
+APP_AUDIENCE = os.environ["O11Y_APP_AUDIENCE"]
 WORKLOAD = os.environ["SPIRAL_WORKLOAD_ID"]
 KEY_ID = os.environ["SPIRAL_WORKLOAD_KEY_ID"]
 GRANT_TYPE = "urn:ietf:params:oauth:grant-type:jwt-bearer"
@@ -35,7 +36,7 @@ def decode_segment(segment: str) -> bytes:
 def verify_grant(payload: bytes) -> str:
     form = parse_qs(payload.decode())
     assert form["grant_type"] == [GRANT_TYPE]
-    assert form["resource"] == [SINK_URL]
+    assert form["resource"] == [APP_AUDIENCE]
     (assertion,) = form["assertion"]
     header, claims, signature = assertion.split(".")
     protected = json.loads(decode_segment(header))

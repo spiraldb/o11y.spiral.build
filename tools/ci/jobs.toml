@@ -1,0 +1,174 @@
+# What each CI job reads, and when it runs. tools/ci/planner.py reads this file; see docs/ci.md.
+#
+# Patterns are gitignore-style: a trailing `/` matches everything below a directory, a leading
+# `/` or an inner `/` anchors a pattern at the root, otherwise it matches a file name at any depth.
+# `**` crosses directories; `*` and `?` do not. `@paths` covers the list of tracked path names.
+#
+# A job's `inputs` are every file it reads: a change to one selects the job, and the job's key
+# hashes their blob IDs, so a job whose inputs already passed is skipped. `selects` narrows the
+# files that select the job when a change to the others alone should not run it. Jobs with
+# `on_push = false` run on a develop push only when the change selects them; every other job is
+# selected on every push. Each `[jobs.<job>.parts.<part>]` is one matrix leg with its own key.
+#
+# Every tracked file must be claimed: by the planner, a job's inputs or `files.inert`.
+# `just ci-planner` (in the lint job) fails on an unclaimed file or a pattern that matches nothing.
+
+[planner]
+# A change selects every job, and every key covers these: the planner, the recipes every job
+# calls, the shared actions and the tool pins. ci.yml itself is compared block by block instead.
+paths = [
+  "/tools/ci/planner.py",
+  "/tools/ci/jobs.toml",
+  "/tools/ci/ci.just",
+  "/tools/ci/concurrently",
+  "/.github/actions/",
+  "/justfile",
+  "/mise.toml",
+]
+
+[files]
+# Files no CI job reads: prose, repository metadata and the historical Python prototype, which
+# README.md describes and no build or test uses.
+inert = [
+  "*.md",
+  "/docs/",
+  "/.gitignore",
+  "/renovate.json",
+  "/uv.lock",
+  "/apps/logs/",
+  "/apps/metrics/",
+  "/apps/traces/",
+  "/packages/otel_schema/",
+  "/infra/",
+]
+
+# Every check that compiles nothing: formatting, Python, shell and workflow lints, the script and
+# deploy helpers' unit tests and the planner's own checks.
+[jobs.lint]
+inputs = [
+  "*.rs",
+  "*.go",
+  "/scripts/",
+  "/deploy/",
+  "/tools/ci/",
+  "/fixtures/otel/",
+  "/toolchains/spiral-source.json",
+  "/.github/",
+  "/rust-toolchain.toml",
+  "/pyproject.toml",
+  "/.python-version",
+  "@paths",
+]
+
+# Clippy with warnings denied, the generated contract bindings and cargo deny.
+[jobs.rust-lint]
+inputs = [
+  "/crates/",
+  "/Cargo.toml",
+  "/Cargo.lock",
+  "/rust-toolchain.toml",
+  "/toolchains/spiral-source.json",
+  "/fixtures/otel/",
+  "/deny.toml",
+  "/contracts/",
+  "/packages/api/src/generated/",
+  "/scripts/contracts.py",
+  "/scripts/spiral_source.py",
+]
+
+# The workspace's tests under nextest, and the ignored qualification tests against the real
+# Prometheus reference evaluator and the Pub/Sub emulator.
+[jobs.rust-test]
+inputs = [
+  "/crates/",
+  "/Cargo.toml",
+  "/Cargo.lock",
+  "/rust-toolchain.toml",
+  "/toolchains/spiral-source.json",
+  "/fixtures/otel/",
+  "/.config/nextest.toml",
+  "/adapters/prometheus/",
+  "/deploy/local/pubsub-qualification.sh",
+]
+
+# Typecheck, unit tests and the production build of the web app and the generated client.
+[jobs.web-test]
+inputs = [
+  "/apps/web/",
+  "/packages/api/",
+  "/package.json",
+  "/package-lock.json",
+  "/tsconfig.json",
+  "/vitest.config.ts",
+  "/.node-version",
+]
+
+# The Prometheus reference evaluator: module verification, vet, race tests and govulncheck.
+[jobs.go-test]
+inputs = ["/adapters/prometheus/"]
+
+# Docker qualifications of the local stack and the stock Collector, one leg each.
+[jobs.qualify]
+inputs = ["/scripts/integration.py"]
+
+[jobs.qualify.parts.dependencies]
+inputs = [
+  "/deploy/local/migrations/",
+  "/deploy/local/nats.conf",
+  "/deploy/local/collector.yaml",
+]
+
+[jobs.qualify.parts.collector-queue]
+inputs = [
+  "/scripts/collector_qualification.py",
+  "/deploy/local/collector-resilient.yaml",
+  "/deploy/local/otlp-fixture-target.py",
+  "/fixtures/otel/",
+]
+
+[jobs.qualify.parts.collector-credentials]
+inputs = [
+  "/scripts/collector_credential_qualification.py",
+  "/scripts/collector_qualification.py",
+  "/deploy/local/otlp-auth-fixture-target.py",
+  "/deploy/collector/",
+  "/fixtures/otel/",
+]
+
+# The deployable image pair, built as deploy.yml builds it and smoke-tested, without pushing.
+# Its key covers everything the images contain, but only a change to how they are built selects
+# it: the Rust, Go and web jobs already check the sources.
+[jobs.image-test]
+on_push = false
+inputs = [
+  "/deploy/container/*.Dockerfile",
+  "/deploy/container/default.conf.template",
+  "/deploy/container/build-images.sh",
+  "/deploy/container/prepare_spiral_context.py",
+  "/deploy/container/smoke.py",
+  "/.dockerignore",
+  "/crates/",
+  "/Cargo.toml",
+  "/Cargo.lock",
+  "/rust-toolchain.toml",
+  "/toolchains/spiral-source.json",
+  "/adapters/prometheus/",
+  "/apps/web/",
+  "/packages/api/",
+  "/package.json",
+  "/package-lock.json",
+  "/tsconfig.json",
+]
+selects = [
+  "/deploy/container/*.Dockerfile",
+  "/deploy/container/default.conf.template",
+  "/deploy/container/build-images.sh",
+  "/deploy/container/prepare_spiral_context.py",
+  "/deploy/container/smoke.py",
+  "/.dockerignore",
+  "/rust-toolchain.toml",
+  "/toolchains/spiral-source.json",
+  "/Cargo.lock",
+  "/adapters/prometheus/go.mod",
+  "/package-lock.json",
+]

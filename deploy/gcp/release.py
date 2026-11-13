@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -18,14 +19,16 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 RELEASE_SHA_LABEL = "o11y-release-sha"
 IMAGE_REVISION_LABEL = "org.opencontainers.image.revision"
-# This recipe copies no web inputs. Review the boundary again if the recipe changes.
-REVIEWED_BACKEND_RECIPE = "ee35c4ebe3061184d07a17fbc7f739dec5933660"
+# The files that decide how the backend image is built from the Rust and Go sources. The recipe
+# copies no web inputs, so a web-only release may reuse the serving backend. Any change to these
+# files changes REVIEWED_BACKEND_RECIPE, the SHA-256 of their `git ls-tree` listing: review the
+# boundary again, then update it (test_release.py checks it against HEAD).
 BACKEND_RECIPE_PATHS = (
     ".dockerignore",
     "deploy/container/backend.Dockerfile",
-    "deploy/container/backend.Dockerfile.dockerignore",
-    "deploy/container/prepare_spiral_context.py",
+    "deploy/container/build-images.sh",
 )
+REVIEWED_BACKEND_RECIPE = "e159964e211700b117b6e9386dec5781009d828902f27ed95a8ac6dfa773dfe5"
 RUN_API = "https://run.googleapis.com/v2/"
 REVISION_TARGET = "TRAFFIC_TARGET_ALLOCATION_TYPE_REVISION"
 MAX_RESPONSE = 1024 * 1024
@@ -468,19 +471,13 @@ def reuse_backend(
             return ""
         if not only_web_source_changed(serving_sha, config.sha):
             return ""
-        command(
-            [
-                "git",
-                "diff",
-                "--quiet",
-                REVIEWED_BACKEND_RECIPE,
-                config.sha,
-                "--",
-                *BACKEND_RECIPE_PATHS,
-            ],
+        recipe = command(
+            ["git", "ls-tree", config.sha, "--", *BACKEND_RECIPE_PATHS],
             10,
             "verify the reviewed backend build recipe",
         )
+        if hashlib.sha256(recipe).hexdigest() != REVIEWED_BACKEND_RECIPE:
+            return ""
 
         host = registry.split("/", 1)[0]
         with tempfile.TemporaryDirectory() as docker_config:

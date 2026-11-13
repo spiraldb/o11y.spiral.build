@@ -91,8 +91,9 @@ service identities, or make lower platform services call higher services through
 New platform dependencies require their owning service's architectural review.
 
 An interactive query uses user authority intersected with the active installation. It cannot
-fall back to a broader installation token. Producers have ingestion authority for the exact sink
-audience; their credentials cannot query data. Background roles use renewable installation
+fall back to a broader installation token. Producers use the exact application-origin audience and have ingestion authority only
+for sinks that currently allow their Workload and match their installation/Organization;
+their credentials cannot query data. Background roles use renewable installation
 authority. Verify exact audience, issuer, signature, lifetime and allowed producer/installation.
 
 Resource denials conceal existence with the same public shape as a missing resource. Authorize
@@ -138,7 +139,9 @@ facility must have explicit ownership, bounds, source versions and authorization
 
 Use scoped Rust checks/tests during iteration; format changed Rust and run scoped clippy for
 nontrivial changes. Regenerate contracts and run `python3 scripts/contracts.py --check`.
-Run TypeScript typecheck/tests/build for UI/client changes.
+Run TypeScript typecheck/tests/build for UI/client changes. `just` lists the recipes; each CI
+job runs one `just ci-<job>` recipe ([CI and deploys](docs/ci.md)). A new file must be claimed
+in `tools/ci/jobs.toml` by the jobs that read it.
 
 Database tests use containerized PostgreSQL with committed app migrations, never SQLite or a
 hand-written alternate test schema. Integration uses real local Spiral services or explicitly

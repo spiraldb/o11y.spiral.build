@@ -485,7 +485,7 @@ describe("Collector producer origin", () => {
     ).toBe(true);
   });
 
-  it("copies a JWT bearer grant for the exact sink and enabled Collector pipelines", async () => {
+  it("copies an application-audience JWT grant with the sink endpoint and enabled pipelines", async () => {
     const enabled = {
       ...sink,
       traces: {
@@ -526,7 +526,8 @@ describe("Collector producer origin", () => {
       const sinkUrl = `https://ingest.example/sinks/${sink.id}`;
       const tokenUrl = "https://auth.example/spiral/oauth/token";
       expect(config).toContain(`endpoint: "${sinkUrl}"`);
-      expect(config).toContain(`resource: ["${sinkUrl}"]`);
+      expect(config).toContain('resource: ["https://ingest.example"]');
+      expect(config).not.toContain(`resource: ["${sinkUrl}"]`);
       expect(config).toContain(`token_url: "${tokenUrl}"`);
       expect(config).toContain(`audience: "${tokenUrl}"`);
       expect(config).toContain("authenticator: oauth2client/spiral");

@@ -463,9 +463,9 @@ async fn send(
         .body(Vec::new())
         .send()
         .await
-        .map_err(|_| "wrong audience probe failed")?;
-    if wrong.status().as_u16() != 401 {
-        return Err("wrong audience not denied");
+        .map_err(|_| "wrong sink probe failed")?;
+    if wrong.status().as_u16() != 404 {
+        return Err("wrong sink not denied");
     }
     let api = O11yClient::new(runtime.as_str()).map_err(|_| "generated client setup failed")?;
     let error = api
@@ -485,7 +485,7 @@ async fn send(
         return Err("producer interactive API not401");
     }
     println!(
-        "all3 HTTP/gRPC Collector exports fully acknowledged; wrong_audience=401 producer_interactive=401"
+        "all3 HTTP/gRPC Collector exports fully acknowledged; wrong_sink=404 producer_interactive=401"
     );
     Ok(())
 }

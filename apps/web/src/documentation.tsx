@@ -253,7 +253,7 @@ export function Documentation({ brand }: { brand: ReactNode }) {
             </dd>
             <dt>The Collector reports unauthorized exports</dt>
             <dd>
-              Check the exact sink resource, allowed Workload ID, registered
+              Check the exact application audience, allowed Workload ID, registered
               key ID and private key mount. Review the Collector's token
               exchange errors. An invalid credential can cause a permanent
               export rejection, and fixing it does not replay data the

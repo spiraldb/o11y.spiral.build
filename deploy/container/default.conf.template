@@ -10,13 +10,9 @@ server {
     proxy_buffer_size 16k;
     proxy_buffers 8 16k;
     location = /healthz { access_log off; return 204; }
-    # An in-flight sign-in from the previous release must restart on the new login page.
     location = /oauth/callback {
         access_log off;
-        absolute_redirect off;
-        add_header Cache-Control "no-store" always;
-        add_header Referrer-Policy "no-referrer" always;
-        return 303 /;
+        proxy_pass ${O11Y_BACKEND_ORIGIN};
     }
     location /oauth/cookie/ {
         access_log off;

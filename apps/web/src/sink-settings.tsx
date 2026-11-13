@@ -437,7 +437,7 @@ export function collectorConfig(sink: Sink, sinkUrl: string, tokenUrl: string) {
     audience: ${JSON.stringify(tokenUrl)}
     expiry_buffer: 10s
     endpoint_params:
-      resource: [${JSON.stringify(sinkUrl)}]
+      resource: [${JSON.stringify(new URL(sinkUrl).origin)}]
 receivers:
   otlp:
     protocols:
@@ -569,10 +569,10 @@ kubectl create configmap spiral-collector-config \\
               .
             </p>
           )}
-          <p>On that Workload in Spiral, add this sink's audience:</p>
+          <p>On that Workload in Spiral, add this application's audience:</p>
           <div className="setup-value">
-            <code>{sinkUrl}</code>
-            <CopyButton text={sinkUrl} label="Copy audience" />
+            <code>{origin}</code>
+            <CopyButton text={origin} label="Copy audience" />
           </div>
         </li>
         <li>

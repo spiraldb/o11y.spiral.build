@@ -40,13 +40,14 @@ upstream capability. Secret values are references rather than exported configura
 
 ## Authority
 
-The web client uses confidential OAuth with PKCE. The backend verifies the expected Application,
+The backend uses authorization code with PKCE and the public Spiral client registration.
+It verifies the expected Application,
 current user and installation, and forwards the same delegated access credential for interactive
 platform calls. Sealed HttpOnly cookies hold the access credential and rotating grant for up to
 seven days from sign-in. Browser tabs coordinate renewal and logout. [Web session configuration](apps/web/README.md#seven-day-httponly-cookie-sessions)
 
 Interactive requests use delegated user authority intersected with the active installation.
-Collectors use short-lived exact sink-audience Workload credentials, checked against the sink's
+Collectors use short-lived application-audience Workload credentials, checked against the sink's
 allowed producer identities. Background workers obtain renewable installation credentials.
 
 These authorities are not interchangeable. A signed ingestion token grants no query access.

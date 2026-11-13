@@ -192,7 +192,7 @@ def create(args, client, module: ModuleType) -> Path | None:
             scopes=SCOPES,
             audiences=[origin],
             jwks=app_keys,
-            redirect_uris=[f"{origin}/oauth/cookie/callback"],
+            redirect_uris=[f"{origin}/oauth/callback"],
             allowed_cors_origins=[origin],
             install_on_sign_in=False,
         ),
@@ -220,7 +220,7 @@ def create(args, client, module: ModuleType) -> Path | None:
         workload.id,
         workloads_wire.WorkloadsUpdateWorkloadRequest(
             name=manifest["name"],
-            audiences=[f"{origin}/sinks/{manifest['sink_id']}"],
+            audiences=[origin],
         ),
     )
     client.workloads.add_key(

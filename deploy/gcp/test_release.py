@@ -1,7 +1,9 @@
 """Exercise revision routing and failure recovery without GCP or GitHub."""
 
 import copy
+import hashlib
 import json
+import subprocess
 import unittest
 from unittest.mock import patch
 
@@ -150,6 +152,20 @@ class FakeCloud:
         return self.service()
 
 
+def reviewed_recipe() -> bytes:
+    """The backend build recipe's listing at HEAD, as reuse_backend reads it at a release."""
+    return subprocess.check_output(["git", "ls-tree", "HEAD", "--", *release.BACKEND_RECIPE_PATHS])
+
+
+class BackendRecipeTest(unittest.TestCase):
+    def test_the_reviewed_recipe_is_the_committed_one(self):
+        # A change to the backend build recipe must re-review that it copies no web inputs and
+        # update REVIEWED_BACKEND_RECIPE.
+        listing = reviewed_recipe()
+        self.assertEqual(listing.count(b"\n"), len(release.BACKEND_RECIPE_PATHS))
+        self.assertEqual(hashlib.sha256(listing).hexdigest(), release.REVIEWED_BACKEND_RECIPE)
+
+
 class BackendReuseTest(unittest.TestCase):
     def test_reuses_the_pulled_digest_across_successive_web_releases(self):
         self.assertEqual(self.reuse(), BACKEND)
@@ -197,6 +213,7 @@ class BackendReuseTest(unittest.TestCase):
             {"changes": b"apps/web/src/view.tsx\0crates/migrations/001.sql\0"},
             {"changes": b"apps/web/src/view.tsx\0toolchains/spiral-source.json\0"},
             {"failure": "verify the reviewed backend build recipe"},
+            {"recipe": b"100644 blob 0000000000000000000000000000000000000000\t.dockerignore\n"},
         ):
             with self.subTest(options=options):
                 self.assertEqual(self.reuse(**options), "")
@@ -239,10 +256,15 @@ class BackendReuseTest(unittest.TestCase):
         changes=b"apps/web/src/view.tsx\0",
         build_changes=b"apps/web/src/view.tsx\0",
         failure=None,
+        recipe=None,
     ):
+        recipe = reviewed_recipe() if recipe is None else recipe
+
         def command(args, _timeout, stage, **_kwargs):
             if stage == failure:
                 raise release.ReleaseError(stage)
+            if stage == "verify the reviewed backend build recipe":
+                return recipe
             if stage == "inspect release changes":
                 return build_changes if BUILD_SHA in args else changes
             if stage == "inspect serving backend":
@@ -605,7 +627,10 @@ class ReleaseTest(unittest.TestCase):
     def test_backend_must_match_the_build_application_and_pinned_secrets(self):
         for name, patch_value in (
             ("O11Y_APP_CLIENT_ID", {"value": "client_different"}),
-            ("O11Y_BROWSER_COOKIE_KEY", {"valueSource": {"secretKeyRef": {"secret": "key", "version": "latest"}}}),
+            (
+                "O11Y_BROWSER_COOKIE_KEY",
+                {"valueSource": {"secretKeyRef": {"secret": "key", "version": "latest"}}},
+            ),
             (
                 "O11Y_APP_JWK_JSON",
                 {"valueSource": {"secretKeyRef": {"secret": "key", "version": "latest"}}},

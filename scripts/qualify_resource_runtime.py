@@ -237,7 +237,7 @@ def run(args):
                 f["auth_url"],
                 f["resources"]["workload_id"],
                 str(private / "producer-private.json"),
-                f["origin"] + "/sinks/" + f["sink_id"],
+                f["origin"],
                 str(private / "tokens"),
             ],
             os.environ.copy(),
@@ -329,7 +329,7 @@ location / {{ proxy_pass http://host.docker.internal:{port}; proxy_read_timeout 
         evidence["proof"] = after
         evidence["duplicate_selected_key_rejected_400_no_version_change"] = True
         evidence["producer_interactive_status"] = 401
-        evidence["wrong_audience_status"] = 401
+        evidence["wrong_sink_status"] = 404
         evidence["configured_data_path_qualified"] = True
         evidence["duration_seconds"] = round(time.monotonic() - started, 3)
     except Exception as error:

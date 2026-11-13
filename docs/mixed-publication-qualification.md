@@ -1,5 +1,10 @@
 # Mixed-signal publication qualification
 
+> Historical qualification: the recorded runs used per-sink token audiences. Current fixtures
+> request the static application origin and gRPC uses `x-o11y-sink-id`; these records do not
+> qualify that migration. See [Collector credentials](collector-credentials.md).
+
+
 On 2026-11-08, three bounded native-host scenarios passed against public Spiral services.
 Each used one uniquely owned Application/installation, two Projects, two sinks and six
 stable Tables. The stock contrib Collector was pinned to 0.139.0. This proves installation

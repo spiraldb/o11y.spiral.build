@@ -1,0 +1,32 @@
+name: Record a passing CI job
+description: >-
+  Uploads the job's pass marker, an artifact named after the key the planner computed from the
+  job's inputs. A later run whose key matches skips the job before a runner starts. Run it as a
+  job's last step: steps run only while the job succeeds, so a failure records nothing.
+
+inputs:
+  key:
+    description: The job's key from the planner's `keys` output; empty records nothing
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Write the marker
+      if: inputs.key != ''
+      shell: bash
+      env:
+        KEY: ${{ inputs.key }}
+      run: |
+        mkdir -p "$RUNNER_TEMP/ci-pass"
+        printf '%s %s %s\n' "$KEY" "$GITHUB_SHA" "$GITHUB_RUN_ID" > "$RUNNER_TEMP/ci-pass/marker"
+    - name: Upload the marker
+      if: inputs.key != ''
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: ${{ inputs.key }}
+        path: ${{ runner.temp }}/ci-pass/marker
+        retention-days: 14
+        compression-level: 0
+        overwrite: true
+        if-no-files-found: error

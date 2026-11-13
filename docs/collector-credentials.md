@@ -1,7 +1,7 @@
 # Renewable Collector producer credentials
 
-A producer uses a dedicated Spiral **Workload** credential for one canonical sink audience,
-`https://YOUR_O11Y_HOST/sinks/SINK_UUID`. Add that Workload ID to the sink's allowed producers
+A producer uses a dedicated Spiral **Workload** credential for the canonical application audience,
+`https://YOUR_O11Y_HOST`. Add that Workload ID to the sink's allowed producers
 and configure its permitted audience in Spiral. A producer credential cannot query logs.
 Do not give the Collector an Application signing key, an installation writer credential,
 or a user's interactive token.
@@ -15,7 +15,7 @@ RSA PEM key in the Collector's secret mount. See
 [Spiral's Workload key guide](https://docs.spiraldb.com/docs/services/workloads/private-keys)
 for key creation and public key registration.
 
-1. Give the Workload the exact HTTPS sink audience shown in **Manage → Collector setup**.
+1. Give the Workload the canonical HTTPS application audience shown in **Manage → Collector setup**.
    Allow that Workload in the sink's **Producer Workload IDs**.
 2. Register the RSA public key on the Workload and record its key ID (`kid`). Mount the
    private PEM read-only at `/etc/otelcol/collector.pem` with read access for the Collector's
@@ -30,7 +30,8 @@ The generated exporter uses `oauth2client/spiral`. The assertion names the Workl
 as issuer and subject and names Spiral's authorization server token endpoint as its audience
 (`https://auth.spiraldb.com/oauth/token` for the hosted service). The extension sends a
 fresh assertion ID on each exchange. The separate `endpoint_params.resource` names the
-exact sink URL. The resulting Spiral access token has that sink URL as its audience.
+canonical application origin. The resulting Spiral access token has that origin as its sole audience.
+The exporter endpoint still names the sink, and the app checks its allowed Workloads.
 The generated `expiry_buffer: 10s` lets the Collector reuse short-lived tokens until
 they are close to expiry. See the
 [Collector JWT grant implementation](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/v0.165.0/extension/oauth2clientauthextension/jwtbearergranttype.go).
@@ -50,7 +51,8 @@ when you need an exporter queue and restart tolerance.
 
 For a logs-only deployment outside the UI, use the [stock Collector example](../deploy/collector/workload-token.yaml).
 Set `SPIRAL_AUTH_TOKEN_URL` to your authorization server's token endpoint, `O11Y_SINK_ENDPOINT`
-to the exact HTTPS sink URL, and `SPIRAL_WORKLOAD_ID` and `SPIRAL_WORKLOAD_KEY_ID` to the
+to the exact HTTPS sink URL, `O11Y_APP_AUDIENCE` to the canonical HTTPS app origin,
+and `SPIRAL_WORKLOAD_ID` and `SPIRAL_WORKLOAD_KEY_ID` to the
 registered producer and key. The Collector reads the private PEM from the same path as the
 generated configuration.
 
@@ -62,7 +64,7 @@ uv run --script scripts/collector_credential_qualification.py
 
 CI runs the pinned stock Collector against a synthetic TLS token issuer and OTLP receiver on
 one loopback-only network namespace. The issuer verifies the assertion's signature, claims,
-unique ID and exact sink resource. The test checks recovery after temporary token endpoint
+unique ID and exact application resource. The test checks recovery after temporary token endpoint
 failure, token reuse, renewal after expiry without a Collector restart, and exact accepted
 OTLP payloads. This fixture exercises the stock grant and OTLP transport. The separate
 [Spiral Auth qualification](https://github.com/spiraldb/o11y.spiral.build/issues/17)
@@ -72,3 +74,35 @@ The earlier Collector 0.139.0 token-file flow is retained in the
 [historical configured Linux proof](../deploy/container/configured-linux.md) and
 [the original credential guide](https://github.com/spiraldb/o11y.spiral.build/blob/12efb6465d5907fb757bdaea4139de2fe84747f4/docs/collector-credentials.md)
 for reproduction with its recorded artifact.
+
+## gRPC sink routing
+
+For direct gRPC export, use the stock `otlp` exporter with endpoint `YOUR_O11Y_HOST:443`,
+the same `oauth2client/spiral` authenticator and the application resource above. Configure:
+
+```yaml
+headers:
+  x-o11y-sink-id: "SINK_UUID"
+```
+
+Use exactly one lowercase hyphenated UUID. This selects a sink; its current allowed Workload,
+installation and Organization checks still authorize intake. The HTTP exporter keeps the sink
+in its endpoint and needs no routing header.
+
+## Static audience rollout
+
+Existing per-sink access tokens are rejected by the new verifier. Prepare by allowing
+`https://o11y.spiral.build` on each producer Workload while its running Collector keeps
+requesting the old sink resource. Prepare Collector configurations that request the origin,
+but do not activate them against the old app. Keep the export endpoint and per-sink allowed
+producers unchanged. Coordinate activation of the new app and Collector resources, or pause
+and queue producers during the cutover. Old app revisions reject new origin tokens and new
+app revisions reject old sink tokens; this implementation provides no dual-acceptance window
+or zero-downtime sequential rollout. After all producers have switched,
+remove retired sink entries from Workload audience lists. The live mirror configurations live
+in `spiraldb/infra` under `config/otel-o11y-*.yaml`, not in this app repository.
+
+A token now works on every sink that explicitly allows its Workload in the same installation
+and Organization. Use separate Workloads when producers need separate sink permissions.
+Historical qualification records below and on linked pages used sink audiences and do not
+qualify this migration; rerun their current fixtures before claiming deployed qualification.

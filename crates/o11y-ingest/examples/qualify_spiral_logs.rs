@@ -438,7 +438,7 @@ async fn qualify() -> Result<(), &'static str> {
     let server = tokio::spawn(async move { axum::serve(listener, app).await });
     let source: TokenSource = CredentialChain::new(vec![
         provider(&fixture, &fixture.resources.workload_id, &producer_key)?
-            .with_resource(format!("{}/sinks/{}", fixture.origin, fixture.sink_id))
+            .with_resource(fixture.origin.clone())
             .into(),
     ])
     .into();

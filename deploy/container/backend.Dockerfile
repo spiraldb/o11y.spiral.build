@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 FROM rust:1.95.0-trixie@sha256:f49565f188ee00bc2a18dd418183f2c5f23ef7d6e691890517ed341a598f67c3 AS build
-RUN apt-get update && apt-get install --no-install-recommends -y cmake pkg-config python3 libssl-dev \
+RUN apt-get update && apt-get install --no-install-recommends -y cmake pkg-config python3 \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /build
 COPY rust-toolchain.toml ./
@@ -24,11 +24,18 @@ COPY adapters/prometheus/*.go ./
 RUN go build -mod=readonly -trimpath -ldflags="-s -w" -o /o11y-prometheus . \
     && go version -m /o11y-prometheus
 
+# The two binaries the image ships. deploy/container/build-images.sh compiles them outside Docker
+# with a compiler cache and replaces this stage with `--build-context binaries=DIR`, so neither
+# build stage above runs. Built from this file alone, the stages above compile them.
+FROM scratch AS binaries
+COPY --from=build /build/target/release/o11y /o11y
+COPY --from=prometheus-build /o11y-prometheus /o11y-prometheus
+
 FROM debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2 AS runtime
-RUN apt-get update && apt-get install --no-install-recommends -y ca-certificates libgcc-s1 libstdc++6 libssl3t64 \
+RUN apt-get update && apt-get install --no-install-recommends -y ca-certificates libgcc-s1 libstdc++6 \
     && rm -rf /var/lib/apt/lists/*
-COPY --from=build /build/target/release/o11y /usr/local/bin/o11y
-COPY --from=prometheus-build /o11y-prometheus /usr/local/bin/o11y-prometheus
+COPY --from=binaries /o11y /usr/local/bin/o11y
+COPY --from=binaries /o11y-prometheus /usr/local/bin/o11y-prometheus
 USER 65532:65532
 ENV O11Y_BIND=0.0.0.0:8080
 EXPOSE 8080
