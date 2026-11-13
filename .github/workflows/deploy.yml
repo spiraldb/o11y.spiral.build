@@ -117,6 +117,9 @@ jobs:
         uses: ./.github/actions/spiral-source
         with:
           token: ${{ secrets.SPIRAL_SOURCE_READ_TOKEN }}
+      - name: Install the pinned Rust toolchain
+        if: steps.preflight.outputs.deploy == 'true' && steps.preflight.outputs.backend == ''
+        uses: ./.github/actions/rust-toolchain
       - name: Set up Rust
         if: steps.preflight.outputs.deploy == 'true' && steps.preflight.outputs.backend == ''
         uses: spiraldb/actions/.github/actions/setup-rust@a746510eafaa926484c354541cfc49b2ec06cc63 # 0.18.6
