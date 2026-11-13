@@ -1,0 +1,100 @@
+// @vitest-environment jsdom
+import { afterEach, expect, it, vi } from "vitest";
+import { CookieAuth } from "./cookie-auth.ts";
+import { configuration, createRuntime } from "./auth.ts";
+
+const origin = window.location.origin;
+const expiry = Math.floor(Date.now() / 1000) + 300;
+function identity(marker: string) {
+  return Response.json(
+    {
+      userId: "user_one",
+      organizationId: "org_one",
+      expiresAt: String(expiry + 300),
+    },
+    {
+      headers: {
+        "x-o11y-session": marker,
+        "x-o11y-session-expiry": String(expiry),
+      },
+    },
+  );
+}
+const opened: CookieAuth[] = [];
+afterEach(() => {
+  opened.splice(0).forEach((auth) => auth.dispose());
+  sessionStorage.clear();
+  vi.restoreAllMocks();
+});
+
+it("restores the sealed session and sends only the tab binding through both generated clients", async () => {
+  const calls = vi.fn<typeof fetch>(async (input, init) => {
+    const path = new URL(String(input)).pathname;
+    if (path === "/api/browser/session")
+      return init?.method === "DELETE"
+        ? Response.json(null)
+        : identity("binding-one");
+    if (path === "/api/apps/user/installation") return Response.json({});
+    if (path === "/oauth/cookie/userinfo")
+      return Response.json({ sub: "user_one" });
+    return Response.json({ sinks: [] });
+  });
+  const config = configuration(
+    {
+      VITE_O11Y_COOKIE_SESSION: "1",
+      VITE_SPIRAL_CLIENT_ID: "client_test",
+      VITE_O11Y_ORIGIN: "https://o11y.example",
+    },
+    origin,
+  )!;
+  const legacy = `spiral.auth.${config.authUrl}.${config.clientId}.refresh`;
+  sessionStorage.setItem(legacy, "old-session");
+  const runtime = createRuntime(config, calls);
+  expect(runtime.auth).toBeInstanceOf(CookieAuth);
+  opened.push(runtime.auth as CookieAuth);
+  await vi.waitFor(() =>
+    expect(runtime.auth.getState()).toEqual({
+      status: "signed-in",
+      userId: "user_one",
+      organizationId: "org_one",
+      expiresAt: expiry * 1000,
+    }),
+  );
+  expect(sessionStorage.getItem(legacy)).toBeNull();
+  expect(await runtime.auth.getAccessToken()).toBeUndefined();
+  await runtime.api.listSinks({});
+  await runtime.sdk.apps.getUserInstallation();
+  await runtime.auth.user();
+  await runtime.auth.signOut();
+  expect(runtime.auth.getState().status).toBe("signed-out");
+  for (const [input, init] of calls.mock.calls.slice(1)) {
+    expect(new URL(String(input)).origin).toBe(origin);
+    const headers = new Headers(init?.headers);
+    expect(headers.has("authorization")).toBe(false);
+    expect(headers.get("x-o11y-session")).toBe("binding-one");
+    expect(init?.credentials).toBe("same-origin");
+  }
+});
+
+it("rejects remote requests and retires an old tab binding after an account switch", async () => {
+  let marker = "first";
+  const calls = vi.fn<typeof fetch>(async (input) =>
+    new URL(String(input)).pathname === "/api/browser/session"
+      ? identity(marker)
+      : new Response(null, { status: 401 }),
+  );
+  const auth = new CookieAuth("client_test", calls, origin);
+  opened.push(auth);
+  await auth.restoreSession();
+  await expect(
+    auth.sessionFetch("https://other.example/resource"),
+  ).rejects.toThrow(/application origin/);
+  expect(calls).toHaveBeenCalledTimes(1);
+  marker = "second";
+  await auth.sessionFetch(`${origin}/api/sinks/one`);
+  await vi.waitFor(() => expect(auth.getState().status).toBe("signed-in"));
+  expect(
+    new Headers(calls.mock.calls[1][1]?.headers).get("x-o11y-session"),
+  ).toBe("first");
+  expect(calls).toHaveBeenCalledTimes(3);
+});

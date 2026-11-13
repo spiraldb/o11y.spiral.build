@@ -65,6 +65,8 @@ pub trait O11yApi: Send + Sync + 'static {
         sink_id: SinkId,
         request: EnableTracesRequest,
     ) -> Result<Sink, CallError<O11yError>>;
+    /// Clear the same-origin browser session. The cookie transport handles removal and issuer revocation.
+    async fn end_browser_session(&self) -> Result<(), CallError<O11yError>>;
     /// Derive the rule's sink from its global identity, then check current delegated source visibility.
     async fn get_alert_rule(
         &self,
@@ -77,6 +79,11 @@ pub trait O11yApi: Send + Sync + 'static {
         auth_header: AuthHeader,
         rule_id: AlertRuleId,
     ) -> Result<AlertRuleEvaluationResponse, CallError<O11yError>>;
+    /// Read the current delegated identity, including setup-only users. The browser ingress supplies the credential from the sealed cookie.
+    async fn get_browser_session(
+        &self,
+        auth_header: AuthHeader,
+    ) -> Result<BrowserSession, CallError<O11yError>>;
     /// Report process liveness. This endpoint does not contact tenant resources.
     async fn get_health(&self) -> Result<HealthResponse, CallError<O11yError>>;
     /// Inspect one selected log with current delegated sink and Table read authority. Missing and hidden rows have the same response. The payload is bounded and oversized records fail with QueryBudgetExceeded.

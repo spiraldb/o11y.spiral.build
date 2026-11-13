@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 FROM rust:1.95.0-trixie@sha256:f49565f188ee00bc2a18dd418183f2c5f23ef7d6e691890517ed341a598f67c3 AS build
-RUN apt-get update && apt-get install --no-install-recommends -y cmake pkg-config python3 \
+RUN apt-get update && apt-get install --no-install-recommends -y cmake pkg-config python3 libssl-dev \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /build
 COPY rust-toolchain.toml ./
@@ -25,7 +25,7 @@ RUN go build -mod=readonly -trimpath -ldflags="-s -w" -o /o11y-prometheus . \
     && go version -m /o11y-prometheus
 
 FROM debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2 AS runtime
-RUN apt-get update && apt-get install --no-install-recommends -y ca-certificates libgcc-s1 libstdc++6 \
+RUN apt-get update && apt-get install --no-install-recommends -y ca-certificates libgcc-s1 libstdc++6 libssl3t64 \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=build /build/target/release/o11y /usr/local/bin/o11y
 COPY --from=prometheus-build /o11y-prometheus /usr/local/bin/o11y-prometheus

@@ -341,6 +341,25 @@ impl O11yClient {
         serde_json::from_slice(&bytes)
             .map_err(|_| CallError::protocol_response(status, "invalid JSON response"))
     }
+    /// Clear the same-origin browser session. The cookie transport handles removal and issuer revocation.
+    pub async fn end_browser_session_http(&self) -> Result<(), CallError<O11yError>> {
+        let mut url = self.base.clone();
+        {
+            let mut path = url.path_segments_mut().map_err(|_| {
+                CallError::<O11yError>::protocol("base URL cannot contain path segments")
+            })?;
+            path.pop_if_empty();
+            path.push("api");
+            path.push("browser");
+            path.push("session");
+        }
+        let builder = self.http.delete(url).header("accept", "application/json");
+        let response = self.send(builder, "application/json").await?;
+        let status = response.status().as_u16();
+        let bytes = bounded_body(response, 8 * 1024 * 1024).await?;
+        serde_json::from_slice(&bytes)
+            .map_err(|_| CallError::protocol_response(status, "invalid JSON response"))
+    }
     /// Derive the rule's sink from its global identity, then check current delegated source visibility.
     pub async fn get_alert_rule_http(
         &self,
@@ -389,6 +408,29 @@ impl O11yClient {
             }
             path.push(&segment);
             path.push("evaluation");
+        }
+        let builder = self.http.get(url).header("accept", "application/json");
+        let builder = builder.header("authorization", auth_header.as_str());
+        let response = self.send(builder, "application/json").await?;
+        let status = response.status().as_u16();
+        let bytes = bounded_body(response, 8 * 1024 * 1024).await?;
+        serde_json::from_slice(&bytes)
+            .map_err(|_| CallError::protocol_response(status, "invalid JSON response"))
+    }
+    /// Read the current delegated identity, including setup-only users. The browser ingress supplies the credential from the sealed cookie.
+    pub async fn get_browser_session_http(
+        &self,
+        auth_header: AuthHeader,
+    ) -> Result<BrowserSession, CallError<O11yError>> {
+        let mut url = self.base.clone();
+        {
+            let mut path = url.path_segments_mut().map_err(|_| {
+                CallError::<O11yError>::protocol("base URL cannot contain path segments")
+            })?;
+            path.pop_if_empty();
+            path.push("api");
+            path.push("browser");
+            path.push("session");
         }
         let builder = self.http.get(url).header("accept", "application/json");
         let builder = builder.header("authorization", auth_header.as_str());
@@ -1136,6 +1178,10 @@ impl O11yApi for O11yClient {
         let response = Self::enable_traces_http(self, auth_header, sink_id, request).await?;
         Ok(response)
     }
+    async fn end_browser_session(&self) -> Result<(), CallError<O11yError>> {
+        let response = Self::end_browser_session_http(self).await?;
+        Ok(response)
+    }
     async fn get_alert_rule(
         &self,
         auth_header: AuthHeader,
@@ -1150,6 +1196,13 @@ impl O11yApi for O11yClient {
         rule_id: AlertRuleId,
     ) -> Result<AlertRuleEvaluationResponse, CallError<O11yError>> {
         let response = Self::get_alert_rule_evaluation_http(self, auth_header, rule_id).await?;
+        Ok(response)
+    }
+    async fn get_browser_session(
+        &self,
+        auth_header: AuthHeader,
+    ) -> Result<BrowserSession, CallError<O11yError>> {
+        let response = Self::get_browser_session_http(self, auth_header).await?;
         Ok(response)
     }
     async fn get_health(&self) -> Result<HealthResponse, CallError<O11yError>> {

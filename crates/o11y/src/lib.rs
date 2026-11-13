@@ -29,6 +29,16 @@ struct Application;
 
 #[async_trait]
 impl O11yApi for Application {
+    async fn get_browser_session(
+        &self,
+        _: AuthHeader,
+    ) -> Result<o11y_api::objects::BrowserSession, CallError<O11yError>> {
+        Err(O11yError::Unavailable {}.into())
+    }
+    async fn end_browser_session(&self) -> Result<(), CallError<O11yError>> {
+        Err(O11yError::Unavailable {}.into())
+    }
+
     async fn create_alert_rule(
         &self,
         _: AuthHeader,

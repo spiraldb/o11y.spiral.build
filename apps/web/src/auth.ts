@@ -2,9 +2,11 @@ import { AuthError, BrowserAuth, Client } from "@spiraldb/sdk";
 import { withHttpPolicy } from "@spiraldb/sdk/http";
 import { O11yClient } from "@o11y/api";
 
+import { CookieAuth } from "./cookie-auth.ts";
 import { workspaceRoute } from "./routes.ts";
 
 export interface WebEnvironment {
+  VITE_O11Y_COOKIE_SESSION?: string;
   VITE_SPIRAL_CLIENT_ID?: string;
   VITE_SPIRAL_API_URL?: string;
   VITE_SPIRAL_AUTH_URL?: string;
@@ -13,6 +15,7 @@ export interface WebEnvironment {
 }
 
 export interface BrowserConfiguration {
+  cookieSession?: boolean;
   clientId: string;
   apiUrl: string;
   authUrl: string;
@@ -50,6 +53,7 @@ export function configuration(
     "VITE_SPIRAL_API_URL",
   );
   return {
+    cookieSession: environment.VITE_O11Y_COOKIE_SESSION === "1",
     clientId,
     apiUrl,
     authUrl: endpoint(
@@ -73,6 +77,33 @@ export function createRuntime(
   config: BrowserConfiguration,
   fetch?: typeof globalThis.fetch,
 ) {
+  const origin = new URL(config.redirectUri).origin;
+  if (config.cookieSession) {
+    // Clear credentials left by the previous tab-scoped SDK login at cutover.
+    try {
+      const prefix = `spiral.auth.${config.authUrl}.${config.clientId}`;
+      for (const suffix of ["refresh", "pending"])
+        sessionStorage.removeItem(`${prefix}.${suffix}`);
+    } catch {
+      /* Cookie sessions also work when web storage is unavailable. */
+    }
+    const auth = new CookieAuth(
+      config.clientId,
+      fetch ?? globalThis.fetch.bind(globalThis),
+      origin,
+    );
+    const transport = withHttpPolicy(auth.sessionFetch, {
+      retryOwner: { operation: "o11y-cookie-interaction" },
+      maxRetries: 0,
+    });
+    void auth.restoreSession();
+    return {
+      config,
+      auth,
+      sdk: new Client({ apiUrl: origin, fetch: transport }),
+      api: new O11yClient(origin, { fetch: transport, cache: "no-store" }),
+    };
+  }
   const auth = new BrowserAuth({
     clientId: config.clientId,
     authUrl: config.authUrl,

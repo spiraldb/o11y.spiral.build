@@ -1,4 +1,5 @@
 //! Explicit configured composition. No personal credentials or placeholder ingestion success.
+mod browser_session;
 mod byte_rates;
 mod pubsub_config;
 mod pubsub_message;
@@ -76,9 +77,11 @@ const MAX_PRIVATE_KEY_BYTES: usize = 64 * 1024;
 const DEFAULT_DATABASE_POOL_SIZE: NonZeroUsize = NonZeroUsize::new(4).unwrap();
 const MAX_DATABASE_POOL_SIZE: usize = 16;
 const MAX_PILOT_PUBLISHES: usize = 4;
-const RUNTIME_KEYS: [&str; 12] = [
+const RUNTIME_KEYS: [&str; 14] = [
     "O11Y_APP_CLIENT_ID",
     "O11Y_PUBLIC_ORIGIN",
+    "O11Y_BROWSER_COOKIE_KEY",
+    "O11Y_BROWSER_ORIGIN",
     "O11Y_APP_JWK_FILE",
     "O11Y_APP_JWK_JSON",
     "O11Y_DATABASE_URL",
@@ -130,6 +133,7 @@ enum MigrationMode {
 struct RuntimeConfig {
     application_id: ClientId,
     origin: String,
+    cookie: Option<(String, cookie::Key)>,
     application_key: ApplicationKey,
     database: PostgresConfig,
     database_pool_size: NonZeroUsize,
@@ -180,6 +184,27 @@ impl RuntimeConfig {
         if parsed.scheme() != "https" || parsed.origin().ascii_serialization() != origin {
             return Err(RuntimeError::Configuration);
         }
+        let cookie = match values.get("O11Y_BROWSER_COOKIE_KEY") {
+            Some(_) => {
+                let browser_origin = if values.contains_key("O11Y_BROWSER_ORIGIN") {
+                    text("O11Y_BROWSER_ORIGIN")?
+                } else {
+                    origin.clone()
+                };
+                let url = service_url(&browser_origin)?;
+                if url.scheme() != "https" || url.origin().ascii_serialization() != browser_origin {
+                    return Err(RuntimeError::Configuration);
+                }
+                Some((
+                    browser_origin,
+                    browser_session::cookie_key(&text("O11Y_BROWSER_COOKIE_KEY")?)?,
+                ))
+            }
+            None if values.contains_key("O11Y_BROWSER_ORIGIN") => {
+                return Err(RuntimeError::Configuration);
+            }
+            None => None,
+        };
         let application_key = match (
             values.contains_key("O11Y_APP_JWK_FILE"),
             values.contains_key("O11Y_APP_JWK_JSON"),
@@ -246,6 +271,7 @@ impl RuntimeConfig {
             intake_limits: byte_rates::intake_limits(values.get("O11Y_INTAKE_BYTE_RATE_LIMITS"))?,
             pubsub: pubsub_config::Config::read(&values)?,
             origin,
+            cookie,
             application_key,
             database,
             database_pool_size,
@@ -851,6 +877,18 @@ async fn build_with_http(
         Some(config.scandal.clone()),
     )
     .map_err(|_| RuntimeError::Configuration)?;
+    let browser = config
+        .cookie
+        .as_ref()
+        .map(|(origin, key)| {
+            browser_session::Sessions::new(
+                origin.clone(),
+                key.clone(),
+                &config,
+                &config.application_key.read()?,
+            )
+        })
+        .transpose()?;
     let producer = ProducerAuthenticator::new(
         &config.origin,
         AppTokenVerifier::new(http, &config.origin, config.auth),
@@ -863,7 +901,11 @@ async fn build_with_http(
         control =
             control.with_query_host(QueryHost::new(path).map_err(|_| RuntimeError::Configuration)?);
     }
-    let api = bounded_api(api_router(Arc::new(control)));
+    let api = api_router(Arc::new(control));
+    let api = bounded_api(match browser {
+        Some(session) => session.router(api),
+        None => api,
+    });
     let publisher = DynamicPublisher { directory, clients };
     let intake = intake_router(
         producer,

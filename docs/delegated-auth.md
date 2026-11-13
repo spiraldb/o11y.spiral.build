@@ -1,13 +1,13 @@
 # Delegated interactive authentication
 
-The browser signs in with public SDK `BrowserAuth` (authorization code and PKCE)
+In the default configuration, the browser signs in with public SDK `BrowserAuth` (authorization code and PKCE)
 for the configured Application and platform API resource. App HTTP handlers are a
 restricted delegated-platform proxy: they forward that same user credential to
 public platform clients. They do not treat a platform-audience token as proof of
 an independent app resource audience, or substitute app/installation credentials.
 An app-audience JWT cannot be forwarded as a platform API token. This library does
 not implement browser callbacks, routes, session storage, refresh tokens or wire
-DTOs; the public browser SDK owns its OAuth flow.
+DTOs. In cookie mode the Rust HTTP host owns the callback, bounded cookie and revocation. Both transports supply the same per-request delegated credential. [Cookie session configuration](../apps/web/README.md#short-lived-httponly-cookie-sessions)
 
 `DelegatedAuthenticator` takes only trusted expected Application ID and API/auth/
 remote ScanDAL endpoints. `authenticate(&AuthHeader)` builds a fresh SDK Client

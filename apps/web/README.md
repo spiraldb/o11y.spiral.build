@@ -6,10 +6,41 @@ available when the application cannot connect. The docs-next Apps page is a shor
 overview linking to the application. Static hosting must preserve the SPA fallback
 for `/docs`, as the included nginx configuration does.
 
-The web client signs users in with the public `@spiraldb/sdk` `BrowserAuth` authorization
+The default web client signs users in with the public `@spiraldb/sdk` `BrowserAuth` authorization
 code + PKCE flow. The SDK restores and refreshes the browser session and revokes it on
 sign-out. The refresh credential uses tab-scoped session storage; access tokens stay in
 SDK memory. Do not place client secrets or Workload private keys in Vite variables.
+
+### Short-lived HttpOnly cookie sessions
+
+For an HTTPS deployment with confidential managed-Application authorization enabled in Spiral,
+register the exact callback `https://YOUR_WEB_HOST/oauth/cookie/callback`. Give the backend the
+registered Application signing key and a separate `O11Y_BROWSER_COOKIE_KEY` secret containing
+64 random bytes encoded as standard base64. All web-serving replicas use the same secret.
+`O11Y_BROWSER_ORIGIN` defaults to `O11Y_PUBLIC_ORIGIN`. Set it to the exact browser HTTPS
+origin if the ingest origin differs. The backend requests `O11Y_PLATFORM_API_URL` as its
+resource and uses `O11Y_PLATFORM_AUTH_URL` as its issuer. Set `VITE_O11Y_COOKIE_SESSION=1`
+at web build time after configuring the matching backend. The release workflow reads this
+switch from the `O11Y_COOKIE_SESSION` environment variable in GitHub's deployment settings.
+
+The server performs code exchange with PKCE and a registered-key assertion. A private cookie
+contains the delegated access credential for at most 15 minutes, bounded by the grant and verified
+credential expiry. Its host and path scope, `Secure`, `HttpOnly` and `SameSite=Strict` attributes
+apply on every response. Only the short-lived OAuth transaction cookie uses `SameSite=Lax` so the
+issuer can redirect back. Refresh credentials are discarded. The frontend checks the cookie on
+entry and focus. A foreground session that reaches expiry starts a fresh authorization request.
+Consent and any reauthentication prompts depend on the issuer. API mutations check the exact
+origin and session marker. Sign-out clears the cookie and attempts issuer revocation. If the
+issuer is unavailable, a saved copy could remain usable until its original expiry. Changing the
+cookie key invalidates all previously sealed cookies. Cookie mode uses the public Spiral Project
+picker and SDK routes through fixed same-origin adapters. Session handling creates no SQL rows.
+
+The hosted public-client flow uses the existing callback and remains the deployment default.
+Qualify cookie mode with a real confidential registration, the actual token size, two tabs, and
+browser restart before enabling it on the hosted origin. The required platform work is tracked
+in [Spiral #9904](https://github.com/spiraldb/spiraldb/issues/9904).
+
+### Public browser-client configuration
 
 Configure public build-time settings before running Vite or building the static client:
 

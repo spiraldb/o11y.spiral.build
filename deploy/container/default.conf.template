@@ -5,12 +5,17 @@ server {
     index index.html;
     client_max_body_size 1m;
     location = /healthz { access_log off; return 204; }
+    location /oauth/cookie/ {
+        access_log off;
+        proxy_pass ${O11Y_BACKEND_ORIGIN};
+    }
     location /api/ {
         proxy_pass ${O11Y_BACKEND_ORIGIN};
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-Proto $scheme;
     }
     location /sinks/ {
+        proxy_set_header Cookie "";
         proxy_pass ${O11Y_BACKEND_ORIGIN};
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-Proto $scheme;

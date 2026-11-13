@@ -49,6 +49,11 @@ export class O11yClient extends RawClient {
     return this.request<Types.O11ySink>("PUT", `/api/sinks/${encodePathSegment(String(sinkId))}/traces`, request, { ...options, authenticated: true });
   }
 
+  /** DELETE /api/browser/session. */
+  endBrowserSession(options: CallOptions = {}): Promise<null> {
+    return this.request<null>("DELETE", `/api/browser/session`, undefined, { ...options, authenticated: false });
+  }
+
   /** GET /api/alert-rules/{rule_id}. */
   getAlertRule(ruleId: Types.O11yAlertRuleId, options: CallOptions = {}): Promise<Types.O11yAlertRule> {
     return this.request<Types.O11yAlertRule>("GET", `/api/alert-rules/${encodePathSegment(String(ruleId))}`, undefined, { ...options, authenticated: true });
@@ -57,6 +62,11 @@ export class O11yClient extends RawClient {
   /** GET /api/alert-rules/{rule_id}/evaluation. */
   getAlertRuleEvaluation(ruleId: Types.O11yAlertRuleId, options: CallOptions = {}): Promise<Types.O11yAlertRuleEvaluationResponse> {
     return this.request<Types.O11yAlertRuleEvaluationResponse>("GET", `/api/alert-rules/${encodePathSegment(String(ruleId))}/evaluation`, undefined, { ...options, authenticated: true });
+  }
+
+  /** GET /api/browser/session. */
+  getBrowserSession(options: CallOptions = {}): Promise<Types.O11yBrowserSession> {
+    return this.request<Types.O11yBrowserSession>("GET", `/api/browser/session`, undefined, { ...options, authenticated: true });
   }
 
   /** GET /api/health. */

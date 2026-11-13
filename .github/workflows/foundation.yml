@@ -294,6 +294,7 @@ jobs:
           GCP_ARTIFACT_REGISTRY: ${{ vars.GCP_ARTIFACT_REGISTRY }}
           O11Y_PLATFORM_API_URL: ${{ vars.O11Y_PLATFORM_API_URL }}
           O11Y_PLATFORM_AUTH_URL: ${{ vars.O11Y_PLATFORM_AUTH_URL }}
+          O11Y_COOKIE_SESSION: ${{ vars.O11Y_COOKIE_SESSION }}
           O11Y_PLATFORM_RESOURCE_URL: ${{ vars.O11Y_PLATFORM_RESOURCE_URL }}
           O11Y_REUSED_BACKEND: ${{ steps.preflight.outputs.backend }}
         run: |
@@ -328,6 +329,7 @@ jobs:
             --build-arg "VITE_SPIRAL_API_URL=$O11Y_PLATFORM_API_URL" \
             --build-arg "VITE_SPIRAL_AUTH_URL=$O11Y_PLATFORM_AUTH_URL" \
             --build-arg "VITE_SPIRAL_RESOURCE_URL=$O11Y_PLATFORM_RESOURCE_URL" \
+            --build-arg "VITE_O11Y_COOKIE_SESSION=$O11Y_COOKIE_SESSION" \
             --build-arg "VITE_O11Y_ORIGIN=$O11Y_PUBLIC_ORIGIN" \
             --label "org.opencontainers.image.revision=$O11Y_RELEASE_SHA" \
             -f deploy/container/web.Dockerfile -t "$web" .

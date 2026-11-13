@@ -31,6 +31,8 @@ export type O11yAlertRulesResponse = { rules: Array<O11yAlertRule>; };
 
 export type O11yAlertSourceProvenance = { engine: string; mapping: string; protocolVersion: number; sinkRevision: O11ySinkRevision; tableId: string; versionId: string; };
 
+export type O11yBrowserSession = { expiresAt: string; organizationId: string; userId: string; };
+
 export type O11yConfigureLogResourceColumnRequest = { attributeKey: string; expectedRevision: O11ySinkRevision; };
 
 export type O11yCreateAlertRuleRequest = { sinkId: O11ySinkId; spec: O11yAlertRuleSpec; };
