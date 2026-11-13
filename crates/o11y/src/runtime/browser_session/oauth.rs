@@ -84,6 +84,7 @@ pub(super) struct Pending {
     pub state: String,
     pub verifier: String,
     pub return_to: String,
+    pub previous: Option<Uuid>,
 }
 
 fn random() -> Option<String> {
@@ -93,11 +94,17 @@ fn random() -> Option<String> {
 }
 
 impl Sessions {
-    pub(super) fn authorization(&self, return_to: String, consent: bool) -> Option<(Pending, Url)> {
+    pub(super) fn authorization(
+        &self,
+        return_to: String,
+        consent: bool,
+        previous: Option<Uuid>,
+    ) -> Option<(Pending, Url)> {
         let pending = Pending {
             state: random()?,
             verifier: random()?,
             return_to,
+            previous,
         };
         let challenge =
             URL_SAFE_NO_PAD.encode(digest::digest(&digest::SHA256, pending.verifier.as_bytes()));
@@ -117,11 +124,11 @@ impl Sessions {
         }
         Some((pending, url))
     }
-    pub(super) async fn exchange(
+    pub(super) async fn request_tokens(
         &self,
-        code: String,
-        verifier: String,
-    ) -> Option<OAuth2TokenResponse> {
+        grant: OAuth2Grant,
+    ) -> Result<OAuth2TokenResponse, axum::http::StatusCode> {
+        use axum::http::StatusCode;
         let endpoint = format!("{}/oauth/token", self.issuer);
         #[derive(Serialize)]
         struct Exchange<'a> {
@@ -130,24 +137,38 @@ impl Sessions {
             resource: &'a str,
         }
         let request = OAuth2TokenRequest {
-            client: self.signing.authentication(&self.client_id, &endpoint)?,
-            grant: OAuth2Grant::AuthorizationCode {
-                code,
-                redirect_uri: self.callback.clone(),
-                code_verifier: verifier,
-            },
+            client: self
+                .signing
+                .authentication(&self.client_id, &endpoint)
+                .ok_or(StatusCode::SERVICE_UNAVAILABLE)?,
+            grant,
         };
         let form = Exchange {
             request,
             resource: &self.resource,
         };
-        let response = self.http.post(endpoint).form(&form).send().await.ok()?;
+        let response = self
+            .http
+            .post(endpoint)
+            .form(&form)
+            .send()
+            .await
+            .map_err(|_| StatusCode::BAD_GATEWAY)?;
         if !response.status().is_success() {
-            return None;
+            return Err(if response.status().is_client_error() {
+                StatusCode::UNAUTHORIZED
+            } else {
+                StatusCode::BAD_GATEWAY
+            });
         }
-        serde_json::from_slice(&super::bounded_bytes(response, 64 * 1024).await?).ok()
+        serde_json::from_slice(
+            &super::bounded_bytes(response, 64 * 1024)
+                .await
+                .ok_or(StatusCode::BAD_GATEWAY)?,
+        )
+        .map_err(|_| StatusCode::BAD_GATEWAY)
     }
-    pub(super) async fn revoke(&self, token: &str) -> Option<()> {
+    pub(super) async fn revoke(&self, token: &str, hint: &'static str) -> Option<()> {
         #[derive(Serialize)]
         struct Revoke<'a> {
             #[serde(flatten)]
@@ -164,7 +185,7 @@ impl Sessions {
             .form(&Revoke {
                 client,
                 token,
-                token_type_hint: "access_token",
+                token_type_hint: hint,
             })
             .send()
             .await

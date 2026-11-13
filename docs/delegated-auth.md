@@ -7,7 +7,7 @@ public platform clients. They do not treat a platform-audience token as proof of
 an independent app resource audience, or substitute app/installation credentials.
 An app-audience JWT cannot be forwarded as a platform API token. This library does
 not implement browser callbacks, routes, session storage, refresh tokens or wire
-DTOs. In cookie mode the Rust HTTP host owns the callback, bounded cookie and revocation. Both transports supply the same per-request delegated credential. [Cookie session configuration](../apps/web/README.md#short-lived-httponly-cookie-sessions)
+DTOs. In cookie mode the Rust HTTP host owns the callback, bounded cookie and revocation. Both transports supply the same per-request delegated credential. [Cookie session configuration](../apps/web/README.md#seven-day-httponly-cookie-sessions)
 
 `DelegatedAuthenticator` takes only trusted expected Application ID and API/auth/
 remote ScanDAL endpoints. `authenticate(&AuthHeader)` builds a fresh SDK Client

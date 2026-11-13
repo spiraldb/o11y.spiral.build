@@ -49,7 +49,7 @@ needed for the initial app. App-audience identity tokens cannot be forwarded as 
 credentials. This implementation choice preserves the original authority boundary while
 reusing the tested platform OAuth client.
 
-An opt-in confidential OAuth configuration keeps the short-lived delegated access credential in a sealed HttpOnly cookie, drops refresh credentials and reauthorizes on expiry. The server decrypts the cookie for each request. This mode uses the same delegated verification and requires no session table. [Web session configuration](apps/web/README.md#short-lived-httponly-cookie-sessions)
+An opt-in confidential OAuth configuration keeps the access credential and rotating grant in sealed HttpOnly cookies with a fixed seven-day session deadline. Same-origin browser tabs serialize renewal and sign-out. The server decrypts the cookie for each request. This mode uses the same delegated verification and requires no session table. [Web session configuration](apps/web/README.md#seven-day-httponly-cookie-sessions)
 
 Interactive requests use delegated user authority intersected with the active installation.
 Collectors use short-lived exact sink-audience Workload credentials, checked against the sink's

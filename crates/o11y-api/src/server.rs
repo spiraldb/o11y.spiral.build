@@ -92,6 +92,10 @@ pub fn router<S: O11yApi + ?Sized>(service: Arc<S>) -> Router {
             post(handle_query_metric_range::<S>),
         )
         .route(
+            "/api/browser/session",
+            post(handle_restore_browser_session::<S>),
+        )
+        .route(
             "/api/sinks/{sink_id}/logs/search",
             post(handle_search_logs::<S>),
         )
@@ -352,6 +356,15 @@ async fn handle_query_metric_range<S: O11yApi + ?Sized>(
     let result = service
         .query_metric_range(auth_header, sink_id, request)
         .await;
+    Ok(json_response(result))
+}
+
+async fn handle_restore_browser_session<S: O11yApi + ?Sized>(
+    State(service): State<Arc<S>>,
+    Authorization(auth_header): Authorization,
+    _: EmptyRequest,
+) -> Result<Response, RequestError> {
+    let result = service.restore_browser_session(auth_header).await;
     Ok(json_response(result))
 }
 

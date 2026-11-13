@@ -576,6 +576,12 @@ services:
         path: /api/browser/session
         response: BrowserSession
         errors: [Unauthenticated, NotFound, Unavailable]
+      restore_browser_session:
+        docs: Restore a same-origin browser session, rotating the delegated grant when its access credential expires. The original seven-day deadline is fixed at sign-in.
+        method: POST
+        path: /api/browser/session
+        response: BrowserSession
+        errors: [Unauthenticated, NotFound, Unavailable]
       end_browser_session:
         docs: Clear the same-origin browser session. The cookie transport handles removal and issuer revocation.
         method: DELETE

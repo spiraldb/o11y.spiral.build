@@ -15,7 +15,8 @@ function identity(marker: string) {
     {
       headers: {
         "x-o11y-session": marker,
-        "x-o11y-session-expiry": String(expiry),
+        "x-o11y-access-expiry": String(expiry),
+        "x-o11y-session-expiry": String(expiry + 600000),
       },
     },
   );
@@ -57,7 +58,7 @@ it("restores the sealed session and sends only the tab binding through both gene
       status: "signed-in",
       userId: "user_one",
       organizationId: "org_one",
-      expiresAt: expiry * 1000,
+      expiresAt: (expiry + 600000) * 1000,
     }),
   );
   expect(sessionStorage.getItem(legacy)).toBeNull();
@@ -97,4 +98,18 @@ it("rejects remote requests and retires an old tab binding after an account swit
     new Headers(calls.mock.calls[1][1]?.headers).get("x-o11y-session"),
   ).toBe("first");
   expect(calls).toHaveBeenCalledTimes(3);
+});
+
+it("returns to sign-in when the issuer rejects renewal without starting another redirect", async () => {
+  const calls = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(identity("first"))
+    .mockResolvedValueOnce(new Response(null, { status: 401 }));
+  const auth = new CookieAuth("client_test", calls, origin);
+  opened.push(auth);
+  const signIn = vi.spyOn(auth, "signIn");
+  await auth.restoreSession();
+  await auth.restoreSession();
+  expect(auth.getState().status).toBe("signed-out");
+  expect(signIn).not.toHaveBeenCalled();
 });

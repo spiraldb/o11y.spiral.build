@@ -4312,6 +4312,62 @@
         "x-spiral-request-type": null,
         "x-spiral-response-body": "json",
         "x-spiral-response-type": "BrowserSession"
+      },
+      "post": {
+        "description": "Restore a same-origin browser session, rotating the delegated grant when its access credential expires. The original seven-day deadline is fixed at sign-in.",
+        "operationId": "o11y.restore_browser_session",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/o11y.BrowserSession"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:Unauthenticated"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:NotFound"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-spiral-request-body": "json",
+        "x-spiral-request-type": null,
+        "x-spiral-response-body": "json",
+        "x-spiral-response-type": "BrowserSession"
       }
     },
     "/api/health": {

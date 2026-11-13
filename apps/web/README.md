@@ -11,7 +11,7 @@ code + PKCE flow. The SDK restores and refreshes the browser session and revokes
 sign-out. The refresh credential uses tab-scoped session storage; access tokens stay in
 SDK memory. Do not place client secrets or Workload private keys in Vite variables.
 
-### Short-lived HttpOnly cookie sessions
+### Seven-day HttpOnly cookie sessions
 
 For an HTTPS deployment with confidential managed-Application authorization enabled in Spiral,
 register the exact callback `https://YOUR_WEB_HOST/oauth/cookie/callback`. Give the backend the
@@ -23,17 +23,27 @@ resource and uses `O11Y_PLATFORM_AUTH_URL` as its issuer. Set `VITE_O11Y_COOKIE_
 at web build time after configuring the matching backend. The release workflow reads this
 switch from the `O11Y_COOKIE_SESSION` environment variable in GitHub's deployment settings.
 
-The server performs code exchange with PKCE and a registered-key assertion. A private cookie
-contains the delegated access credential for at most 15 minutes, bounded by the grant and verified
-credential expiry. Its host and path scope, `Secure`, `HttpOnly` and `SameSite=Strict` attributes
-apply on every response. Only the short-lived OAuth transaction cookie uses `SameSite=Lax` so the
-issuer can redirect back. Refresh credentials are discarded. The frontend checks the cookie on
-entry and focus. A foreground session that reaches expiry starts a fresh authorization request.
-Consent and any reauthentication prompts depend on the issuer. API mutations check the exact
-origin and session marker. Sign-out clears the cookie and attempts issuer revocation. If the
-issuer is unavailable, a saved copy could remain usable until its original expiry. Changing the
-cookie key invalidates all previously sealed cookies. Cookie mode uses the public Spiral Project
-picker and SDK routes through fixed same-origin adapters. Session handling creates no SQL rows.
+The server exchanges the authorization code using PKCE and a registered-key assertion.
+One sign-in lasts up to seven days from its original callback. The backend seals the session
+identity, short-lived access credential and rotating refresh grant in separate host-only
+`Secure`, `HttpOnly`, `SameSite=Strict` cookies. The OAuth transaction cookie uses `SameSite=Lax`
+for the issuer redirect. Each credential cookie belongs to one login. The absolute deadline
+survives tab and browser restarts and stays fixed across successful refreshes.
+
+The browser checks its session on entry, on focus and at access-token expiry. On HTTPS browsers
+with Web Locks, tabs serialize session restoration and logout across the origin. Under the lock,
+the server can use a still-valid access cookie or redeem the current refresh grant. Ordinary
+resource requests only use the access credential. Each rotation checks the user, Organization,
+Application and resource. After the deadline or a rejected grant, the user can sign in again.
+A browser without Web Locks, or a grant issued without refresh, supports sign-in for the access
+token's lifetime. A lost refresh response can require a new sign-in. The browser lock covers
+tabs sharing the same cookie jar; a copied credential is subject to the issuer's replay policy.
+
+Cookie-authenticated mutations check the browser origin and the resource request's session
+binding. Logout clears the active cookies and attempts issuer revocation. A copied grant can
+remain usable up to the original deadline if the issuer cannot process revocation. Rotating
+the sealing key invalidates cookies encrypted under the old key. Session handling creates no
+SQL rows. The public Spiral Project picker uses the same-origin credential adapters.
 
 The hosted public-client flow uses the existing callback and remains the deployment default.
 Qualify cookie mode with a real confidential registration, the actual token size, two tabs, and

@@ -18,6 +18,8 @@ export class CookieAuth extends BrowserAuth {
   private readonly api: O11yClient;
   private marker?: string;
   private cookieExpiry = 0;
+  private accessExpiry = 0;
+  private restoration?: Promise<void>;
   private ending = false;
   private epoch = 0;
   private timer?: ReturnType<typeof setTimeout>;
@@ -94,7 +96,22 @@ export class CookieAuth extends BrowserAuth {
       init?.headers ?? (input instanceof Request ? input.headers : undefined),
     );
     headers.delete("authorization");
-    const restoring = url.pathname === sessionPath && method === "GET";
+    const restoring =
+      url.pathname === sessionPath && (method === "GET" || method === "POST");
+    if (
+      !restoring &&
+      !(url.pathname === sessionPath && method === "DELETE") &&
+      this.marker &&
+      this.accessExpiry <= Date.now()
+    ) {
+      const previous = this.marker;
+      await this.restoreSession();
+      if (this.marker !== previous)
+        throw new AuthError(
+          "signed_out",
+          "The session has changed. Start again.",
+        );
+    }
     const stamp = this.epoch;
     const sentMarker = this.marker;
     if (!restoring) {
@@ -116,9 +133,16 @@ export class CookieAuth extends BrowserAuth {
     )
       throw new DOMException("Session changed", "AbortError");
     if (restoring && response.ok) {
+      this.accessExpiry =
+        Number(response.headers.get("x-o11y-access-expiry")) * 1000;
       this.cookieExpiry =
         Number(response.headers.get("x-o11y-session-expiry")) * 1000;
-      if (!Number.isSafeInteger(this.cookieExpiry) || this.cookieExpiry <= 0)
+      if (
+        !Number.isSafeInteger(this.cookieExpiry) ||
+        this.cookieExpiry <= 0 ||
+        !Number.isSafeInteger(this.accessExpiry) ||
+        this.accessExpiry <= 0
+      )
         throw new Error("Invalid session expiry.");
       const marker = response.headers.get(markerHeader);
       if (!marker)
@@ -127,39 +151,52 @@ export class CookieAuth extends BrowserAuth {
         );
       this.marker = marker;
     } else if (!restoring && response.status === 401) {
-      this.signedOut();
       void this.restoreSession();
     }
     return response;
   };
 
-  readonly restoreSession = async () => {
-    if (this.ending || this.closed) return;
+  readonly restoreSession = (): Promise<void> => {
+    if (this.ending || this.closed) return Promise.resolve();
+    if (!this.restoration) {
+      this.restoration = this.readSession().finally(() => {
+        this.restoration = undefined;
+      });
+    }
+    return this.restoration;
+  };
+
+  private async readSession() {
     const stamp = ++this.epoch;
-    const expired =
-      this.current.status === "signed-in" &&
-      this.current.expiresAt <= Date.now();
     try {
-      const session = await this.api.getBrowserSession();
+      // Each tab reads the current cookie jar after acquiring the origin-wide lock.
+      // Only this POST rotates credentials. Resource requests never spend refresh grants.
+      const session = navigator.locks
+        ? await navigator.locks.request("o11y-session-rotation", () =>
+            this.api.restoreBrowserSession(),
+          )
+        : await this.api.getBrowserSession();
       if (stamp !== this.epoch || this.closed) return;
       const expiresAt = Math.min(
         this.cookieExpiry,
+        this.accessExpiry,
         Number(session.expiresAt) * 1000,
       );
       if (!Number.isSafeInteger(expiresAt) || expiresAt <= Date.now()) {
         this.signedOut();
         return;
       }
+      this.accessExpiry = expiresAt;
       clearTimeout(this.timer);
       this.timer = setTimeout(
         () => void this.restoreSession(),
-        Math.min(900_000, expiresAt - Date.now()),
+        expiresAt - Date.now() + 1000,
       );
       this.update({
         status: "signed-in",
         userId: session.userId,
         organizationId: session.organizationId,
-        expiresAt,
+        expiresAt: this.cookieExpiry,
       });
     } catch (error) {
       if (stamp !== this.epoch || this.closed) return;
@@ -169,9 +206,7 @@ export class CookieAuth extends BrowserAuth {
         typeof error === "object" &&
         "status" in error &&
         error.status === 401;
-      if (unauthorized && expired && document.visibilityState === "visible") {
-        await this.signIn();
-      } else if (!unauthorized) {
+      if (!unauthorized) {
         this.update({
           status: "error",
           error: new AuthError(
@@ -181,7 +216,7 @@ export class CookieAuth extends BrowserAuth {
         });
       }
     }
-  };
+  }
 
   override async signIn(options: SignInOptions = {}) {
     const form = document.createElement("form");
@@ -229,7 +264,13 @@ export class CookieAuth extends BrowserAuth {
     this.ending = true;
     ++this.epoch;
     try {
-      await this.api.endBrowserSession();
+      if (navigator.locks) {
+        await navigator.locks.request("o11y-session-rotation", () =>
+          this.api.endBrowserSession(),
+        );
+      } else {
+        await this.api.endBrowserSession();
+      }
       this.signedOut();
       this.channel?.postMessage("session-changed");
     } catch (error) {

@@ -7,7 +7,7 @@ use std::{collections::HashMap, ffi::OsString};
 use tower::ServiceExt;
 use wiremock::{
     Mock, MockServer, ResponseTemplate,
-    matchers::{header as matches_header, method, path},
+    matchers::{body_string_contains, header as matches_header, method, path},
 };
 
 const ORIGIN: &str = "https://observability.example";
@@ -58,7 +58,8 @@ fn browser_cookie(response: &Response, name: &str) -> String {
 async fn cookie_login_api_and_logout_use_the_delegated_identity() {
     let server = MockServer::start().await;
     let identity = json!({"userId":"user_one", "organizationId":"org_one"});
-    Mock::given(method("POST")).and(path("/oauth/token")).respond_with(ResponseTemplate::new(200).set_body_json(json!({"token_type":"Bearer", "expires_in":1800,"access_token":TOKEN,"refresh_token":"discard-this-grant","resource":server.uri()}))).expect(1).mount(&server).await;
+    Mock::given(method("POST")).and(path("/oauth/token")).and(body_string_contains("grant_type=authorization_code")).respond_with(ResponseTemplate::new(200).set_body_json(json!({"token_type":"Bearer", "expires_in":1800,"access_token":TOKEN,"refresh_token":"first-grant","resource":server.uri()}))).expect(1).mount(&server).await;
+    Mock::given(method("POST")).and(path("/oauth/token")).and(body_string_contains("refresh_token=first-grant")).respond_with(ResponseTemplate::new(200).set_body_json(json!({"token_type":"Bearer","access_token":TOKEN,"expires_in":900,"refresh_token":"rotated-grant"}))).expect(1).mount(&server).await;
     Mock::given(method("PUT")).and(path("/api/authorization/credential/verify")).and(matches_header("authorization", format!("Bearer {TOKEN}"))).respond_with(ResponseTemplate::new(200).set_body_json(json!({"caller":{"type":"user","user":identity},"delegation":{"clientId":"client_test","user":identity,"scopes":"projects:read"},"browserOrigins":[],"restricted":true,"expiresAt":(now()+1200).to_string()}))).mount(&server).await;
     Mock::given(method("GET"))
         .and(path("/api/apps/user/installation"))
@@ -79,7 +80,9 @@ async fn cookie_login_api_and_logout_use_the_delegated_identity() {
     // Exercise identity bootstrap and request binding independently of the app configuration DB.
     let api = Router::new().route(
         SESSION_PATH,
-        get(|| async { StatusCode::OK }).delete(|| async { StatusCode::SERVICE_UNAVAILABLE }),
+        get(|| async { StatusCode::OK })
+            .post(|| async { StatusCode::OK })
+            .delete(|| async { StatusCode::SERVICE_UNAVAILABLE }),
     );
     let app = state.router(api);
     let request = |method: Method, path: &str| HttpRequest::builder().method(method).uri(path);
@@ -100,17 +103,21 @@ async fn cookie_login_api_and_logout_use_the_delegated_identity() {
         ("state", &params["state"]),
         ("code", "test-code"),
     ]);
-    let path = &callback[url::Position::BeforePath..];
+    let callback_path = &callback[url::Position::BeforePath..];
     let result = app
         .clone()
-        .oneshot(request(Method::GET, path).body(Body::empty()).unwrap())
+        .oneshot(
+            request(Method::GET, callback_path)
+                .body(Body::empty())
+                .unwrap(),
+        )
         .await
         .unwrap();
     assert_eq!(result.status(), StatusCode::BAD_REQUEST);
     let response = app
         .clone()
         .oneshot(
-            request(Method::GET, path)
+            request(Method::GET, callback_path)
                 .header(header::COOKIE, pending)
                 .body(Body::empty())
                 .unwrap(),
@@ -119,7 +126,24 @@ async fn cookie_login_api_and_logout_use_the_delegated_identity() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::SEE_OTHER);
     assert_eq!(response.headers()[header::LOCATION], "/setup");
-    let cookie = browser_cookie(&response, SESSION);
+    let anchor = browser_cookie(&response, SESSION);
+    let credentials: Vec<_> = response
+        .headers()
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok()?.split_once('='))
+        .map(|(name, _)| name)
+        .filter(|name| {
+            name.starts_with("__Host-o11y-access-") || name.starts_with("__Host-o11y-grant-")
+        })
+        .collect();
+    let access_name = credentials.iter().find(|n| n.contains("-access-")).unwrap();
+    let grant_name = credentials.iter().find(|n| n.contains("-grant-")).unwrap();
+    let grant = browser_cookie(&response, grant_name);
+    let cookie = format!(
+        "{anchor}; {}; {grant}",
+        browser_cookie(&response, access_name)
+    );
     assert!(!cookie.contains(TOKEN));
     let status = app
         .clone()
@@ -137,7 +161,7 @@ async fn cookie_login_api_and_logout_use_the_delegated_identity() {
         .unwrap()
         .parse()
         .unwrap();
-    assert!(expiry <= now() + 900);
+    assert!((now() + WEEK - 5..=now() + WEEK).contains(&expiry));
     for (expected, origin, marker) in [
         (
             StatusCode::FORBIDDEN,
@@ -172,6 +196,84 @@ async fn cookie_login_api_and_logout_use_the_delegated_identity() {
         .await
         .unwrap();
     assert_eq!(platform.status(), StatusCode::OK);
+    // An expired access cookie is absent. Only an explicit same-origin restore may spend the grant.
+    let stale = format!("{anchor}; {grant}");
+    let denied = app
+        .clone()
+        .oneshot(
+            request(Method::GET, SESSION_PATH)
+                .header(header::COOKIE, &stale)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(denied.status(), StatusCode::UNAUTHORIZED);
+    let restore = |cookies: &str, origin: &str| {
+        request(Method::POST, SESSION_PATH)
+            .header(header::COOKIE, cookies)
+            .header(header::ORIGIN, origin)
+            .body(Body::empty())
+            .unwrap()
+    };
+    assert_eq!(
+        app.clone()
+            .oneshot(restore(&stale, "https://other.example"))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+    let renewed = app.clone().oneshot(restore(&stale, ORIGIN)).await.unwrap();
+    assert_eq!(renewed.status(), StatusCode::OK);
+    assert_eq!(
+        renewed.headers()["x-o11y-session-expiry"],
+        status.headers()["x-o11y-session-expiry"]
+    );
+    assert_eq!(
+        renewed.headers().get_all(header::SET_COOKIE).iter().count(),
+        2
+    );
+    let cookie = format!(
+        "{anchor}; {}; {}",
+        browser_cookie(&renewed, access_name),
+        browser_cookie(&renewed, grant_name)
+    );
+    // A queued second tab now sees the rotated pair and never submits the old grant.
+    let second = app.clone().oneshot(restore(&cookie, ORIGIN)).await.unwrap();
+    assert_eq!(second.status(), StatusCode::OK);
+    assert!(second.headers().get(header::SET_COOKIE).is_none());
+    Mock::given(method("POST"))
+        .and(path("/oauth/token"))
+        .and(body_string_contains("refresh_token=rotated-grant"))
+        .respond_with(ResponseTemplate::new(400).set_body_json(json!({"error":"invalid_grant"})))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let rotated_grant = browser_cookie(&renewed, grant_name);
+    let rejected = app
+        .clone()
+        .oneshot(restore(&format!("{anchor}; {rotated_grant}"), ORIGIN))
+        .await
+        .unwrap();
+    assert_eq!(rejected.status(), StatusCode::UNAUTHORIZED);
+    assert!(
+        rejected
+            .headers()
+            .get_all(header::SET_COOKIE)
+            .iter()
+            .all(|c| c.to_str().unwrap().contains("Max-Age=0"))
+    );
+    // A late refresh response contains credential cookies only. They cannot recreate a logged-out session.
+    let orphan = format!("{}; {rotated_grant}", browser_cookie(&renewed, access_name));
+    assert_eq!(
+        app.clone()
+            .oneshot(restore(&orphan, ORIGIN))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
     let logout = app
         .oneshot(
             request(Method::DELETE, SESSION_PATH)
@@ -185,10 +287,11 @@ async fn cookie_login_api_and_logout_use_the_delegated_identity() {
         .unwrap();
     assert_eq!(logout.status(), StatusCode::OK);
     assert!(
-        logout.headers()[header::SET_COOKIE]
-            .to_str()
-            .unwrap()
-            .contains("Max-Age=0")
+        logout
+            .headers()
+            .get_all(header::SET_COOKIE)
+            .iter()
+            .all(|c| c.to_str().unwrap().contains("Max-Age=0"))
     );
     let calls = server.received_requests().await.unwrap();
     let form = |route: &str| -> HashMap<String, String> {
@@ -207,7 +310,8 @@ async fn cookie_login_api_and_logout_use_the_delegated_identity() {
         params["code_challenge"]
     );
     let revoke = form("/oauth/revoke");
-    assert_eq!(revoke["token"], TOKEN);
+    assert_eq!(revoke["token"], "rotated-grant");
+    assert_eq!(revoke["token_type_hint"], "refresh_token");
     assert_ne!(exchange["client_assertion"], revoke["client_assertion"]);
     let registered = josekit::jwk::Jwk::from_bytes(TEST_KEY).unwrap();
     let public = registered.to_public_key().unwrap();
@@ -237,6 +341,8 @@ fn seal_is_bound_to_its_cookie_name_deployment_and_expiry() {
         Some("sample")
     );
     assert!(cookies.seal(SESSION, "sample", now()).is_none());
+    assert!(cookies.seal(SESSION, "sample", now() + WEEK + 2).is_none());
+    assert!(cookies.seal(LOGIN, "sample", now() + WEEK).is_none());
     assert!(
         cookies
             .seal(SESSION, "x".repeat(4096), now() + 100)

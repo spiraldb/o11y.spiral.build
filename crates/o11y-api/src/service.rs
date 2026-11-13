@@ -147,6 +147,11 @@ pub trait O11yApi: Send + Sync + 'static {
         sink_id: SinkId,
         request: QueryMetricRangeRequest,
     ) -> Result<QueryMetricRangeResponse, CallError<O11yError>>;
+    /// Restore a same-origin browser session, rotating the delegated grant when its access credential expires. The original seven-day deadline is fixed at sign-in.
+    async fn restore_browser_session(
+        &self,
+        auth_header: AuthHeader,
+    ) -> Result<BrowserSession, CallError<O11yError>>;
     /// Read a bounded filtered window from the sink's exact committed Table version using current delegated user authority.
     async fn search_logs(
         &self,

@@ -143,6 +143,11 @@ export class O11yClient extends RawClient {
     return this.request<Types.O11yQueryMetricRangeResponse>("POST", `/api/sinks/${encodePathSegment(String(sinkId))}/metrics/query/range`, request, { ...options, authenticated: true });
   }
 
+  /** POST /api/browser/session. */
+  restoreBrowserSession(options: CallOptions = {}): Promise<Types.O11yBrowserSession> {
+    return this.request<Types.O11yBrowserSession>("POST", `/api/browser/session`, undefined, { ...options, authenticated: true });
+  }
+
   /** POST /api/sinks/{sink_id}/logs/search. */
   searchLogs(sinkId: Types.O11ySinkId, request: Types.O11ySearchLogsRequest, options: CallOptions = {}): Promise<Types.O11ySearchLogsResponse> {
     return this.request<Types.O11ySearchLogsResponse>("POST", `/api/sinks/${encodePathSegment(String(sinkId))}/logs/search`, request, { ...options, authenticated: true });

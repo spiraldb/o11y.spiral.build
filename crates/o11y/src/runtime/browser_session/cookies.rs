@@ -6,6 +6,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::RuntimeError;
 
+pub(super) const WEEK: u64 = 7 * 24 * 60 * 60;
 pub(super) const SESSION: &str = "__Host-o11y-session";
 pub(super) const LOGIN: &str = "__Host-o11y-login";
 
@@ -38,8 +39,8 @@ pub(super) struct Cookies {
     pub binding: String,
 }
 
-fn cookie(name: &'static str, value: String, lifetime: u64) -> Cookie<'static> {
-    Cookie::build((name, value))
+fn cookie(name: &str, value: String, lifetime: u64) -> Cookie<'static> {
+    Cookie::build((name.to_owned(), value))
         .path("/")
         .http_only(true)
         .secure(true)
@@ -52,21 +53,17 @@ fn cookie(name: &'static str, value: String, lifetime: u64) -> Cookie<'static> {
         .build()
 }
 
-pub(super) fn clear(name: &'static str) -> HeaderValue {
+pub(super) fn clear(name: &str) -> HeaderValue {
     HeaderValue::from_str(&cookie(name, String::new(), 0).to_string())
         .expect("fixed cookie attributes")
 }
 
 impl Cookies {
-    pub fn seal<T: Serialize>(
-        &self,
-        name: &'static str,
-        value: T,
-        expiry: u64,
-    ) -> Option<HeaderValue> {
+    pub fn seal<T: Serialize>(&self, name: &str, value: T, expiry: u64) -> Option<HeaderValue> {
+        let maximum = if name == LOGIN { 600 } else { WEEK };
         let lifetime = expiry
             .checked_sub(now())
-            .filter(|ttl| (1..=900).contains(ttl))?;
+            .filter(|ttl| (1..=maximum).contains(ttl))?;
         let payload = serde_json::to_string(&Envelope {
             binding: self.binding.clone(),
             expiry,
@@ -86,7 +83,7 @@ impl Cookies {
         Some(header)
     }
 
-    pub fn open<T: DeserializeOwned>(&self, headers: &HeaderMap, name: &'static str) -> Option<T> {
+    pub fn open<T: DeserializeOwned>(&self, headers: &HeaderMap, name: &str) -> Option<T> {
         let mut value = None;
         for header in headers.get_all(header::COOKIE) {
             for field in header.to_str().ok()?.split(';') {
@@ -103,7 +100,7 @@ impl Cookies {
         let jar = CookieJar::new();
         let decoded = jar
             .private(&self.key)
-            .decrypt(Cookie::new(name, value?.to_owned()))?;
+            .decrypt(Cookie::new(name.to_owned(), value?.to_owned()))?;
         let envelope: Envelope<T> = serde_json::from_str(decoded.value()).ok()?;
         (envelope.binding == self.binding && envelope.expiry > now()).then_some(envelope.value)
     }

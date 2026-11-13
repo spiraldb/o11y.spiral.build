@@ -797,6 +797,29 @@ impl O11yClient {
         serde_json::from_slice(&bytes)
             .map_err(|_| CallError::protocol_response(status, "invalid JSON response"))
     }
+    /// Restore a same-origin browser session, rotating the delegated grant when its access credential expires. The original seven-day deadline is fixed at sign-in.
+    pub async fn restore_browser_session_http(
+        &self,
+        auth_header: AuthHeader,
+    ) -> Result<BrowserSession, CallError<O11yError>> {
+        let mut url = self.base.clone();
+        {
+            let mut path = url.path_segments_mut().map_err(|_| {
+                CallError::<O11yError>::protocol("base URL cannot contain path segments")
+            })?;
+            path.pop_if_empty();
+            path.push("api");
+            path.push("browser");
+            path.push("session");
+        }
+        let builder = self.http.post(url).header("accept", "application/json");
+        let builder = builder.header("authorization", auth_header.as_str());
+        let response = self.send(builder, "application/json").await?;
+        let status = response.status().as_u16();
+        let bytes = bounded_body(response, 8 * 1024 * 1024).await?;
+        serde_json::from_slice(&bytes)
+            .map_err(|_| CallError::protocol_response(status, "invalid JSON response"))
+    }
     /// Read a bounded filtered window from the sink's exact committed Table version using current delegated user authority.
     pub async fn search_logs_http(
         &self,
@@ -1288,6 +1311,13 @@ impl O11yApi for O11yClient {
         request: QueryMetricRangeRequest,
     ) -> Result<QueryMetricRangeResponse, CallError<O11yError>> {
         let response = Self::query_metric_range_http(self, auth_header, sink_id, request).await?;
+        Ok(response)
+    }
+    async fn restore_browser_session(
+        &self,
+        auth_header: AuthHeader,
+    ) -> Result<BrowserSession, CallError<O11yError>> {
+        let response = Self::restore_browser_session_http(self, auth_header).await?;
         Ok(response)
     }
     async fn search_logs(

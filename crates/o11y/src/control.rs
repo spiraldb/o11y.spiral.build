@@ -837,6 +837,12 @@ impl O11yApi for ControlPlane {
             expires_at: (context.expires_at_unix_nanos() / 1_000_000_000).into(),
         })
     }
+    async fn restore_browser_session(
+        &self,
+        auth: AuthHeader,
+    ) -> ApiResult<o11y_api::objects::BrowserSession> {
+        self.get_browser_session(auth).await
+    }
     async fn end_browser_session(&self) -> ApiResult<()> {
         Err(O11yError::Unavailable {}.into())
     }
