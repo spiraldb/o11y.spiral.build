@@ -220,7 +220,7 @@ def create(args, client, module: ModuleType) -> Path | None:
         workload.id,
         workloads_wire.WorkloadsUpdateWorkloadRequest(
             name=manifest["name"],
-            audiences=[f"{origin}/sinks/{manifest['sink_id']}"],
+            audiences=[origin],
         ),
     )
     client.workloads.add_key(

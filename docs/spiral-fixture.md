@@ -45,11 +45,11 @@ this tool never switches it. An executed run prints its private state directory
 before the first mutation. It creates exactly one uniquely named Project,
 Application, installation and Workload. The installation requests and approves only
 that new Project, with projects/catalog/Table read/write scopes. It adds the public
-producer key and exact `origin/sinks/{manifest sink_id}` audience to the new
+producer key and exact application `origin` audience to the new
 Workload. It does not add Project roles, change organization
 app policy, reuse registrations or overwrite existing grants. Application redirect
 and CORS configuration names only the local `127.0.0.1:5183` fixture UI. Use the manifest's sink UUID and
-configured exact sink audience with the producer's ordinary SDK auth provider.
+configured exact application-origin audience with the producer's ordinary SDK auth provider.
 
 The 0600 manifest records the run UUID, ownership name, created resource IDs,
 Organization, endpoints, origin and generated sink UUID. It stores no keys or bearer

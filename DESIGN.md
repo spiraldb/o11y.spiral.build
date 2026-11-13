@@ -50,7 +50,7 @@ credentials. This implementation choice preserves the original authority boundar
 reusing the tested platform OAuth client.
 
 Interactive requests use delegated user authority intersected with the active installation.
-Collectors use short-lived exact sink-audience Workload credentials, checked against the sink's
+Collectors use short-lived application-audience Workload credentials, checked against the sink's
 allowed producer identities. Background workers obtain renewable installation credentials.
 
 These authorities are not interchangeable. A signed ingestion token grants no query access.

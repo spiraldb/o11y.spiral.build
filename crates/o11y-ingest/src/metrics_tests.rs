@@ -84,7 +84,11 @@ async fn metrics_both_protocols_preserve_official_point_families_and_single_chec
     let (_server, channel) = serve(fixture.router.clone()).await;
     let message = ExportMetricsServiceRequest::decode(metrics_payload()).unwrap();
     let response = MetricsServiceClient::new(channel)
-        .export(authorized(message.clone(), &fixture.token))
+        .export(authorized(
+            message.clone(),
+            &fixture.snapshot.reference.id,
+            &fixture.token,
+        ))
         .await
         .unwrap();
     assert!(response.into_inner().partial_success.is_none());
@@ -116,7 +120,11 @@ async fn empty_metrics_still_authenticate_and_wait_for_publication() {
     )
     .await;
     let (_server, channel) = serve(fixture.router.clone()).await;
-    let request = authorized(ExportMetricsServiceRequest::default(), &fixture.token);
+    let request = authorized(
+        ExportMetricsServiceRequest::default(),
+        &fixture.snapshot.reference.id,
+        &fixture.token,
+    );
     let mut client = MetricsServiceClient::new(channel.clone());
     let pending = tokio::spawn(async move { client.export(request).await });
     publisher.started.notified().await;
@@ -124,6 +132,7 @@ async fn empty_metrics_still_authenticate_and_wait_for_publication() {
     let error = MetricsServiceClient::new(channel)
         .export(authorized(
             ExportMetricsServiceRequest::default(),
+            &fixture.snapshot.reference.id,
             &fixture.token,
         ))
         .await
@@ -155,6 +164,7 @@ async fn metrics_denials_never_publish_and_compatibility_routers_do_not_expose_m
         client
             .export(authorized(
                 ExportMetricsServiceRequest::default(),
+                &fixture.snapshot.reference.id,
                 &fixture.token
             ))
             .await
@@ -174,6 +184,7 @@ async fn metrics_denials_never_publish_and_compatibility_routers_do_not_expose_m
         client
             .export(authorized(
                 ExportMetricsServiceRequest::default(),
+                &fixture.snapshot.reference.id,
                 "invalid"
             ))
             .await
@@ -188,13 +199,14 @@ async fn metrics_denials_never_publish_and_compatibility_routers_do_not_expose_m
         .header(header::AUTHORIZATION, format!("Bearer {}", fixture.token))
         .body(Body::empty())
         .unwrap();
-    status(fixture.send(wrong).await, StatusCode::UNAUTHORIZED).await;
+    status(fixture.send(wrong).await, StatusCode::NOT_FOUND).await;
     *fixture.installation.0.lock() = Err(AdmissionError::NotFound);
     let (_server, channel) = serve(fixture.router.clone()).await;
     assert_eq!(
         MetricsServiceClient::new(channel)
             .export(authorized(
                 ExportMetricsServiceRequest::default(),
+                &fixture.snapshot.reference.id,
                 &fixture.token
             ))
             .await
@@ -219,6 +231,7 @@ async fn metrics_denials_never_publish_and_compatibility_routers_do_not_expose_m
             MetricsServiceClient::new(channel)
                 .export(authorized(
                     ExportMetricsServiceRequest::default(),
+                    &legacy.snapshot.reference.id,
                     &legacy.token
                 ))
                 .await
@@ -255,6 +268,7 @@ async fn metrics_malformed_oversized_and_compressed_requests_never_publish() {
         client
             .export(authorized(
                 ExportMetricsServiceRequest::decode(metrics_payload()).unwrap(),
+                &fixture.snapshot.reference.id,
                 &fixture.token
             ))
             .await
@@ -262,7 +276,11 @@ async fn metrics_malformed_oversized_and_compressed_requests_never_publish() {
             .code(),
         Code::ResourceExhausted
     );
-    let mut compressed = authorized(ExportMetricsServiceRequest::default(), &fixture.token);
+    let mut compressed = authorized(
+        ExportMetricsServiceRequest::default(),
+        &fixture.snapshot.reference.id,
+        &fixture.token,
+    );
     compressed
         .metadata_mut()
         .insert("grpc-encoding", "gzip".parse().unwrap());
@@ -274,6 +292,7 @@ async fn metrics_malformed_oversized_and_compressed_requests_never_publish() {
     let request =
         HttpRequest::post("/opentelemetry.proto.collector.metrics.v1.MetricsService/Export")
             .header(header::CONTENT_TYPE, "application/grpc")
+            .header("x-o11y-sink-id", fixture.snapshot.reference.id.to_string())
             .header(header::AUTHORIZATION, format!("Bearer {}", fixture.token))
             .body(Body::from(vec![0, 0, 0, 0, 1, 0xff]))
             .unwrap();
@@ -329,6 +348,7 @@ async fn metrics_publication_and_dependency_errors_have_protocol_retry_semantics
         let error = MetricsServiceClient::new(channel)
             .export(authorized(
                 ExportMetricsServiceRequest::default(),
+                &fixture.snapshot.reference.id,
                 &fixture.token,
             ))
             .await
@@ -348,6 +368,7 @@ async fn metrics_publication_and_dependency_errors_have_protocol_retry_semantics
         MetricsServiceClient::new(channel)
             .export(authorized(
                 ExportMetricsServiceRequest::default(),
+                &fixture.snapshot.reference.id,
                 &fixture.token
             ))
             .await
@@ -374,6 +395,7 @@ async fn metrics_deadline_never_acknowledges_a_blocked_publisher() {
         MetricsServiceClient::new(channel)
             .export(authorized(
                 ExportMetricsServiceRequest::default(),
+                &fixture.snapshot.reference.id,
                 &fixture.token
             ))
             .await

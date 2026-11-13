@@ -231,7 +231,7 @@ where
 
 /// Compose HTTP logs/traces and the standard generated gRPC LogsService/TraceService.
 /// Both protocols share concurrency, byte and full-request deadline bounds. gRPC routing
-/// comes from the verified exact sink audience; standard clients need only Authorization.
+/// comes from canonical UUID `x-o11y-sink-id` metadata; the token names the application.
 /// The host owns HTTP/2 support, connection/header limits and TLS at its public origin.
 pub fn signals_router<R, I, P, T>(
     authenticator: ProducerAuthenticator<R, I>,

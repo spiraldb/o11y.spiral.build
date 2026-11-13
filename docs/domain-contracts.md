@@ -44,7 +44,8 @@ retained snapshot lookup are separate from authority checks.
 
 The trusted authentication adapter creates `VerifiedProducer` only after
 signature, exact audience, issuer, expiry, active installation and allowed
-Workload checks. Its audience is the exact installation and sink. It cannot be
+Workload checks. The token audience is the application origin; the verified producer
+records the independently authorized installation and sink. It cannot be
 converted into query authority. Admission validates budgets and applies policy
 before constructing `AcceptedEnvelope`; only the admitted, redacted OTLP subset
 is buffered. The envelope keeps lossless protobuf bytes and a non-secret producer

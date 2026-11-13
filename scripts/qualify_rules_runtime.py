@@ -454,7 +454,7 @@ def run(args):
                 f["auth_url"],
                 f["resources"]["workload_id"],
                 str(private / "producer-private.json"),
-                f["origin"] + "/sinks/" + f["sink_id"],
+                f["origin"],
                 str(private / "tokens"),
             ],
             os.environ.copy(),

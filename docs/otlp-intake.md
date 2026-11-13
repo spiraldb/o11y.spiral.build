@@ -14,8 +14,9 @@ scheme are compared case-insensitively. JSON, gzip and other compression are not
 implemented. Set the stock Collector's HTTP base endpoint to
 `https://<app-origin>/sinks/<sink-id>` and `compression: none`. gRPC uses the
 public host with TLS/HTTP2/ALPN and fixed standard method paths, deriving the sink
-only from the verified exact audience. No custom sink-routing metadata is needed.
-Use Authorization bearer credentials for exactly that sink audience, never browser
+from one canonical UUID in `x-o11y-sink-id` metadata. The selected sink still
+requires its current Workload, installation and Organization grant.
+Use Authorization bearer credentials for the exact canonical application origin, never browser
 sessions, query credentials or query-string tokens. This is not a claim of complete
 OTLP transport/encoding conformance.
 
@@ -33,8 +34,8 @@ signal destination; requesting a disabled signal cannot publish.
 
 HTTP validates static protocol headers, calls `authenticate_sink`, checks the enabled
 signal and acquires a process-local scope permit before reading or decoding the body.
-The gRPC middleware uses the exact verified sink audience and registered service path
-with `authenticate_audience`, checks the enabled signal and acquires the same gate
+The gRPC middleware uses explicit sink metadata and the registered service path
+with `authenticate_sink`, checks the enabled signal and acquires the same gate
 before application body polling or invoking tonic decoding. It transfers only
 the trusted `AuthenticatedSink` through request extensions, rather than re-authenticating
 or constructing scope keys from unverified token claims. The authenticator resolves one
@@ -157,7 +158,7 @@ cargo run -p o11y-ingest --example qualify_spiral_logs -- \
   EXISTING_TABLE_UUID
 ```
 
-The fixture's workload must have the exact audience `<origin>/sinks/<sink_id>`.
+The fixture's Workload must have the exact application audience `<origin>`.
 Application and producer credentials use public private-key JWT providers; the
 installation connection renews through the registered Application's assertion
 provider. No ambient credentials or static production-token fallback are used.

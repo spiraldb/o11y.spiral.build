@@ -10,8 +10,9 @@ The library requires an explicit SDK verifier and state providers. It performs
 no ambient credential discovery, queue append or storage write.
 
 Configure a canonical HTTPS origin such as `https://o11y.example` and construct
-the SDK verifier for that same origin. For generated sink UUID `id`, the only
-accepted audience is exactly `https://o11y.example/sinks/{id}`. Descendants,
+the SDK verifier for that same origin. The only accepted audience is exactly `https://o11y.example`. HTTP routes select
+the sink; standard gRPC methods require one canonical UUID in `x-o11y-sink-id`.
+Routing never grants authority: each selected sink independently checks the Workload allowlist. Descendants,
 extra audiences, query strings, fragments and trailing slashes fail. The SDK
 checks RS256/ES256 signature, discovery issuer and lifetime; this adapter also
 checks expiry without the SDK's 30-second clock-skew allowance. Subject and

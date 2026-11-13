@@ -496,7 +496,7 @@ def run(args) -> None:
                 manifest["auth_url"],
                 manifest["resources"]["workload_id"],
                 "/run/producer/private.json",
-                origin + "/sinks/" + manifest["sink_id"],
+                origin,
                 "/run/token",
             ],
         )
@@ -549,6 +549,7 @@ http { server {
             "exporters": {
                 "otlp": {
                     "endpoint": "proxy:8443",
+                    "headers": {"x-o11y-sink-id": manifest["sink_id"]},
                     "tls": {"ca_file": "/run/ca.pem"},
                     "auth": {"authenticator": "bearertokenauth"},
                     "compression": "none",
@@ -620,7 +621,7 @@ http { server {
         wait(lambda: copy_token("access.token"), "fresh_negative_token")
         qualify("send", "initial", *receivers, runtime)
         evidence["initial_exports_acknowledged"] = True
-        evidence["producer_and_wrong_audience_denied_401"] = True
+        evidence["producer_denied_401_and_wrong_sink_denied_404"] = True
         qualify("verify", "initial")
         report(
             json.dumps(

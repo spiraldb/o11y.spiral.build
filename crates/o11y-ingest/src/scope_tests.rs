@@ -291,6 +291,7 @@ async fn mixed_transports_and_signals_share_caps_without_reading_denied_bodies()
     let denied = MetricsServiceClient::new(channel.clone())
         .export(authorized(
             ExportMetricsServiceRequest::default(),
+            &f.snapshots[0].reference.id,
             &f.tokens[0],
         ))
         .await
@@ -307,6 +308,7 @@ async fn mixed_transports_and_signals_share_caps_without_reading_denied_bodies()
         .send(
             HttpRequest::post("/opentelemetry.proto.collector.metrics.v1.MetricsService/Export")
                 .header(header::CONTENT_TYPE, "application/grpc")
+                .header("x-o11y-sink-id", f.snapshots[0].reference.id.to_string())
                 .header(header::AUTHORIZATION, format!("Bearer {}", f.tokens[0]))
                 .body(body)
                 .unwrap(),
@@ -320,10 +322,15 @@ async fn mixed_transports_and_signals_share_caps_without_reading_denied_bodies()
     );
     assert_eq!(polls.load(Ordering::SeqCst), 0);
     let token = f.tokens[1].clone();
+    let sink_id = f.snapshots[1].reference.id.clone();
     let mut client = TraceServiceClient::new(channel.clone());
     let grpc = tokio::spawn(async move {
         client
-            .export(authorized(ExportTraceServiceRequest::default(), &token))
+            .export(authorized(
+                ExportTraceServiceRequest::default(),
+                &sink_id,
+                &token,
+            ))
             .await
     });
     entered(&hold1).await;
@@ -342,6 +349,7 @@ async fn mixed_transports_and_signals_share_caps_without_reading_denied_bodies()
     MetricsServiceClient::new(channel.clone())
         .export(authorized(
             ExportMetricsServiceRequest::default(),
+            &f.snapshots[3].reference.id,
             &f.tokens[3],
         ))
         .await
@@ -368,6 +376,7 @@ async fn mixed_transports_and_signals_share_caps_without_reading_denied_bodies()
     LogsServiceClient::new(channel)
         .export(authorized(
             ExportLogsServiceRequest::default(),
+            &f.snapshots[1].reference.id,
             &f.tokens[1],
         ))
         .await
@@ -403,6 +412,7 @@ async fn scope_capacity_returns_after_decode_and_publication_errors() {
     MetricsServiceClient::new(channel.clone())
         .export(authorized(
             ExportMetricsServiceRequest::default(),
+            &f.snapshots[0].reference.id,
             &f.tokens[0],
         ))
         .await
@@ -412,6 +422,7 @@ async fn scope_capacity_returns_after_decode_and_publication_errors() {
         .send(
             HttpRequest::post("/opentelemetry.proto.collector.logs.v1.LogsService/Export")
                 .header(header::CONTENT_TYPE, "application/grpc")
+                .header("x-o11y-sink-id", f.snapshots[0].reference.id.to_string())
                 .header(header::AUTHORIZATION, format!("Bearer {}", f.tokens[0]))
                 .body(body)
                 .unwrap(),
@@ -453,6 +464,7 @@ async fn scope_capacity_returns_after_decode_and_publication_errors() {
         MetricsServiceClient::new(channel.clone())
             .export(authorized(
                 ExportMetricsServiceRequest::default(),
+                &f.snapshots[0].reference.id,
                 &f.tokens[0],
             ))
             .await
@@ -462,6 +474,7 @@ async fn scope_capacity_returns_after_decode_and_publication_errors() {
         .send(
             HttpRequest::post("/opentelemetry.proto.collector.logs.v1.LogsService/Export")
                 .header(header::CONTENT_TYPE, "application/grpc")
+                .header("x-o11y-sink-id", f.snapshots[0].reference.id.to_string())
                 .header(header::AUTHORIZATION, format!("Bearer {}", f.tokens[0]))
                 .body(Body::from(vec![0, 0, 0, 0, 1, 0xff]))
                 .unwrap(),
@@ -525,6 +538,7 @@ async fn scope_capacity_returns_when_publication_times_out_or_http_future_is_can
     let error = TraceServiceClient::new(channel)
         .export(authorized(
             ExportTraceServiceRequest::default(),
+            &f.snapshots[0].reference.id,
             &f.tokens[0],
         ))
         .await
@@ -546,10 +560,15 @@ async fn tonic_client_cancellation_stops_publication_before_releasing_scope() {
     let (_server, channel) = serve(f.router.clone()).await;
     let hold = f.publisher.hold(f.snapshots[0].reference.id.clone());
     let token = f.tokens[0].clone();
+    let sink_id = f.snapshots[0].reference.id.clone();
     let mut client = LogsServiceClient::new(channel.clone());
     let pending = tokio::spawn(async move {
         client
-            .export(authorized(ExportLogsServiceRequest::default(), &token))
+            .export(authorized(
+                ExportLogsServiceRequest::default(),
+                &sink_id,
+                &token,
+            ))
             .await
     });
     entered(&hold).await;
@@ -563,6 +582,7 @@ async fn tonic_client_cancellation_stops_publication_before_releasing_scope() {
     MetricsServiceClient::new(channel)
         .export(authorized(
             ExportMetricsServiceRequest::default(),
+            &f.snapshots[0].reference.id,
             &f.tokens[0],
         ))
         .await
@@ -628,7 +648,11 @@ async fn wire_byte_rates_share_transports_signals_and_scopes_after_authorization
     let (_server, channel) = serve(f.router.clone()).await;
     // This exact framed request spends one complete sink burst, including its five-byte prefix.
     LogsServiceClient::new(channel.clone())
-        .export(authorized(message.clone(), &f.tokens[0]))
+        .export(authorized(
+            message.clone(),
+            &f.snapshots[0].reference.id,
+            &f.tokens[0],
+        ))
         .await
         .unwrap();
     status(
@@ -648,6 +672,7 @@ async fn wire_byte_rates_share_transports_signals_and_scopes_after_authorization
             .send(
                 HttpRequest::post(route)
                     .header(header::CONTENT_TYPE, "application/grpc")
+                    .header("x-o11y-sink-id", f.snapshots[0].reference.id.to_string())
                     .header(header::AUTHORIZATION, format!("Bearer {}", f.tokens[0]))
                     .body(Body::from(frame))
                     .unwrap(),
@@ -673,7 +698,11 @@ async fn wire_byte_rates_share_transports_signals_and_scopes_after_authorization
         StatusCode::OK
     );
     let error = LogsServiceClient::new(channel)
-        .export(authorized(message, &f.tokens[2]))
+        .export(authorized(
+            message,
+            &f.snapshots[2].reference.id,
+            &f.tokens[2],
+        ))
         .await
         .unwrap_err();
     assert_eq!(error.code(), Code::Unavailable);
@@ -711,7 +740,11 @@ async fn failed_and_oversized_reads_do_not_spend_byte_credit() {
     .await;
     let (_server, channel) = serve(f.router.clone()).await;
     LogsServiceClient::new(channel)
-        .export(authorized(message, &f.tokens[0]))
+        .export(authorized(
+            message,
+            &f.snapshots[0].reference.id,
+            &f.tokens[0],
+        ))
         .await
         .unwrap();
     assert_eq!(f.publisher.captured.lock().len(), 1);
@@ -760,7 +793,11 @@ async fn buffered_malformed_failed_and_canceled_attempts_do_not_refund_byte_cred
         };
         let (_server, channel) = serve(f.router.clone()).await;
         let error = LogsServiceClient::new(channel)
-            .export(authorized(message, &f.tokens[0]))
+            .export(authorized(
+                message,
+                &f.snapshots[0].reference.id,
+                &f.tokens[0],
+            ))
             .await
             .unwrap_err();
         assert_eq!(
