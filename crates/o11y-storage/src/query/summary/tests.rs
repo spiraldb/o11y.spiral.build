@@ -4,7 +4,8 @@ use std::time::Duration;
 use arrow_array::ArrayRef;
 use arrow_schema::Field;
 use uuid::Uuid;
-use vortex_array::arrays::{PrimitiveArray, StructArray};
+use vortex_array::arrays::bool::BoolArrayExt;
+use vortex_array::arrays::{BoolArray, PrimitiveArray, StructArray, VarBinArray};
 use vortex_array::{IntoArray, VortexSessionExecute};
 use vortex_session::VortexSession;
 
@@ -23,6 +24,7 @@ fn request() -> SummarizeLogsRequest {
         span_id: None,
         resource_filters: vec![],
         minimum_severity: Some(9),
+        exclude_own_facet_filter: false,
         body_contains: Some("payment".into()),
         attribute_filters: vec![],
         bucket_count: 4,
@@ -96,7 +98,8 @@ fn result(groups: Vec<(&str, ArrayRef)>, rows: &[u64], other: &[bool]) -> Record
 
 #[test]
 fn summaries_count_exactly_the_records_search_selects_inside_the_scan() {
-    let summary = request();
+    let mut summary = request();
+    summary.service_name = Some("checkout".into());
     let search = scan_options(&summary.filter(), &sink(), &[]).unwrap();
     let volume = volume_scan_options(&summary, &sink()).unwrap();
     let facet = facet_scan_options(&summary, &sink(), "service_name").unwrap();
@@ -117,6 +120,109 @@ fn summaries_count_exactly_the_records_search_selects_inside_the_scan() {
         (vec!["service_name".to_string()], Some(MAX_TRACKED_VALUES))
     );
     assert_eq!(facet.columns, Some(vec!["service_name".to_string()]));
+}
+
+#[test]
+fn explorer_counts_ignore_only_the_filter_on_the_grouped_field() {
+    let mut request = request();
+    request.exclude_own_facet_filter = true;
+    request.service_name = Some("api".into());
+    request.minimum_severity = Some(17);
+    request.body_contains = None;
+    request.resource_filters = vec![
+        ResourceStringFilter {
+            column_name: "attr_env".into(),
+            value: "".into(),
+        },
+        ResourceStringFilter {
+            column_name: "attr_region".into(),
+            value: "us".into(),
+        },
+    ];
+    // Baseline row, then one differing value per field, a foreign sink, and the exclusive end.
+    let sink_id = sink().to_string();
+    let array = StructArray::from_fields(&[
+        (
+            "time_unix_nano",
+            PrimitiveArray::from_iter([150_u64, 150, 150, 150, 150, 150, 200]).into_array(),
+        ),
+        (
+            "observed_time_unix_nano",
+            PrimitiveArray::from_iter([0_u64; 7]).into_array(),
+        ),
+        (
+            "ingested_at_unix_nano",
+            PrimitiveArray::from_iter([0_u64; 7]).into_array(),
+        ),
+        (
+            "severity_number",
+            PrimitiveArray::from_iter([17_i32, 9, 17, 17, 17, 17, 17]).into_array(),
+        ),
+        (
+            "service_name",
+            VarBinArray::from(vec!["api", "api", "worker", "api", "api", "api", "api"])
+                .into_array(),
+        ),
+        (
+            "attr_env",
+            VarBinArray::from(vec!["", "", "", "dev", "", "", ""]).into_array(),
+        ),
+        (
+            "attr_region",
+            VarBinArray::from(vec!["us", "us", "us", "us", "eu", "us", "us"]).into_array(),
+        ),
+        (
+            "sink_id",
+            VarBinArray::from(vec![
+                sink_id.as_str(),
+                &sink_id,
+                &sink_id,
+                &sink_id,
+                &sink_id,
+                "foreign",
+                &sink_id,
+            ])
+            .into_array(),
+        ),
+    ])
+    .unwrap()
+    .into_array();
+    let session = VortexSession::empty();
+    let matching_rows = |options: ScanOptions| {
+        let expression = options.filter.unwrap().to_vortex(&session).unwrap();
+        let mask = array
+            .clone()
+            .apply(&expression)
+            .unwrap()
+            .execute::<BoolArray>(&mut session.create_execution_ctx())
+            .unwrap();
+        mask.to_bit_buffer()
+            .iter()
+            .enumerate()
+            .filter_map(|(row, matches)| matches.then_some(row))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        matching_rows(volume_scan_options(&request, &sink()).unwrap()),
+        [0, 1]
+    );
+    for (column, alternative) in [("service_name", 2), ("attr_env", 3), ("attr_region", 4)] {
+        assert_eq!(
+            matching_rows(facet_scan_options(&request, &sink(), column).unwrap()),
+            [0, alternative]
+        );
+    }
+    request.exclude_own_facet_filter = false;
+    assert_eq!(
+        matching_rows(volume_scan_options(&request, &sink()).unwrap()),
+        [0]
+    );
+    for column in ["service_name", "attr_env", "attr_region"] {
+        assert_eq!(
+            matching_rows(facet_scan_options(&request, &sink(), column).unwrap()),
+            [0]
+        );
+    }
 }
 
 #[test]

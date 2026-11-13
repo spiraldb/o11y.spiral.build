@@ -1058,6 +1058,7 @@ async fn generated_log_summary_rejects_invalid_requests_before_platform_access_a
         trace_id: None,
         span_id: None,
         bucket_count: None,
+        exclude_own_facet_filter: None,
     };
     for change in [
         (|r: &mut SummarizeLogsRequest| r.bucket_count = Some(0)) as fn(&mut SummarizeLogsRequest),

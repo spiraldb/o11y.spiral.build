@@ -167,7 +167,7 @@ export type O11ySinkRevision = string;
 
 export type O11ySpanRow = { endTimeUnixNano: string; flags: number; ingestedAtUnixNano: string; kind: number; name: string; parentSpanId: string; serviceName?: (string) | (null); spanId: string; startTimeUnixNano: string; statusCode?: (number) | (null); statusMessage?: (string) | (null); traceId: string; };
 
-export type O11ySummarizeLogsRequest = { attributeFilters?: (Array<O11yLogAttributeFilter>) | (null); bodyContains?: (string) | (null); bucketCount?: (number) | (null); endTimeUnixNano: string; minimumSeverity?: (number) | (null); resourceFilters?: (Array<O11yLogResourceFilter>) | (null); serviceName?: (string) | (null); spanId?: (string) | (null); startTimeUnixNano: string; traceId?: (string) | (null); };
+export type O11ySummarizeLogsRequest = { attributeFilters?: (Array<O11yLogAttributeFilter>) | (null); bodyContains?: (string) | (null); bucketCount?: (number) | (null); endTimeUnixNano: string; excludeOwnFacetFilter?: (boolean) | (null); minimumSeverity?: (number) | (null); resourceFilters?: (Array<O11yLogResourceFilter>) | (null); serviceName?: (string) | (null); spanId?: (string) | (null); startTimeUnixNano: string; traceId?: (string) | (null); };
 
 export type O11ySummarizeLogsResponse = { bucketWidthNanos: string; buckets: Array<O11yLogVolumeBucket>; matchedRows: string; resourceFacets: Array<O11yLogResourceFacet>; services: O11yLogFacet; severities: O11yLogSeverityCounts; sinkRevision: O11ySinkRevision; tableId: string; versionId: string; };
 

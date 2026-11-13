@@ -46,6 +46,11 @@ inside the outer 30-second HTTP request bound.
 selects records with the same native predicates. It returns equal-width time buckets (1 to
 240, default 60) counted by OpenTelemetry severity range, overall severity counts, and the ten
 most frequent `service.name` and configured resource-column values with an `otherCount`.
+The explorer sets `excludeOwnFacetFilter` to show alternative values. In this mode the chart
+and severity counts cover all severities, the service counts cover all services, and each
+resource field counts all values of that field. Every count still applies all other
+filters in the same time window and Table version. Each field's total is its listed
+counts plus `otherCount`. Omitting the option applies every filter to every count.
 Each record is bucketed by the log time used for window filtering. Counts are exact `uint64`
 totals over every matching record: each count is a grouped aggregate (Spiral scan `emit`)
 computed inside the scan, so no rows reach the app. The volume groups by bucket and severity

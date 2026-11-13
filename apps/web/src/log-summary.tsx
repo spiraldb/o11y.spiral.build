@@ -82,6 +82,7 @@ const volumeSkeleton = ["30%", "55%", "40%", "70%", "45%", "60%", "35%", "50%", 
  */
 export function LogVolume({
   summary,
+  severityFiltered,
   window,
   pending,
   error,
@@ -89,6 +90,7 @@ export function LogVolume({
   onZoomOut,
 }: {
   summary: Objects.O11ySummarizeLogsResponse | undefined;
+  severityFiltered: boolean;
   window: LogTimeWindow;
   pending: boolean;
   error?: string;
@@ -201,13 +203,15 @@ export function LogVolume({
     note = `${readout(timeAt(hover), spansDays)} UTC · ${count.toLocaleString()} ${count === 1 ? "log" : "logs"} in bar`;
   }
   const cursor = drag?.moved ? drag.at : hover;
+  const noun = summary?.matchedRows === "1" ? "log" : "logs";
+  const countLabel = severityFiltered ? `${noun} across all severities` : `matching ${noun}`;
 
   return (
     <section className="log-volume" aria-label="Log volume">
       <div className="log-volume-head">
         <strong>
           {summary
-            ? `${n(summary.matchedRows).toLocaleString()} matching ${summary.matchedRows === "1" ? "log" : "logs"}`
+            ? `${n(summary.matchedRows).toLocaleString()} ${countLabel}`
             : pending
               ? "Counting logs…"
               : "Log volume"}
@@ -317,20 +321,21 @@ export function LogVolume({
 }
 
 function FacetValues({
-  values,
-  otherCount,
-  complete,
-  matched,
+  facet,
   onSelect,
   selected,
 }: {
-  values: { label: string; count: number; muted?: boolean; value: string | null }[];
-  otherCount: number;
-  complete: boolean;
-  matched: number;
+  facet: Objects.O11yLogFacet;
   onSelect: (value: string) => void;
   selected?: string;
 }) {
+  const values = facet.values.map((item) => ({
+    ...facetLabel(item.value),
+    value: item.value ?? null,
+    count: n(item.count),
+  }));
+  const otherCount = n(facet.otherCount);
+  const matched = values.reduce((sum, item) => sum + item.count, otherCount);
   return (
     <>
       <ul>
@@ -364,7 +369,7 @@ function FacetValues({
       {otherCount ? (
         <p className="log-facet-other">
           {otherCount.toLocaleString()} in other values
-          {complete ? "" : " (more than 1,024 distinct values; listed counts can be low)"}
+          {facet.complete ? "" : " (more than 1,024 distinct values; listed counts can be low)"}
         </p>
       ) : null}
     </>
@@ -457,14 +462,7 @@ export function LogFacets({
           service.name
         </h3>
         <FacetValues
-          values={summary.services.values.map((item) => ({
-            ...facetLabel(item.value),
-            value: item.value ?? null,
-            count: n(item.count),
-          }))}
-          otherCount={n(summary.services.otherCount)}
-          complete={summary.services.complete}
-          matched={matched}
+          facet={summary.services}
           selected={service}
           onSelect={onService}
         />
@@ -479,14 +477,7 @@ export function LogFacets({
               {column?.attributeKey ?? facet.columnName}
             </h3>
             <FacetValues
-              values={facet.facet.values.map((item) => ({
-                ...facetLabel(item.value),
-                value: item.value ?? null,
-                count: n(item.count),
-              }))}
-              otherCount={n(facet.facet.otherCount)}
-              complete={facet.facet.complete}
-              matched={matched}
+              facet={facet.facet}
               selected={
                 resourceFilters.find((filter) => filter.columnName === facet.columnName)
                   ?.value
