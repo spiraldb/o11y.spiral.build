@@ -27,7 +27,7 @@ import { QueryField, TimeRange, type QueryDraft, type QueryToken } from "./query
 import { PageActions } from "./shell.tsx";
 
 import type { BrowserRuntime } from "./auth.ts";
-import { errorMessage } from "./errors.ts";
+import { errorMessage, isAccessDenied } from "./errors.ts";
 import { LogRecordPanel, type AttributeActions, type FilterSeed } from "./log-otlp.tsx";
 import { InspectorResizeHandle, useInspectorWidth } from "./inspector-resize.tsx";
 import { timestamp } from "./log-time.ts";
@@ -75,6 +75,13 @@ export interface LogFilters {
   attributeFilters?: Objects.O11yLogAttributeFilter[];
   attributeColumns?: Objects.O11yLogAttributeRef[];
 }
+
+interface LogSelection {
+  request: Objects.O11ySearchLogsRequest;
+  invocation: string;
+  /** Severity changes share the original overview. Other searches request a fresh one. */
+  summaryInvocation?: string;
+}
 /** Pause after typing before the edit runs as a search. */
 const TYPING_DELAY_MS = 400;
 
@@ -116,23 +123,24 @@ export function searchRequest(
     if (value !== undefined && new TextEncoder().encode(value).length > 1024)
       throw new Error("Service and body filters must fit 1,024 UTF-8 bytes.");
   }
-  const bounds = timeWindow ?? {
+  const { startTimeUnixNano, endTimeUnixNano } = timeWindow ?? {
     startTimeUnixNano: (BigInt(now - minutes * 60_000) * 1_000_000n).toString(),
     endTimeUnixNano: (BigInt(now) * 1_000_000n).toString(),
   };
   const max = (1n << 64n) - 1n;
   if (
-    ![bounds.startTimeUnixNano, bounds.endTimeUnixNano].every(
+    ![startTimeUnixNano, endTimeUnixNano].every(
       (value) => value.length <= 20 && /^\d+$/.test(value),
     ) ||
-    BigInt(bounds.startTimeUnixNano) >= BigInt(bounds.endTimeUnixNano) ||
-    BigInt(bounds.endTimeUnixNano) > max
+    BigInt(startTimeUnixNano) >= BigInt(endTimeUnixNano) ||
+    BigInt(endTimeUnixNano) > max
   )
     throw new Error(
       "The correlation window must be a nonempty supported uint64 time range.",
     );
   return {
-    ...bounds,
+    startTimeUnixNano,
+    endTimeUnixNano,
     serviceName: filters.service,
     minimumSeverity: minimumSeverity || undefined,
     bodyContains: filters.body || undefined,
@@ -187,9 +195,7 @@ export function LogsExplorer({
         }
       : undefined,
   );
-  const [selection, setSelection] = useState<
-    { request: Objects.O11ySearchLogsRequest; invocation: string } | undefined
-  >(() => ({
+  const [selection, setSelection] = useState<LogSelection | undefined>(() => ({
     request: searchRequest(filters, Date.now(), timeWindow),
     invocation: initialCorrelation?.invocation ?? crypto.randomUUID(),
   }));
@@ -405,6 +411,10 @@ export function LogsExplorer({
     value: string,
     delay = field === "minutes" || field === "severity" ? 0 : TYPING_DELAY_MS,
   ) => {
+    if (field === "severity" && selection) {
+      searchWith({ ...filters, severity: value }, timeWindow, selection);
+      return;
+    }
     importGeneration.current++;
     setViewMessage(undefined);
     onCorrelationRetired?.();
@@ -527,24 +537,24 @@ export function LogsExplorer({
     clearRecord();
     trigger?.focus();
   };
+  const searchDenied = isAccessDenied(results.error);
+  const counted = selection && !searchDenied ? summaryRequest(selection.request) : undefined;
   const summary = useScopedQuery(
-    ["logs-summary", sink.id, selection],
-    (signal) =>
-      runtime.api.summarizeLogs(sink.id, summaryRequest(selection!.request), {
-        signal,
-      }),
-    selection !== undefined,
+    ["logs-summary", sink.id, selection?.summaryInvocation ?? selection?.invocation, counted],
+    (signal) => runtime.api.summarizeLogs(sink.id, counted!, { signal }),
+    counted !== undefined,
     explicitQueryPolicy,
   );
-  // A response without the summary's shape is reported as unavailable, not drawn.
+  const summaryPending = counted !== undefined && summary.isPending;
   const summaryData =
     summary.data &&
     Array.isArray(summary.data.buckets) &&
     typeof summary.data.matchedRows === "string"
       ? summary.data
       : undefined;
-  const summaryError = summary.isError
-    ? errorMessage(summary.error)
+  const readError = searchDenied ? results.error : summary.error;
+  const summaryError = readError
+    ? errorMessage(readError)
     : summary.data && !summaryData
       ? "The summary response was not recognized."
       : undefined;
@@ -564,7 +574,11 @@ export function LogsExplorer({
   const inspector = useInspectorWidth();
   const results$ = useRef<HTMLDivElement>(null);
   /** Apply a facet or zoom immediately: a deliberate click is a new search. */
-  const searchWith = (next: LogFilters, nextWindow: LogTimeWindow | undefined) => {
+  const searchWith = (
+    next: LogFilters,
+    nextWindow: LogTimeWindow | undefined,
+    overview?: LogSelection,
+  ) => {
     importGeneration.current++;
     setAutoSearch(undefined);
     setViewMessage(undefined);
@@ -575,8 +589,11 @@ export function LogsExplorer({
     setTimeWindow(nextWindow);
     try {
       setSelection({
-        request: searchRequest(next, Date.now(), nextWindow),
+        request: searchRequest(next, Date.now(), overview?.request ?? nextWindow),
         invocation: crypto.randomUUID(),
+        summaryInvocation: readError
+          ? undefined
+          : overview?.summaryInvocation ?? overview?.invocation,
       });
     } catch (error) {
       setSelection(undefined);
@@ -931,8 +948,9 @@ export function LogsExplorer({
       ) : selection ? (
         <LogVolume
           summary={summaryData}
+          severityFiltered={selection.request.minimumSeverity !== undefined}
           window={selection.request}
-          pending={summary.isPending}
+          pending={summaryPending}
           error={summaryError ? `Volume unavailable: ${summaryError}` : undefined}
           onZoom={(window) => {
             zoomHistory.current.push({ from: timeWindow, context: windowContext, to: window });
@@ -962,15 +980,13 @@ export function LogsExplorer({
       >
         <LogFacets
           summary={selection ? summaryData : undefined}
-          pending={selection ? summary.isPending : autoSearch !== undefined}
+          pending={selection ? summaryPending : autoSearch !== undefined}
           resourceColumns={data?.resourceColumns ?? resourceColumns}
           service={filters.service}
           severity={filters.severity}
           resourceFilters={filters.resourceFilters ?? []}
           onService={(service) => searchWith({ ...filters, service }, timeWindow)}
-          onSeverity={(minimum) =>
-            searchWith({ ...filters, severity: String(minimum) }, timeWindow)
-          }
+          onSeverity={(minimum) => change("severity", String(minimum))}
           onResource={(columnName, value) =>
             searchWith(
               {
@@ -1255,8 +1271,13 @@ export function LogsExplorer({
 function summaryRequest(
   request: Objects.O11ySearchLogsRequest,
 ): Objects.O11ySummarizeLogsRequest {
-  // Summaries count matching records; returned columns do not apply.
-  const { limit: _limit, attributeColumns: _columns, ...filters } = request;
+  // The overview counts every severity within the other search filters.
+  const {
+    limit: _limit,
+    attributeColumns: _columns,
+    minimumSeverity: _severity,
+    ...filters
+  } = request;
   return filters;
 }
 

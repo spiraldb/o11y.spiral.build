@@ -82,6 +82,7 @@ const volumeSkeleton = ["30%", "55%", "40%", "70%", "45%", "60%", "35%", "50%", 
  */
 export function LogVolume({
   summary,
+  severityFiltered,
   window,
   pending,
   error,
@@ -89,6 +90,7 @@ export function LogVolume({
   onZoomOut,
 }: {
   summary: Objects.O11ySummarizeLogsResponse | undefined;
+  severityFiltered: boolean;
   window: LogTimeWindow;
   pending: boolean;
   error?: string;
@@ -201,13 +203,15 @@ export function LogVolume({
     note = `${readout(timeAt(hover), spansDays)} UTC · ${count.toLocaleString()} ${count === 1 ? "log" : "logs"} in bar`;
   }
   const cursor = drag?.moved ? drag.at : hover;
+  const noun = summary?.matchedRows === "1" ? "log" : "logs";
+  const countLabel = severityFiltered ? `${noun} across all severities` : `matching ${noun}`;
 
   return (
     <section className="log-volume" aria-label="Log volume">
       <div className="log-volume-head">
         <strong>
           {summary
-            ? `${n(summary.matchedRows).toLocaleString()} matching ${summary.matchedRows === "1" ? "log" : "logs"}`
+            ? `${n(summary.matchedRows).toLocaleString()} ${countLabel}`
             : pending
               ? "Counting logs…"
               : "Log volume"}

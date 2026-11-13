@@ -1,10 +1,16 @@
 import { AuthError } from "@spiraldb/sdk";
 
+function httpStatus(error: unknown) {
+  return error && typeof error === "object" && "status" in error ? error.status : undefined;
+}
+
+export function isAccessDenied(error: unknown): boolean {
+  const status = httpStatus(error);
+  return status === 401 || status === 403 || status === 404;
+}
+
 export function errorMessage(error: unknown): string {
-  const status =
-    error && typeof error === "object" && "status" in error
-      ? error.status
-      : undefined;
+  const status = httpStatus(error);
   if (status === 401)
     return "Your session is no longer authorized. Sign in again.";
   if (status === 404 || status === 403)
