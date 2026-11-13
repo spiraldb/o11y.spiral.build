@@ -62,9 +62,12 @@ every other job was skipped. `supersede` cancels a pull request's older runs.
 `rust-lint`, `rust-test` and `image-test` run on on-demand RunsOn machines (`spot=false`: a spot
 reclaim would fail the gate). Each starts from an empty `target/` and compiles through sccache,
 whose storage is RunsOn's S3 cache bucket (`.github/actions/setup-rust`). sccache keys each unit by
-its compiler inputs, so only changed crates, their dependents and links compile. Both Rust jobs
-use the `ci` cargo profile, without debuginfo, so their dependency units are shared. Cargo's
-downloads, the toolchain and Go's modules come from `actions/cache`, which RunsOn also keeps in S3.
+its compiler inputs and is shared across branches, so a run compiles only changed crates and their
+dependents. It cannot cache procedural macros, build scripts or links, which every run repeats.
+Both Rust jobs build under the `ci` cargo profile, without debuginfo or incremental compilation.
+Clippy compiles dependencies to metadata only, so `rust-lint` and `rust-test` reuse their own
+earlier units rather than each other's. Cargo's downloads, the toolchain and Go's modules come from
+`actions/cache`, which RunsOn also keeps in S3.
 
 The other jobs run on GitHub-hosted runners: their work takes seconds, and a hosted runner starts
 faster. `mise-action` caches their tools.
