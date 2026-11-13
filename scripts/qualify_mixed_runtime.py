@@ -337,9 +337,7 @@ def run(args):
         manifests = [first, second]
         client.workloads.update_workload(
             first["resources"]["workload_id"],
-            workloads_wire.WorkloadsUpdateWorkloadRequest(
-                name=first["name"], audiences=[origin]
-            ),
+            workloads_wire.WorkloadsUpdateWorkloadRequest(name=first["name"], audiences=[origin]),
         )
         evidence["owned_cloud_ids"] = dict(first["resources"])
         evidence["extra_project_id"] = extra_project
