@@ -1,6 +1,12 @@
 # nextest configuration. `just test` uses the default profile; CI uses `ci` (tools/ci/ci.just).
 
 [profile.ci]
+# These manual qualifiers require an owned local Spiral installation, beyond CI's emulators.
+# Keep every other ignored qualification test selected by CI's --run-ignored all.
+default-filter = '''not (
+  test(=runtime::http_columns_tests::local_buffered_publisher_preserves_http_derived_columns) |
+  test(=runtime::http_columns_tests::local_stock_collector_preserves_http_derived_columns)
+)'''
 # A test that passes on a retry is reported as flaky in the JUnit report and the job log.
 retries = 2
 fail-fast = false
