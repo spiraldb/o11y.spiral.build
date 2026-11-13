@@ -180,10 +180,11 @@ operator/user identity. Timeouts and ambiguous commits may cause duplicate deliv
 on Collector retry; this is conventional at-least-once behavior.
 
 Interactive routes use `DelegatedAuthenticator`, preserving the original incoming
-user credential and active installation intersection. API routes are bounded to
-32 concurrent requests with immediate canonical Unavailable errors, a 30-second
-deadline, 1 MiB body buffering and parsed header limits of 64 values/16 KiB. These
-limits use generated contract errors. Installations and sinks share the 32 HTTP slots.
+user credential and active installation intersection. The host controls HTTP request
+concurrency. In Cloud Run, the revision's concurrency setting bounds the requests routed
+to each instance, and the service's scaling settings bound the number of instances.
+API routes enforce a 30-second deadline, a 1 MiB body limit and parsed header limits of
+64 values and 16 KiB. These per-request limits use generated contract errors.
 Scandal owns native query admission in the shared cell. The local Prometheus evaluator
 separately admits two jobs per process and one per installation and sink. It holds each
 slot through child reaping and returns `Unavailable` when full.

@@ -525,6 +525,35 @@ fn renewable_client_cache_is_bounded_without_caching_admission() {
 }
 
 #[tokio::test]
+async fn api_forwards_more_than_32_concurrent_requests_to_the_handler() {
+    const REQUESTS: usize = 33;
+    let barrier = Arc::new(tokio::sync::Barrier::new(REQUESTS));
+    let app = bounded_api(Router::new().route(
+        "/api/test",
+        post(move || {
+            let barrier = Arc::clone(&barrier);
+            async move {
+                barrier.wait().await;
+                StatusCode::OK
+            }
+        }),
+    ));
+    let requests = (0..REQUESTS).map(|_| {
+        let app = app.clone();
+        async move {
+            let response = app
+                .oneshot(HttpRequest::post("/api/test").body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+        }
+    });
+    timeout(Duration::from_secs(5), futures::future::join_all(requests))
+        .await
+        .expect("all requests should enter the handler concurrently");
+}
+
+#[tokio::test]
 async fn api_body_and_header_limits_return_canonical_errors_before_handler() {
     let calls = Arc::new(AtomicUsize::new(0));
     let handler_calls = Arc::clone(&calls);

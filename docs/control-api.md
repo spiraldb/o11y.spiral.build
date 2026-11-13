@@ -8,11 +8,9 @@ this module introduces no alternate HTTP DTOs or hand-written endpoint JSON.
 The configured runtime supplies the whole-request 30-second deadline; signal scans
 also have a 20-second internal deadline. Health remains process liveness only.
 
-The configured HTTP server admits up to 32 concurrent API requests per process across all
-installations and sinks. At capacity it returns the generated 503 `Unavailable` error.
-Before issuing a query, the API authenticates the caller and checks the active installation
-and destination Tables.
-Scandal owns admission for native scans in the shared cell.
+Cloud Run controls how many concurrent HTTP requests reach each hosted instance. Before
+issuing a query, the API authenticates the caller and checks the active installation and
+destination Tables. Scandal owns admission for native scans in the shared cell.
 
 ## Exact log correlation
 
