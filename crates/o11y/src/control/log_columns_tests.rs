@@ -688,6 +688,51 @@ async fn published_schema_then_state_cas_conflict_can_be_adopted_at_fresh_revisi
 }
 
 #[tokio::test]
+async fn same_sink_search_reaches_scandal_with_eight_searches_in_flight() {
+    let fixture = Fixture::new_with_remote_scandal().await;
+    schemas(&fixture, logs_schema(), None).await;
+    let sink = &fixture.named[1].sink.snapshot;
+    let table = &sink.destinations[0].table_id;
+    // Hold the first eight searches inside the SDK scan, after sink visibility checks.
+    let pending_scans = Mock::given(method("POST"))
+        .and(path(format!("/api/tables/{table}/storage-binding")))
+        .respond_with(ResponseTemplate::new(200).set_delay(Duration::from_secs(60)))
+        .with_priority(1)
+        .up_to_n_times(8)
+        .expect(8)
+        .mount_as_scoped(&fixture.platform)
+        .await;
+    let search = || {
+        fixture
+            .client
+            .search_logs(auth("delegate-a"), sink.reference.id.clone(), log_search())
+    };
+    let pending = futures::future::join_all((0..8).map(|_| search()));
+    tokio::pin!(pending);
+    tokio::select! {
+        _ = &mut pending => panic!("searches returned before reaching the storage binding"),
+        result = timeout(Duration::from_secs(5), pending_scans.wait_until_satisfied()) => {
+            result.expect("eight searches should reach the storage binding concurrently");
+        }
+    }
+
+    let result = search().await.unwrap();
+    assert_eq!(result.table_id, table.0);
+    assert_eq!(result.version_id, fixture.versions[1]);
+    for id in [sink.reference.id.clone(), SinkId(Uuid::new_v4())] {
+        assert_eq!(
+            error_status(
+                fixture
+                    .client
+                    .search_logs(auth("delegate-b"), id, log_search())
+                    .await
+            ),
+            404
+        );
+    }
+}
+
+#[tokio::test]
 async fn log_search_returns_retained_mapping_and_validates_selected_schema_without_an_extra_scan() {
     let fixture = Fixture::new_with_remote_scandal().await;
     schemas(&fixture, column_schema(), None).await;

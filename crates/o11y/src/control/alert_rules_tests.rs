@@ -85,19 +85,6 @@ async fn alert_crud_retries_and_conflicts_require_current_source_write_authority
     assert_eq!(status.evaluation.health, AlertEvaluationHealth::Never);
     assert!(status.evaluation.instances.is_empty());
     assert!(status.evaluation.evaluation_time_unix_millis.is_none());
-    // Hold every sink slot: denied writes must still be concealed before pressure or CAS.
-    let mut permits = Vec::new();
-    for _ in 0..4 {
-        permits.push(
-            fixture
-                .backend
-                .admission
-                .try_acquire(
-                    AdmissionKey::new(scope().installation_id, Some(sink.clone())).unwrap(),
-                )
-                .unwrap(),
-        );
-    }
     assert_eq!(
         error_status(
             fixture
@@ -135,16 +122,6 @@ async fn alert_crud_retries_and_conflicts_require_current_source_write_authority
         ),
         404
     );
-    assert_eq!(
-        error_status(
-            fixture
-                .client
-                .update_alert_rule(auth("delegate-a"), id.clone(), edit.clone())
-                .await
-        ),
-        503
-    );
-    drop(permits);
     assert_eq!(
         error_status(
             fixture

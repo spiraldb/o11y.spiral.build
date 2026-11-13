@@ -47,14 +47,13 @@ impl ControlPlane {
         id: SinkId,
     ) -> ControlResult<LogResourceColumnsResponse> {
         timeout(DEADLINE, async {
-            let mut context = self.context(&auth).await?;
+            let context = self.context(&auth).await?;
             let (named, tables) = self.load(&context, id).await?;
             let (_, destination) = configuration(&named, Signal::Logs)?;
             let table = tables
                 .into_iter()
                 .find(|table| table.identity().resource_id == destination.table_id.0)
                 .ok_or_else(not_found)?;
-            context.admit_sink(&named.sink.snapshot.reference.id)?;
             let schema = table.schema().await.map_err(sdk_error)?;
             validate_log_resource_columns(&schema, &named.log_resource_columns)
                 .map_err(|_| unavailable())?;
@@ -77,7 +76,7 @@ impl ControlPlane {
                 attribute_key: request.attribute_key,
             };
             validate_resource_string_promotions(from_ref(&promotion)).map_err(|_| invalid())?;
-            let mut context = self.context(&auth).await?;
+            let context = self.context(&auth).await?;
             let (mut named, _) = self.load(&context, id).await?;
             let (binding, destination) = configuration(&named, Signal::Logs)?;
             let binding = binding.clone();
@@ -104,7 +103,6 @@ impl ControlPlane {
                 return Err(not_found());
             }
             // Even matching retries require current write authority before exposing state.
-            context.admit_sink(&named.sink.snapshot.reference.id)?;
             let schema = table.schema().await.map_err(sdk_error)?;
             validate_log_resource_columns(&schema, &named.log_resource_columns)
                 .map_err(|_| unavailable())?;
