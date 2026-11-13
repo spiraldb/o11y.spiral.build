@@ -212,6 +212,29 @@ fn explorer_counts_ignore_only_the_filter_on_the_grouped_field() {
             [0, alternative]
         );
     }
+    let combined = summary_scan_options(&request, &sink(), &[]).unwrap();
+    for (own, expected) in [
+        ("severity_number", vec![0, 1]),
+        ("service_name", vec![0, 2]),
+        ("attr_env", vec![0, 3]),
+        ("attr_region", vec![0, 4]),
+    ] {
+        let child_filter = Expression::new(selected_filters(&request, own)).unwrap();
+        assert_eq!(
+            matching_rows(ScanOptions {
+                filter: Some(
+                    combined
+                        .filter
+                        .as_ref()
+                        .unwrap()
+                        .and(&child_filter)
+                        .unwrap()
+                ),
+                ..Default::default()
+            }),
+            expected
+        );
+    }
     request.exclude_own_facet_filter = false;
     assert_eq!(
         matching_rows(volume_scan_options(&request, &sink()).unwrap()),
@@ -343,4 +366,135 @@ fn validation_bounds_buckets_and_filters() {
         change(&mut request);
         assert_eq!(request.validate(), Err(DomainError::Invalid));
     }
+}
+
+#[test]
+fn composite_projects_one_input_and_independent_selection_masks() {
+    let mut request = request();
+    request.exclude_own_facet_filter = true;
+    request.service_name = Some("api".into());
+    request.minimum_severity = Some(17);
+    request.resource_filters = vec![ResourceStringFilter {
+        column_name: "attr_env".into(),
+        value: "prod".into(),
+    }];
+    let promotions = vec![ResourceStringPromotion {
+        attribute_key: "deployment.environment".into(),
+        column_name: "attr_env".into(),
+    }];
+    let options = summary_scan_options(&request, &sink(), &promotions).unwrap();
+    assert_eq!(options.limit, None);
+    assert_eq!(options.projection.as_ref().unwrap().len(), 1);
+    assert_eq!(
+        options.projection.as_ref().unwrap()[0].name,
+        "summary_input"
+    );
+    let Emit::Aggregate(aggregate) = options.emit.as_ref().unwrap() else {
+        panic!("one aggregate pipeline");
+    };
+    assert!(aggregate.groups.is_empty());
+    assert_eq!(aggregate.aggregates.len(), 1);
+    let AggregateFunction::Registered(binding) = &aggregate.aggregates[0].function else {
+        panic!("platform composite aggregate");
+    };
+    assert_eq!(binding.id, "spiral.composite");
+    assert_eq!(binding.column.as_deref(), Some("summary_input"));
+    // The broad native input filter retains time, sink and literal text selection. Selected
+    // facet filters are evaluated independently by child masks, never before their union.
+    let mut common = request.filter();
+    common.service_name = None;
+    common.minimum_severity = None;
+    common.resource_filters.clear();
+    assert_eq!(
+        options.filter.unwrap(),
+        log_filter(&common, &sink()).unwrap()
+    );
+}
+
+/// Export the exact app-generated plans for the real native runtime qualification. The
+/// platform consumer reads these files; no copied expression or fake SDK is involved.
+#[test]
+fn export_explorer_pipeline_fixture() {
+    let Some(path) = std::env::var_os("O11Y_EXPLORER_PLAN_OUT") else {
+        return;
+    };
+    let mut request = request();
+    request.body_contains = None;
+    request.exclude_own_facet_filter = true;
+    request.service_name = Some("api".into());
+    request.minimum_severity = Some(17);
+    let cases = [0_usize, 1, 16].into_iter().map(|count| {
+        let promotions = (0..count).map(|index| ResourceStringPromotion {
+            attribute_key: format!("qualification.resource.{index}"),
+            column_name: format!("attr_promoted_{index}"),
+        }).collect::<Vec<_>>();
+        let mut case_request = request.clone();
+        case_request.resource_filters = promotions.first().map(|promotion| ResourceStringFilter {
+            column_name: promotion.column_name.clone(),
+            value: "prod".into(),
+        }).into_iter().collect();
+        let mut search_request = case_request.filter();
+        search_request.max_rows = 10;
+        let mut search = scan_options(&search_request, &sink(), &promotions).unwrap();
+        search.collect_metrics = true;
+        let mut summary = summary_scan_options(&case_request, &sink(), &promotions).unwrap();
+        summary.collect_metrics = true;
+        serde_json::json!({
+            "promotions": promotions.iter().map(|p| serde_json::json!({"columnName": p.column_name, "attributeKey": p.attribute_key})).collect::<Vec<_>>(),
+            "search": search,
+            "summary": summary,
+            "expected": {
+                "searchRows": if count == 0 { 4 } else { 1 },
+                "volumeRows": if count == 0 { 5 } else { 2 },
+                "serviceRows": if count == 0 { 7 } else { 4 },
+                "resourceRows": (0..count).map(|i| if i == 0 { 4 } else { 1 }).collect::<Vec<_>>(),
+                "volume": [{"bucket": 2, "band": 3, "rows": 1}, {"bucket": 2, "band": 5, "rows": if count == 0 { 4 } else { 1 }}],
+                "services": [{"value": "api", "rows": if count == 0 { 4 } else { 1 }}, {"value": "worker", "rows": 1}, {"value": null, "rows": 1}, {"value": "", "rows": 1}],
+                "resources": (0..count).map(|index| if index == 0 {
+                    serde_json::json!([{"value":"prod","rows":1},{"value":"dev","rows":1},{"value":null,"rows":1},{"value":"","rows":1}])
+                } else {
+                    serde_json::json!([{"value":"prod","rows":1}])
+                }).collect::<Vec<_>>()
+            }
+        })
+    }).collect::<Vec<_>>();
+    let fixture = serde_json::json!({
+        "cases": cases,
+        "sinkId": sink().to_string(),
+        "rows": [
+            {"time": 150, "severity": 17, "service": "api", "env": "prod"},
+            {"time": 150, "severity": 9, "service": "api", "env": "prod"},
+            {"time": 150, "severity": 17, "service": "worker", "env": "prod"},
+            {"time": 150, "severity": 17, "service": "api", "env": "dev"},
+            {"time": 150, "severity": 17, "service": "api", "env": null},
+            {"time": 200, "severity": 17, "service": "api", "env": "prod"},
+            {"time": 150, "severity": 17, "service": "api", "env": ""},
+            {"time": 150, "severity": 17, "service": null, "env": "prod"},
+            {"time": 150, "severity": 17, "service": "", "env": "prod"}
+        ]
+    });
+    std::fs::write(path, serde_json::to_vec_pretty(&fixture).unwrap()).unwrap();
+}
+
+#[test]
+fn composite_accepts_maximum_resource_filter_count_and_literal_lengths() {
+    let mut request = request();
+    request.exclude_own_facet_filter = true;
+    request.service_name = Some("s".repeat(1024));
+    let promotions = (0..MAX_RESOURCE_STRING_PROMOTIONS)
+        .map(|index| ResourceStringPromotion {
+            column_name: format!("attr_resource_{index}"),
+            attribute_key: format!("resource.{index}"),
+        })
+        .collect::<Vec<_>>();
+    request.resource_filters = promotions
+        .iter()
+        .map(|promotion| ResourceStringFilter {
+            column_name: promotion.column_name.clone(),
+            value: "v".repeat(1024),
+        })
+        .collect();
+    request.validate().unwrap();
+    let options = summary_scan_options(&request, &sink(), &promotions).unwrap();
+    assert!(options.projection.unwrap()[0].expression.encoded_len() < 64 * 1024);
 }
