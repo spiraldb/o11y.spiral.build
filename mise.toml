@@ -1,0 +1,23 @@
+# Pins every non-Cargo tool the `just` recipes call. Rust is pinned by rust-toolchain.toml, Node by
+# .node-version and Python by .python-version (uv installs it).
+#
+#   mise install      # install everything below
+#   just              # list the recipes
+#
+# CI installs these through jdx/mise-action, so a pin here is the pin CI uses.
+
+[settings]
+# Read Node's version from .node-version, which actions/setup-node and the web image also follow.
+idiomatic_version_file_enable_tools = ["node"]
+
+[tools]
+just = "1.59.0"
+uv = "0.13.7"
+# adapters/prometheus/go.mod's toolchain directive, which actions/setup-go reads in CI.
+go = "1.27.4"
+ruff = "0.17.4"
+shellcheck = "0.11.0"
+actionlint = "1.7.12"
+zizmor = "1.32.0"
+cargo-deny = "0.20.2"
+"aqua:nextest-rs/nextest/cargo-nextest" = "0.9.151"

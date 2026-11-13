@@ -57,3 +57,11 @@ unsafe_code = "forbid"
 [workspace.lints.clippy]
 dbg_macro = "deny"
 todo = "deny"
+
+# Every CI build (clippy and the nextest build) uses this one profile, so a unit either job compiles
+# is the same sccache entry for the other. No debuginfo: it is most of the build's output and disk,
+# and CI reads backtraces from line tables it does not need.
+[profile.ci]
+inherits = "dev"
+debug = false
+incremental = false

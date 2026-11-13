@@ -28,7 +28,7 @@ if [ -n "$(git -C "$proto_root" status --porcelain --untracked-files=normal -- o
  exit 1
 fi
 
-fixture_root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+fixture_root=$(CDPATH="" cd -- "$(dirname -- "$0")" && pwd)
 staging_root=$(mktemp -d "$fixture_root/.generate.XXXXXX")
 trap 'rm -rf "$staging_root"' EXIT HUP INT TERM
 # Compile every fixture successfully before replacing any checked-in output.

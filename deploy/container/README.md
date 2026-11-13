@@ -33,6 +33,11 @@ docker buildx build --load --platform linux/arm64 \
   -f deploy/container/web.Dockerfile -t o11y-web:local .
 ```
 
+CI and deploys build the same images with `deploy/container/build-images.sh SHA` on a
+linux/amd64 runner: it compiles the backend's binaries there, with the runner's compiler cache,
+and replaces `backend.Dockerfile`'s `binaries` stage with them, so the in-image Rust build does
+not run. It then smoke-tests the pair with `smoke.py`.
+
 Run these commands at the app repository root. The root `.dockerignore` admits only build
 source and excludes host `target`, `node_modules`, `.upstream`, local env files and private
 JWKs. The Spiral context is named explicitly and materialized from Git, not followed through a
