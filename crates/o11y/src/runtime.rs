@@ -58,7 +58,6 @@ use spiral::http::default_http_client;
 use spiral::{Client, Project};
 use spiral_contract::call::CallError;
 use spiral_contract_axum::json_response;
-use tokio::sync::Semaphore;
 use tokio::time::timeout;
 use tokio_postgres::config::{Host, SslMode};
 use tokio_postgres::{Config as PostgresConfig, NoTls};
@@ -883,13 +882,8 @@ fn api_error(error: O11yError) -> Response {
     json_response(Result::<(), CallError<O11yError>>::Err(error.into()))
 }
 fn bounded_api(router: Router) -> Router {
-    let permits = Arc::new(Semaphore::new(32));
-    router.layer(middleware::from_fn(move |request: Request, next: Next| {
-        let permits = Arc::clone(&permits);
-        async move {
-            let Ok(_permit) = permits.try_acquire_owned() else {
-                return api_error(O11yError::Unavailable {});
-            };
+    router.layer(middleware::from_fn(
+        |request: Request, next: Next| async move {
             let header_bytes = request
                 .headers()
                 .iter()
@@ -914,8 +908,8 @@ fn bounded_api(router: Router) -> Router {
                 Ok(response) => response,
                 Err(_) => api_error(O11yError::DeadlineExceeded {}),
             }
-        }
-    }))
+        },
+    ))
 }
 
 #[cfg(test)]

@@ -213,7 +213,7 @@ types:
       resourceSchemaUrl: string
       scopeSchemaUrl: string
   SummarizeLogsRequest:
-    docs: Count every record matching the same window and filters as SearchLogsRequest, without a row limit. bucketCount equal-width buckets cover the window, from 1 to 240 (default 60); each record is counted in the bucket of the log time used for window filtering. Counting runs in the scan; a request that cannot finish before its deadline fails rather than returning partial counts.
+    docs: Count records in the search window before row limits. bucketCount sets the number of equal-width log-time buckets from 1 to 240 (default 60). By default every count uses every filter. With excludeOwnFacetFilter enabled the volume buckets, severities and matchedRows omit minimumSeverity, the service facet omits serviceName, and each resource facet omits only its own resource-column filter. All other filters apply to each count. A request that exceeds its deadline fails.
     fields:
       startTimeUnixNano: uint64
       endTimeUnixNano: uint64
@@ -227,6 +227,7 @@ types:
       traceId: optional<string>
       spanId: optional<string>
       bucketCount: optional<int32>
+      excludeOwnFacetFilter: optional<boolean>
   LogSeverityCounts:
     docs: Record counts by OpenTelemetry severity range. unspecified counts severity number 0 and values outside 1 to 24.
     fields:
@@ -269,7 +270,7 @@ types:
       otherCount: uint64
       complete: boolean
   SummarizeLogsResponse:
-    docs: Exact counts over one immutable Table version. matchedRows counts every record that matched every filter.
+    docs: Counts over one immutable Table version. matchedRows is the total in the volume buckets. With excludeOwnFacetFilter each value facet has its own total, given by its listed counts plus otherCount.
     fields:
       sinkRevision: SinkRevision
       tableId: uuid

@@ -542,9 +542,9 @@ async fn send(fixture: &Fixture, run: &Path, endpoints: &[String]) -> Result<(),
         .body(Vec::new())
         .send()
         .await
-        .map_err(|_| "wrong audience probe unavailable")?;
-    if response.status().as_u16() != 401 {
-        return Err("wrong audience was not denied");
+        .map_err(|_| "wrong sink probe unavailable")?;
+    if response.status().as_u16() != 404 {
+        return Err("wrong sink was not denied");
     }
     let app = O11yClient::new(runtime.as_str()).map_err(|_| "generated app client setup failed")?;
     let denial = app
@@ -594,7 +594,7 @@ async fn send(fixture: &Fixture, run: &Path, endpoints: &[String]) -> Result<(),
         }
     }
     println!(
-        "stock Collector gRPC+HTTP acknowledged; wrong_audience=401 producer_interactive_query=401"
+        "stock Collector gRPC+HTTP acknowledged; wrong_sink=404 producer_interactive_query=401"
     );
     Ok(())
 }

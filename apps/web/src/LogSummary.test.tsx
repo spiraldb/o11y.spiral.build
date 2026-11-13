@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import type { Objects } from "@o11y/api";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 
 import {
   fixture,
@@ -56,7 +56,8 @@ function summary(
 function explorer(
   response:
     | Objects.O11ySummarizeLogsResponse
-    | ((request: { startTimeUnixNano: string; endTimeUnixNano: string }) => Objects.O11ySummarizeLogsResponse) = summary(),
+    | ((request: Objects.O11ySummarizeLogsRequest) => Objects.O11ySummarizeLogsResponse) = summary(),
+  searchRows = (_request: Objects.O11ySearchLogsRequest) => [row("summarized record")],
   httpColumnsAvailable = true,
 ) {
   const f = fixture(signedIn, async (input, init) => {
@@ -65,7 +66,7 @@ function explorer(
     if (path === `/api/sinks/${sink.id}`) return Response.json(sink);
     if (path.endsWith("/logs/search"))
       return Response.json({
-        ...logResponse([row("summarized record")]),
+        ...logResponse(searchRows(JSON.parse(String(init?.body)))),
         httpColumnsAvailable,
         resourceColumns: [
           { columnName: "attr_environment", attributeKey: "deployment.environment" },
@@ -92,7 +93,7 @@ it("summarizes exactly the searched window and filters without the row limit", a
   const [counted] = f.bodies("/logs/summary");
   const { limit, ...filters } = search;
   expect(limit).toBe(2_000);
-  expect(counted).toEqual(filters);
+  expect(counted).toEqual({ ...filters, excludeOwnFacetFilter: true });
   const volume = screen.getByRole("region", { name: "Log volume" });
   expect(within(volume).getByText("Error 12")).toBeTruthy();
   // An empty bucket cannot be zoomed into; a bucket with records can.
@@ -129,6 +130,148 @@ it("applies a facet value as an exact filter and searches immediately", async ()
   fireEvent.click(within(facets).getByTitle("Show Warn and more severe"));
   await waitFor(() => expect(f.bodies("/logs/search")).toHaveLength(4));
   expect(f.bodies("/logs/search")[3].minimumSeverity).toBe(13);
+});
+
+it("keeps counts for all levels while severity filters the rows in the displayed window", async () => {
+  const records = Array.from({ length: 3_219 }, (_, index) => {
+    if (index < 3_000)
+      return { ...row("info message", String(index)), severityNumber: 9, severityText: "INFO" };
+    if (index < 3_218)
+      return { ...row("warn message", String(index)), severityNumber: 13, severityText: "WARN" };
+    return row("error message", String(index));
+  });
+  const base = summaryResponse(records.length);
+  const counts = { ...base.severities, error: "1", warn: "218", info: "3000" };
+  const f = explorer(
+    ({ startTimeUnixNano, minimumSeverity }) => ({
+      ...base,
+      severities: counts,
+      buckets: [{ startTimeUnixNano, counts }],
+      services: {
+        values: [{
+          value: "checkout",
+          count: String(records.filter((record) => record.severityNumber >= (minimumSeverity ?? 0)).length),
+        }],
+        otherCount: "0",
+        complete: true,
+      },
+    }),
+    ({ minimumSeverity, limit }) =>
+      records.filter((record) => record.severityNumber >= (minimumSeverity ?? 0)).slice(0, limit ?? undefined),
+  );
+  const now = Date.now();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+  show(f.runtime);
+  await screen.findByText("3,219 matching logs");
+  await screen.findByText("2,000 rows returned");
+  expect(screen.queryByText("error message")).toBeNull();
+  const facets = within(screen.getByRole("complementary", { name: "Field values" }));
+  const volume = within(screen.getByRole("region", { name: "Log volume" }));
+  const initial = f.bodies("/logs/search")[0];
+  clock.mockReturnValue(now + 60_000);
+  fireEvent.click(facets.getByRole("button", { name: /^Error\s*1$/ }));
+  await screen.findByText("1 row returned");
+  expect(screen.getByText("error message")).toBeTruthy();
+  expect(screen.queryByText("info message")).toBeNull();
+  expect(f.bodies("/logs/search")[1]).toEqual({ ...initial, minimumSeverity: 17 });
+  expect(facets.getByRole("button", { name: /^Info\s*3,000$/ })).toBeTruthy();
+  expect(facets.getByRole("button", { name: /^checkout\s*1$/ })).toBeTruthy();
+  expect(volume.getByText("3,219 logs across all severities")).toBeTruthy();
+  expect(volume.getByText("Warn 218")).toBeTruthy();
+  expect(volume.getByRole("button", { name: /3,219 logs$/ })).toBeTruthy();
+
+  fireEvent.click(facets.getByRole("button", { name: /^Warn\s*218$/ }));
+  await screen.findByText("219 rows returned");
+  expect(f.bodies("/logs/search")[2]).toEqual({ ...initial, minimumSeverity: 13 });
+  fireEvent.click(screen.getByRole("button", { name: "Remove severity filter" }));
+  await screen.findByText("2,000 rows returned");
+  expect(f.bodies("/logs/search")[3]).toEqual(initial);
+  expect(f.bodies("/logs/summary").map((body) => body.minimumSeverity)).toEqual([undefined, 17, 13, undefined]);
+
+  fireEvent.change(screen.getByLabelText("Minimum severity"), { target: { value: "17" } });
+  await screen.findByText("1 row returned");
+  fireEvent.click(await facets.findByRole("button", { name: /^checkout\s*1$/ }));
+  await waitFor(() => expect(f.bodies("/logs/summary").at(-1)).toMatchObject({
+    serviceName: "checkout", minimumSeverity: 17, excludeOwnFacetFilter: true,
+  }));
+  expect(f.bodies("/logs/search").at(-1)).toMatchObject({ serviceName: "checkout", minimumSeverity: 17 });
+
+  fireEvent.click(screen.getByRole("button", { name: "Search logs" }));
+  await waitFor(() => expect(f.bodies("/logs/summary")).toHaveLength(7));
+});
+
+it("keeps service and resource alternatives usable when the table has no matches", async () => {
+  const columnName = "attr_environment";
+  const records = [
+    { service: "api", env: "prod" },
+    { service: "api", env: "dev" },
+    ...Array.from({ length: 4 }, () => ({ service: "worker", env: "dev" })),
+  ];
+  const counts = (values: string[]): Objects.O11yLogFacet => ({
+    values: Array.from(new Set(values), (value) => ({
+      value, count: String(values.filter((item) => item === value).length),
+    })),
+    otherCount: "0",
+    complete: true,
+  });
+  const f = explorer(
+    ({ serviceName, resourceFilters }) => {
+      const env = resourceFilters?.[0]?.value;
+      const inEnv = records.filter((record) => env === undefined || record.env === env);
+      const inService = records.filter((record) => serviceName === undefined || record.service === serviceName);
+      return {
+        ...summaryResponse(inService.filter((record) => inEnv.includes(record)).length),
+        services: counts(inEnv.map((record) => record.service)),
+        resourceFacets: [{ columnName, facet: counts(inService.map((record) => record.env)) }],
+      };
+    },
+    ({ serviceName, resourceFilters }) =>
+      records.filter((record) =>
+        (serviceName === undefined || record.service === serviceName) &&
+        (!resourceFilters?.length || record.env === resourceFilters[0].value),
+      ).map((record, index) => row(`${record.service} in ${record.env}`, String(index))),
+  );
+  show(f.runtime);
+  const facets = within(await screen.findByRole("complementary", { name: "Field values" }));
+  fireEvent.click(await facets.findByText("prod"));
+  await facets.findByText("dev");
+  // A typed value can have no matches with the selected environment.
+  fireEvent.change(screen.getByLabelText("Service name"), { target: { value: "worker" } });
+  await screen.findByText("0 rows returned");
+  const service = await facets.findByRole("button", { name: /^api\s*1$/ });
+  const env = facets.getByRole("button", { name: /^dev\s*4$/ });
+  expect(f.bodies("/logs/summary").at(-1)).toMatchObject({
+    excludeOwnFacetFilter: true, serviceName: "worker", resourceFilters: [{ columnName, value: "prod" }],
+  });
+  expect(env.querySelector<HTMLElement>(".log-facet-fill")?.style.width).toBe("100%");
+  expect(service.querySelector<HTMLElement>(".log-facet-fill")?.style.width).toBe("100%");
+  fireEvent.click(env);
+  await screen.findByText("4 rows returned");
+  fireEvent.click(await facets.findByText("api"));
+  await waitFor(() => expect(f.bodies("/logs/search").at(-1)).toMatchObject({
+    serviceName: "api", resourceFilters: [{ columnName, value: "dev" }],
+    startTimeUnixNano: f.bodies("/logs/search")[0].startTimeUnixNano,
+    endTimeUnixNano: f.bodies("/logs/search")[0].endTimeUnixNano,
+  }));
+});
+
+it("hides the overview if the filtered search loses access to the sink", async () => {
+  const f = fixture(signedIn, async (input, init) => {
+    const path = new URL(String(input)).pathname;
+    if (path === "/api/sinks/list") return Response.json({ sinks: [sink] });
+    if (path === `/api/sinks/${sink.id}`) return Response.json(sink);
+    if (path.endsWith("/logs/summary")) return Response.json(summary());
+    if (path.endsWith("/logs/search"))
+      return JSON.parse(String(init?.body)).minimumSeverity
+        ? new Response(null, { status: 404 })
+        : Response.json(logResponse([]));
+    return platformResponse(input);
+  });
+  show(f.runtime);
+  fireEvent.click(await screen.findByTitle("Show Error and more severe"));
+  await screen.findByText("Could not search logs");
+  expect(screen.queryByText("Error 12")).toBeNull();
+  expect(screen.queryByTitle("Show Warn and more severe")).toBeNull();
 });
 
 it("zooms into a bucket as a fixed window that presets can clear", async () => {
@@ -276,7 +419,7 @@ it("groups HTTP statuses over the filtered summary and applies an exact integer 
 
 
 it("keeps ordinary exploration available and disables HTTP controls before schema declaration", async () => {
-  const f = explorer(summary({ httpStatusCodes: undefined }), false);
+  const f = explorer(summary({ httpStatusCodes: undefined }), undefined, false);
   show(f.runtime);
   await screen.findByText("12 matching logs");
   await screen.findByText("summarized record");

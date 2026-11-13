@@ -1,0 +1,333 @@
+name: CI
+
+# One planner decides every job. `plan` runs tools/ci/planner.py: it selects the jobs a change
+# needs (tools/ci/jobs.toml), keys each by the files it reads, and skips a selected job whose key
+# already passed, before any runner starts. Each job ends with record-pass, which records its key
+# when it succeeds. `ci-ok`, the check named `CI`, is the single gate. Every job's commands are a
+# `just ci-<job>` recipe (tools/ci/ci.just). See docs/ci.md.
+
+on:
+  push:
+    branches: [develop]
+  pull_request: {}
+  # Every job from scratch, with no result cache: it checks the planner's inputs, and what
+  # changes outside the repository (advisories, images, services).
+  schedule:
+    - cron: '17 4 * * *'
+  workflow_dispatch:
+    inputs:
+      no_cache:
+        description: Run every job, ignoring earlier passes
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: "1"
+
+jobs:
+  plan:
+    # GitHub-hosted, no setup: plain python3 and Git objects, so the smallest runner starts first.
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    permissions:
+      actions: read  # Look up pass markers.
+      contents: read
+      pull-requests: read  # Read the pull request's current labels.
+    outputs:
+      run: ${{ steps.plan.outputs.run }}
+      keys: ${{ steps.plan.outputs.keys }}
+      parts: ${{ steps.plan.outputs.parts }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # A pull request's base is its merge commit's first parent; the planner fetches a
+          # push's `before` itself.
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
+          persist-credentials: false
+      - name: Plan
+        id: plan
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 tools/ci/planner.py plan --github
+
+  supersede:
+    # Cancels this pull request's older CI runs. Not a workflow `concurrency` group: that leaves a
+    # new run waiting, with no checks on the pull request, until the old one finishes cancelling.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-slim
+    timeout-minutes: 2
+    permissions:
+      actions: write
+    steps:
+      - name: Cancel older runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_REF: ${{ github.head_ref }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --event pull_request \
+            --branch "$HEAD_REF" --limit 50 --json databaseId,status \
+            --jq ".[] | select(.status != \"completed\" and .databaseId < $RUN_ID) | .databaseId" |
+            while read -r id; do
+              echo "Cancelling run $id"
+              gh run cancel "$id" --repo "$GITHUB_REPOSITORY" || true
+            done
+
+  lint:
+    # Every check that compiles nothing, at once: rustfmt, ruff, gofmt, shellcheck, actionlint and
+    # zizmor, the script and deploy helpers' tests and the planner's checks.
+    needs: plan
+    if: fromJSON(needs.plan.outputs.run)['lint']
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
+        with:
+          install_args: just uv go ruff shellcheck actionlint zizmor
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+      - name: Lint
+        run: just ci-lint
+      - uses: ./.github/actions/record-pass
+        with:
+          key: ${{ fromJSON(needs.plan.outputs.keys)['lint'] }}
+
+  rust-lint:
+    # Clippy, the generated contract bindings and cargo deny. On its own machine so it never
+    # competes with the test build for CPU; sccache on RunsOn's S3 cache serves every unit an
+    # earlier run compiled, on any branch.
+    needs: plan
+    if: fromJSON(needs.plan.outputs.run)['rust-lint']
+    runs-on: runs-on=${{ github.run_id }}-${{ github.run_attempt }}-rust-lint/family=c8a+m8a/cpu=16/image=ubuntu24-full-x64/spot=false/extras=s3-cache
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/spiral-source
+        with:
+          token: ${{ secrets.SPIRAL_SOURCE_READ_TOKEN }}
+      - uses: ./.github/actions/setup-rust
+        with:
+          key: rust-lint
+      - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
+        with:
+          # Node for the contracts' TypeScript generator.
+          install_args: just uv node cargo-deny
+      - name: Lint
+        run: just ci-rust-lint
+      - name: Report compiler cache use
+        if: always()
+        run: sccache --show-stats
+      - uses: ./.github/actions/record-pass
+        with:
+          key: ${{ fromJSON(needs.plan.outputs.keys)['rust-lint'] }}
+
+  rust-test:
+    # Builds and runs every test, the ignored qualifications against the real Prometheus reference
+    # evaluator and the Pub/Sub emulator included. PostgreSQL tests start their own containers.
+    needs: plan
+    if: fromJSON(needs.plan.outputs.run)['rust-test']
+    runs-on: runs-on=${{ github.run_id }}-${{ github.run_attempt }}-rust-test/family=c8a+m8a/cpu=32/image=ubuntu24-full-x64/spot=false/extras=s3-cache/volume=100gb:gp3:1000mbs:16000iops
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/spiral-source
+        with:
+          token: ${{ secrets.SPIRAL_SOURCE_READ_TOKEN }}
+      - uses: ./.github/actions/setup-rust
+        with:
+          key: rust-test
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: adapters/prometheus/go.mod
+          cache-dependency-path: adapters/prometheus/go.sum
+      - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
+        with:
+          install_args: just aqua:nextest-rs/nextest/cargo-nextest
+      - name: Build the tests
+        run: just ci-rust-test build
+      - name: Run the tests
+        env:
+          # Backtraces symbolize the whole test binary on each process's first panic.
+          RUST_BACKTRACE: "0"
+        run: just ci-rust-test run
+      - name: Report compiler cache use
+        if: always()
+        run: sccache --show-stats
+      - name: Upload the JUnit report
+        # Results are a convenience: an artifact service outage must not fail or stall the job.
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: junit-rust-test
+          path: ${{ runner.temp }}/junit/
+          retention-days: 30
+          overwrite: true
+          if-no-files-found: ignore
+      - uses: ./.github/actions/record-pass
+        with:
+          key: ${{ fromJSON(needs.plan.outputs.keys)['rust-test'] }}
+
+  web-test:
+    needs: plan
+    if: fromJSON(needs.plan.outputs.run)['web-test']
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
+        with:
+          install_args: just
+      - name: Test
+        run: just ci-web-test
+      - name: Upload the JUnit report
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: junit-web-test
+          path: ${{ runner.temp }}/junit/
+          retention-days: 30
+          overwrite: true
+          if-no-files-found: ignore
+      - uses: ./.github/actions/record-pass
+        with:
+          key: ${{ fromJSON(needs.plan.outputs.keys)['web-test'] }}
+
+  go-test:
+    needs: plan
+    if: fromJSON(needs.plan.outputs.run)['go-test']
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: adapters/prometheus/go.mod
+          cache-dependency-path: adapters/prometheus/go.sum
+      - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
+        with:
+          install_args: just
+      - name: Test
+        run: just ci-go-test
+      - uses: ./.github/actions/record-pass
+        with:
+          key: ${{ fromJSON(needs.plan.outputs.keys)['go-test'] }}
+
+  qualify:
+    # The local dependency stack and the stock Collector's queue and credentials, each in Docker
+    # on its own runner. Each leg cleans up only what it created.
+    needs: plan
+    if: fromJSON(needs.plan.outputs.run)['qualify']
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(needs.plan.outputs.parts)['qualify'] }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
+        with:
+          install_args: just uv
+      - name: Qualify ${{ matrix.part }}
+        env:
+          PART: ${{ matrix.part }}
+        run: just ci-qualify "$PART"
+      - uses: ./.github/actions/record-pass
+        with:
+          key: ${{ fromJSON(needs.plan.outputs.keys)[format('qualify:{0}', matrix.part)] }}
+
+  image-test:
+    # The image pair deploy.yml ships, built the same way and smoke-tested, when a change touches
+    # how it is built. Nothing is pushed. This cache is shared with pull requests, so deploy.yml
+    # never reads what this job writes.
+    needs: plan
+    if: fromJSON(needs.plan.outputs.run)['image-test']
+    runs-on: runs-on=${{ github.run_id }}-${{ github.run_attempt }}-image-test/family=c8a+m8a/cpu=32/image=ubuntu24-full-x64/spot=false/extras=s3-cache/volume=100gb:gp3:1000mbs:16000iops
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/spiral-source
+        with:
+          token: ${{ secrets.SPIRAL_SOURCE_READ_TOKEN }}
+      - uses: ./.github/actions/setup-rust
+        with:
+          key: image-test
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: adapters/prometheus/go.mod
+          cache-dependency-path: adapters/prometheus/go.sum
+      - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
+        with:
+          install_args: just
+      - name: Build and smoke-test the images
+        run: just ci-image-test
+      - uses: ./.github/actions/record-pass
+        with:
+          key: ${{ fromJSON(needs.plan.outputs.keys)['image-test'] }}
+
+  ci-ok:
+    # The single gate: every planned job succeeded, and every other job was satisfied by
+    # selection or by the result cache. Its check is named `CI`; deploy.yml waits for it.
+    name: CI
+    needs:
+      - plan
+      - lint
+      - rust-lint
+      - rust-test
+      - web-test
+      - go-test
+      - qualify
+      - image-test
+    if: always()
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    steps:
+      - name: Check CI jobs
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          RUN: ${{ needs.plan.outputs.run }}
+        # Fails when the planner did not succeed, a planned job did not succeed, or an unplanned
+        # job ran and did not succeed. Malformed input fails jq, and with it the gate.
+        run: |
+          problems=$(jq -nr --argjson needs "$NEEDS" --argjson run "${RUN:-null}" '
+            if $needs.plan.result != "success" then
+              "The planner finished with result: \($needs.plan.result)"
+            else
+              $run | to_entries[] | .key as $job | .value as $planned
+              | ($needs[$job].result // "missing") as $result
+              | if $planned and $result != "success" then
+                  "\($job) was planned but finished with result: \($result)"
+                elif ($planned | not) and ($result != "skipped" and $result != "success") then
+                  "\($job) was not planned but finished with result: \($result)"
+                else empty end
+            end') || exit 1
+          if [ -n "$problems" ]; then echo "$problems"; exit 1; fi
+          echo "Every planned job succeeded; every other job was satisfied by selection or the result cache."

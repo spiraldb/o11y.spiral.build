@@ -231,7 +231,7 @@ fn signed_token(
 ) -> String {
     let claims = json!({"iss":server.uri(), "sub":"work_fixture", "client_id":"work_fixture",
         "org_id":snapshot.installation.organization_id.as_str(), "inst":snapshot.installation.installation_id.as_str(),
-        "aud":format!("https://o11y.example/sinks/{}",snapshot.reference.id), "exp": expires});
+        "aud":"https://o11y.example", "exp": expires});
     let input = format!(
         "{}.{}",
         URL_SAFE_NO_PAD.encode(json!({"alg":"RS256","kid":"fixture"}).to_string()),
@@ -337,7 +337,7 @@ async fn exact_sink_and_current_installation_denials_never_publish() {
     *wrong_sink.uri_mut() = format!("/sinks/{}/v1/logs", Uuid::new_v4())
         .parse()
         .unwrap();
-    status(fixture.send(wrong_sink).await, StatusCode::UNAUTHORIZED).await;
+    status(fixture.send(wrong_sink).await, StatusCode::NOT_FOUND).await;
     *fixture.installation.0.lock() = Err(AdmissionError::NotFound);
     let response = status(
         fixture.send(fixture.request(payload())).await,

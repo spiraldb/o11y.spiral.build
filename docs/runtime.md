@@ -38,7 +38,7 @@ Optional endpoint variables default to:
 Endpoint URLs must use HTTPS, or HTTP on loopback for explicit local service tests.
 The public audience is always a canonical HTTPS origin with no path, credentials,
 query, fragment or trailing slash. An HTTP server may sit behind its TLS reverse
-proxy; the configured origin, not an untrusted Host header, defines sink audiences.
+proxy; the configured origin, not an untrusted Host header, defines the application audience.
 Optional `O11Y_PROMETHEUS_WORKER` enables bounded reference metric evaluation with an
 absolute executable path; it has no default. See [evaluation configuration and semantics](metrics-evaluation.md).
 The separate `o11y rules-worker` process requires that setting and complete runtime configuration;
@@ -180,14 +180,14 @@ operator/user identity. Timeouts and ambiguous commits may cause duplicate deliv
 on Collector retry; this is conventional at-least-once behavior.
 
 Interactive routes use `DelegatedAuthenticator`, preserving the original incoming
-user credential and active installation intersection. API routes are bounded to
-32 concurrent requests with immediate canonical Unavailable errors, a 30-second
-deadline, 1 MiB body buffering and parsed header limits of 64 values/16 KiB. These
-limits use generated contract errors, not hand-written JSON. After delegated authentication,
-API work additionally shares a process-local gate of 32 total / 8 per installation / 4 per
-visible sink; write authorization precedes sink admission. The metric worker host has its own
-2 total / 1 per installation / 1 per sink limit, held until child reaping. These reject
-immediately with `Unavailable`; they are not cluster-wide quotas or fairness guarantees.
+user credential and active installation intersection. The host controls HTTP request
+concurrency. In Cloud Run, the revision's concurrency setting bounds the requests routed
+to each instance, and the service's scaling settings bound the number of instances.
+API routes enforce a 30-second deadline, a 1 MiB body limit and parsed header limits of
+64 values and 16 KiB. These per-request limits use generated contract errors.
+Scandal owns native query admission in the shared cell. The local Prometheus evaluator
+separately admits two jobs per process and one per installation and sink. It holds each
+slot through child reaping and returns `Unavailable` when full.
 OTLP keeps its own
 16-request/30-second/1-MiB limits and protobuf failures. HTTP and gRPC intake share the
 pre-authentication semaphore and full-request deadlines, then a 16 total / 8 per installation /
@@ -195,7 +195,9 @@ pre-authentication semaphore and full-request deadlines, then a 16 total / 8 per
 buffering or protobuf decoding. These permits cover the intake's durable acceptance step.
 Scope pressure
 returns retryable HTTP 503 / gRPC Unavailable; the pre-authentication HTTP overload remains 429. Standard gRPC
-method paths derive routing from the verified exact-sink audience in Authorization.
+method paths select the sink with one canonical UUID in `x-o11y-sink-id` metadata;
+Authorization carries an exact application-origin token. The selected sink
+independently requires its current allowed Workload and matching installation/Organization.
 The listener/proxy must support HTTP/2 (h2c on local loopback or TLS/ALPN publicly);
 HTTP/protobuf uses `/sinks/{id}/v1/logs`, `/sinks/{id}/v1/traces` and
 `/sinks/{id}/v1/metrics`. The standard gRPC MetricsService is enabled with the
@@ -235,7 +237,7 @@ This is an explicit live test, not a startup action. It checks the active exact
 installation and actual Table identity/owning Project, then creates only the
 fixture's local sink configuration using the committed PostgreSQL state adapter.
 An existing identical configuration is reused; a different one is never overwritten.
-It obtains a renewable producer credential for the canonical HTTPS sink audience,
+It obtains a renewable producer credential for the canonical HTTPS application audience,
 sends one current-time synthetic OTLP log, requires a complete official success
 response, and independently reopens the same Table using a renewable installation
 client. The native exact-marker predicate runs before the three-row limit; typed

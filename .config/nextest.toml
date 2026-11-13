@@ -1,0 +1,13 @@
+# nextest configuration. `just test` uses the default profile; CI uses `ci` (tools/ci/ci.just).
+
+[profile.ci]
+# A test that passes on a retry is reported as flaky in the JUnit report and the job log.
+retries = 2
+fail-fast = false
+failure-output = "immediate-final"
+status-level = "fail"
+final-status-level = "flaky"
+slow-timeout = { period = "60s", terminate-after = 5 }
+
+[profile.ci.junit]
+path = "junit.xml"

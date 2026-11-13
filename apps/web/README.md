@@ -86,7 +86,8 @@ The generated **Collector setup** configuration targets OpenTelemetry Collector 
 key in PEM format. Mount that key read-only at `/etc/otelcol/collector.pem` and set
 `SPIRAL_WORKLOAD_KEY_ID` to the registered key ID. If the configuration references
 `SPIRAL_WORKLOAD_ID`, set it to the allowed Workload to use. The assertion's audience is
-Spiral's token endpoint, and the grant's `resource` is the exact sink URL. The
+Spiral's token endpoint, and the grant's `resource` is the canonical application origin.
+The exporter endpoint still names the sink, whose current Workload grant authorizes intake. The
 [credential guide](../../docs/collector-credentials.md) covers key registration and renewal.
 
 The minimal forwarding configuration

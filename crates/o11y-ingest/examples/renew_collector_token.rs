@@ -92,33 +92,25 @@ async fn main() -> Result<(), &'static str> {
         auth_url,
         workload_id,
         key_path,
-        sink_audience,
+        app_audience,
         output_directory,
     ] = args.as_slice()
     else {
         return Err(
-            "usage: renew_collector_token AUTH_URL WORKLOAD_ID PRIVATE_JWK_PATH EXACT_HTTPS_SINK_AUDIENCE PRIVATE_TOKEN_DIRECTORY",
+            "usage: renew_collector_token AUTH_URL WORKLOAD_ID PRIVATE_JWK_PATH CANONICAL_HTTPS_APP_AUDIENCE PRIVATE_TOKEN_DIRECTORY",
         );
     };
     if !workload_id.starts_with("work_") {
         return Err("an explicit Workload identity (work_) is required");
     }
-    let audience: reqwest::Url = sink_audience
+    let audience: reqwest::Url = app_audience
         .parse()
-        .map_err(|_| "invalid sink audience URL")?;
-    let path = audience
-        .path()
-        .strip_prefix("/sinks/")
-        .ok_or("audience must be an exact /sinks/UUID URL")?;
+        .map_err(|_| "invalid application audience URL")?;
     if audience.scheme() != "https"
         || audience.host_str().is_none()
-        || !audience.username().is_empty()
-        || audience.password().is_some()
-        || audience.query().is_some()
-        || audience.fragment().is_some()
-        || Uuid::parse_str(path).is_err()
+        || app_audience != &audience.origin().ascii_serialization()
     {
-        return Err("audience must be an exact HTTPS /sinks/UUID URL");
+        return Err("audience must be a canonical HTTPS application origin");
     }
     let directory = Path::new(output_directory);
     private_directory(directory)?;
@@ -145,7 +137,7 @@ async fn main() -> Result<(), &'static str> {
         PrivateKeyCredentials::from_jwk(workload_id.clone(), &key)
             .map_err(|_| "invalid Workload JWK")?,
     )
-    .with_resource(sink_audience);
+    .with_resource(app_audience);
     let mut terminate =
         signal(SignalKind::terminate()).map_err(|_| "SIGTERM handler unavailable")?;
     tokio::select! {

@@ -27,7 +27,7 @@ import { QueryField, TimeRange, type QueryDraft, type QueryToken } from "./query
 import { PageActions } from "./shell.tsx";
 
 import type { BrowserRuntime } from "./auth.ts";
-import { errorMessage } from "./errors.ts";
+import { errorMessage, isAccessDenied } from "./errors.ts";
 import { LogRecordPanel, type AttributeActions, type FilterSeed } from "./log-otlp.tsx";
 import { InspectorResizeHandle, useInspectorWidth } from "./inspector-resize.tsx";
 import { timestamp } from "./log-time.ts";
@@ -77,6 +77,11 @@ export interface LogFilters {
   attributeFilters?: Objects.O11yLogAttributeFilter[];
   attributeColumns?: Objects.O11yLogAttributeRef[];
 }
+
+interface LogSelection {
+  request: Objects.O11ySearchLogsRequest;
+  invocation: string;
+}
 /** Pause after typing before the edit runs as a search. */
 const TYPING_DELAY_MS = 400;
 
@@ -122,23 +127,24 @@ export function searchRequest(
     if (value !== undefined && new TextEncoder().encode(value).length > 1024)
       throw new Error("Service and body filters must fit 1,024 UTF-8 bytes.");
   }
-  const bounds = timeWindow ?? {
+  const { startTimeUnixNano, endTimeUnixNano } = timeWindow ?? {
     startTimeUnixNano: (BigInt(now - minutes * 60_000) * 1_000_000n).toString(),
     endTimeUnixNano: (BigInt(now) * 1_000_000n).toString(),
   };
   const max = (1n << 64n) - 1n;
   if (
-    ![bounds.startTimeUnixNano, bounds.endTimeUnixNano].every(
+    ![startTimeUnixNano, endTimeUnixNano].every(
       (value) => value.length <= 20 && /^\d+$/.test(value),
     ) ||
-    BigInt(bounds.startTimeUnixNano) >= BigInt(bounds.endTimeUnixNano) ||
-    BigInt(bounds.endTimeUnixNano) > max
+    BigInt(startTimeUnixNano) >= BigInt(endTimeUnixNano) ||
+    BigInt(endTimeUnixNano) > max
   )
     throw new Error(
       "The correlation window must be a nonempty supported uint64 time range.",
     );
   return {
-    ...bounds,
+    startTimeUnixNano,
+    endTimeUnixNano,
     serviceName: filters.service,
     httpMethod: filters.httpMethod,
     httpStatusCode: filters.httpStatusCode || undefined,
@@ -195,9 +201,7 @@ export function LogsExplorer({
         }
       : undefined,
   );
-  const [selection, setSelection] = useState<
-    { request: Objects.O11ySearchLogsRequest; invocation: string } | undefined
-  >(() => ({
+  const [selection, setSelection] = useState<LogSelection | undefined>(() => ({
     request: searchRequest(filters, Date.now(), timeWindow),
     invocation: initialCorrelation?.invocation ?? crypto.randomUUID(),
   }));
@@ -235,15 +239,16 @@ export function LogsExplorer({
     Objects.O11yLogResourceColumn[]
   >([]);
   const [validation, setValidation] = useState<string>();
-  /** Delay before an edit runs as a new search; undefined when no edit is waiting. */
-  const [autoSearch, setAutoSearch] = useState<number>();
+  const [autoSearch, setAutoSearch] = useState<{ delay: number; window?: LogTimeWindow }>();
+  // Successive edits refine the displayed interval, even while the next search is debounced.
+  const editWindow = selection?.request ?? autoSearch?.window ?? timeWindow;
   useEffect(() => {
     if (autoSearch === undefined) return;
     const timer = setTimeout(() => {
       setAutoSearch(undefined);
       try {
         setSelection({
-          request: searchRequest(filters, Date.now(), timeWindow),
+          request: searchRequest(filters, Date.now(), autoSearch.window ?? timeWindow),
           invocation: crypto.randomUUID(),
         });
       } catch (error) {
@@ -251,7 +256,7 @@ export function LogsExplorer({
           error instanceof Error ? error.message : "Check the search filters.",
         );
       }
-    }, autoSearch);
+    }, autoSearch.delay);
     return () => clearTimeout(timer);
   }, [filters, timeWindow, autoSearch]);
   const results = useScopedQuery(
@@ -293,7 +298,7 @@ export function LogsExplorer({
     onCorrelationRetired?.();
     // An edit retires the current read at once; the new search runs after the delay.
     setSelection(undefined);
-    setAutoSearch(delay);
+    setAutoSearch({ delay, window: editWindow });
     clearRecord();
     setValidation(undefined);
     setFilters((previous) => ({ ...previous, resourceFilters }));
@@ -319,7 +324,7 @@ export function LogsExplorer({
     onCorrelationRetired?.();
     followRowId.current = inspectedRow?.rowId;
     setSelection(undefined);
-    setAutoSearch(0);
+    setAutoSearch({ delay: 0, window: editWindow });
     setSelectedRecord(undefined);
     setValidation(undefined);
     setFilters(merged);
@@ -418,7 +423,7 @@ export function LogsExplorer({
     onCorrelationRetired?.();
     // An edit retires the current read at once; the new search runs after the delay.
     setSelection(undefined);
-    setAutoSearch(delay);
+    setAutoSearch({ delay, window: field === "minutes" ? undefined : editWindow });
     clearRecord();
     setValidation(undefined);
     if (field === "minutes") setTimeWindow(undefined);
@@ -432,7 +437,7 @@ export function LogsExplorer({
     setViewMessage(undefined);
     onCorrelationRetired?.();
     setSelection(undefined);
-    setAutoSearch(0);
+    setAutoSearch({ delay: 0 });
     clearRecord();
     setValidation(undefined);
     setTimeWindow(undefined);
@@ -490,7 +495,7 @@ export function LogsExplorer({
       const json = await file.text();
       if (generation !== importGeneration.current) return;
       const draft = logViewDraft(importLogView(json, sink.id));
-      setAutoSearch(0);
+      setAutoSearch({ delay: 0 });
       setFilters(draft.filters);
       if (advancedFilters.current && countAdvancedFilters(draft.filters))
         advancedFilters.current.open = true;
@@ -535,24 +540,24 @@ export function LogsExplorer({
     clearRecord();
     trigger?.focus();
   };
+  const searchDenied = isAccessDenied(results.error);
+  const counted = selection && !searchDenied ? summaryRequest(selection.request) : undefined;
   const summary = useScopedQuery(
-    ["logs-summary", sink.id, selection],
-    (signal) =>
-      runtime.api.summarizeLogs(sink.id, summaryRequest(selection!.request), {
-        signal,
-      }),
-    selection !== undefined,
+    ["logs-summary", sink.id, selection?.invocation, counted],
+    (signal) => runtime.api.summarizeLogs(sink.id, counted!, { signal }),
+    counted !== undefined,
     explicitQueryPolicy,
   );
-  // A response without the summary's shape is reported as unavailable, not drawn.
+  const summaryPending = counted !== undefined && summary.isPending;
   const summaryData =
     summary.data &&
     Array.isArray(summary.data.buckets) &&
     typeof summary.data.matchedRows === "string"
       ? summary.data
       : undefined;
-  const summaryError = summary.isError
-    ? errorMessage(summary.error)
+  const readError = searchDenied ? results.error : summary.error;
+  const summaryError = readError
+    ? errorMessage(readError)
     : summary.data && !summaryData
       ? "The summary response was not recognized."
       : undefined;
@@ -572,7 +577,11 @@ export function LogsExplorer({
   const inspector = useInspectorWidth();
   const results$ = useRef<HTMLDivElement>(null);
   /** Apply a facet or zoom immediately: a deliberate click is a new search. */
-  const searchWith = (next: LogFilters, nextWindow: LogTimeWindow | undefined) => {
+  const searchWith = (
+    next: LogFilters,
+    nextWindow: LogTimeWindow | undefined,
+    bounds = nextWindow,
+  ) => {
     importGeneration.current++;
     setAutoSearch(undefined);
     setViewMessage(undefined);
@@ -583,7 +592,7 @@ export function LogsExplorer({
     setTimeWindow(nextWindow);
     try {
       setSelection({
-        request: searchRequest(next, Date.now(), nextWindow),
+        request: searchRequest(next, Date.now(), bounds),
         invocation: crypto.randomUUID(),
       });
     } catch (error) {
@@ -946,8 +955,9 @@ export function LogsExplorer({
       ) : selection ? (
         <LogVolume
           summary={summaryData}
+          severityFiltered={selection.request.minimumSeverity !== undefined}
           window={selection.request}
-          pending={summary.isPending}
+          pending={summaryPending}
           error={summaryError ? `Volume unavailable: ${summaryError}` : undefined}
           onZoom={(window) => {
             zoomHistory.current.push({ from: timeWindow, context: windowContext, to: window });
@@ -977,16 +987,16 @@ export function LogsExplorer({
       >
         <LogFacets
           summary={selection ? summaryData : undefined}
-          pending={selection ? summary.isPending : autoSearch !== undefined}
+          pending={selection ? summaryPending : autoSearch !== undefined}
           resourceColumns={data?.resourceColumns ?? resourceColumns}
           service={filters.service}
           severity={filters.severity}
           httpStatusCode={filters.httpStatusCode}
           onHttpStatus={(httpStatusCode) => searchWith({ ...filters, httpStatusCode }, timeWindow)}
           resourceFilters={filters.resourceFilters ?? []}
-          onService={(service) => searchWith({ ...filters, service }, timeWindow)}
+          onService={(service) => searchWith({ ...filters, service }, timeWindow, editWindow)}
           onSeverity={(minimum) =>
-            searchWith({ ...filters, severity: String(minimum) }, timeWindow)
+            searchWith({ ...filters, severity: String(minimum) }, timeWindow, editWindow)
           }
           onResource={(columnName, value) =>
             searchWith(
@@ -1000,6 +1010,7 @@ export function LogsExplorer({
                 ],
               },
               timeWindow,
+              editWindow,
             )
           }
         />
@@ -1272,9 +1283,8 @@ export function LogsExplorer({
 function summaryRequest(
   request: Objects.O11ySearchLogsRequest,
 ): Objects.O11ySummarizeLogsRequest {
-  // Summaries count matching records; returned columns do not apply.
   const { limit: _limit, attributeColumns: _columns, ...filters } = request;
-  return filters;
+  return { ...filters, excludeOwnFacetFilter: true };
 }
 
 function windowBound(unixNano: string): string {

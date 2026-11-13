@@ -2,12 +2,10 @@
 mod log_attributes;
 mod log_columns;
 mod log_summary;
-use std::ops::Deref;
 use std::time::{Duration, Instant};
 
 use arrow_array::RecordBatch;
 use async_trait::async_trait;
-use o11y_admission::{AdmissionGate, AdmissionKey, AdmissionLimits, AdmissionPermit};
 use o11y_api::O11yApi;
 use o11y_api::objects::{
     AlertRule, AlertRuleEvaluationResponse, AlertRuleId, AlertRulesResponse,
@@ -61,32 +59,12 @@ const TRACES_PROCESSOR_V1: Uuid = Uuid::from_u128(0x72b875f0_0d89_4340_8f86_8675
 const METRICS_SCHEMA_V1: Uuid = Uuid::from_u128(0xad721eff_bf34_4ae2_9c0b_1d073219a0e9);
 const METRICS_PROCESSOR_V1: Uuid = Uuid::from_u128(0x9f20d645_588c_4fd7_81f9_d63a7cba2795);
 
-/// Keeps normalized API work admitted through all SDK reads/writes and response construction.
-struct AdmittedContext {
-    context: DelegatedContext,
-    permit: AdmissionPermit,
-}
-impl Deref for AdmittedContext {
-    type Target = DelegatedContext;
-    fn deref(&self) -> &Self::Target {
-        &self.context
-    }
-}
-impl AdmittedContext {
-    fn admit_sink(&mut self, sink: &SinkId) -> ControlResult<()> {
-        self.permit
-            .admit_sink(sink.clone())
-            .map_err(|_| unavailable())
-    }
-}
-
 /// One configured backend. Database lookup is never authorization: every resource request
 /// builds a fresh delegated context and uses its SAME SDK connection for platform reads/writes.
 pub struct ControlPlane {
     authenticator: DelegatedAuthenticator,
     database: PostgresSinkDatabase,
     query_host: Option<QueryHost>,
-    admission: AdmissionGate,
 }
 impl ControlPlane {
     pub fn new(authenticator: DelegatedAuthenticator, database: PostgresSinkDatabase) -> Self {
@@ -94,12 +72,6 @@ impl ControlPlane {
             authenticator,
             database,
             query_host: None,
-            admission: AdmissionGate::new(AdmissionLimits {
-                global: 32,
-                per_installation: 8,
-                per_sink: Some(4),
-            })
-            .expect("fixed API admission limits are valid"),
         }
     }
     /// Use one shared bounded host for all interactive metric requests.
@@ -107,17 +79,14 @@ impl ControlPlane {
         self.query_host = Some(host);
         self
     }
-    async fn context(&self, auth: &AuthHeader) -> ControlResult<AdmittedContext> {
+    async fn context(&self, auth: &AuthHeader) -> ControlResult<DelegatedContext> {
         let context = self
             .authenticator
             .authenticate(auth)
             .await
             .map_err(auth_error)?;
-        let installation = context.require_installation().map_err(auth_error)?;
-        let key = AdmissionKey::new(installation.installation_id.clone(), None)
-            .map_err(|_| unavailable())?;
-        let permit = self.admission.try_acquire(key).map_err(|_| unavailable())?;
-        Ok(AdmittedContext { context, permit })
+        context.require_installation().map_err(auth_error)?;
+        Ok(context)
     }
     async fn visible(
         &self,
@@ -274,7 +243,7 @@ impl ControlPlane {
     }
     async fn existing_creation(
         &self,
-        context: &mut AdmittedContext,
+        context: &DelegatedContext,
         named: NamedSink,
         request: &CreateSinkRequest,
     ) -> ControlResult<Sink> {
@@ -285,7 +254,6 @@ impl ControlPlane {
         }
         let (named, table) = self.visible(context, named).await?;
         self.authorize_write(context, &table).await?;
-        context.admit_sink(&named.sink.snapshot.reference.id)?;
         let (binding, _) = configuration(&named, Signal::Logs)?;
         let mut old = named
             .sink
@@ -317,9 +285,8 @@ impl ControlPlane {
         auth_header: AuthHeader,
         sink_id: SinkId,
     ) -> ControlResult<Sink> {
-        let mut context = self.context(&auth_header).await?;
+        let context = self.context(&auth_header).await?;
         let (named, _) = self.load(&context, sink_id).await?;
-        context.admit_sink(&named.sink.snapshot.reference.id)?;
         to_wire(named)
     }
     async fn list_sinks_inner(
@@ -384,7 +351,7 @@ impl ControlPlane {
         sink_id: SinkId,
         request: UpdateSinkRequest,
     ) -> ControlResult<Sink> {
-        let mut context = self.context(&auth_header).await?;
+        let context = self.context(&auth_header).await?;
         validate_input(&request.name, &request.allowed_producer_ids)?;
         let lifecycle = match request.lifecycle {
             EditableSinkLifecycle::Active => SinkLifecycle::Active,
@@ -393,7 +360,6 @@ impl ControlPlane {
         };
         let (mut named, table) = self.load(&context, sink_id).await?;
         self.authorize_write(&context, &table).await?;
-        context.admit_sink(&named.sink.snapshot.reference.id)?;
         if named.sink.snapshot.reference.revision != request.expected_revision {
             return Err(O11yError::Conflict {});
         }
@@ -416,13 +382,13 @@ impl ControlPlane {
         sink_id: SinkId,
         request: CreateSinkRequest,
     ) -> ControlResult<Sink> {
-        let mut context = self.context(&auth_header).await?;
+        let context = self.context(&auth_header).await?;
         validate_input(&request.name, &request.allowed_producer_ids)?;
         if request.project_id.is_empty() || request.project_id.len() > 256 {
             return Err(invalid());
         }
         match self.database.directory().named(sink_id.clone()).await {
-            Ok(named) => return self.existing_creation(&mut context, named, &request).await,
+            Ok(named) => return self.existing_creation(&context, named, &request).await,
             Err(DomainError::NotFound) => {}
             Err(error) => return Err(state_error(error)),
         }
@@ -470,7 +436,7 @@ impl ControlPlane {
             Ok(()) => to_wire(named),
             Err(DomainError::Conflict) => {
                 self.existing_creation(
-                    &mut context,
+                    &context,
                     store.named(sink_id).await.map_err(state_error)?,
                     &request,
                 )
@@ -486,10 +452,9 @@ impl ControlPlane {
         expected_revision: SinkRevision,
         signal: Signal,
     ) -> ControlResult<Sink> {
-        let mut context = self.context(&auth).await?;
+        let context = self.context(&auth).await?;
         let (mut named, tables) = self.load(&context, id.clone()).await?;
         self.authorize_write(&context, &tables).await?;
-        context.admit_sink(&named.sink.snapshot.reference.id)?;
         if named.binding(&signal).is_some() {
             if named.sink.snapshot.reference.revision == expected_revision {
                 return to_wire(named);
@@ -570,9 +535,8 @@ impl ControlPlane {
         request: SearchMetricPointsRequest,
     ) -> ControlResult<SearchMetricPointsResponse> {
         let request = metric_request(request)?;
-        let mut context = self.context(&auth).await?;
+        let context = self.context(&auth).await?;
         let (named, _) = self.load(&context, id).await?;
-        context.admit_sink(&named.sink.snapshot.reference.id)?;
         let (binding, destination) = configuration(&named, Signal::Metrics)?;
         let project = context
             .client()
@@ -601,9 +565,8 @@ impl ControlPlane {
         selection: TraceSelection,
         limit: Option<i32>,
     ) -> ControlResult<SearchTracesResponse> {
-        let mut context = self.context(&auth).await?;
+        let context = self.context(&auth).await?;
         let (named, _) = self.load(&context, id).await?;
-        context.admit_sink(&named.sink.snapshot.reference.id)?;
         let (binding, destination) = configuration(&named, Signal::Traces)?;
         let project = context
             .client()
@@ -685,10 +648,9 @@ impl ControlPlane {
         let commit = ProjectCommitId::new(request.commit_id).map_err(|_| invalid())?;
         let deadline = Instant::now() + Duration::from_secs(20);
         timeout_at(deadline.into(), async {
-            let mut context = self.context(&auth).await?;
+            let context = self.context(&auth).await?;
             let (named, _) = self.load(&context, id).await?;
             let sink = &named.sink.snapshot.reference.id;
-            context.admit_sink(sink)?;
             let (binding, destination) = configuration(&named, Signal::Logs)?;
             let project = context
                 .client()
@@ -753,9 +715,8 @@ impl ControlPlane {
         request: DomainSearchRequest,
     ) -> ControlResult<SearchLogsResponse> {
         timeout_at(request.deadline.into(), async {
-            let mut context = self.context(&auth_header).await?;
+            let context = self.context(&auth_header).await?;
             let (named, _) = self.load(&context, sink_id).await?;
-            context.admit_sink(&named.sink.snapshot.reference.id)?;
             let (binding, destination) = configuration(&named, Signal::Logs)?;
             let project = context
                 .client()
@@ -865,9 +826,8 @@ impl ControlPlane {
     ) -> ControlResult<SummarizeLogsResponse> {
         let request = log_summary::request(request)?;
         timeout_at(request.deadline.into(), async {
-            let mut context = self.context(&auth_header).await?;
+            let context = self.context(&auth_header).await?;
             let (named, _) = self.load(&context, sink_id).await?;
-            context.admit_sink(&named.sink.snapshot.reference.id)?;
             let (binding, destination) = configuration(&named, Signal::Logs)?;
             let project = context
                 .client()

@@ -4051,7 +4051,7 @@ impl<'de> DeserializeStrict<'de> for SpanRow {
     }
 }
 
-/// Count every record matching the same window and filters as SearchLogsRequest, without a row limit. bucketCount equal-width buckets cover the window, from 1 to 240 (default 60); each record is counted in the bucket of the log time used for window filtering. Counting runs in the scan; a request that cannot finish before its deadline fails rather than returning partial counts.
+/// Count records in the search window before row limits. bucketCount sets the number of equal-width log-time buckets from 1 to 240 (default 60). By default every count uses every filter. With excludeOwnFacetFilter enabled the volume buckets, severities and matchedRows omit minimumSeverity, the service facet omits serviceName, and each resource facet omits only its own resource-column filter. All other filters apply to each count. A request that exceeds its deadline fails.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SummarizeLogsRequest {
     /// Contract field attributeFilters.
@@ -4069,6 +4069,10 @@ pub struct SummarizeLogsRequest {
     /// Contract field endTimeUnixNano.
     #[serde(rename = "endTimeUnixNano")]
     pub end_time_unix_nano: SafeUnsignedLong,
+    /// Contract field excludeOwnFacetFilter.
+    #[serde(rename = "excludeOwnFacetFilter")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exclude_own_facet_filter: Option<bool>,
     /// Contract field httpMethod.
     #[serde(rename = "httpMethod")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -4117,6 +4121,9 @@ impl<'de> DeserializeStrict<'de> for SummarizeLogsRequest {
             bucket_count: Strict<Option<i32>>,
             #[serde(rename = "endTimeUnixNano")]
             end_time_unix_nano: Strict<SafeUnsignedLong>,
+            #[serde(rename = "excludeOwnFacetFilter")]
+            #[serde(default)]
+            exclude_own_facet_filter: Strict<Option<bool>>,
             #[serde(rename = "httpMethod")]
             #[serde(default)]
             http_method: Strict<Option<String>>,
@@ -4147,6 +4154,7 @@ impl<'de> DeserializeStrict<'de> for SummarizeLogsRequest {
             body_contains: wire.body_contains.0,
             bucket_count: wire.bucket_count.0,
             end_time_unix_nano: wire.end_time_unix_nano.0,
+            exclude_own_facet_filter: wire.exclude_own_facet_filter.0,
             http_method: wire.http_method.0,
             http_status_code: wire.http_status_code.0,
             minimum_severity: wire.minimum_severity.0,
@@ -4159,7 +4167,7 @@ impl<'de> DeserializeStrict<'de> for SummarizeLogsRequest {
     }
 }
 
-/// Exact counts over one immutable Table version. matchedRows counts every record that matched every filter.
+/// Counts over one immutable Table version. matchedRows is the total in the volume buckets. With excludeOwnFacetFilter each value facet has its own total, given by its listed counts plus otherCount.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SummarizeLogsResponse {
     /// Contract field bucketWidthNanos.

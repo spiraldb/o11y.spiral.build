@@ -50,7 +50,7 @@ credentials. This implementation choice preserves the original authority boundar
 reusing the tested platform OAuth client.
 
 Interactive requests use delegated user authority intersected with the active installation.
-Collectors use short-lived exact sink-audience Workload credentials, checked against the sink's
+Collectors use short-lived application-audience Workload credentials, checked against the sink's
 allowed producer identities. Background workers obtain renewable installation credentials.
 
 These authorities are not interchangeable. A signed ingestion token grants no query access.
@@ -179,9 +179,10 @@ Version/frontier and effective authority belong in cache identity; recheck curre
 Do not initialize desktop SDK disk caches in hosted workers. A shared/disk-backed hosted
 serving facility requires explicit ownership and qualification rather than a hidden workaround.
 
-Admission budgets bound ingestion, queue growth, query resources, tail subscriptions and
-cardinality per tenant. Integrate platform authoritative usage; app estimates remain marked as
-estimates. Existing canonical-byte and pinned-capacity pricing decisions apply, with retry,
+The hosting platform controls HTTP request concurrency and scales the API instances.
+Scandal owns native query admission and scaling in the shared cell. App budgets cover
+tenant ingestion, queue growth, local evaluation, tail subscriptions and cardinality.
+Spiral provides authoritative usage. The app labels its estimates. Existing canonical-byte and pinned-capacity pricing decisions apply, with retry,
 cache, maintenance, alert and failure accounting resolved before billing.
 
 ## Portability and validation

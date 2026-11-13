@@ -325,8 +325,8 @@ async fn emit(f: &Fixture, run: &Path, value: &str, collector: &str, runtime: &s
         .send()
         .await
         .map_err(|_| "wrong-sink negative unavailable")?;
-    if response.status().as_u16() != 401 {
-        return Err("wrong-sink negative not401");
+    if response.status().as_u16() != 404 {
+        return Err("wrong-sink negative not404");
     }
     Ok(())
 }

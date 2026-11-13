@@ -20,7 +20,7 @@ use tokio::time::timeout;
 
 use super::metric_evaluation::{instant_response, query_error, wire_budget};
 use super::{
-    AdmittedContext, ControlPlane, ControlResult, O11yError, auth_error, configuration,
+    ControlPlane, ControlResult, DelegatedContext, O11yError, auth_error, configuration,
     domain_error, invalid, not_found, state_error, unavailable,
 };
 
@@ -38,12 +38,12 @@ impl ControlPlane {
         id: AlertRuleId,
         access: RuleAccess,
     ) -> ControlResult<(
-        AdmittedContext,
+        DelegatedContext,
         PostgresRuleStore,
         RuleDefinition,
         NamedSink,
     )> {
-        let mut context = self.context(auth).await?;
+        let context = self.context(auth).await?;
         let store = self
             .database
             .installation(context.require_installation().map_err(auth_error)?.clone())
@@ -58,7 +58,6 @@ impl ControlPlane {
                 .ok_or_else(not_found)?;
             self.authorize_write(&context, from_ref(table)).await?;
         }
-        context.admit_sink(&named.sink.snapshot.reference.id)?;
         Ok((context, store, rule, named))
     }
 
@@ -74,7 +73,7 @@ impl ControlPlane {
             if id.0.is_nil() {
                 return Err(invalid());
             }
-            let mut context = self.context(&auth).await?;
+            let context = self.context(&auth).await?;
             let store = self
                 .database
                 .installation(context.require_installation().map_err(auth_error)?.clone())
@@ -105,7 +104,6 @@ impl ControlPlane {
                 Ok(_) | Err(DomainError::NotFound) => {}
                 Err(error) => return Err(state_error(error)),
             }
-            context.admit_sink(&named.sink.snapshot.reference.id)?;
             let rule = store
                 .create(id.0, request.sink_id.0, spec)
                 .await
@@ -177,10 +175,9 @@ impl ControlPlane {
         id: SinkId,
     ) -> ControlResult<AlertRulesResponse> {
         timeout(DEADLINE, async {
-            let mut context = self.context(&auth).await?;
+            let context = self.context(&auth).await?;
             let (named, _) = self.load(&context, id.clone()).await?;
             configuration(&named, Signal::Metrics)?;
-            context.admit_sink(&named.sink.snapshot.reference.id)?;
             let rules = self
                 .database
                 .installation(context.require_installation().map_err(auth_error)?.clone())

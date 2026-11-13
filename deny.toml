@@ -1,3 +1,9 @@
+[advisories]
+ignore = [
+  # paste is unmaintained (finished), not vulnerable. Also ignored by the platform, via the SDK.
+  "RUSTSEC-2024-0436",
+]
+
 [licenses]
 allow = [
   # Also allowed by the platform; public SDK Table dependencies.
@@ -24,3 +30,5 @@ deny = [{ name = "libsqlite3-sys" }]
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
+# Vortex at the revision the pinned Spiral SDK builds against, and the tests' direct use of it.
+allow-git = ["https://github.com/vortex-data/vortex.git"]
