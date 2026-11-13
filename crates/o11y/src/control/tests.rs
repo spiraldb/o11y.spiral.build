@@ -771,172 +771,6 @@ fn trace_lookup_ids_are_exact_nonzero_binary_ids() {
 #[path = "metrics_tests.rs"]
 mod metrics_tests;
 
-#[tokio::test]
-async fn sink_pressure_follows_read_and_write_authorization_and_releases_failed_requests() {
-    let fixture = Fixture::new().await;
-    let busy = fixture.named[1].sink.snapshot.reference.id.clone();
-    let shared = fixture.named[2].sink.snapshot.reference.id.clone();
-    // Occupy the exact real backend gate, rather than replacing the service or authenticator.
-    let permits: Vec<_> = (0..4)
-        .map(|_| {
-            fixture
-                .backend
-                .admission
-                .try_acquire(
-                    AdmissionKey::new(scope().installation_id, Some(busy.clone())).unwrap(),
-                )
-                .unwrap()
-        })
-        .collect();
-    assert_eq!(
-        error_status(
-            fixture
-                .client
-                .get_sink(auth("delegate-a"), busy.clone())
-                .await
-        ),
-        503
-    );
-    // Hidden and absent resources stay indistinguishable while that hidden resource is busy.
-    for id in [busy.clone(), SinkId(Uuid::new_v4())] {
-        assert_eq!(
-            error_status(fixture.client.get_sink(auth("delegate-b"), id).await),
-            404
-        );
-    }
-    assert_eq!(
-        fixture
-            .client
-            .get_sink(auth("delegate-a"), shared.clone())
-            .await
-            .unwrap()
-            .id,
-        shared
-    );
-    drop(permits);
-    // This sink is readable by both users; only delegate-a may edit it.
-    let permits: Vec<_> = (0..4)
-        .map(|_| {
-            fixture
-                .backend
-                .admission
-                .try_acquire(
-                    AdmissionKey::new(scope().installation_id, Some(shared.clone())).unwrap(),
-                )
-                .unwrap()
-        })
-        .collect();
-    for _ in 0..10 {
-        assert_eq!(
-            error_status(
-                fixture
-                    .client
-                    .update_sink(
-                        auth("delegate-b"),
-                        shared.clone(),
-                        UpdateSinkRequest {
-                            expected_revision: SinkRevision(1.into()),
-                            name: "must remain hidden".into(),
-                            allowed_producer_ids: vec![],
-                            lifecycle: EditableSinkLifecycle::Active,
-                        }
-                    )
-                    .await
-            ),
-            404
-        );
-    }
-    assert_eq!(
-        error_status(
-            fixture
-                .client
-                .get_sink(auth("delegate-b"), shared.clone())
-                .await
-        ),
-        503
-    );
-    drop(permits);
-    assert_eq!(
-        fixture
-            .client
-            .get_sink(auth("delegate-b"), shared.clone())
-            .await
-            .unwrap()
-            .id,
-        shared
-    );
-    assert_eq!(
-        fixture
-            .db
-            .installation(scope())
-            .named(shared)
-            .await
-            .unwrap()
-            .name,
-        "sink-3"
-    );
-}
-
-#[tokio::test]
-async fn installation_pressure_is_shared_by_users_but_leaves_another_installation_capacity() {
-    let fixture = Fixture::new().await;
-    let permits: Vec<_> = (0..8)
-        .map(|_| {
-            fixture
-                .backend
-                .admission
-                .try_acquire(AdmissionKey::new(scope().installation_id, None).unwrap())
-                .unwrap()
-        })
-        .collect();
-    for token in ["delegate-a", "delegate-b"] {
-        assert_eq!(
-            error_status(
-                fixture
-                    .client
-                    .list_sinks(
-                        auth(token),
-                        ListSinksRequest {
-                            page_size: Some(1),
-                            page_token: None,
-                        }
-                    )
-                    .await
-            ),
-            503
-        );
-    }
-    let other = fixture
-        .client
-        .list_sinks(
-            auth("delegate-c"),
-            ListSinksRequest {
-                page_size: Some(1),
-                page_token: None,
-            },
-        )
-        .await
-        .unwrap();
-    assert!(other.sinks.is_empty());
-    drop(permits);
-    assert_eq!(
-        fixture
-            .client
-            .list_sinks(
-                auth("delegate-a"),
-                ListSinksRequest {
-                    page_size: Some(1),
-                    page_token: None,
-                }
-            )
-            .await
-            .unwrap()
-            .sinks
-            .len(),
-        1
-    );
-}
-
 fn log_search() -> SearchLogsRequest {
     SearchLogsRequest {
         start_time_unix_nano: 1_u64.into(),
@@ -1199,19 +1033,10 @@ async fn generated_resource_filters_validate_bounds_before_access_and_conceal_un
 }
 
 #[tokio::test]
-async fn log_deadline_covers_authentication_and_visibility_and_releases_scope_capacity() {
+async fn log_deadline_covers_authentication_and_visibility() {
     for during_authentication in [true, false] {
         let fixture = Fixture::new().await;
         let sink = fixture.named[1].sink.snapshot.reference.id.clone();
-        let permits: Vec<_> = (0..7)
-            .map(|_| {
-                fixture
-                    .backend
-                    .admission
-                    .try_acquire(AdmissionKey::new(scope().installation_id, None).unwrap())
-                    .unwrap()
-            })
-            .collect();
         let delayed = if during_authentication {
             Mock::given(method("PUT")).and(path("/api/authorization/credential/verify"))
         } else {
@@ -1255,30 +1080,11 @@ async fn log_deadline_covers_authentication_and_visibility_and_releases_scope_ca
                 "stalled phase not reached (authentication={during_authentication}); paths={paths:?}"
             );
         }
-        let probe = fixture
-            .backend
-            .admission
-            .try_acquire(AdmissionKey::new(scope().installation_id, None).unwrap());
-        if during_authentication {
-            assert!(probe.is_ok(), "authentication precedes scope admission");
-        } else {
-            assert!(
-                probe.is_err(),
-                "visibility holds the last installation slot"
-            );
-        }
-        drop(probe);
         let outcome = timeout(Duration::from_secs(2), task)
             .await
             .unwrap()
             .unwrap();
         assert!(matches!(outcome, Err(O11yError::DeadlineExceeded {})));
-        let recovered = fixture
-            .backend
-            .admission
-            .try_acquire(AdmissionKey::new(scope().installation_id, None).unwrap());
-        assert!(recovered.is_ok(), "deadline returns scope capacity");
-        drop((recovered, permits));
     }
 }
 

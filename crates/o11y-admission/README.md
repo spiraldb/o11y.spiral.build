@@ -8,8 +8,8 @@ processes and independently constructed gates have independent limits.
 
 Construct `AdmissionGate::new(AdmissionLimits { global, per_installation, per_sink })`, then
 share its clones. Limits must be positive and satisfy `per_sink <= per_installation <= global`.
-Consumers choose their own policy: typical intake limits are 16/8/4, evaluation 2/1/1 and
-control API 32/8/4. This crate does not impose workload defaults or translate protocol errors.
+Intake defaults to 16/8/4 and the local Prometheus evaluator uses 2/1/1. Each consumer
+chooses its limits and translates admission failures into protocol errors.
 
 After current authentication/authorization, derive an `AdmissionKey::new(installation_id,
 Some(sink_id))` from the trusted snapshot or delegated context and call `gate.try_acquire(key)`.

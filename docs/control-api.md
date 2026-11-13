@@ -8,19 +8,9 @@ this module introduces no alternate HTTP DTOs or hand-written endpoint JSON.
 The configured runtime supplies the whole-request 30-second deadline; signal scans
 also have a 20-second internal deadline. Health remains process liveness only.
 
-After fresh delegated authentication and installation checks, one shared process-local gate
-admits at most 32 API operations, 8 per installation and 4 per existing sink. Admission
-rejects immediately with the generated 503 `Unavailable` error; there is no waiting queue.
-Installation capacity covers all users and sinks in that installation. List/new-create work
-uses installation capacity only. Existing-resource operations attach the sink after all enabled
-Tables are visible; mutations also establish write authority first. Saturating a hidden sink
-therefore cannot replace its normal 404 with an availability response. The permit stays alive
-through SDK operations and response construction, including metric source resolution.
-
-These are concurrency limits for normalized work within one backend process. The outer HTTP
-bounds still protect authentication and body handling; a busy authentication dependency can
-consume that global capacity. They are not distributed quotas, usage meters, cardinality
-policies or a guarantee of fair scheduling between installations.
+Cloud Run controls how many concurrent HTTP requests reach each hosted instance. Before
+issuing a query, the API authenticates the caller and checks the active installation and
+destination Tables. Scandal owns admission for native scans in the shared cell.
 
 ## Exact log correlation
 
@@ -83,10 +73,9 @@ Whole-sink configuration writes additionally call `authorize_configuration_write
 existing destinations before comparing or changing the revision, using the resolved Table
 vector. Native log-column changes instead reopen the logs binding at one exact head for
 schema mutation and Catalog publication. They verify the stable Table identity again and
-check write authority on that exact version before admission or idempotent replies. That
-helper derives
-the owning Project from the authorized exact Table read, then checks delegable
-`table:write` on that Project with the same credential. Permission changes can race
+check write authority on that exact version before making changes or returning an idempotent
+reply. The helper derives the owning Project from the authorized exact Table read, then
+checks delegable `table:write` on that Project with the same credential. Permission changes can race
 subsequent operations; these are ordinary platform revocation semantics, not a
 cross-service transaction or a fence.
 
