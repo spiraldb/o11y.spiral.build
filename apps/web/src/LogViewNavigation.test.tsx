@@ -94,9 +94,7 @@ it("imports relative filters and searches them at once, preserving exact empty s
   expect(BigInt(request(f).endTimeUnixNano) / 1_000_000n).toBeGreaterThan(
     BigInt(Date.now() - 5000),
   );
-  expect(new Headers(calls(f).at(-1)![1]?.headers).get("authorization")).toBe(
-    "Bearer delegated-user-token",
-  );
+  expect(new Headers(calls(f).at(-1)![1]?.headers).get("x-o11y-session")).toBe("test-binding");
 });
 
 it("imports fixed exact bounds, aborting an old query, ignoring its late rows and searching the bounds", async () => {

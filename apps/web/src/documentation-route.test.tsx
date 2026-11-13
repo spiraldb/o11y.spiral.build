@@ -39,13 +39,11 @@ function expectDocumentationLinks() {
 const auth = vi.hoisted(() => ({
   configuration: vi.fn(),
   createRuntime: vi.fn(),
-  finishRedirect: vi.fn(),
 }));
 vi.mock("./auth.ts", async (original) => {
   const actual = await original<typeof import("./auth.ts")>();
   auth.configuration.mockImplementation(actual.configuration);
   auth.createRuntime.mockImplementation(actual.createRuntime);
-  auth.finishRedirect.mockImplementation(actual.finishRedirect);
   return { ...actual, ...auth };
 });
 
@@ -95,7 +93,6 @@ describe("public documentation", () => {
       expect(element.querySelector(".sp-theme[data-appearance=dark]")).not.toBeNull();
       expect(auth.configuration).not.toHaveBeenCalled();
       expect(auth.createRuntime).not.toHaveBeenCalled();
-      expect(auth.finishRedirect).not.toHaveBeenCalled();
       expect(requests).not.toHaveBeenCalled();
     } finally {
       requests.mockRestore();

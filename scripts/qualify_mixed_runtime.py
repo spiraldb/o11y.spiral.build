@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import http.client
 import importlib.util
@@ -443,6 +444,7 @@ def run(args):
             O11Y_BIND=f"127.0.0.1:{runtime_port}",
             O11Y_APP_CLIENT_ID=first["resources"]["application_id"],
             O11Y_PUBLIC_ORIGIN=origin,
+            O11Y_BROWSER_COOKIE_KEY=base64.b64encode(secrets.token_bytes(64)).decode("ascii"),
             O11Y_APP_JWK_FILE=str(private / "app-private.json"),
         )
         toggle = private / "reject-publication"

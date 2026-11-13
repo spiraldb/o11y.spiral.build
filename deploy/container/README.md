@@ -26,9 +26,7 @@ docker buildx build --load --platform linux/arm64 \
 
 docker buildx build --load --platform linux/arm64 \
   --build-arg VITE_SPIRAL_CLIENT_ID=client_YOUR_PUBLIC_APP_ID \
-  --build-arg VITE_SPIRAL_API_URL=https://api.spiraldb.dev \
   --build-arg VITE_SPIRAL_AUTH_URL=https://auth.spiraldb.com \
-  --build-arg VITE_SPIRAL_RESOURCE_URL=https://api.spiraldb.dev \
   --build-arg VITE_O11Y_ORIGIN=https://YOUR_APP_ORIGIN \
   -f deploy/container/web.Dockerfile -t o11y-web:local .
 ```
@@ -50,10 +48,7 @@ other dependencies. The tested graph needs no protoc, flatc, FFmpeg or CUDA inst
 The UI uses Node 24.14.1, npm 11.11.0, `npm ci`, typecheck, and Vite build. Browser settings are
 public build arguments compiled into JavaScript. Rebuild the UI to change them. Do not pass
 JWKs, bearer tokens, database DSNs or private environment files as build arguments. An omitted
-client ID produces the existing explicit "setup needed" screen. An omitted resource URL uses
-the browser SDK configuration's API URL default. Supply the actual stack resource audience
-when its grants differ. Register `/oauth/callback` and the UI's allowed CORS origin on the
-Spiral Application; the callback is a public SPA route, not an app token endpoint.
+client ID produces the existing explicit "setup needed" screen. Register `/oauth/cookie/callback` on the confidential managed Application and supply the browser sealing key to the backend.
 
 Base image **index digests** and package/source locks are pinned in the Dockerfiles. Debian
 APT package indexes remain live, so this is a repeatable locked-source build, not a claim of
@@ -126,10 +121,9 @@ that the configured platform/DB path works.
 
 The web image uses unprivileged nginx UID/GID 101 on port 8080. Its runtime
 `O11Y_BACKEND_ORIGIN` defaults to `http://backend:8080`; that host must resolve when nginx
-starts. The operator supplies an internal backend origin if different. `/api/` and `/sinks/`
-are proxied unchanged to it, while `/oauth/callback` and other SPA paths serve `index.html`.
-Missing assets remain 404. UI and app routes therefore share the public origin; direct public
-Spiral SDK calls retain their separately configured stack origin. Configure public HTTPS,
+starts. The operator supplies an internal backend origin if different. `/oauth/cookie/`, `/api/` and `/sinks/`
+are proxied to the backend. Page routes serve `index.html` and missing assets return 404.
+Configure public HTTPS,
 external routing and the canonical app origin outside these images. This nginx configuration
 qualifies HTTP/protobuf forwarding only; it does not configure a public gRPC ingress. Public
 gRPC ingestion needs a separate TLS ingress with HTTP/2 and ALPN plus gRPC-aware proxying

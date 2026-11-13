@@ -151,18 +151,38 @@ export function fixture(
     },
     window.location.origin,
   )!;
-  const runtime = createRuntime(config, request);
+  const runtime = createRuntime(config, async (input, init) => {
+    if (new URL(String(input)).pathname === "/api/browser/session") {
+      if (initial.status !== "signed-in")
+        return new Response(null, { status: 401 });
+      const expiry = String(Math.floor(initial.expiresAt / 1000));
+      return Response.json(
+        { userId: initial.userId, organizationId: initial.organizationId, expiresAt: expiry },
+        { headers: {
+          "x-o11y-session": "test-binding",
+          "x-o11y-access-expiry": expiry,
+          "x-o11y-session-expiry": expiry,
+        } },
+      );
+    }
+    return request(input, init);
+  });
   created.push(runtime);
   let state = initial;
   const listeners = new Set<() => void>();
-  vi.spyOn(runtime.auth, "getState").mockImplementation(() => state);
+  const restoring: AuthState = { status: "restoring" };
+  let ready = false;
+  void runtime.auth.restoreSession().then(() => {
+    ready = true;
+    listeners.forEach((listener) => listener());
+  });
+  vi.spyOn(runtime.auth, "getState").mockImplementation(() =>
+    !ready && state.status === "signed-in" ? restoring : state,
+  );
   vi.spyOn(runtime.auth, "subscribe").mockImplementation((listener) => {
     listeners.add(listener);
     return () => listeners.delete(listener);
   });
-  vi.spyOn(runtime.auth, "getAccessToken").mockImplementation(async () =>
-    state.status === "signed-in" ? "delegated-user-token" : undefined,
-  );
   const emit = (next: AuthState) => {
     state = next;
     listeners.forEach((listener) => listener());

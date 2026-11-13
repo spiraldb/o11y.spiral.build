@@ -40,16 +40,10 @@ upstream capability. Secret values are references rather than exported configura
 
 ## Authority
 
-The default browser configuration uses the public TypeScript SDK BrowserAuth authorization-code + PKCE flow,
-with access tokens in memory and refresh state in session storage. The app API acts as a
-restricted delegated-platform proxy: verify the expected Application/client and current user
-through the public credential verification API, discover its real installation, and use that
-same delegated credential for platform operations. No separate BFF session/refresh store is
-needed for the initial app. App-audience identity tokens cannot be forwarded as platform
-credentials. This implementation choice preserves the original authority boundary while
-reusing the tested platform OAuth client.
-
-An opt-in confidential OAuth configuration keeps the access credential and rotating grant in sealed HttpOnly cookies with a fixed seven-day session deadline. Same-origin browser tabs serialize renewal and sign-out. The server decrypts the cookie for each request. This mode uses the same delegated verification and requires no session table. [Web session configuration](apps/web/README.md#seven-day-httponly-cookie-sessions)
+The web client uses confidential OAuth with PKCE. The backend verifies the expected Application,
+current user and installation, and forwards the same delegated access credential for interactive
+platform calls. Sealed HttpOnly cookies hold the access credential and rotating grant for up to
+seven days from sign-in. Browser tabs coordinate renewal and logout. [Web session configuration](apps/web/README.md#seven-day-httponly-cookie-sessions)
 
 Interactive requests use delegated user authority intersected with the active installation.
 Collectors use short-lived exact sink-audience Workload credentials, checked against the sink's

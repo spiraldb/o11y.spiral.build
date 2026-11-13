@@ -191,9 +191,7 @@ it("uses generated delegated requests and retains duplicates, exact raw values a
   expect(body.metricName).toBe("requests");
   expect(body.seriesKey).toBeUndefined();
   expect(body.limit).toBe(200);
-  expect(new Headers(call[1]?.headers).get("authorization")).toBe(
-    "Bearer delegated-user-token",
-  );
+  expect(new Headers(call[1]?.headers).get("x-o11y-session")).toBe("test-binding");
 });
 
 it("never plots NO_RECORDED_VALUE even when its ignored numeric payload is present", () => {

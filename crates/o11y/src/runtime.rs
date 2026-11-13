@@ -852,6 +852,14 @@ async fn build_with_http(
     config: RuntimeConfig,
     http: ClientWithMiddleware,
 ) -> Result<Router, RuntimeError> {
+    // Background workers share RuntimeConfig but never serve browser sessions.
+    let (origin, key) = config.cookie.as_ref().ok_or(RuntimeError::Configuration)?;
+    let browser = browser_session::Sessions::new(
+        origin.clone(),
+        key.clone(),
+        &config,
+        &config.application_key.read()?,
+    )?;
     let buffer = match config.pubsub.as_ref() {
         None => None,
         Some(pubsub) => {
@@ -877,18 +885,6 @@ async fn build_with_http(
         Some(config.scandal.clone()),
     )
     .map_err(|_| RuntimeError::Configuration)?;
-    let browser = config
-        .cookie
-        .as_ref()
-        .map(|(origin, key)| {
-            browser_session::Sessions::new(
-                origin.clone(),
-                key.clone(),
-                &config,
-                &config.application_key.read()?,
-            )
-        })
-        .transpose()?;
     let producer = ProducerAuthenticator::new(
         &config.origin,
         AppTokenVerifier::new(http, &config.origin, config.auth),
@@ -902,10 +898,7 @@ async fn build_with_http(
             control.with_query_host(QueryHost::new(path).map_err(|_| RuntimeError::Configuration)?);
     }
     let api = api_router(Arc::new(control));
-    let api = bounded_api(match browser {
-        Some(session) => session.router(api),
-        None => api,
-    });
+    let api = bounded_api(browser.router(api));
     let publisher = DynamicPublisher { directory, clients };
     let intake = intake_router(
         producer,

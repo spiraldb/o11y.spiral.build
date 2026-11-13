@@ -91,6 +91,5 @@ Tests sign real RS256 and ES256 JWTs with aws-lc-rs and serve local OIDC/JWKS
 HTTP fixtures through the actual SDK verifier. Repository and trait-provider
 doubles establish adapter semantics; the live provider tests exercise actual
 generated SDK clients against local HTTP fixtures. Neither establishes deployed
-service or native installation qualification. Browser OAuth callbacks are owned by
-the public SDK. Deployed delegated-user qualification remains Task #5 work. No SPA auth provider or fake
+service or native installation qualification. The o11y HTTP host owns the browser OAuth callback. Deployed delegated-user qualification remains Task #5 work. No SPA auth provider or fake
 working login is mounted. No GCP deployment or external notification is made.

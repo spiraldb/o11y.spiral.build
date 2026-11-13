@@ -25,8 +25,8 @@ tenant operations fail closed. The separate web app needs a registered Applicati
 Authenticated intake also shares configurable process-local input byte-rate budgets across
 signals/transports; attempted bytes and retryable pressure are separate from billable usage.
 
-The browser uses released public `@spiraldb/sdk` BrowserAuth and `@spiraldb/react` components
-for sign-in, installation setup, Project selection, sink management, log/trace exploration and
+The browser signs in through the Rust OAuth callback and uses same-origin HttpOnly cookies.
+It uses the public `@spiraldb/sdk` and `@spiraldb/react` components for installation setup, Project selection, sink management, log/trace exploration and
 raw metric observations. The raw chart uses the public ScatterPlot; evaluated ranges use
 TimeSeriesView/Plot. Metrics views load only for an enabled metrics sink. App-owned requests use the generated `@o11y/api` client and the same delegated user credential.
 Interactive requests never use the broader background installation credential.

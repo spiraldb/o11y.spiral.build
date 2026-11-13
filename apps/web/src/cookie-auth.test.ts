@@ -42,7 +42,6 @@ it("restores the sealed session and sends only the tab binding through both gene
   });
   const config = configuration(
     {
-      VITE_O11Y_COOKIE_SESSION: "1",
       VITE_SPIRAL_CLIENT_ID: "client_test",
       VITE_O11Y_ORIGIN: "https://o11y.example",
     },
@@ -52,7 +51,7 @@ it("restores the sealed session and sends only the tab binding through both gene
   sessionStorage.setItem(legacy, "old-session");
   const runtime = createRuntime(config, calls);
   expect(runtime.auth).toBeInstanceOf(CookieAuth);
-  opened.push(runtime.auth as CookieAuth);
+  opened.push(runtime.auth);
   await vi.waitFor(() =>
     expect(runtime.auth.getState()).toEqual({
       status: "signed-in",

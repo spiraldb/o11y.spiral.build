@@ -8,10 +8,7 @@ COPY packages/api packages/api
 RUN npm ci
 # These are public browser configuration, never credentials. They are compiled into JS.
 ARG VITE_SPIRAL_CLIENT_ID
-ARG VITE_SPIRAL_API_URL=https://api.spiraldb.dev
 ARG VITE_SPIRAL_AUTH_URL=https://auth.spiraldb.com
-ARG VITE_SPIRAL_RESOURCE_URL
-ARG VITE_O11Y_COOKIE_SESSION
 ARG VITE_O11Y_ORIGIN
 RUN npm run typecheck && npm run build
 

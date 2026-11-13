@@ -110,9 +110,7 @@ it("discovers only on request and prepares raw/range forms without executing the
     serviceName: " checkout_%\\ ",
     limit: 100,
   });
-  expect(new Headers(call[1]?.headers).get("Authorization")).toBe(
-    "Bearer delegated-user-token",
-  );
+  expect(new Headers(call[1]?.headers).get("x-o11y-session")).toBe("test-binding");
   fireEvent.click(
     screen.getByRole("button", {
       name: `Use metric ${discovery.definitions[0].metricName}`,

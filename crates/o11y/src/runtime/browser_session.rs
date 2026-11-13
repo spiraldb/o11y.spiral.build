@@ -1,4 +1,4 @@
-//! Optional confidential OAuth transport for same-origin browser requests.
+//! Confidential OAuth transport for same-origin browser requests.
 mod cookies;
 mod oauth;
 

@@ -48,9 +48,7 @@ describe("sink and logs workspace", () => {
     const call = f.request.mock.calls.find(([input]) =>
       String(input).endsWith("/logs/search"),
     )!;
-    expect(new Headers(call[1]?.headers).get("authorization")).toBe(
-      "Bearer delegated-user-token",
-    );
+    expect(new Headers(call[1]?.headers).get("x-o11y-session")).toBe("test-binding");
     expect(JSON.parse(String(call[1]?.body)).limit).toBe(2_000);
   });
 

@@ -9,14 +9,14 @@ o11y configuration and state.
 
 1. Pick the GCP service name and canonical HTTPS origin. Use the same origin for the
    browser build, backend and Spiral Application registration. Register
-   `<origin>/oauth/callback` and allow the origin in the Application's CORS configuration.
+   `<origin>/oauth/cookie/callback` on the confidential managed Application. Deploy Authn support for signed user code exchange and refresh before rolling out the o11y image pair.
    Use a dedicated Application key and a dedicated PostgreSQL database.
 2. Build the two Linux/amd64 images from one commit with the
    [container build instructions](../container/README.md), including the public browser
    settings below. Run the paired smoke test and push the images to the selected Artifact
    Registry repository. Use the resolved image digests for the first revision.
 3. Create the Cloud Run service with the runtime settings below. Give the runtime service
-   account Secret Manager access on the two secrets and Cloud SQL Client access where
+   account Secret Manager access on the backend secrets and Cloud SQL Client access where
    required. For Cloud SQL, enable its Admin API. Use the managed socket mounted on
    `backend` or configure the loopback Auth Proxy described below.
    [Connect Cloud Run to Cloud SQL](https://docs.cloud.google.com/sql/docs/postgres/connect-run).
@@ -37,8 +37,8 @@ separate Pub/Sub gate in the [o11y epic](https://github.com/spiraldb/o11y.spiral
 | Ingress container | `web` on port `8080`, dependent on `backend` |
 | Web backend address | `O11Y_BACKEND_ORIGIN=http://127.0.0.1:8081` |
 | Sidecar | `backend`, with `O11Y_BIND=0.0.0.0:8081` and an HTTP startup probe on port `8081` at `/api/readiness` |
-| Spiral configuration | `O11Y_APP_CLIENT_ID`, `O11Y_PUBLIC_ORIGIN`, `O11Y_PLATFORM_API_URL` and `O11Y_PLATFORM_AUTH_URL` matching the browser build. Set `O11Y_SCANDAL_URL` if the stack uses a different query endpoint. |
-| Backend secrets | Pinned Secret Manager versions for `O11Y_APP_JWK_JSON` and `O11Y_DATABASE_URL` |
+| Spiral configuration | `O11Y_APP_CLIENT_ID`, `O11Y_PUBLIC_ORIGIN`, `O11Y_PLATFORM_API_URL` (delegated resource) and `O11Y_PLATFORM_AUTH_URL` (issuer, also displayed in Collector setup). Set `O11Y_SCANDAL_URL` if the stack uses a different query endpoint. |
+| Backend secrets | Pinned Secret Manager versions for `O11Y_APP_JWK_JSON`, `O11Y_BROWSER_COOKIE_KEY` (64 random bytes, standard base64) and `O11Y_DATABASE_URL` |
 | Database transport | Set `host=/cloudsql/PROJECT:REGION:INSTANCE` for the managed socket or `host=127.0.0.1 port=5432` for the proxy. Store the database name, user and password with it in the DSN secret. Both connectors encrypt the remote connection. |
 | Database startup | `O11Y_DATABASE_MIGRATIONS=verify` after initialization |
 
@@ -74,11 +74,11 @@ Create a `gcp` GitHub environment restricted to `develop`, then set these enviro
 | `GCP_WORKLOAD_IDENTITY_PROVIDER` | Full `projects/NUMBER/locations/global/workloadIdentityPools/POOL/providers/PROVIDER` resource |
 | `GCP_DEPLOY_SERVICE_ACCOUNT` | Dedicated deploy service account email |
 | `O11Y_PUBLIC_ORIGIN`, `O11Y_APP_CLIENT_ID` | The public HTTPS origin and Application ID |
-| `O11Y_PLATFORM_API_URL`, `O11Y_PLATFORM_AUTH_URL`, `O11Y_PLATFORM_RESOURCE_URL` | Public API URL, auth issuer and stack resource audience compiled into the web image |
+| `O11Y_PLATFORM_AUTH_URL` | Public auth issuer used in Collector setup instructions |
 
 `SPIRAL_SOURCE_READ_TOKEN` must be accessible to the workflow while it builds against the
 pinned Spiral source. The GitHub environment variables are public configuration. Keep the
-database DSN and Application signing key in Secret Manager.
+database DSN, Application signing key and browser cookie sealing key in Secret Manager.
 
 Federate GitHub's OIDC issuer `https://token.actions.githubusercontent.com`. Map
 `google.subject=assertion.sub` and `attribute.repository_id=assertion.repository_id`.
