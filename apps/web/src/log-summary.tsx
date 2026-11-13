@@ -474,14 +474,14 @@ export function LogFacets({
       {summary.httpStatusCodes ? <section>
         <h3>HTTP status</h3>
         <FacetValues
-          values={summary.httpStatusCodes.values.map((item) => ({
-            ...facetLabel(item.statusCode == null ? null : item.statusCode),
-            value: item.statusCode ?? null,
-            count: n(item.count),
-          }))}
-          otherCount={n(summary.httpStatusCodes.otherCount)}
-          complete={summary.httpStatusCodes.complete}
-          matched={matched}
+          facet={{
+            values: summary.httpStatusCodes.values.map((item) => ({
+              value: item.statusCode ?? null,
+              count: item.count,
+            })),
+            otherCount: summary.httpStatusCodes.otherCount,
+            complete: summary.httpStatusCodes.complete,
+          }}
           selected={httpStatusCode}
           onSelect={onHttpStatus}
         />

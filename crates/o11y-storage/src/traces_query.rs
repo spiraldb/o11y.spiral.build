@@ -1,4 +1,5 @@
 //! Native filtered spans reads over one immutable Table version, with no assembly/completion claim.
+use crate::VortexExpressionExt;
 use std::time::Instant;
 
 use arrow_array::{

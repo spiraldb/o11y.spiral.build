@@ -1,4 +1,5 @@
 //! Bounded raw-point selection. No aggregation, deduplication, PromQL or completeness claim.
+use crate::VortexExpressionExt;
 use crate::{StorageError, storage_error};
 use arrow_array::{
     Array, BinaryArray, BooleanArray, Float64Array, Int32Array, Int64Array, RecordBatch,

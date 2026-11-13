@@ -9,6 +9,7 @@
 //! batch option: a received Arrow batch/transport allocation can exceed protobuf budgets before
 //! cells are inspected. Limits are query-input/accounting bounds, not a hard RSS ceiling.
 
+use crate::VortexExpressionExt;
 use std::collections::HashSet;
 use std::mem::size_of;
 use std::time::Instant;

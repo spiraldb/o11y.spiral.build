@@ -4,6 +4,9 @@
 //! success means the Table append and Catalog publish returned successfully. Ambiguous failures
 //! may produce duplicate logs when the caller retries. The host owns admission and retries.
 
+mod expression;
+pub use expression::VortexExpressionExt;
+
 mod http_columns;
 pub use http_columns::{
     HTTP_METHOD_COLUMN, HTTP_STATUS_COLUMN, ensure_http_log_columns, http_log_column_definitions,
@@ -178,7 +181,8 @@ impl SpiralLogsWriter {
             .schema_definition()
             .await
             .map_err(storage_error)?
-            .input_schema();
+            .input_schema()
+            .map_err(storage_error)?;
         let batch = project_resource_columns(
             writes.iter().map(|write| write.logs),
             batch,
@@ -232,3 +236,6 @@ fn storage_error(error: SdkError) -> StorageError {
         _ => StorageError::Unavailable,
     }
 }
+
+#[cfg(test)]
+mod schema_fixture;

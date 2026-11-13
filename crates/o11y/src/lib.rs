@@ -282,3 +282,6 @@ mod tests {
 
 #[cfg(test)]
 mod testing;
+
+#[cfg(test)]
+mod schema_fixture;

@@ -1,6 +1,6 @@
 //! App-owned HTTP semantics expressed as generic protobuf Derived Columns.
-use spiral::api::scandal::{DerivedColumnDefinition, SchemaDefinitionRequest};
-use spiral::{Expression, NamedExpression, ScanOptions, Table};
+use crate::VortexExpressionExt;
+use spiral::{Expression, NamedExpression, Table};
 use vortex_array::dtype::Nullability;
 use vortex_array::expr::{col, lit};
 use vortex_array::scalar::Scalar;
@@ -65,25 +65,15 @@ pub async fn ensure_http_log_columns(table: &Table) -> Result<Table, StorageErro
 pub(crate) async fn validate_http_log_column_definitions(
     table: &Table,
 ) -> Result<(), StorageError> {
-    let expected_derived_columns = http_log_column_definitions()?
+    let expected = http_log_column_definitions()?
         .into_iter()
-        .map(|(name, expression)| DerivedColumnDefinition { name, expression })
+        .map(|(name, expression)| NamedExpression::new(name, expression))
         .collect();
-    let scan = table
-        .scan(ScanOptions {
-            limit: Some(0),
-            schema_definition: Some(SchemaDefinitionRequest {
-                expected_derived_columns,
-            }),
-            ..Default::default()
-        })
+    let missing = table
+        .validate_derived_columns(expected)
         .await
         .map_err(storage_error)?;
-    if !scan.derived_columns().is_some_and(|names| {
-        [HTTP_METHOD_COLUMN, HTTP_STATUS_COLUMN]
-            .iter()
-            .all(|name| names.iter().any(|present| present == name))
-    }) {
+    if !missing.is_empty() {
         return Err(StorageError::Unavailable);
     }
     Ok(())

@@ -7,8 +7,8 @@ use spiral::api::catalog::objects::{
     CatalogError, OperationReceipt, Publication, PublishOperationRequest, PublishOperationResponse,
 };
 use spiral::api::scandal::objects::{
-    ArrowSchema, FinalizeWriteRequest, PlanScanRequest, PreparedWriteReceipt, ScanInfo, ScanPlan,
-    SchemaChange as WireSchemaChange, WriteBase,
+    ArrowSchema, DescribeTableRequest, FinalizeWriteRequest, PlanScanRequest, PreparedWriteReceipt,
+    ScanInfo, ScanPlan, SchemaChange as WireSchemaChange, WriteBase,
 };
 use spiral::api::tables::objects::{
     CreateVersionResponse, SecretToken, SignedAccess, StorageAccess, StorageBinding, StorageMode,
@@ -34,7 +34,11 @@ fn column_schema() -> SchemaRef {
     )));
     Arc::new(Schema::new(fields))
 }
-async fn schemas(fixture: &Fixture, original: SchemaRef, next: Option<(Uuid, SchemaRef)>) {
+pub(super) async fn schemas(
+    fixture: &Fixture,
+    original: SchemaRef,
+    next: Option<(Uuid, SchemaRef)>,
+) {
     // The public SDK narrows the same caller into a ScanDAL capability. This is not an
     // installation credential and the control-plane requests retain the original bearer.
     Mock::given(method("POST"))
@@ -64,6 +68,27 @@ async fn schemas(fixture: &Fixture, original: SchemaRef, next: Option<(Uuid, Sch
         }))
         .mount(&fixture.platform)
         .await;
+    let original_description = original.clone();
+    let next_description = next.clone();
+    Mock::given(method("POST"))
+        .and(path("/tables/describe"))
+        .respond_with(move |request: &MockRequest| {
+            let request: DescribeTableRequest = serde_json::from_slice(&request.body).unwrap();
+            let schema = if request.table.version_id == base {
+                &original_description
+            } else {
+                let (version, schema) = next_description
+                    .as_ref()
+                    .expect("unexpected version description");
+                assert_eq!(request.table.version_id, *version);
+                schema
+            };
+            ResponseTemplate::new(200)
+                .set_body_json(crate::schema_fixture::table_description(schema, &[]))
+        })
+        .with_priority(2)
+        .mount(&fixture.platform)
+        .await;
     Mock::given(method("POST"))
         .and(path("/scans/plan"))
         .respond_with(move |request: &MockRequest| {
@@ -77,7 +102,6 @@ async fn schemas(fixture: &Fixture, original: SchemaRef, next: Option<(Uuid, Sch
             };
             ResponseTemplate::new(200).set_body_json(ScanPlan {
                 info: ScanInfo {
-                    derived_columns: Some(vec![]),
                     filter_clauses: vec![],
                     final_schema: None,
                     schema: ArrowSchema::from_schema(schema).unwrap(),
@@ -89,7 +113,7 @@ async fn schemas(fixture: &Fixture, original: SchemaRef, next: Option<(Uuid, Sch
                 splits: vec![],
             })
         })
-        .with_priority(1)
+        .with_priority(2)
         .mount(&fixture.platform)
         .await;
 }
@@ -769,18 +793,16 @@ async fn log_search_returns_retained_mapping_with_one_metadata_request_and_one_d
         .iter()
         .filter(|r| r.url.path() == "/scans/plan")
         .collect();
-    assert_eq!(
-        plans.len(),
-        2,
-        "one schema capability request and one data scan"
-    );
-    let metadata: PlanScanRequest = serde_json::from_slice(&plans[0].body).unwrap();
-    assert_eq!(metadata.scan.limit.map(u64::from), Some(0));
-    assert!(metadata.scan.schema_definition.is_some());
-    assert!(metadata.scan.columns.is_none());
-    let plan: PlanScanRequest = serde_json::from_slice(&plans[1].body).unwrap();
+    assert_eq!(plans.len(), 1, "one data scan after a schema description");
+    let descriptions: Vec<_> = requests[before..]
+        .iter()
+        .filter(|r| r.url.path() == "/tables/describe")
+        .collect();
+    assert_eq!(descriptions.len(), 1);
+    let metadata: DescribeTableRequest = serde_json::from_slice(&descriptions[0].body).unwrap();
+    assert_eq!(metadata.table.version_id, fixture.versions[1]);
+    let plan: PlanScanRequest = serde_json::from_slice(&plans[0].body).unwrap();
     assert_eq!(plan.scan.limit.map(u64::from), Some(2));
-    assert!(plan.scan.schema_definition.is_none());
     assert!(
         plan.scan
             .columns
@@ -837,6 +859,13 @@ async fn log_search_refuses_missing_or_incompatible_configured_fields_even_witho
                 .iter()
                 .filter(|r| r.url.path() == "/scans/plan")
                 .count(),
+            0
+        );
+        assert_eq!(
+            requests
+                .iter()
+                .filter(|r| r.url.path() == "/tables/describe")
+                .count(),
             1
         );
         assert_eq!(writes(&requests), 0);
@@ -861,6 +890,7 @@ async fn log_search_refuses_missing_or_incompatible_configured_fields_even_witho
                             trace_id: None,
                             span_id: None,
                             bucket_count: None,
+                            exclude_own_facet_filter: None,
                         }
                     )
                     .await
@@ -874,12 +904,16 @@ async fn log_search_refuses_missing_or_incompatible_configured_fields_even_witho
             .collect::<Vec<_>>();
         assert_eq!(
             plans.len(),
-            1,
+            0,
             "invalid configuration must not plan summary data scans"
         );
-        let plan: PlanScanRequest = serde_json::from_slice(&plans[0].body).unwrap();
-        assert_eq!(plan.scan.limit.map(u64::from), Some(0));
-        assert!(plan.scan.schema_definition.is_some());
+        assert_eq!(
+            requests[before_summary..]
+                .iter()
+                .filter(|r| r.url.path() == "/tables/describe")
+                .count(),
+            1
+        );
         assert_eq!(writes(&requests), 0);
     }
 }

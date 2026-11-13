@@ -1,6 +1,7 @@
 use arrow_array::{BinaryArray, StringArray, UInt64Array};
 use futures::{StreamExt, TryStreamExt, stream};
 use o11y_api::objects::GetLogOtlpRequest;
+use o11y_storage::VortexExpressionExt;
 use o11y_telemetry::otlp::{
     common::v1::{AnyValue, any_value::Value},
     logs::v1::LogRecord,
@@ -189,7 +190,6 @@ async fn log_otlp_reads_only_the_requested_row_in_a_retained_catalog_snapshot() 
     let batch = detail_batch();
     let plan = ScanPlan {
         info: ScanInfo {
-            derived_columns: None,
             filter_clauses: vec![],
             final_schema: None,
             schema: ArrowSchema::from_schema(batch.schema_ref()).unwrap(),

@@ -1,5 +1,6 @@
 //! Opt-in real-service test. Only run against an explicitly owned disposable fixture Project.
 //! Uses a registered app JWK and renewable installation tokens, never ambient/user tokens.
+use o11y_storage::VortexExpressionExt;
 use std::env;
 use std::fs;
 use std::time::{Duration, Instant};

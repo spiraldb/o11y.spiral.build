@@ -1,3 +1,4 @@
+use crate::expression::testing::DecodeExpression;
 use std::time::Duration;
 
 use arrow_array::{
@@ -140,7 +141,7 @@ fn actual_public_expression_kernels_enforce_time_service_and_severity_before_lim
     .unwrap()
     .into_array();
     let session = VortexSession::empty();
-    let expression = options.filter.unwrap().to_vortex(&session).unwrap();
+    let expression = options.filter.unwrap().to_vortex(&session);
     let mut ctx = session.create_execution_ctx();
     let actual = array
         .apply(&expression)
@@ -380,7 +381,7 @@ fn correlated_selection(batch: &RecordBatch, request: &SearchLogsRequest) -> Rec
         .arrow()
         .from_arrow_record_batch(batch.clone(), schema.as_ref())
         .unwrap();
-    let filter = options.filter.unwrap().to_vortex(&session).unwrap();
+    let filter = options.filter.unwrap().to_vortex(&session);
     let matches = native
         .clone()
         .apply(&filter)
@@ -1053,7 +1054,7 @@ fn http_predicates_use_native_columns_before_the_scan_limit() {
     .into_array();
     let session = VortexSession::empty();
     let matched = array
-        .apply(&options.filter.unwrap().to_vortex(&session).unwrap())
+        .apply(&options.filter.unwrap().to_vortex(&session))
         .unwrap()
         .execute::<BoolArray>(&mut session.create_execution_ctx())
         .unwrap();
@@ -1073,11 +1074,12 @@ fn legacy_schema_keeps_ordinary_queries_and_distinguishes_unconfigured_http() {
                 .collect::<Vec<_>>(),
         )
         .unwrap();
-    let description = TableSchema {
-        schema: legacy.schema(),
-        derived_columns: vec![],
-    };
-    assert!(!http_columns_available(&description));
+    let description = TableSchema::from_proto(crate::schema_fixture::table_schema(
+        legacy.schema().as_ref(),
+        &[],
+    ))
+    .unwrap();
+    assert!(!http_columns_available(&description).unwrap());
     let options = scan_options(&request(), &sink(), &[], false).unwrap();
     assert!(
         !options
@@ -1098,14 +1100,16 @@ fn legacy_schema_keeps_ordinary_queries_and_distinguishes_unconfigured_http() {
         validate_http_filters(&filtered, false),
         Err(DomainError::Invalid)
     );
-    let declared = TableSchema {
-        schema: source.schema(),
-        derived_columns: vec![HTTP_METHOD_COLUMN.into(), HTTP_STATUS_COLUMN.into()],
-    };
-    assert!(http_columns_available(&declared));
-    let stored_collision = TableSchema {
-        schema: source.schema(),
-        derived_columns: vec![],
-    };
-    assert!(!http_columns_available(&stored_collision));
+    let declared = TableSchema::from_proto(crate::schema_fixture::table_schema(
+        source.schema().as_ref(),
+        &[HTTP_METHOD_COLUMN, HTTP_STATUS_COLUMN],
+    ))
+    .unwrap();
+    assert!(http_columns_available(&declared).unwrap());
+    let stored_collision = TableSchema::from_proto(crate::schema_fixture::table_schema(
+        source.schema().as_ref(),
+        &[],
+    ))
+    .unwrap();
+    assert!(!http_columns_available(&stored_collision).unwrap());
 }

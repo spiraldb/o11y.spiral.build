@@ -363,7 +363,20 @@ impl ControlPlane {
         if named.sink.snapshot.reference.revision != request.expected_revision {
             return Err(O11yError::Conflict {});
         }
-        self.reconcile_http_columns(&context, &named).await?;
+        let old_producers = &named.sink.snapshot.allowed_producer_ids;
+        let has_no_producer_additions = request
+            .allowed_producer_ids
+            .iter()
+            .all(|producer| old_producers.iter().any(|old| old.as_ref() == producer));
+        let restricts_admission = has_no_producer_additions
+            && (lifecycle == SinkLifecycle::Suspended
+                || (named.sink.lifecycle == SinkLifecycle::Active
+                    && request.allowed_producer_ids.len() < old_producers.len()));
+        // A suspension or producer removal must remain available during a storage outage.
+        // Reactivation and any producer addition still require ordinary schema reconciliation.
+        if !restricts_admission {
+            self.reconcile_http_columns(&context, &named).await?;
+        }
         named.name = request.name;
         named.sink.snapshot.allowed_producer_ids = request
             .allowed_producer_ids

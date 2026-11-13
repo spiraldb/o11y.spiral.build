@@ -1,10 +1,11 @@
 //! Log counts for the explorer's volume chart and value facets. Each grouped scan applies
 //! native search predicates to the same authorized Table version. In the explorer, a field's
 //! own selection is omitted from its counts so alternative values remain visible.
+use crate::VortexExpressionExt;
 use arrow_array::{BooleanArray, StringViewArray, UInt8Array};
 use spiral::Table;
-use spiral::case_when;
 use spiral::emit::{Aggregate, Emit, OTHER_COLUMN, ROWS_COLUMN};
+use vortex_array::expr::nested_case_when;
 use vortex_array::expr::{Expression as VortexExpression, binary, lt_eq};
 use vortex_array::scalar_fn::fns::operators::Operator;
 
@@ -190,8 +191,8 @@ impl SpiralLogsSearcher {
         // Membership is checked only after the delegated read and exact Table identity check.
         validate_filter_membership(&request.resource_filters, &self.resource_promotions)?;
         let description = table.schema_definition().await.map_err(query_error)?;
-        validate_resource_schema(description.schema.as_ref(), &self.resource_promotions)?;
-        let http_columns_available = http_columns_available(&description);
+        validate_query_schema(&description, &self.resource_promotions)?;
+        let http_columns_available = http_columns_available(&description)?;
         validate_http_definitions_if_configured(&table, http_columns_available).await?;
         validate_http_filters(&request.filter(), http_columns_available)?;
         let http_status = async {
@@ -287,9 +288,8 @@ fn volume_scan_options(
 /// The record's bucket: the log time used for window filtering (nonzero event time, then
 /// observed time, then ingestion time), as whole bucket widths from the window start.
 fn bucket_index(request: &SummarizeLogsRequest) -> Result<VortexExpression, DomainError> {
-    let invalid = |_| DomainError::Invalid;
     let start = request.start_time_unix_nanos;
-    let time = case_when(
+    let time = nested_case_when(
         vec![
             (gt(col("time_unix_nano"), lit(0_u64)), col("time_unix_nano")),
             (
@@ -298,12 +298,10 @@ fn bucket_index(request: &SummarizeLogsRequest) -> Result<VortexExpression, Doma
             ),
         ],
         Some(col("ingested_at_unix_nano")),
-    )
-    .map_err(invalid)?;
+    );
     // The filter admits only records in the window. Clamping keeps the subtraction defined
     // for any row the projection might see before the filter applies.
-    let from_start =
-        case_when(vec![(lt(time.clone(), lit(start)), lit(start))], Some(time)).map_err(invalid)?;
+    let from_start = nested_case_when(vec![(lt(time.clone(), lit(start)), lit(start))], Some(time));
     Ok(binary(
         Operator::Div,
         binary(Operator::Sub, from_start, lit(start)),
@@ -323,7 +321,7 @@ fn severity_band() -> Result<VortexExpression, DomainError> {
             )
         })
         .collect();
-    case_when(branches, Some(lit(0_u8))).map_err(|_| DomainError::Invalid)
+    Ok(nested_case_when(branches, Some(lit(0_u8))))
 }
 
 fn volume_counts(

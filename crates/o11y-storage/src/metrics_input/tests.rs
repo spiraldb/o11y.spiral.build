@@ -1,4 +1,5 @@
 use super::*;
+use crate::expression::testing::DecodeExpression;
 use crate::metrics_projection::tests::{export, fixture, snapshot};
 use crate::project_metrics;
 use arrow_array::StructArray as ArrowStructArray;
@@ -392,7 +393,7 @@ fn native_name_sink_and_end_time_kernels_precede_n_plus_one_limits() {
         .unwrap();
         assert_eq!(options.limit, Some(if metadata { 8 } else { 3 }));
         assert_eq!(options.batch_rows, Some(128));
-        let filter = options.filter.unwrap().to_vortex(&session).unwrap();
+        let filter = options.filter.unwrap().to_vortex(&session);
         let actual = rows
             .clone()
             .apply(&filter)
@@ -536,7 +537,7 @@ fn native_selection(
         .arrow()
         .from_arrow_record_batch(batch.clone(), schema.as_ref())
         .unwrap();
-    let filter = options.filter.unwrap().to_vortex(&session).unwrap();
+    let filter = options.filter.unwrap().to_vortex(&session);
     let matches = native
         .clone()
         .apply(&filter)

@@ -1,5 +1,6 @@
 //! Opt-in local-service proof. The operator owns fixture setup, bounded fill and cleanup.
 //! Run `seed` before fill and `verify` after each bounded fill; all endpoints must be loopback.
+use o11y_storage::VortexExpressionExt;
 use std::{
     collections::BTreeMap,
     env, fs,
@@ -312,6 +313,7 @@ fn search_request() -> SearchLogsRequest {
 fn summary_request() -> SummarizeLogsRequest {
     let search = search_request();
     SummarizeLogsRequest {
+        exclude_own_facet_filter: false,
         start_time_unix_nanos: search.start_time_unix_nanos,
         end_time_unix_nanos: search.end_time_unix_nanos,
         service_name: search.service_name,

@@ -1,5 +1,6 @@
 //! Opt-in real configured-runtime proof against one explicitly owned existing fixture.
 //! Creates only the fixture's local sink row and one synthetic log; never cloud resources.
+use o11y_storage::VortexExpressionExt;
 use std::env;
 use std::fs::File;
 use std::io::Read as _;

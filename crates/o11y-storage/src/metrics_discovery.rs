@@ -2,6 +2,7 @@
 //! Filters precede row limits; only descriptor scalars are projected. Sorted output describes
 //! the observed subset, never global-first entries or a cursor. Arrow batches can allocate
 //! beyond the accounted response budget; neither physical scan bytes nor hard RSS are bounded.
+use crate::VortexExpressionExt;
 use std::{
     collections::BTreeSet,
     time::{Duration, Instant},

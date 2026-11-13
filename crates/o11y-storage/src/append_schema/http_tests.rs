@@ -16,8 +16,8 @@ use spiral::api::catalog::objects::{
     ResourceServiceId, ResourceState, VersionId,
 };
 use spiral::api::scandal::objects::{
-    AppendedFragments, ArrowSchema, FragmentReceipt, PlanScanRequest, PreparedWriteReceipt,
-    ScanInfo, ScanPlan, ScandalError,
+    AppendedFragments, DerivedColumnValidation, DescribeTableRequest, FragmentReceipt,
+    PreparedWriteReceipt, ScandalError, ValidateDerivedColumnsRequest,
 };
 use spiral::api::tables::objects::{
     CreateVersionResponse, ReadVersionResponse, SecretToken, SignedAccess, StorageAccess,
@@ -131,14 +131,10 @@ impl Fixture {
             }))
             .mount(&server)
             .await;
-        let derived_columns = if signal == Signal::Logs {
-            Some(vec![
-                HTTP_METHOD_COLUMN.into(),
-                HTTP_STATUS_COLUMN.into(),
-                "customer_computed".into(),
-            ])
+        let derived_columns: &[&str] = if signal == Signal::Logs {
+            &[HTTP_METHOD_COLUMN, HTTP_STATUS_COLUMN, "customer_computed"]
         } else {
-            None
+            &["customer_computed"]
         };
         let target = if signal == Signal::Logs {
             let mut fields = target.fields().to_vec();
@@ -149,23 +145,20 @@ impl Fixture {
             ]);
             Arc::new(Schema::new(fields))
         } else {
-            target
+            let mut fields = target.fields().to_vec();
+            fields.push(Arc::new(Field::new(
+                "customer_computed",
+                DataType::Utf8,
+                true,
+            )));
+            Arc::new(Schema::new(fields))
         };
         let plan = ResponseTemplate::new(schema_status);
         let plan = if schema_status == 200 {
-            plan.set_body_json(ScanPlan {
-                info: ScanInfo {
-                    derived_columns,
-                    filter_clauses: vec![],
-                    final_schema: None,
-                    schema: ArrowSchema::from_schema(&target).unwrap(),
-                    source_fields: None,
-                    statistics: None,
-                    write_layout: None,
-                },
-                metrics: None,
-                splits: vec![],
-            })
+            plan.set_body_json(crate::schema_fixture::table_description(
+                &target,
+                derived_columns,
+            ))
         } else {
             let error = match schema_status {
                 401 => ScandalError::Unauthenticated {
@@ -188,8 +181,17 @@ impl Fixture {
             plan.set_body_json(error.envelope(Uuid::new_v4().to_string()))
         };
         Mock::given(method("POST"))
-            .and(path("/scans/plan"))
+            .and(path("/tables/describe"))
             .respond_with(plan)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/tables/validate-derived-columns"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(DerivedColumnValidation {
+                    missing_columns: vec![],
+                }),
+            )
             .mount(&server)
             .await;
         Mock::given(method("POST"))
@@ -373,10 +375,10 @@ async fn each_writer_fetches_exact_schema_before_one_append_and_commit() {
         let requests = fixture.server.received_requests().await.unwrap();
         let schema = requests
             .iter()
-            .position(|r| r.url.path() == "/scans/plan")
+            .position(|r| r.url.path() == "/tables/describe")
             .unwrap();
-        let planned: PlanScanRequest = serde_json::from_slice(&requests[schema].body).unwrap();
-        assert_eq!(planned.scan.table.version_id, fixture.version);
+        let planned: DescribeTableRequest = serde_json::from_slice(&requests[schema].body).unwrap();
+        assert_eq!(planned.table.version_id, fixture.version);
         let append = requests
             .iter()
             .position(|r| r.url.path() == "/writes/append")
@@ -386,16 +388,19 @@ async fn each_writer_fetches_exact_schema_before_one_append_and_commit() {
             .position(|r| r.url.path().ends_with("/operations/publish"))
             .unwrap();
         assert!(schema < append && append < publish);
+        let input = StreamReader::try_new(Cursor::new(&requests[append].body), None).unwrap();
+        assert!(
+            input.schema().field_with_name("customer_computed").is_err(),
+            "computed columns are never writer input for {signal:?}"
+        );
         if signal == Signal::Logs {
-            assert_eq!(
-                planned
-                    .scan
-                    .schema_definition
-                    .unwrap()
-                    .expected_derived_columns
-                    .len(),
-                2
-            );
+            let validation = requests
+                .iter()
+                .find(|r| r.url.path() == "/tables/validate-derived-columns")
+                .unwrap();
+            let expected: ValidateDerivedColumnsRequest =
+                serde_json::from_slice(&validation.body).unwrap();
+            assert_eq!(expected.expected_derived_columns.len(), 2);
             let input = StreamReader::try_new(Cursor::new(&requests[append].body), None).unwrap();
             let schema = input.schema();
             for name in [HTTP_METHOD_COLUMN, HTTP_STATUS_COLUMN, "customer_computed"] {
@@ -409,9 +414,9 @@ async fn each_writer_fetches_exact_schema_before_one_append_and_commit() {
         assert_eq!(
             requests
                 .iter()
-                .filter(|r| r.url.path() == "/scans/plan")
+                .filter(|r| r.url.path() == "/tables/describe")
                 .count(),
-            if signal == Signal::Logs { 2 } else { 1 }
+            1
         );
         assert_eq!(
             requests
@@ -445,7 +450,7 @@ async fn schema_fetch_denial_or_failure_and_incompatible_schema_never_append_or_
             );
             let requests = fixture.server.received_requests().await.unwrap();
             assert!(
-                requests.iter().any(|r| r.url.path() == "/scans/plan"),
+                requests.iter().any(|r| r.url.path() == "/tables/describe"),
                 "paths: {:?}",
                 requests.iter().map(|r| r.url.path()).collect::<Vec<_>>()
             );
@@ -479,7 +484,7 @@ async fn temporary_schema_failure_exhausts_public_sdk_retry_without_writing() {
         Err(StorageError::Unavailable)
     );
     let requests = fixture.server.received_requests().await.unwrap();
-    assert!(requests.iter().any(|r| r.url.path() == "/scans/plan"));
+    assert!(requests.iter().any(|r| r.url.path() == "/tables/describe"));
     assert!(
         !requests.iter().any(|r| r.url.path().starts_with("/writes/")
             || r.url.path().ends_with("/operations/publish"))
@@ -528,9 +533,9 @@ async fn grouped_logs_with_configured_promotion_use_one_append_and_catalog_publi
     assert_eq!(
         requests
             .iter()
-            .filter(|r| r.url.path() == "/scans/plan")
+            .filter(|r| r.url.path() == "/tables/describe")
             .count(),
-        2
+        1
     );
     assert_eq!(
         requests
@@ -588,21 +593,9 @@ async fn grouped_logs_with_configured_promotion_use_one_append_and_catalog_publi
 
 #[tokio::test]
 async fn same_type_recipe_replacement_fails_read_validation_without_writes() {
-    struct ExpectedDefinitions;
-    impl wiremock::Match for ExpectedDefinitions {
-        fn matches(&self, request: &wiremock::Request) -> bool {
-            serde_json::from_slice::<PlanScanRequest>(&request.body).is_ok_and(|request| {
-                request
-                    .scan
-                    .schema_definition
-                    .is_some_and(|schema| !schema.expected_derived_columns.is_empty())
-            })
-        }
-    }
     let fixture = Fixture::new(Signal::Logs, logs_schema(), 200).await;
     Mock::given(method("POST"))
-        .and(path("/scans/plan"))
-        .and(ExpectedDefinitions)
+        .and(path("/tables/validate-derived-columns"))
         .respond_with(
             ResponseTemplate::new(400).set_body_json(
                 ScandalError::InvalidArgument {
@@ -628,7 +621,8 @@ async fn same_type_recipe_replacement_fails_read_validation_without_writes() {
             .schema_definition()
             .await
             .unwrap()
-            .derived_columns
+            .derived_columns()
+            .unwrap()
             .len(),
         3
     );
@@ -644,6 +638,41 @@ async fn same_type_recipe_replacement_fails_read_validation_without_writes() {
             .unwrap()
             .iter()
             .any(|request| request.url.path().starts_with("/writes/")
+                || request.url.path().ends_with("/operations/publish"))
+    );
+}
+
+#[tokio::test]
+async fn missing_expected_http_column_fails_validation_without_writes() {
+    let fixture = Fixture::new(Signal::Logs, logs_schema(), 200).await;
+    Mock::given(method("POST"))
+        .and(path("/tables/validate-derived-columns"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(DerivedColumnValidation {
+                missing_columns: vec![HTTP_STATUS_COLUMN.into()],
+            }),
+        )
+        .with_priority(1)
+        .mount(&fixture.server)
+        .await;
+    let head = fixture
+        .client
+        .project(PROJECT)
+        .unwrap()
+        .branch("main")
+        .await
+        .unwrap();
+    let table = head.table("telemetry").await.unwrap();
+    assert_eq!(
+        validate_http_log_column_definitions(&table).await,
+        Err(StorageError::Unavailable)
+    );
+    let requests = fixture.server.received_requests().await.unwrap();
+    assert!(
+        !requests
+            .iter()
+            .any(|request| request.url.path().starts_with("/writes/")
+                || request.url.path() == "/scans/plan"
                 || request.url.path().ends_with("/operations/publish"))
     );
 }

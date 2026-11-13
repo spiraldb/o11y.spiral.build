@@ -14,7 +14,10 @@ use spiral::api::catalog::objects::{
     ResolvePathRequest, ResolvePathResponse, ResourceDescriptor, ResourceId, ResourceKind,
     ResourceServiceId, ResourceState,
 };
-use spiral::api::scandal::objects::{ArrowSchema, PlanScanRequest, ScanInfo, ScanPlan};
+use spiral::api::scandal::objects::{
+    ArrowSchema, DerivedColumnValidation, ScanInfo, ScanPlan, ScandalError,
+    ValidateDerivedColumnsRequest,
+};
 use spiral::api::tables::objects::{
     ReadVersionResponse, SecretToken, SignedAccess, StorageAccess, StorageBinding, StorageMode,
 };
@@ -97,14 +100,29 @@ impl Fixture {
         ]);
         let schema = Schema::new(fields);
         Mock::given(method("POST"))
+            .and(path("/tables/describe"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(
+                crate::schema_fixture::table_description(
+                    &schema,
+                    &[HTTP_METHOD_COLUMN, HTTP_STATUS_COLUMN],
+                ),
+            ))
+            .mount(&fixture.platform)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/tables/validate-derived-columns"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(DerivedColumnValidation {
+                    missing_columns: vec![],
+                }),
+            )
+            .mount(&fixture.platform)
+            .await;
+        Mock::given(method("POST"))
             .and(path("/scans/plan"))
             .respond_with(ResponseTemplate::new(200).set_body_json(ScanPlan {
                 info: ScanInfo {
                     schema: ArrowSchema::from_schema(&schema).unwrap(),
-                    derived_columns: Some(vec![
-                        HTTP_METHOD_COLUMN.into(),
-                        HTTP_STATUS_COLUMN.into(),
-                    ]),
                     final_schema: None,
                     source_fields: None,
                     filter_clauses: vec![],
@@ -482,7 +500,7 @@ async fn updates_check_old_destination_then_cas_and_retain_old_configuration() {
     let requests = fixture.platform.received_requests().await.unwrap();
     let plans = requests
         .iter()
-        .filter(|request| request.url.path() == "/scans/plan")
+        .filter(|request| request.url.path() == "/tables/validate-derived-columns")
         .collect::<Vec<_>>();
     assert!(!plans.is_empty());
     let metadata_request_count = plans.len();
@@ -491,13 +509,8 @@ async fn updates_check_old_destination_then_cas_and_retain_old_configuration() {
             request.headers.get("authorization").unwrap(),
             "Bearer inert-delegate-a-scandal"
         );
-        let request: PlanScanRequest = serde_json::from_slice(&request.body).unwrap();
-        assert_eq!(request.scan.limit.map(|value| value.0), Some(0));
-        let expected = request
-            .scan
-            .schema_definition
-            .unwrap()
-            .expected_derived_columns;
+        let request: ValidateDerivedColumnsRequest = serde_json::from_slice(&request.body).unwrap();
+        let expected = request.expected_derived_columns;
         assert_eq!(
             expected
                 .iter()
@@ -553,7 +566,7 @@ async fn updates_check_old_destination_then_cas_and_retain_old_configuration() {
             .await
             .unwrap()
             .iter()
-            .filter(|request| request.url.path() == "/scans/plan")
+            .filter(|request| request.url.path() == "/tables/validate-derived-columns")
             .count(),
         metadata_request_count,
         "a denied update must not inspect the Table schema"
@@ -1215,9 +1228,199 @@ async fn log_deadline_covers_authentication_and_visibility() {
 
 #[path = "log_columns_tests.rs"]
 mod log_columns_tests;
+#[path = "opaque_schema_tests.rs"]
+mod opaque_schema_tests;
 
 #[path = "alert_rules_tests.rs"]
 mod alert_rules_tests;
 
 #[path = "log_otlp_tests.rs"]
 mod log_otlp_tests;
+
+#[tokio::test]
+async fn restrictive_updates_do_not_depend_on_http_column_reconciliation() {
+    for status in [400, 503] {
+        for suspend in [true, false] {
+            let fixture = Fixture::with_http_columns().await;
+            let mut named = fixture.named[1].clone();
+            named.sink.snapshot.allowed_producer_ids = vec![
+                WorkloadId::from("work_keep"),
+                WorkloadId::from("work_revoke"),
+            ];
+            let named = fixture
+                .db
+                .installation(scope())
+                .replace(named)
+                .await
+                .unwrap();
+            Mock::given(method("POST"))
+                .and(path("/tables/validate-derived-columns"))
+                .respond_with(
+                    ResponseTemplate::new(status).set_body_json(
+                        ScandalError::InvalidArgument {
+                            message: "conflicting recipe or unavailable host".into(),
+                        }
+                        .envelope(Uuid::new_v4().to_string()),
+                    ),
+                )
+                .with_priority(1)
+                .mount(&fixture.platform)
+                .await;
+            let before = fixture.platform.received_requests().await.unwrap().len();
+            let result = fixture
+                .client
+                .update_sink(
+                    auth("delegate-a"),
+                    named.sink.snapshot.reference.id.clone(),
+                    UpdateSinkRequest {
+                        expected_revision: named.sink.snapshot.reference.revision.clone(),
+                        name: "restricted and renamed".into(),
+                        allowed_producer_ids: if suspend {
+                            vec!["work_keep".into(), "work_revoke".into()]
+                        } else {
+                            vec![]
+                        },
+                        lifecycle: if suspend {
+                            EditableSinkLifecycle::Suspended
+                        } else {
+                            EditableSinkLifecycle::Active
+                        },
+                    },
+                )
+                .await
+                .unwrap();
+            assert_eq!(result.name, "restricted and renamed");
+            assert_eq!(
+                result.revision,
+                SinkRevision((u64::from(named.sink.snapshot.reference.revision.0) + 1).into())
+            );
+            assert_eq!(
+                result.lifecycle,
+                if suspend {
+                    WireLifecycle::Suspended
+                } else {
+                    WireLifecycle::Active
+                }
+            );
+            assert_eq!(
+                result.allowed_producer_ids.len(),
+                if suspend { 2 } else { 0 }
+            );
+            let requests = fixture.platform.received_requests().await.unwrap();
+            assert!(requests[before..].iter().all(|request| !matches!(
+                request.url.path(),
+                "/tables/describe" | "/tables/validate-derived-columns" | "/scans/plan"
+            )
+                && !request.url.path().starts_with("/writes/")));
+        }
+    }
+}
+
+#[tokio::test]
+async fn suspension_with_a_producer_addition_still_requires_reconciliation() {
+    let fixture = Fixture::with_http_columns().await;
+    Mock::given(method("POST"))
+        .and(path("/tables/validate-derived-columns"))
+        .respond_with(
+            ResponseTemplate::new(400).set_body_json(
+                ScandalError::InvalidArgument {
+                    message: "conflicting recipe".into(),
+                }
+                .envelope(Uuid::new_v4().to_string()),
+            ),
+        )
+        .with_priority(1)
+        .mount(&fixture.platform)
+        .await;
+    let mut original = fixture.named[1].clone();
+    original.sink.snapshot.allowed_producer_ids = vec![
+        WorkloadId::from("work_keep"),
+        WorkloadId::from("work_remove"),
+    ];
+    let original = fixture
+        .db
+        .installation(scope())
+        .replace(original)
+        .await
+        .unwrap();
+    let response = fixture
+        .client
+        .update_sink(
+            auth("delegate-a"),
+            original.sink.snapshot.reference.id.clone(),
+            UpdateSinkRequest {
+                expected_revision: original.sink.snapshot.reference.revision.clone(),
+                name: original.name.clone(),
+                allowed_producer_ids: vec!["work_keep".into(), "work_new".into()],
+                lifecycle: EditableSinkLifecycle::Suspended,
+            },
+        )
+        .await;
+    assert_eq!(error_status(response), 503);
+    assert_eq!(
+        fixture
+            .db
+            .installation(scope())
+            .named(original.sink.snapshot.reference.id.clone())
+            .await
+            .unwrap(),
+        original
+    );
+}
+
+#[tokio::test]
+async fn reactivation_with_producer_removal_still_requires_reconciliation() {
+    let fixture = Fixture::with_http_columns().await;
+    let mut named = fixture.named[1].clone();
+    named.sink.lifecycle = SinkLifecycle::Suspended;
+    named.sink.snapshot.allowed_producer_ids = vec![
+        WorkloadId::from("work_keep"),
+        WorkloadId::from("work_remove"),
+    ];
+    let named = fixture
+        .db
+        .installation(scope())
+        .replace(named)
+        .await
+        .unwrap();
+    Mock::given(method("POST"))
+        .and(path("/tables/validate-derived-columns"))
+        .respond_with(
+            ResponseTemplate::new(400).set_body_json(
+                ScandalError::InvalidArgument {
+                    message: "conflicting recipe".into(),
+                }
+                .envelope(Uuid::new_v4().to_string()),
+            ),
+        )
+        .with_priority(1)
+        .mount(&fixture.platform)
+        .await;
+    assert_eq!(
+        error_status(
+            fixture
+                .client
+                .update_sink(
+                    auth("delegate-a"),
+                    named.sink.snapshot.reference.id.clone(),
+                    UpdateSinkRequest {
+                        expected_revision: named.sink.snapshot.reference.revision.clone(),
+                        name: named.name.clone(),
+                        allowed_producer_ids: vec!["work_keep".into()],
+                        lifecycle: EditableSinkLifecycle::Active,
+                    }
+                )
+                .await
+        ),
+        503
+    );
+    assert_eq!(
+        fixture
+            .db
+            .installation(scope())
+            .named(named.sink.snapshot.reference.id.clone())
+            .await
+            .unwrap(),
+        named
+    );
+}

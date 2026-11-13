@@ -1,5 +1,6 @@
 //! Bounded stored-order log reads. The host supplies current delegated user ∩ installation
 //! authority; no installation/producer fallback, cache, cursor or embedded engine exists.
+use crate::VortexExpressionExt;
 use std::collections::{BTreeMap, HashSet};
 use std::time::Instant;
 
@@ -19,7 +20,7 @@ use tokio::time::timeout_at;
 use vortex_array::expr::{and, col, eq, gt, gt_eq, lit, lt, or};
 
 use crate::http_columns::validate_http_log_column_definitions;
-use crate::{HTTP_METHOD_COLUMN, HTTP_STATUS_COLUMN, StorageError, storage_error};
+use crate::{HTTP_METHOD_COLUMN, HTTP_STATUS_COLUMN, StorageError, logs_schema, storage_error};
 
 mod attributes;
 mod detail;
@@ -274,8 +275,8 @@ impl SpiralLogsSearcher {
         // Membership is checked only after the delegated read and exact Table identity check.
         validate_filter_membership(&request.resource_filters, &self.resource_promotions)?;
         let description = table.schema_definition().await.map_err(query_error)?;
-        validate_resource_schema(description.schema.as_ref(), &self.resource_promotions)?;
-        let http_columns_available = http_columns_available(&description);
+        validate_query_schema(&description, &self.resource_promotions)?;
+        let http_columns_available = http_columns_available(&description)?;
         validate_http_definitions_if_configured(&table, http_columns_available).await?;
         let scan = table
             .scan(scan_options(
@@ -519,22 +520,46 @@ async fn validate_http_definitions_if_configured(
     Ok(())
 }
 
-fn http_columns_available(description: &TableSchema) -> bool {
-    [
+fn validate_query_schema(
+    description: &TableSchema,
+    promotions: &[ResourceStringPromotion],
+) -> Result<(), DomainError> {
+    let canonical = logs_schema();
+    let names: Vec<&str> = canonical
+        .fields()
+        .iter()
+        .map(|field| field.name().as_str())
+        .chain(
+            promotions
+                .iter()
+                .map(|promotion| promotion.column_name.as_str()),
+        )
+        .collect();
+    let schema = description.project_schema(&names).map_err(query_error)?;
+    validate_resource_schema(schema.as_ref(), promotions)
+}
+
+fn http_columns_available(description: &TableSchema) -> Result<bool, DomainError> {
+    let derived_columns = description.derived_columns().map_err(query_error)?;
+    if ![HTTP_METHOD_COLUMN, HTTP_STATUS_COLUMN]
+        .iter()
+        .all(|name| derived_columns.iter().any(|column| column == name))
+    {
+        return Ok(false);
+    }
+    let schema = description
+        .project_schema(&[HTTP_METHOD_COLUMN, HTTP_STATUS_COLUMN])
+        .map_err(query_error)?;
+    Ok([
         (HTTP_METHOD_COLUMN, DataType::Utf8),
         (HTTP_STATUS_COLUMN, DataType::Int64),
     ]
     .into_iter()
     .all(|(name, dtype)| {
-        description
-            .derived_columns
-            .iter()
-            .any(|column| column == name)
-            && description
-                .schema
-                .field_with_name(name)
-                .is_ok_and(|field| field.data_type() == &dtype && field.is_nullable())
-    })
+        schema
+            .field_with_name(name)
+            .is_ok_and(|field| field.data_type() == &dtype && field.is_nullable())
+    }))
 }
 
 fn validate_http_filters(request: &SearchLogsRequest, available: bool) -> Result<(), DomainError> {

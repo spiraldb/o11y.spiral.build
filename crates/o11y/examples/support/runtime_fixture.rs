@@ -10,6 +10,7 @@ use o11y_model::{
     SinkRevision, SinkSnapshot, TableId, WorkloadId,
 };
 use o11y_state::{NamedSink, PostgresSinkDatabase, TableBinding};
+use o11y_storage::VortexExpressionExt;
 use o11y_storage::{logs_schema, metrics_schema, traces_schema};
 use o11y_telemetry::otlp::{
     collector::{
