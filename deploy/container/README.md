@@ -80,7 +80,7 @@ secret store as `O11Y_APP_JWK_JSON`.
 
 Use stock OpenTelemetry Collector Contrib 0.165.0 with its JWT bearer authenticator.
 Mount the producer Workload's private RSA PEM on the Collector and give the Workload
-the exact sink audience. The Collector obtains and renews its own access token.
+the exact application-origin audience. The Collector obtains and renews its own access token.
 See the [Collector credential guide](../../docs/collector-credentials.md).
 
 ### Run the credentialless Prometheus worker

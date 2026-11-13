@@ -27,11 +27,14 @@ pub(super) async fn serve(router: Router) -> (Server, Channel) {
         .unwrap();
     (server, channel)
 }
-pub(super) fn authorized<M>(message: M, token: &str) -> GrpcRequest<M> {
+pub(super) fn authorized<M>(message: M, sink: &SinkId, token: &str) -> GrpcRequest<M> {
     let mut request = GrpcRequest::new(message);
     request
         .metadata_mut()
         .insert("authorization", format!("Bearer {token}").parse().unwrap());
+    request
+        .metadata_mut()
+        .insert("x-o11y-sink-id", sink.to_string().parse().unwrap());
     request
 }
 fn trace_payload() -> &'static [u8] {
@@ -45,6 +48,7 @@ async fn generated_clients_publish_both_signals_and_http_traces_preserves_bytes(
     let response = LogsServiceClient::new(channel.clone())
         .export(authorized(
             ExportLogsServiceRequest::decode(payload()).unwrap(),
+            &fixture.snapshot.reference.id,
             &fixture.token,
         ))
         .await
@@ -53,6 +57,7 @@ async fn generated_clients_publish_both_signals_and_http_traces_preserves_bytes(
     let response = TraceServiceClient::new(channel)
         .export(authorized(
             ExportTraceServiceRequest::decode(trace_payload()).unwrap(),
+            &fixture.snapshot.reference.id,
             &fixture.token,
         ))
         .await
@@ -114,6 +119,7 @@ async fn grpc_awaits_publication_and_shares_concurrency_with_http() {
     let (_server, channel) = serve(fixture.router.clone()).await;
     let request = authorized(
         ExportTraceServiceRequest::decode(trace_payload()).unwrap(),
+        &fixture.snapshot.reference.id,
         &fixture.token,
     );
     let mut client = TraceServiceClient::new(channel.clone());
@@ -123,6 +129,7 @@ async fn grpc_awaits_publication_and_shares_concurrency_with_http() {
     let error = LogsServiceClient::new(channel)
         .export(authorized(
             ExportLogsServiceRequest::default(),
+            &fixture.snapshot.reference.id,
             &fixture.token,
         ))
         .await
@@ -142,14 +149,22 @@ async fn grpc_authentication_and_publication_errors_are_opaque() {
     let mut client = TraceServiceClient::new(channel);
     for request in [
         GrpcRequest::new(ExportTraceServiceRequest::default()),
-        authorized(ExportTraceServiceRequest::default(), "invalid"),
+        authorized(
+            ExportTraceServiceRequest::default(),
+            &fixture.snapshot.reference.id,
+            "invalid",
+        ),
     ] {
         assert_eq!(
             client.export(request).await.unwrap_err().code(),
             Code::Unauthenticated
         );
     }
-    let mut duplicate = authorized(ExportTraceServiceRequest::default(), &fixture.token);
+    let mut duplicate = authorized(
+        ExportTraceServiceRequest::default(),
+        &fixture.snapshot.reference.id,
+        &fixture.token,
+    );
     duplicate.metadata_mut().append(
         "authorization",
         format!("Bearer {}", fixture.token).parse().unwrap(),
@@ -158,7 +173,11 @@ async fn grpc_authentication_and_publication_errors_are_opaque() {
         client.export(duplicate).await.unwrap_err().code(),
         Code::Unauthenticated
     );
-    let mut compressed = authorized(ExportTraceServiceRequest::default(), &fixture.token);
+    let mut compressed = authorized(
+        ExportTraceServiceRequest::default(),
+        &fixture.snapshot.reference.id,
+        &fixture.token,
+    );
     compressed
         .metadata_mut()
         .insert("grpc-encoding", "gzip".parse().unwrap());
@@ -172,6 +191,7 @@ async fn grpc_authentication_and_publication_errors_are_opaque() {
     let error = client
         .export(authorized(
             ExportTraceServiceRequest::default(),
+            &fixture.snapshot.reference.id,
             &fixture.token,
         ))
         .await
@@ -198,6 +218,7 @@ async fn grpc_authentication_and_publication_errors_are_opaque() {
         let error = TraceServiceClient::new(channel)
             .export(authorized(
                 ExportTraceServiceRequest::default(),
+                &fixture.snapshot.reference.id,
                 &fixture.token,
             ))
             .await
@@ -218,6 +239,7 @@ async fn grpc_bounds_reject_before_effects_and_deadline_is_retryable() {
     let error = TraceServiceClient::new(channel)
         .export(authorized(
             ExportTraceServiceRequest::decode(trace_payload()).unwrap(),
+            &fixture.snapshot.reference.id,
             &fixture.token,
         ))
         .await
@@ -238,6 +260,7 @@ async fn grpc_bounds_reject_before_effects_and_deadline_is_retryable() {
     let error = TraceServiceClient::new(channel)
         .export(authorized(
             ExportTraceServiceRequest::default(),
+            &fixture.snapshot.reference.id,
             &fixture.token,
         ))
         .await
@@ -275,6 +298,7 @@ async fn grpc_signal_not_configured_is_concealed_without_publication() {
     let error = TraceServiceClient::new(channel.clone())
         .export(authorized(
             ExportTraceServiceRequest::default(),
+            &fixture.snapshot.reference.id,
             &fixture.token,
         ))
         .await
@@ -284,6 +308,7 @@ async fn grpc_signal_not_configured_is_concealed_without_publication() {
     LogsServiceClient::new(channel)
         .export(authorized(
             ExportLogsServiceRequest::default(),
+            &fixture.snapshot.reference.id,
             &fixture.token,
         ))
         .await
@@ -310,6 +335,7 @@ async fn grpc_body_transport_failure_and_slow_body_are_retryable_before_publicat
         let request =
             HttpRequest::post("/opentelemetry.proto.collector.trace.v1.TraceService/Export")
                 .header(header::CONTENT_TYPE, "application/grpc")
+                .header("x-o11y-sink-id", fixture.snapshot.reference.id.to_string())
                 .header(header::AUTHORIZATION, format!("Bearer {}", fixture.token))
                 .body(body)
                 .unwrap();
@@ -319,5 +345,57 @@ async fn grpc_body_transport_failure_and_slow_body_are_retryable_before_publicat
         assert!(!status.message().contains("private"));
     }
     assert_eq!(*fixture.repository.reads.lock(), 2);
+    assert!(fixture.publisher.captured.lock().is_empty());
+}
+
+#[tokio::test]
+async fn grpc_requires_one_canonical_sink_routing_header() {
+    let fixture = Fixture::with_traces(Publisher::default(), IntakeLimits::default(), true).await;
+    let (_server, channel) = serve(fixture.router.clone()).await;
+    let mut client = LogsServiceClient::new(channel);
+    for value in [
+        None,
+        Some("not-a-uuid"),
+        Some("00000000000000000000000000000001"),
+    ] {
+        let mut request = authorized(
+            ExportLogsServiceRequest::default(),
+            &fixture.snapshot.reference.id,
+            &fixture.token,
+        );
+        request.metadata_mut().remove("x-o11y-sink-id");
+        if let Some(value) = value {
+            request
+                .metadata_mut()
+                .insert("x-o11y-sink-id", value.parse().unwrap());
+        }
+        assert_eq!(
+            client.export(request).await.unwrap_err().code(),
+            Code::InvalidArgument
+        );
+    }
+    let mut request = authorized(
+        ExportLogsServiceRequest::default(),
+        &fixture.snapshot.reference.id,
+        &fixture.token,
+    );
+    request.metadata_mut().append(
+        "x-o11y-sink-id",
+        fixture.snapshot.reference.id.to_string().parse().unwrap(),
+    );
+    assert_eq!(
+        client.export(request).await.unwrap_err().code(),
+        Code::InvalidArgument
+    );
+    let error = client
+        .export(authorized(
+            ExportLogsServiceRequest::default(),
+            &SinkId(Uuid::new_v4()),
+            &fixture.token,
+        ))
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), Code::NotFound);
+    assert_eq!(error.message(), "resource not found or not authorized");
     assert!(fixture.publisher.captured.lock().is_empty());
 }

@@ -1,5 +1,10 @@
 # Historical configured traces runtime qualification
 
+> Historical qualification: the recorded runs used per-sink token audiences. Current fixtures
+> request the static application origin and gRPC uses `x-o11y-sink-id`; these records do not
+> qualify that migration. See [Collector credentials](collector-credentials.md).
+
+
 This checkpoint uses a legacy token-file fixture. For current deployments, use the
 [stock Collector credential guide](collector-credentials.md).
 

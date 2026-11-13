@@ -126,7 +126,7 @@ impl Fixture {
         }
     }
     fn claims(&self) -> Value {
-        json!({"iss":self.server.uri(),"sub":"work_fixture","client_id":"work_fixture","org_id":"org_fixture","inst":"inst_fixture","aud":format!("https://o11y.example/sinks/{}",self.sink),"exp":now().unwrap()/1_000_000_000+300})
+        json!({"iss":self.server.uri(),"sub":"work_fixture","client_id":"work_fixture","org_id":"org_fixture","inst":"inst_fixture","aud":"https://o11y.example","exp":now().unwrap()/1_000_000_000+300})
     }
     fn token(&self, claims: &Value, ec: bool) -> String {
         self.token_named(claims, ec, if ec { "ec" } else { "rsa" })
@@ -190,7 +190,7 @@ async fn exact_audience_identity_and_strict_expiry() {
     let base = f.claims();
     let audience = base["aud"].as_str().unwrap();
     for invalid in [
-        "https://o11y.example".to_owned(),
+        format!("https://o11y.example/sinks/{}", f.sink),
         format!("{audience}/child"),
         format!("{audience}?query=1"),
         format!("{audience}#fragment"),
@@ -502,38 +502,24 @@ async fn live_provider_maps_missing_denied_and_dependency_failures_without_detai
 }
 
 #[tokio::test]
-async fn audience_routing_uses_only_verified_exact_single_sink_audience() {
+async fn static_token_requires_each_sinks_current_producer_grant() {
     let f = Fixture::new().await;
-    let claims = f.claims();
+    let token = f.token(&f.claims(), true);
+    let other = SinkId(Uuid::new_v4());
+    {
+        let mut current = f.repo.0.lock().unwrap();
+        current.snapshot.reference.id = other.clone();
+        current.snapshot.allowed_producer_ids = vec![WorkloadId::from("work_other")];
+    }
+    assert!(matches!(
+        f.auth.authenticate_sink(other.clone(), &token).await,
+        Err(AdmissionError::NotFound)
+    ));
+    f.repo.0.lock().unwrap().snapshot.allowed_producer_ids = vec![WorkloadId::from("work_fixture")];
     let admitted = f
         .auth
-        .authenticate_audience(&f.token(&claims, true))
+        .authenticate_sink(other.clone(), &token)
         .await
         .unwrap();
-    assert_eq!(admitted.snapshot(), &f.repo.0.lock().unwrap().snapshot);
-    for audience in [
-        json!(format!("https://o11y.example/sinks/{}/child", f.sink)),
-        json!(format!("https://o11y.example/sinks/{}?x=1", f.sink)),
-        json!(format!("https://o11y.example/sinks/{}#fragment", f.sink)),
-        json!(format!("https://o11y.example/sinks/{}/", f.sink)),
-        json!(format!("https://other.example/sinks/{}", f.sink)),
-        json!("https://o11y.example/sinks/not-a-uuid"),
-        json!([
-            format!("https://o11y.example/sinks/{}", f.sink),
-            "https://o11y.example"
-        ]),
-    ] {
-        let mut bad = claims.clone();
-        bad["aud"] = audience;
-        assert!(matches!(
-            f.auth.authenticate_audience(&f.token(&bad, false)).await,
-            Err(AdmissionError::Unauthorized)
-        ));
-    }
-    let mut forged = f.token(&claims, false);
-    forged.push('x');
-    assert!(matches!(
-        f.auth.authenticate_audience(&forged).await,
-        Err(AdmissionError::Unauthorized)
-    ));
+    assert_eq!(admitted.snapshot().reference.id, other);
 }

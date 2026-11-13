@@ -25,10 +25,11 @@ use tonic::{Request as GrpcRequest, Response as GrpcResponse, Status};
 use http_body_util::LengthLimitError;
 use o11y_admission::AdmissionKey;
 use o11y_auth::{AdmissionError, AuthenticatedSink, InstallationAdmission};
-use o11y_model::{Signal, SinkRepository};
+use o11y_model::{Signal, SinkId, SinkRepository};
 use o11y_telemetry::{Logs, Metrics, Traces};
 use prost::Message as _;
 use tokio::time::timeout;
+use uuid::Uuid;
 
 use super::{
     Intake, IntakeState, LogsPublisher, MetricsPublisher, PublishError, TracesPublisher, bearer,
@@ -92,9 +93,19 @@ where
         };
         let token =
             bearer(&parts.headers).ok_or_else(|| admission(AdmissionError::Unauthorized))?;
+        let mut values = parts.headers.get_all("x-o11y-sink-id").iter();
+        let sink_id = values
+            .next()
+            .filter(|_| values.next().is_none())
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| {
+                let id = Uuid::parse_str(value).ok()?;
+                (id.to_string() == value).then_some(SinkId(id))
+            })
+            .ok_or_else(|| Status::invalid_argument("one canonical x-o11y-sink-id is required"))?;
         let sink = state
             .authenticator
-            .authenticate_audience(token)
+            .authenticate_sink(sink_id, token)
             .await
             .map_err(admission)?;
         if !sink

@@ -16,18 +16,19 @@ also enables HTTP metrics and the generated tonic MetricsService on that same Ax
 | gRPC metrics (all-signals router) | `/opentelemetry.proto.collector.metrics.v1.MetricsService/Export` |
 
 Both use the standard `Authorization: Bearer …` header/metadata. The token audience
-is exactly `https://YOUR_APP_ORIGIN/sinks/SINK_UUID`, regardless of transport.
-For fixed gRPC service paths, the sink UUID is derived only after the public SDK has
-verified the token. It must be a single exact canonical audience; descendants,
-queries, fragments and additional audiences are rejected. No custom sink metadata
-or custom Collector is needed. Producer Workload, installation, Organization,
-allowlist, current lifecycle and live installation checks are shared across protocols.
+is exactly the configured canonical application origin, such as `https://o11y.spiral.build`,
+regardless of transport. Descendants, queries, fragments and additional audiences are rejected.
+HTTP selects the sink in its URL. Standard fixed gRPC paths require exactly one
+`x-o11y-sink-id` metadata value containing the lowercase hyphenated sink UUID.
+This is routing only: producer Workload, installation, Organization, current allowlist,
+lifecycle and live installation checks authorize the selected sink across both protocols.
 The requested signal must be configured in the checked snapshot.
 
 Use [the stock Collector JWT bearer recipe](../../docs/collector-credentials.md)
-to configure the Workload and its exact sink audience. For gRPC export to the app,
+to configure the Workload and its application audience. For gRPC export to the app,
 use the stock OTLP gRPC exporter at `YOUR_APP_HOST:443` with the same
-`oauth2client/spiral` authenticator and HTTPS sink resource. Choose the exporter
+`oauth2client/spiral` authenticator and a `headers: {x-o11y-sink-id: SINK_UUID}` setting.
+Choose the exporter
 and bounded queue and retry policy for each enabled signal. The public host must
 support HTTP/2 for gRPC and enforce TLS, raw connection/header limits and
 header-read timeouts. Local generated-client tests use HTTP/2 on loopback.

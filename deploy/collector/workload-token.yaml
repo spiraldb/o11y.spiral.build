@@ -10,7 +10,7 @@ extensions:
     audience: "${env:SPIRAL_AUTH_TOKEN_URL}"
     expiry_buffer: 10s
     endpoint_params:
-      resource: ["${env:O11Y_SINK_ENDPOINT}"]
+      resource: ["${env:O11Y_APP_AUDIENCE}"]
 receivers:
   otlp:
     protocols:

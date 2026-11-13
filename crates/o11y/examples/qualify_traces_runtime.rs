@@ -451,7 +451,7 @@ async fn prepare(
     }
     let source: TokenSource = CredentialChain::new(vec![
         provider(fixture, &fixture.resources.workload_id, producer_key)?
-            .with_resource(format!("{}/sinks/{}", fixture.origin, fixture.sink_id))
+            .with_resource(fixture.origin.clone())
             .into(),
     ])
     .into();
@@ -480,7 +480,7 @@ async fn prepare(
     Ok(())
 }
 async fn refresh(fixture: &Fixture, producer_key: &str, run: &Path) -> Result<(), &'static str> {
-    let audience = format!("{}/sinks/{}", fixture.origin, fixture.sink_id);
+    let audience = fixture.origin.clone();
     let token = provider(fixture, &fixture.resources.workload_id, producer_key)?
         .with_resource(audience.clone())
         .token()
@@ -549,8 +549,8 @@ async fn send(
         .send()
         .await
         .map_err(|_| "wrong sink smoke unavailable")?;
-    if response.status().as_u16() != 401 {
-        return Err("wrong sink audience was not denied");
+    if response.status().as_u16() != 404 {
+        return Err("wrong sink was not denied");
     }
     let app = O11yClient::new(runtime.as_str()).map_err(|_| "generated app client setup failed")?;
     let denied = app
@@ -600,7 +600,7 @@ async fn send(
         }
     }
     println!(
-        "Collector gRPC and HTTP exporter pipelines acknowledged; wrong_sink_status=401 producer_query_status=401"
+        "Collector gRPC and HTTP exporter pipelines acknowledged; wrong_sink_status=404 producer_query_status=401"
     );
     Ok(())
 }

@@ -668,9 +668,9 @@ async fn send(f: &Fixture, run: &Path, phase: &str, endpoint: &str, runtime: &st
         .body(Vec::new())
         .send()
         .await
-        .map_err(|_| "wrong audience unavailable")?;
-    if wrong.status().as_u16() != 401 {
-        return Err("wrong audience not401");
+        .map_err(|_| "wrong sink unavailable")?;
+    if wrong.status().as_u16() != 404 {
+        return Err("wrong sink not404");
     }
     Ok(())
 }
