@@ -430,7 +430,7 @@ async fn local_stock_collector_preserves_http_derived_columns() {
             "client_certificate_key_id": setup.fixture.producer_key_id,
             "audience": token_url.as_str(),
             "expiry_buffer": "10s",
-            "endpoint_params": {"resource": [format!("{}/sinks/{}", setup.config.origin, setup.fixture.sink_id)]}
+            "endpoint_params": {"resource": [setup.config.origin]}
         }},
         "receivers": {"otlp": {"protocols": {"http": {"endpoint": "0.0.0.0:4318"}}}},
         "exporters": {"otlp_http/o11y": {
