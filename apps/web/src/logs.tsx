@@ -79,8 +79,6 @@ export interface LogFilters {
 interface LogSelection {
   request: Objects.O11ySearchLogsRequest;
   invocation: string;
-  /** Severity changes share the original overview. Other searches request a fresh one. */
-  summaryInvocation?: string;
 }
 /** Pause after typing before the edit runs as a search. */
 const TYPING_DELAY_MS = 400;
@@ -233,15 +231,16 @@ export function LogsExplorer({
     Objects.O11yLogResourceColumn[]
   >([]);
   const [validation, setValidation] = useState<string>();
-  /** Delay before an edit runs as a new search; undefined when no edit is waiting. */
-  const [autoSearch, setAutoSearch] = useState<number>();
+  const [autoSearch, setAutoSearch] = useState<{ delay: number; window?: LogTimeWindow }>();
+  // Successive edits refine the displayed interval, even while the next search is debounced.
+  const editWindow = selection?.request ?? autoSearch?.window ?? timeWindow;
   useEffect(() => {
     if (autoSearch === undefined) return;
     const timer = setTimeout(() => {
       setAutoSearch(undefined);
       try {
         setSelection({
-          request: searchRequest(filters, Date.now(), timeWindow),
+          request: searchRequest(filters, Date.now(), autoSearch.window ?? timeWindow),
           invocation: crypto.randomUUID(),
         });
       } catch (error) {
@@ -249,7 +248,7 @@ export function LogsExplorer({
           error instanceof Error ? error.message : "Check the search filters.",
         );
       }
-    }, autoSearch);
+    }, autoSearch.delay);
     return () => clearTimeout(timer);
   }, [filters, timeWindow, autoSearch]);
   const results = useScopedQuery(
@@ -291,7 +290,7 @@ export function LogsExplorer({
     onCorrelationRetired?.();
     // An edit retires the current read at once; the new search runs after the delay.
     setSelection(undefined);
-    setAutoSearch(delay);
+    setAutoSearch({ delay, window: editWindow });
     clearRecord();
     setValidation(undefined);
     setFilters((previous) => ({ ...previous, resourceFilters }));
@@ -317,7 +316,7 @@ export function LogsExplorer({
     onCorrelationRetired?.();
     followRowId.current = inspectedRow?.rowId;
     setSelection(undefined);
-    setAutoSearch(0);
+    setAutoSearch({ delay: 0, window: editWindow });
     setSelectedRecord(undefined);
     setValidation(undefined);
     setFilters(merged);
@@ -411,16 +410,12 @@ export function LogsExplorer({
     value: string,
     delay = field === "minutes" || field === "severity" ? 0 : TYPING_DELAY_MS,
   ) => {
-    if (field === "severity" && selection) {
-      searchWith({ ...filters, severity: value }, timeWindow, selection);
-      return;
-    }
     importGeneration.current++;
     setViewMessage(undefined);
     onCorrelationRetired?.();
     // An edit retires the current read at once; the new search runs after the delay.
     setSelection(undefined);
-    setAutoSearch(delay);
+    setAutoSearch({ delay, window: field === "minutes" ? undefined : editWindow });
     clearRecord();
     setValidation(undefined);
     if (field === "minutes") setTimeWindow(undefined);
@@ -434,7 +429,7 @@ export function LogsExplorer({
     setViewMessage(undefined);
     onCorrelationRetired?.();
     setSelection(undefined);
-    setAutoSearch(0);
+    setAutoSearch({ delay: 0 });
     clearRecord();
     setValidation(undefined);
     setTimeWindow(undefined);
@@ -492,7 +487,7 @@ export function LogsExplorer({
       const json = await file.text();
       if (generation !== importGeneration.current) return;
       const draft = logViewDraft(importLogView(json, sink.id));
-      setAutoSearch(0);
+      setAutoSearch({ delay: 0 });
       setFilters(draft.filters);
       if (advancedFilters.current && countAdvancedFilters(draft.filters))
         advancedFilters.current.open = true;
@@ -540,7 +535,7 @@ export function LogsExplorer({
   const searchDenied = isAccessDenied(results.error);
   const counted = selection && !searchDenied ? summaryRequest(selection.request) : undefined;
   const summary = useScopedQuery(
-    ["logs-summary", sink.id, selection?.summaryInvocation ?? selection?.invocation, counted],
+    ["logs-summary", sink.id, selection?.invocation, counted],
     (signal) => runtime.api.summarizeLogs(sink.id, counted!, { signal }),
     counted !== undefined,
     explicitQueryPolicy,
@@ -577,7 +572,7 @@ export function LogsExplorer({
   const searchWith = (
     next: LogFilters,
     nextWindow: LogTimeWindow | undefined,
-    overview?: LogSelection,
+    bounds = nextWindow,
   ) => {
     importGeneration.current++;
     setAutoSearch(undefined);
@@ -589,11 +584,8 @@ export function LogsExplorer({
     setTimeWindow(nextWindow);
     try {
       setSelection({
-        request: searchRequest(next, Date.now(), overview?.request ?? nextWindow),
+        request: searchRequest(next, Date.now(), bounds),
         invocation: crypto.randomUUID(),
-        summaryInvocation: readError
-          ? undefined
-          : overview?.summaryInvocation ?? overview?.invocation,
       });
     } catch (error) {
       setSelection(undefined);
@@ -985,8 +977,10 @@ export function LogsExplorer({
           service={filters.service}
           severity={filters.severity}
           resourceFilters={filters.resourceFilters ?? []}
-          onService={(service) => searchWith({ ...filters, service }, timeWindow)}
-          onSeverity={(minimum) => change("severity", String(minimum))}
+          onService={(service) => searchWith({ ...filters, service }, timeWindow, editWindow)}
+          onSeverity={(minimum) =>
+            searchWith({ ...filters, severity: String(minimum) }, timeWindow, editWindow)
+          }
           onResource={(columnName, value) =>
             searchWith(
               {
@@ -999,6 +993,7 @@ export function LogsExplorer({
                 ],
               },
               timeWindow,
+              editWindow,
             )
           }
         />
@@ -1271,14 +1266,8 @@ export function LogsExplorer({
 function summaryRequest(
   request: Objects.O11ySearchLogsRequest,
 ): Objects.O11ySummarizeLogsRequest {
-  // The overview counts every severity within the other search filters.
-  const {
-    limit: _limit,
-    attributeColumns: _columns,
-    minimumSeverity: _severity,
-    ...filters
-  } = request;
-  return filters;
+  const { limit: _limit, attributeColumns: _columns, ...filters } = request;
+  return { ...filters, excludeOwnFacetFilter: true };
 }
 
 function windowBound(unixNano: string): string {

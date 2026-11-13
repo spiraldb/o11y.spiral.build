@@ -33,6 +33,7 @@ pub(super) fn request(request: SummarizeLogsRequest) -> ControlResult<DomainSumm
         end_time_unix_nanos: request.end_time_unix_nano.0,
         service_name: request.service_name,
         minimum_severity: request.minimum_severity,
+        exclude_own_facet_filter: request.exclude_own_facet_filter.unwrap_or(false),
         body_contains: request.body_contains,
         resource_filters: request
             .resource_filters
@@ -132,6 +133,7 @@ mod tests {
             trace_id: Some("0af7651916cd43dd8448eb211c80319c".into()),
             span_id: None,
             bucket_count: None,
+            exclude_own_facet_filter: None,
         }
     }
 
@@ -139,6 +141,10 @@ mod tests {
     fn requests_default_to_sixty_buckets_and_the_shared_filter_bounds() {
         let parsed = request(wire()).unwrap();
         assert_eq!(parsed.bucket_count, 60);
+        assert!(!parsed.exclude_own_facet_filter);
+        let mut explorer = wire();
+        explorer.exclude_own_facet_filter = Some(true);
+        assert!(request(explorer).unwrap().exclude_own_facet_filter);
         assert_eq!(parsed.service_name.as_deref(), Some(""));
         assert_eq!(parsed.trace_id.unwrap()[0], 0x0a);
 

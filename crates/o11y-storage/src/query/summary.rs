@@ -1,7 +1,6 @@
-//! Exact log counts for the explorer's volume chart and value facets. A summary uses the
-//! same native predicates and delegated authority as search, so it counts exactly the records
-//! a search of the same window would select. Counting runs inside the scan as grouped
-//! aggregates over every matching record; no rows are returned to the app.
+//! Log counts for the explorer's volume chart and value facets. Each grouped scan applies
+//! native search predicates to the same authorized Table version. In the explorer, a field's
+//! own selection is omitted from its counts so alternative values remain visible.
 use arrow_array::{BooleanArray, StringViewArray, UInt8Array};
 use spiral::Table;
 use spiral::case_when;
@@ -33,6 +32,7 @@ pub struct SummarizeLogsRequest {
     pub span_id: Option<[u8; 8]>,
     pub resource_filters: Vec<ResourceStringFilter>,
     pub minimum_severity: Option<i32>,
+    pub exclude_own_facet_filter: bool,
     pub body_contains: Option<String>,
     pub attribute_filters: Vec<AttributeFilter>,
     /// Requested equal-width buckets across the window, from 1 to [`MAX_SUMMARY_BUCKETS`].
@@ -236,12 +236,16 @@ fn volume_scan_options(
     sink: &SinkId,
 ) -> Result<ScanOptions, DomainError> {
     let expression = |expression| Expression::new(expression).map_err(|_| DomainError::Invalid);
+    let mut filter = request.filter();
+    if request.exclude_own_facet_filter {
+        filter.minimum_severity = None;
+    }
     Ok(ScanOptions {
         projection: Some(vec![
             NamedExpression::new(BUCKET, expression(bucket_index(request)?)?),
             NamedExpression::new(BAND, expression(severity_band()?)?),
         ]),
-        filter: Some(log_filter(&request.filter(), sink)?),
+        filter: Some(log_filter(&filter, sink)?),
         emit: Some(Emit::Aggregate(Aggregate {
             groups: vec![BUCKET.into(), BAND.into()],
             aggregates: Vec::new(),
@@ -351,9 +355,19 @@ fn facet_scan_options(
     sink: &SinkId,
     column_name: &str,
 ) -> Result<ScanOptions, DomainError> {
+    let mut filter = request.filter();
+    if request.exclude_own_facet_filter {
+        if column_name == "service_name" {
+            filter.service_name = None;
+        } else {
+            filter
+                .resource_filters
+                .retain(|f| f.column_name != column_name);
+        }
+    }
     Ok(ScanOptions {
         columns: Some(vec![column_name.into()]),
-        filter: Some(log_filter(&request.filter(), sink)?),
+        filter: Some(log_filter(&filter, sink)?),
         emit: Some(Emit::Aggregate(Aggregate {
             groups: vec![column_name.into()],
             aggregates: Vec::new(),
