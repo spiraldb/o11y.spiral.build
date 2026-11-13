@@ -90,9 +90,9 @@ cargo clippy -p o11y-storage --all-targets -- -D warnings
 RUSTDOCFLAGS="-D warnings" cargo doc -p o11y-storage --no-deps
 ```
 
-Development uses public SDK source pinned to
-`60ab1a75bc127431fae15b66634251327e83536c`. Its schema read requests zero rows;
-a supporting execution host skips split enumeration and stored-statistics merging.
+Development uses public SDK source pinned in [`toolchains/spiral-source.json`](../toolchains/spiral-source.json).
+Its schema read requests zero rows; a supporting execution host skips split enumeration
+and stored-statistics merging.
 Older hosts still perform that planning, and cold exact-version metadata loading still
 grows with fragmentation. [Platform PR #9834](https://github.com/spiraldb/spiraldb/pull/9834)
 contains the reviewed source fix. No runtime rollout, cloud deployment or released-package
@@ -131,10 +131,65 @@ search implementation or run it on an unrelated/customer Project.
 This path passed against the authorized Organization's existing development API,
 `https://api.spiraldb.dev`, authorization service `https://auth.spiraldb.com`, and
 remote ScanDAL `https://scandal.spiraldb.dev` on 2026-11-07 (America/New_York), using
-the pinned SDK source above. The first run created one Table; the final assertion
+the historically documented SDK source `60ab1a75bc127431fae15b66634251327e83536c`.
+This predates the composite aggregate source pin below. The first run created one Table; the final assertion
 rerun reused it. This is evidence for real SDK writes/commits and independent reads
 on that service pair, not Collector/HTTP intake, performance, failover, ambiguous
 response fault injection or production qualification. It performs no GCP deployment.
+
+## Explorer summary pipelines
+
+The Explorer issues one bounded projected search and one composite summary scan. The summary
+uses the public `spiral.composite` aggregate over one native projected struct; volume/severity,
+service and all configured resource facets share its physical source pass. Adding up to sixteen
+resource columns adds independent aggregate state, rather than additional Table scans. There
+is no fallback to separate facet scans if the selected service lacks the aggregate.
+
+The common source filter retains sink identity, the effective-clock window, literal body text,
+trace/span correlation and typed attribute filters. Each summary child applies its own native
+selection mask. In Explorer mode the volume/severity child omits only minimum severity, the
+service child omits only service selection, and each resource child omits only its own resource
+selection. Other selected facets remain constraints. API callers that do not request
+`excludeOwnFacetFilter` retain every selection in every child.
+
+Volume has enough groups for every requested bucket/severity pair (at most 240 × 7). Each string
+facet independently tracks at most 1,024 groups, including stored null as a distinct group, lists
+ten values by descending count and value tie-break, and folds unlisted values into `otherCount`.
+Overflow marks only that facet incomplete; an overflow from one facet never consumes another's
+group budget. Counts use checked UInt64 arithmetic. Native aggregation and partial merging
+belong to Spiral/Vortex; the app maps their results into observability counts.
+
+Each operation resolves and authorizes an immutable Table version with current delegated user
+∩ installation authority. The separate search and summary HTTP requests can resolve different
+versions during concurrent ingestion; their returned `versionId` values identify that boundary.
+This change does not introduce a shared cross-request snapshot or change stored-order results.
+The source pin advances from `5425e63bc12982d96b2d7fa340746e25294f890f` to
+`e60f5d185165ec94cdd44ab28c1d67ebb76a0b89`, using the source SDK `0.0.0+dev`
+and Vortex `d92f4674b68b0b562e17f93c4cb0c364f0bf4544`. It includes the composite aggregate
+and native computed projection support; this does not establish a released SDK or runtime rollout.
+Local fixture qualification counts physical source fragments over the exact app-generated
+plans; it does not qualify a deployed service or establish latency/capacity claims.
+
+To repeat the local native qualification with the prepared pinned source checkout:
+
+```sh
+export CARGO_UNSTABLE_OHM_PROC_MACRO_TRUST=all
+export CARGO_UNSTABLE_OHM_NATIVE_TOOL_TRUST=all
+O11Y_EXPLORER_PLAN_OUT=/tmp/o11y-explorer-plans.json cargo +ohm test -p o11y-storage export_explorer_pipeline_fixture
+cd .upstream/spiraldb
+O11Y_EXPLORER_PLAN_IN=/tmp/o11y-explorer-plans.json cargo +ohm test -p spiral-scandal-runtime --lib native_explorer_export_uses_two_physical_passes -- --ignored --nocapture
+```
+
+The fixture exports the live app plans for zero, one and sixteen promoted columns. The native
+consumer writes one- and two-fragment native Arbor Tables, executes the exact plans against
+an immutable version, counts actual physical source passes and compares bucket/severity and
+facet values with an independent expected oracle, including null and empty strings. The
+2026-11-13 local run observed exactly two source passes for each one-fragment case (zero,
+one and sixteen promotions), and four passes for the two-fragment case: one projected search
+and one composite aggregate per fragment. Exact child count maps matched the oracle, including
+partial-state merging across fragments. These are local native source checks, not hosted
+service or production qualification. The fixture files contain synthetic rows and expressions;
+they contain no customer data or credentials.
 
 ## Bounded delegated log search
 

@@ -35,7 +35,10 @@ Trace-ID lookup includes a [bounded waterfall](docs/trace-ui.md) alongside the s
 span table, with exact timing details, retained duplicate rows and incomplete-parent states.
 Trace and span links open matching logs with exact IDs and a visible bounded time window.
 Log search and display use event time, then observed time, then ingestion time while keeping
-all original timestamps. [Portable log views](docs/log-views.md) export only explicit filters
+all original timestamps. Explorer search and summary use two native scan pipelines: one projected
+record read and one shared composite aggregate for independent volume/service/resource facets.
+Each request pins its own immutable Table version; concurrent ingestion can change the version
+between the two requests. [Portable log views](docs/log-views.md) export only explicit filters
 and time settings; import fills the matching sink form without running a query. [Mixed-publication qualification](docs/mixed-publication-qualification.md)
 records real retry, retained-queue restart, publication-failure and commit-response-loss checks.
 The [configured Linux proof](deploy/container/configured-linux.md) separately records actual

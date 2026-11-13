@@ -1,11 +1,15 @@
-//! Log counts for the explorer's volume chart and value facets. Each grouped scan applies
-//! native search predicates to the same authorized Table version. In the explorer, a field's
-//! own selection is omitted from its counts so alternative values remain visible.
+//! Log counts for the explorer's volume chart and value facets. One composite aggregate
+//! applies independent native predicates to the same authorized Table version. In the explorer,
+//! a field's own selection is omitted from its counts so alternative values remain visible.
 use arrow_array::{BooleanArray, StringViewArray, UInt8Array};
 use spiral::Table;
 use spiral::case_when;
-use spiral::emit::{Aggregate, Emit, OTHER_COLUMN, ROWS_COLUMN};
-use vortex_array::expr::{Expression as VortexExpression, binary, lt_eq};
+use spiral::emit::{
+    Aggregate, AggregateFunction, CompositeChild, CompositeOptions, Emit, NamedAggregate,
+    OTHER_COLUMN, ROWS_COLUMN, RegisteredAggregate, decode_composite_results,
+};
+use vortex_array::dtype::Nullability;
+use vortex_array::expr::{Expression as VortexExpression, binary, lt_eq, pack};
 use vortex_array::scalar_fn::fns::operators::Operator;
 
 use super::*;
@@ -175,20 +179,37 @@ impl SpiralLogsSearcher {
         }
         // Membership is checked only after the delegated read and exact Table identity check.
         validate_filter_membership(&request.resource_filters, &self.resource_promotions)?;
-        let resources = async {
-            let mut facets = Vec::with_capacity(self.resource_promotions.len());
-            for promotion in &self.resource_promotions {
-                let column = &promotion.column_name;
-                let counts = facet(&table, &request, &sink, column, true).await?;
-                facets.push((column.clone(), counts));
-            }
-            Ok::<_, DomainError>(facets)
-        };
-        let ((buckets, severities, matched_rows), services, resources) = tokio::try_join!(
-            volume(&table, &request, &sink),
-            facet(&table, &request, &sink, "service_name", false),
-            resources,
-        )?;
+        let result = aggregate(
+            &table,
+            summary_scan_options(&request, &sink, &self.resource_promotions)?,
+        )
+        .await?;
+        let children =
+            decode_composite_results(&result, "summary").map_err(|_| DomainError::Unavailable)?;
+        let child = |name: &str| children.get(name).ok_or(DomainError::Unavailable);
+        let volume = child("volume")?;
+        let (buckets, severities, matched_rows) = volume_counts(volume, request.buckets())?;
+        let services = facet_counts(child("services")?, "service_name")?;
+        let resources = self
+            .resource_promotions
+            .iter()
+            .enumerate()
+            .map(|(index, promotion)| {
+                let child = child(&format!("resource_{index}"))?;
+                let field = child
+                    .schema()
+                    .field_with_name(&promotion.column_name)
+                    .map_err(|_| DomainError::Unavailable)?
+                    .clone();
+                if !field.is_nullable() {
+                    return Err(DomainError::Unavailable);
+                }
+                Ok((
+                    promotion.column_name.clone(),
+                    facet_counts(child, &promotion.column_name)?,
+                ))
+            })
+            .collect::<Result<_, DomainError>>()?;
         Ok(LogSummary {
             table_id: self.table_id.clone(),
             version_id: VersionId(identity.version_id),
@@ -221,16 +242,141 @@ async fn aggregate(table: &Table, options: ScanOptions) -> Result<RecordBatch, D
     Ok(result)
 }
 
-/// Counts by bucket and severity band, the window's severity totals and its total.
-async fn volume(
-    table: &Table,
+/// One generic platform aggregate runs the independent facet children over a shared native
+/// projected struct. Child caps never consume another child's group budget.
+fn summary_scan_options(
     request: &SummarizeLogsRequest,
     sink: &SinkId,
-) -> Result<(Vec<LogSeverityCounts>, LogSeverityCounts, u64), DomainError> {
-    let result = aggregate(table, volume_scan_options(request, sink)?).await?;
-    volume_counts(&result, request.buckets())
+    promotions: &[ResourceStringPromotion],
+) -> Result<ScanOptions, DomainError> {
+    let expression = |value| Expression::new(value).map_err(|_| DomainError::Invalid);
+    let mut common = request.filter();
+    if request.exclude_own_facet_filter {
+        common.service_name = None;
+        common.minimum_severity = None;
+        common.resource_filters.clear();
+    }
+    let mut fields = vec![
+        (BUCKET.to_owned(), bucket_index(request)?),
+        (BAND.to_owned(), severity_band()?),
+        ("service_name".to_owned(), col("service_name")),
+    ];
+    fields.extend(
+        promotions
+            .iter()
+            .map(|p| (p.column_name.clone(), col(p.column_name.as_str()))),
+    );
+    // Project each selected predicate once. Repeating full resource literals in every
+    // child's projection would multiply valid 16 × 1024-byte selectors beyond expression
+    // metadata bounds. Children combine only these cheap native Boolean columns.
+    let masks = selected_terms(request)
+        .into_iter()
+        .enumerate()
+        .map(|(index, (column, predicate))| {
+            let mask = format!("__o11y_selection_{index}");
+            fields.push((mask.clone(), predicate));
+            (column, mask)
+        })
+        .collect::<Vec<_>>();
+    let mut children = Vec::with_capacity(promotions.len() + 2);
+    let mut child = |name: String, grouped: Vec<String>, cap: u32, own: &str| {
+        let filter = masks
+            .iter()
+            .filter(|(column, _)| !request.exclude_own_facet_filter || column != own)
+            .fold(lit(true), |filter, (_, mask)| {
+                and(filter, col(mask.as_str()))
+            });
+        children.push(CompositeChild {
+            name,
+            filter: Some(expression(filter)?),
+            aggregate: Aggregate {
+                groups: grouped,
+                aggregates: Vec::new(),
+                max_groups: Some(cap),
+            },
+        });
+        Ok::<_, DomainError>(())
+    };
+    child(
+        "volume".into(),
+        vec![BUCKET.into(), BAND.into()],
+        (request.buckets() * SEVERITY_BANDS) as u32,
+        "severity_number",
+    )?;
+    child(
+        "services".into(),
+        vec!["service_name".into()],
+        MAX_TRACKED_VALUES,
+        "service_name",
+    )?;
+    for (index, promotion) in promotions.iter().enumerate() {
+        child(
+            format!("resource_{index}"),
+            vec![promotion.column_name.clone()],
+            MAX_TRACKED_VALUES,
+            &promotion.column_name,
+        )?;
+    }
+    Ok(ScanOptions {
+        projection: Some(vec![NamedExpression::new(
+            "summary_input",
+            expression(pack(fields, Nullability::NonNullable))?,
+        )]),
+        filter: Some(log_filter(&common, sink)?),
+        emit: Some(Emit::Aggregate(Aggregate {
+            groups: Vec::new(),
+            aggregates: vec![NamedAggregate {
+                name: "summary".into(),
+                function: AggregateFunction::Registered(RegisteredAggregate {
+                    id: "spiral.composite".into(),
+                    codec_version: 1,
+                    column: Some("summary_input".into()),
+                    options: CompositeOptions::encode(children)
+                        .map_err(|_| DomainError::Invalid)?,
+                }),
+            }],
+            max_groups: Some(1),
+        })),
+        ..Default::default()
+    })
 }
 
+/// Individual selected predicates stay native and share one evaluation across children.
+fn selected_terms(request: &SummarizeLogsRequest) -> Vec<(String, VortexExpression)> {
+    let mut terms = Vec::with_capacity(request.resource_filters.len() + 2);
+    if let Some(service) = &request.service_name {
+        terms.push((
+            "service_name".into(),
+            eq(col("service_name"), lit(service.clone())),
+        ));
+    }
+    if let Some(severity) = request.minimum_severity {
+        terms.push((
+            "severity_number".into(),
+            gt_eq(col("severity_number"), lit(severity)),
+        ));
+    }
+    terms.extend(request.resource_filters.iter().map(|resource| {
+        (
+            resource.column_name.clone(),
+            eq(
+                col(resource.column_name.as_str()),
+                lit(resource.value.clone()),
+            ),
+        )
+    }));
+    terms
+}
+
+#[cfg(test)]
+fn selected_filters(request: &SummarizeLogsRequest, own: &str) -> VortexExpression {
+    selected_terms(request)
+        .into_iter()
+        .filter(|(column, _)| !request.exclude_own_facet_filter || column != own)
+        .fold(lit(true), |filter, (_, predicate)| and(filter, predicate))
+}
+
+#[cfg(test)]
 fn volume_scan_options(
     request: &SummarizeLogsRequest,
     sink: &SinkId,
@@ -329,27 +475,7 @@ fn volume_counts(
     Ok((counts, severities, matched))
 }
 
-/// The most frequent values of a string column among matching records.
-async fn facet(
-    table: &Table,
-    request: &SummarizeLogsRequest,
-    sink: &SinkId,
-    column_name: &str,
-    require_nullable: bool,
-) -> Result<LogFacetCounts, DomainError> {
-    let result = aggregate(table, facet_scan_options(request, sink, column_name)?).await?;
-    let field = result
-        .schema()
-        .field_with_name(column_name)
-        .map_err(|_| DomainError::Unavailable)?
-        .clone();
-    // A promoted resource column is a nullable string, as search requires.
-    if require_nullable && !field.is_nullable() {
-        return Err(DomainError::Unavailable);
-    }
-    facet_counts(&result, column_name)
-}
-
+#[cfg(test)]
 fn facet_scan_options(
     request: &SummarizeLogsRequest,
     sink: &SinkId,
