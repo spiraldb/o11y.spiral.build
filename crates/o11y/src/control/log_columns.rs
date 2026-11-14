@@ -171,7 +171,10 @@ impl ControlPlane {
             let table = if let Ok(field) = schema.field_with_name(&promotion.column_name) {
                 // Explicitly adopt compatible columns for future writes. Historical values
                 // are not asserted to have been produced by this newly retained definition.
-                if field.data_type() != &DataType::Utf8 || !field.is_nullable() {
+                if field.data_type() != &DataType::Utf8
+                    || !field.is_nullable()
+                    || field.metadata().contains_key("ARROW:extension:name")
+                {
                     return Err(O11yError::Conflict {});
                 }
                 validate_log_resource_columns(&schema, &columns).map_err(|_| unavailable())?;

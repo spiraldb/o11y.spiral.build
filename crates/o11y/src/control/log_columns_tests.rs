@@ -1,4 +1,5 @@
 //! Generated app clients, committed PostgreSQL migrations and public SDK service fixtures.
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -477,34 +478,41 @@ async fn publication_failure_or_schema_conflict_never_advances_the_app_revision(
         .unwrap();
     assert_eq!(unchanged, fixture.named[1]);
     drop(fixture);
-    let fixture = Fixture::new_with_remote_scandal().await;
-    let id = fixture.named[1].sink.snapshot.reference.id.clone();
-    let unchanged = fixture.named[1].clone();
-    let mut fields = logs_schema().fields().to_vec();
-    fields.push(Arc::new(Field::new(
-        "attr_environment",
-        DataType::UInt64,
-        true,
-    )));
-    schemas(&fixture, Arc::new(Schema::new(fields)), None).await;
-    assert_eq!(
-        error_status(
-            fixture
-                .client
-                .configure_log_resource_column(
-                    auth("delegate-a"),
-                    id.clone(),
-                    "attr_environment".into(),
-                    request(1)
-                )
-                .await
+    for (field, status) in [
+        (Field::new("attr_environment", DataType::UInt64, true), 409),
+        (
+            Field::new("attr_environment", DataType::Utf8, true).with_metadata(HashMap::from([(
+                "ARROW:extension:name".into(),
+                "foreign.resource-string".into(),
+            )])),
+            503,
         ),
-        409
-    );
-    assert_eq!(
-        fixture.db.installation(scope()).named(id).await.unwrap(),
-        unchanged
-    );
+    ] {
+        let fixture = Fixture::new_with_remote_scandal().await;
+        let id = fixture.named[1].sink.snapshot.reference.id.clone();
+        let unchanged = fixture.named[1].clone();
+        let mut fields = logs_schema().fields().to_vec();
+        fields.push(Arc::new(field));
+        schemas(&fixture, Arc::new(Schema::new(fields)), None).await;
+        assert_eq!(
+            error_status(
+                fixture
+                    .client
+                    .configure_log_resource_column(
+                        auth("delegate-a"),
+                        id.clone(),
+                        "attr_environment".into(),
+                        request(1)
+                    )
+                    .await
+            ),
+            status
+        );
+        assert_eq!(
+            fixture.db.installation(scope()).named(id).await.unwrap(),
+            unchanged
+        );
+    }
 }
 
 #[tokio::test]
@@ -814,15 +822,30 @@ async fn log_search_returns_retained_mapping_with_one_metadata_request_and_one_d
 
 #[tokio::test]
 async fn log_search_refuses_missing_or_incompatible_configured_fields_even_without_rows() {
-    for schema in [logs_schema(), {
-        let mut fields = logs_schema().fields().to_vec();
-        fields.push(Arc::new(Field::new(
-            "attr_environment",
-            DataType::UInt64,
-            true,
-        )));
-        Arc::new(Schema::new(fields))
-    }] {
+    for schema in [
+        logs_schema(),
+        {
+            let mut fields = logs_schema().fields().to_vec();
+            fields.push(Arc::new(Field::new(
+                "attr_environment",
+                DataType::UInt64,
+                true,
+            )));
+            Arc::new(Schema::new(fields))
+        },
+        {
+            let mut fields = logs_schema().fields().to_vec();
+            fields.push(Arc::new(
+                Field::new("attr_environment", DataType::Utf8, true).with_metadata(HashMap::from(
+                    [(
+                        "ARROW:extension:name".into(),
+                        "foreign.resource-string".into(),
+                    )],
+                )),
+            ));
+            Arc::new(Schema::new(fields))
+        },
+    ] {
         let fixture = Fixture::new_with_remote_scandal().await;
         let mut named = fixture.named[1].clone();
         let id = named.sink.snapshot.reference.id.clone();

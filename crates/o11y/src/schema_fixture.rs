@@ -85,7 +85,20 @@ fn field_dtype(field: &Field) -> dtype::DType {
             DtypeType::Primitive(dtype::Primitive { r#type, nullable })
         }
     };
-    dtype::DType {
+    let storage = dtype::DType {
         dtype_type: Some(dtype_type),
+    };
+    match field.metadata().get("ARROW:extension:name") {
+        Some(id) => dtype::DType {
+            dtype_type: Some(DtypeType::Extension(Box::new(dtype::Extension {
+                id: id.clone(),
+                storage_dtype: Some(Box::new(storage)),
+                metadata: field
+                    .metadata()
+                    .get("ARROW:extension:metadata")
+                    .map(|value| value.as_bytes().to_vec()),
+            }))),
+        },
+        None => storage,
     }
 }

@@ -39,13 +39,46 @@ fn description(required: bool) -> TableDescription {
             }
         })
         .unwrap();
-    root.dtypes[index].dtype_type = Some(DtypeType::Extension(Box::new(dtype::Extension {
-        id: "spql.Tensor".into(),
-        storage_dtype: Some(Box::new(dtype::DType {
-            dtype_type: Some(DtypeType::Utf8(dtype::Utf8 { nullable: true })),
+    let primitive = |ptype| dtype::DType {
+        dtype_type: Some(DtypeType::Primitive(dtype::Primitive {
+            r#type: ptype as i32,
+            nullable: false,
         })),
-        metadata: None,
-    })));
+    };
+    root.dtypes[index].dtype_type = if required {
+        Some(DtypeType::Primitive(dtype::Primitive {
+            r#type: dtype::PType::PtypeI64 as i32,
+            nullable: true,
+        }))
+    } else {
+        Some(DtypeType::Extension(Box::new(dtype::Extension {
+            id: "spql.Tensor".into(),
+            storage_dtype: Some(Box::new(dtype::DType {
+                dtype_type: Some(DtypeType::Struct(dtype::Struct {
+                    names: vec!["data".into(), "shape".into()],
+                    dtypes: vec![
+                        dtype::DType {
+                            dtype_type: Some(DtypeType::List(Box::new(dtype::List {
+                                element_type: Some(Box::new(primitive(dtype::PType::PtypeF32))),
+                                nullable: false,
+                            }))),
+                        },
+                        dtype::DType {
+                            dtype_type: Some(DtypeType::FixedSizeList(Box::new(
+                                dtype::FixedSizeList {
+                                    element_type: Some(Box::new(primitive(dtype::PType::PtypeI32))),
+                                    size: 2,
+                                    nullable: false,
+                                },
+                            ))),
+                        },
+                    ],
+                    nullable: true,
+                })),
+            })),
+            metadata: Some(b"{}".to_vec()),
+        })))
+    };
     TableDescription {
         schema: base64::engine::general_purpose::STANDARD.encode(proto.encode_to_vec()),
     }

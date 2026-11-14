@@ -536,6 +536,23 @@ fn validate_query_schema(
         )
         .collect();
     let schema = description.project_schema(&names).map_err(query_error)?;
+    for expected in canonical.fields() {
+        let actual = schema
+            .field_with_name(expected.name())
+            .map_err(|_| DomainError::Unavailable)?;
+        if actual.data_type() != expected.data_type()
+            || actual.is_nullable() != expected.is_nullable()
+            || [
+                "ARROW:extension:name",
+                "ARROW:extension:metadata",
+                "vortex:extension:metadata:encoding",
+            ]
+            .iter()
+            .any(|key| actual.metadata().get(*key) != expected.metadata().get(*key))
+        {
+            return Err(DomainError::Unavailable);
+        }
+    }
     validate_resource_schema(schema.as_ref(), promotions)
 }
 
@@ -591,7 +608,10 @@ fn validate_resource_schema(
         let field = schema
             .field_with_name(&promotion.column_name)
             .map_err(|_| DomainError::Unavailable)?;
-        if field.data_type() != &DataType::Utf8 || !field.is_nullable() {
+        if field.data_type() != &DataType::Utf8
+            || !field.is_nullable()
+            || field.metadata().contains_key("ARROW:extension:name")
+        {
             return Err(DomainError::Unavailable);
         }
     }

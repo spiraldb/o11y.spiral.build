@@ -37,7 +37,10 @@ pub fn validate_log_resource_columns(
         let field = schema
             .field_with_name(&value.column_name)
             .map_err(|_| StorageError::Unavailable)?;
-        if field.data_type() != &DataType::Utf8 || !field.is_nullable() {
+        if field.data_type() != &DataType::Utf8
+            || !field.is_nullable()
+            || field.metadata().contains_key("ARROW:extension:name")
+        {
             return Err(StorageError::Unavailable);
         }
     }
