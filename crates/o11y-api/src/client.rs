@@ -525,6 +525,39 @@ impl O11yClient {
         serde_json::from_slice(&bytes)
             .map_err(|_| CallError::protocol_response(status, "invalid JSON response"))
     }
+    /// Group tagged records by exact conversation ID in each enabled log and span Table using current delegated authority. The first nonempty string from gen_ai.conversation.id, session.id, conversation.id, or thread.id is used, checking the record before the Resource. The window is at most 24 hours and each signal returns up to 128 groups. IDs are at most 1024 UTF-8 bytes.
+    pub async fn list_conversations_http(
+        &self,
+        auth_header: AuthHeader,
+        sink_id: SinkId,
+        request: ConversationWindow,
+    ) -> Result<ListConversationsResponse, CallError<O11yError>> {
+        let mut url = self.base.clone();
+        {
+            let mut path = url.path_segments_mut().map_err(|_| {
+                CallError::<O11yError>::protocol("base URL cannot contain path segments")
+            })?;
+            path.pop_if_empty();
+            path.push("api");
+            path.push("sinks");
+            let segment = sink_id.to_string();
+            if matches!(segment.as_str(), "." | "..") {
+                return Err(CallError::<O11yError>::protocol("dot path segment"));
+            }
+            path.push(&segment);
+            path.push("conversations");
+        }
+        let builder = self.http.post(url).header("accept", "application/json");
+        let builder = builder.header("authorization", auth_header.as_str());
+        let builder = builder
+            .header("content-type", "application/json")
+            .json(&request);
+        let response = self.send(builder, "application/json").await?;
+        let status = response.status().as_u16();
+        let bytes = bounded_body(response, 8 * 1024 * 1024).await?;
+        serde_json::from_slice(&bytes)
+            .map_err(|_| CallError::protocol_response(status, "invalid JSON response"))
+    }
     /// List the sink's configured resource-string columns after checking current delegated visibility and exact destination schema. Promotion definitions belong to retained app revisions, never arbitrary Arrow field metadata.
     pub async fn list_log_resource_columns_http(
         &self,
@@ -1183,6 +1216,15 @@ impl O11yApi for O11yClient {
         sink_id: SinkId,
     ) -> Result<AlertRulesResponse, CallError<O11yError>> {
         let response = Self::list_alert_rules_http(self, auth_header, sink_id).await?;
+        Ok(response)
+    }
+    async fn list_conversations(
+        &self,
+        auth_header: AuthHeader,
+        sink_id: SinkId,
+        request: ConversationWindow,
+    ) -> Result<ListConversationsResponse, CallError<O11yError>> {
+        let response = Self::list_conversations_http(self, auth_header, sink_id, request).await?;
         Ok(response)
     }
     async fn list_log_resource_columns(

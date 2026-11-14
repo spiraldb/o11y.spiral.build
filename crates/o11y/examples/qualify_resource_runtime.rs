@@ -511,6 +511,7 @@ async fn verify(f: &Fixture, key: &str, run: &Path) -> Result<()> {
         }
     }
     let req = |value: Option<&str>| SearchLogsRequest {
+        conversation_id: None,
         start_time_unix_nanos: p.timestamp,
         end_time_unix_nanos: p.timestamp + 1000,
         service_name: Some("resource-proof".into()),

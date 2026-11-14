@@ -241,7 +241,7 @@ endpoint is implemented by this library.
 `SearchLogsRequest.attribute_columns` and `attribute_filters` read exact OTLP attribute
 keys from `log_record_proto` (`LogRecord.attributes`), `resource_proto`
 (`Resource.attributes`) or `scope_proto` (`InstrumentationScope.attributes`). They use the public SPQL functions `spql.proto.decode` and
-`spql.proto.get`, passed the `FileDescriptorSet` in `crates/o11y-storage/proto/otlp-logs.fds`
+`spql.proto.get`, passed the `FileDescriptorSet` in `crates/o11y-storage/proto/otlp-signals.fds`
 as a literal. `scripts/otlp_descriptor.py` compiles it from the `.proto` files of the locked
 `opentelemetry-proto` crate, and `--check` fails when it is out of date.
 

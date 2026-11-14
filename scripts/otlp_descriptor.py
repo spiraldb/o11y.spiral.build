@@ -1,7 +1,7 @@
-"""Regenerate or check the OTLP logs FileDescriptorSet used by SPQL protobuf extraction.
+"""Regenerate or check the OTLP FileDescriptorSet used by SPQL protobuf extraction.
 
 The descriptor is compiled from the `.proto` files vendored by the locked `opentelemetry-proto`
-crate, the same messages the writer encodes into `log_record_proto` and `resource_proto`.
+crate, the same messages the writer encodes into `log_record_proto` and `span_proto`.
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-OUTPUT = ROOT / "crates" / "o11y-storage" / "proto" / "otlp-logs.fds"
+OUTPUT = ROOT / "crates" / "o11y-storage" / "proto" / "otlp-signals.fds"
 ENTRY = "opentelemetry/proto/logs/v1/logs.proto"
 
 
@@ -46,6 +46,7 @@ def compile_descriptor(target: Path) -> None:
             "--include_imports",
             f"--descriptor_set_out={target}",
             ENTRY,
+            "opentelemetry/proto/trace/v1/trace.proto",
         ],
         check=True,
     )
@@ -59,7 +60,7 @@ def main() -> None:
         compile_descriptor(OUTPUT)
         return
     with tempfile.TemporaryDirectory() as scratch:
-        fresh = Path(scratch) / "otlp-logs.fds"
+        fresh = Path(scratch) / "otlp-signals.fds"
         compile_descriptor(fresh)
         if fresh.read_bytes() != OUTPUT.read_bytes():
             sys.exit(f"{OUTPUT.relative_to(ROOT)} is stale; run python3 scripts/otlp_descriptor.py")

@@ -19,6 +19,11 @@ use vortex_array::expr::{and, col, eq, gt, gt_eq, lit, lt, or};
 use crate::{StorageError, storage_error};
 
 mod attributes;
+mod conversation;
+pub use conversation::{
+    ConversationCount, ConversationCounts, ConversationSignal, count_conversations,
+};
+pub(crate) use conversation::{exact_conversation, validate_id};
 mod detail;
 use attributes::AttributeBatch;
 pub use attributes::{
@@ -67,6 +72,7 @@ pub struct SearchLogsRequest {
     /// Exact source resource `service.name`. `None` is unconstrained; `Some("")` matches an
     /// explicitly empty string and does not match a missing/null service.
     pub service_name: Option<String>,
+    pub conversation_id: Option<String>,
     /// Exact nonzero native trace ID; matching can cross services unless service_name is set.
     pub trace_id: Option<[u8; 16]>,
     /// Exact nonzero native span ID. Requires trace_id because span IDs alone are not unique.
@@ -88,6 +94,7 @@ pub struct SearchLogsRequest {
 }
 impl SearchLogsRequest {
     pub fn validate(&self) -> Result<(), DomainError> {
+        validate_id(self.conversation_id.as_deref())?;
         attributes::validate(&self.attribute_columns, &self.attribute_filters)?;
         let mut names = HashSet::new();
         if self.resource_filters.len() > MAX_RESOURCE_STRING_PROMOTIONS
@@ -371,20 +378,30 @@ fn scan_options(
     })
 }
 
-/// Native predicates shared by search and summary, so both select exactly the same records.
-fn log_filter(request: &SearchLogsRequest, sink: &SinkId) -> Result<Expression, DomainError> {
+fn effective_log_time() -> Result<vortex_array::expr::Expression, DomainError> {
+    spiral::case_when(
+        vec![
+            (gt(col("time_unix_nano"), lit(0_u64)), col("time_unix_nano")),
+            (
+                gt(col("observed_time_unix_nano"), lit(0_u64)),
+                col("observed_time_unix_nano"),
+            ),
+        ],
+        Some(col("ingested_at_unix_nano")),
+    )
+    .map_err(|_| DomainError::Invalid)
+}
+
+fn log_window(start: u64, end: u64) -> vortex_array::expr::Expression {
     let known_time_in_window = |field: &str| {
         and(
             gt(col(field), lit(0_u64)),
-            and(
-                gt_eq(col(field), lit(request.start_time_unix_nanos)),
-                lt(col(field), lit(request.end_time_unix_nanos)),
-            ),
+            and(gt_eq(col(field), lit(start)), lt(col(field), lit(end))),
         )
     };
     // A later clock can qualify only when every higher-priority raw clock is zero.
     // Keep all branches native and ahead of the N+1 bound; no residual time filtering.
-    let best_available_time = or(
+    or(
         known_time_in_window("time_unix_nano"),
         and(
             eq(col("time_unix_nano"), lit(0_u64)),
@@ -396,7 +413,13 @@ fn log_filter(request: &SearchLogsRequest, sink: &SinkId) -> Result<Expression, 
                 ),
             ),
         ),
-    );
+    )
+}
+
+/// Native predicates shared by search and summary, so both select exactly the same records.
+fn log_filter(request: &SearchLogsRequest, sink: &SinkId) -> Result<Expression, DomainError> {
+    let best_available_time =
+        log_window(request.start_time_unix_nanos, request.end_time_unix_nanos);
     let mut filter = Expression::new(best_available_time).map_err(|_| DomainError::Invalid)?;
     filter = filter
         .and(&sink_filter(sink)?)
@@ -451,6 +474,11 @@ fn log_filter(request: &SearchLogsRequest, sink: &SinkId) -> Result<Expression, 
         ))
         .map_err(|_| DomainError::Invalid)?;
         filter = filter.and(&predicate).map_err(|_| DomainError::Invalid)?;
+    }
+    if let Some(id) = &request.conversation_id {
+        filter = filter
+            .and(&exact_conversation(ConversationSignal::Logs, id)?)
+            .map_err(|_| DomainError::Invalid)?;
     }
     for attribute in &request.attribute_filters {
         filter = filter

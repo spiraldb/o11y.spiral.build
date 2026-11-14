@@ -1,6 +1,6 @@
 import { matchPath, useLocation } from "react-router";
 
-export const sinkViews = ["Logs", "Traces", "Metrics", "Manage"] as const;
+export const sinkViews = ["Logs", "Traces", "Conversations", "Metrics", "Manage"] as const;
 export type SinkView = (typeof sinkViews)[number];
 /** Sub-pages of a sink's Settings. General is the plain `/manage` path. */
 export const settingsSections = [

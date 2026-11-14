@@ -41,6 +41,19 @@ records real retry, retained-queue restart, publication-failure and commit-respo
 The [configured Linux proof](deploy/container/configured-linux.md) separately records actual
 stock Collector publication, credential renewal and backend restart through public SDK reads.
 
+Open **Conversations** in a sink to find chats by last activity, or enter an exact ID.
+Each row shows stored span and log counts in the selected window (up to 24 hours).
+The detail groups matching records by trace ID and lists conversation-tagged logs, including
+those without a trace ID. Open a trace for its waterfall or choose **Logs for trace** to
+include logs that carry that trace ID without a conversation attribute.
+
+Conversation IDs are read from retained OTLP data, including historical records. The query
+checks span or log attributes first, then resource attributes. Within each scope it takes
+the first nonempty string in this order: `gen_ai.conversation.id`, `session.id`,
+`conversation.id`, `thread.id`. The list reports overflow above 128 groups per signal.
+Details show up to 500 matching spans and 200 matching logs, subject to response byte limits.
+Each signal has its own table snapshot. A later detail query can include late arrivals.
+
 Real-service checks cover stock Collector -> authenticated intake -> Table publication ->
 independent SDK reads, plus native time/service/severity/sink and literal text filters before
 limits. A sparse record beyond 300 earlier rows is returned with a one-row limit. These checks

@@ -147,10 +147,11 @@ types:
       bytes: string
       gap: LogAttributeGap
   SearchLogsRequest:
-    docs: Search an inclusive start and exclusive end window using event time when nonzero, otherwise observed time, otherwise app ingestion time. Records with all three times zero are outside time-window searches; original timestamp fields are preserved. Text matching is literal and case sensitive. Optional traceId and spanId are exact nonzero hexadecimal IDs of 16 and 8 bytes; spanId requires traceId. An omitted serviceName is unconstrained, while an explicit empty string matches the present empty service name. The optional resourceFilters list accepts at most sixteen distinct configured column names and exact values of at most 1024 UTF8 bytes each. attributeFilters (at most eight) are typed comparisons on OTLP attributes read from the stored record. attributeColumns (at most sixteen distinct references) are returned in each row's attributeValues, in request order. All filters precede result limits. Rows use stored order.
+    docs: Search an inclusive start and exclusive end window using event time when nonzero, otherwise observed time, otherwise app ingestion time. Records with all three times zero are outside time-window searches; original timestamp fields are preserved. Text matching is literal and case sensitive. Optional traceId and spanId are exact nonzero hexadecimal IDs of 16 and 8 bytes; spanId requires traceId. An omitted serviceName is unconstrained, while an explicit empty string matches the present empty service name. The optional resourceFilters list accepts at most sixteen distinct configured column names and exact values of at most 1024 UTF8 bytes each. attributeFilters (at most eight) are typed comparisons on OTLP attributes read from the stored record. attributeColumns (at most sixteen distinct references) are returned in each row's attributeValues, in request order. Optional conversationId matches the resolved conversation attribute exactly. All filters precede result limits. Rows use stored order.
     fields:
       startTimeUnixNano: uint64
       endTimeUnixNano: uint64
+      conversationId: optional<string>
       serviceName: optional<string>
       minimumSeverity: optional<int32>
       bodyContains: optional<string>
@@ -263,16 +264,37 @@ types:
       services: LogFacet
       resourceFacets: list<LogResourceFacet>
       matchedRows: uint64
+  ConversationWindow:
+    docs: Inclusive start and exclusive end, up to 24 hours. Attribute IDs are nonempty, case-sensitive strings up to 1024 UTF-8 bytes.
+    fields:
+      startTimeUnixNano: uint64
+      endTimeUnixNano: uint64
+  ConversationCount:
+    fields:
+      conversationId: string
+      rows: uint64
+      lastSeenUnixNano: uint64
+  ConversationGroups:
+    docs: Stored row counts by conversation at one Table version. When truncated, unlisted groups may exist and listed counts may be lower bounds.
+    fields:
+      versionId: uuid
+      groups: list<ConversationCount>
+      truncated: boolean
+  ListConversationsResponse:
+    fields:
+      logs: ConversationGroups
+      spans: optional<ConversationGroups>
   LookupTraceRequest:
     docs: Exact nonzero 16-byte trace ID in hexadecimal. Results are committed spans, not a completeness assertion.
     fields:
       traceId: string
       limit: optional<int32>
   SearchTracesRequest:
-    docs: Search span start time in an inclusive start and exclusive end window, with optional exact service name.
+    docs: Search span start time in an inclusive start and exclusive end window, with optional exact service name and conversation ID.
     fields:
       startTimeUnixNano: uint64
       endTimeUnixNano: uint64
+      conversationId: optional<string>
       serviceName: optional<string>
       limit: optional<int32>
   SpanRow:
@@ -637,6 +659,16 @@ services:
         response: LogResourceColumnsResponse
         paginationExemption: At most sixteen configured resource-string columns.
         errors: [Unauthenticated, NotFound, InvalidArgument, Conflict, Unavailable, DeadlineExceeded]
+      list_conversations:
+        docs: Group tagged records by exact conversation ID in each enabled log and span Table using current delegated authority. The first nonempty string from gen_ai.conversation.id, session.id, conversation.id, or thread.id is used, checking the record before the Resource. The window is at most 24 hours and each signal returns up to 128 groups. IDs are at most 1024 UTF-8 bytes.
+        method: POST
+        path: /api/sinks/{sink_id}/conversations
+        pathParameters:
+          sink_id: SinkId
+        request: ConversationWindow
+        response: ListConversationsResponse
+        paginationExemption: At most 128 IDs per signal. Overflow is reported per signal. Search by exact ID independently of the listed groups.
+        errors: [Unauthenticated, NotFound, InvalidArgument, Unavailable, DeadlineExceeded]
       search_logs:
         docs: Read a bounded filtered window from the sink's exact committed Table version using current delegated user authority.
         method: POST

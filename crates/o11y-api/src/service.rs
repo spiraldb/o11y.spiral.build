@@ -100,6 +100,13 @@ pub trait O11yApi: Send + Sync + 'static {
         auth_header: AuthHeader,
         sink_id: SinkId,
     ) -> Result<AlertRulesResponse, CallError<O11yError>>;
+    /// Group tagged records by exact conversation ID in each enabled log and span Table using current delegated authority. The first nonempty string from gen_ai.conversation.id, session.id, conversation.id, or thread.id is used, checking the record before the Resource. The window is at most 24 hours and each signal returns up to 128 groups. IDs are at most 1024 UTF-8 bytes.
+    async fn list_conversations(
+        &self,
+        auth_header: AuthHeader,
+        sink_id: SinkId,
+        request: ConversationWindow,
+    ) -> Result<ListConversationsResponse, CallError<O11yError>>;
     /// List the sink's configured resource-string columns after checking current delegated visibility and exact destination schema. Promotion definitions belong to retained app revisions, never arbitrary Arrow field metadata.
     async fn list_log_resource_columns(
         &self,

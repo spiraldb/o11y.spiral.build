@@ -33,6 +33,12 @@ export type O11yAlertSourceProvenance = { engine: string; mapping: string; proto
 
 export type O11yConfigureLogResourceColumnRequest = { attributeKey: string; expectedRevision: O11ySinkRevision; };
 
+export type O11yConversationCount = { conversationId: string; lastSeenUnixNano: string; rows: string; };
+
+export type O11yConversationGroups = { groups: Array<O11yConversationCount>; truncated: boolean; versionId: string; };
+
+export type O11yConversationWindow = { endTimeUnixNano: string; startTimeUnixNano: string; };
+
 export type O11yCreateAlertRuleRequest = { sinkId: O11ySinkId; spec: O11yAlertRuleSpec; };
 
 export type O11yCreateSinkRequest = { allowedProducerIds: Array<string>; name: string; projectId: string; };
@@ -60,6 +66,8 @@ export type O11yGetLogOtlpResponse = { record: JsonValue; resource?: (JsonValue)
 export type O11yHealthResponse = { status: O11yHealthStatus; version: string; };
 
 export type O11yHealthStatus = "alive" | (string & {});
+
+export type O11yListConversationsResponse = { logs: O11yConversationGroups; spans?: (O11yConversationGroups) | (null); };
 
 export type O11yListSinksRequest = { pageSize?: (number) | (null); pageToken?: (string) | (null); };
 
@@ -139,7 +147,7 @@ export type O11yQueryMetricRangeRequest = { endTimeUnixMillis: string; metricNam
 
 export type O11yQueryMetricRangeResponse = { engine: string; infos: Array<string>; mapping: string; protocolVersion: number; series: Array<O11yMetricRangeSeries>; tableId: string; versionId: string; warnings: Array<string>; };
 
-export type O11ySearchLogsRequest = { attributeColumns?: (Array<O11yLogAttributeRef>) | (null); attributeFilters?: (Array<O11yLogAttributeFilter>) | (null); bodyContains?: (string) | (null); endTimeUnixNano: string; limit?: (number) | (null); minimumSeverity?: (number) | (null); resourceFilters?: (Array<O11yLogResourceFilter>) | (null); serviceName?: (string) | (null); spanId?: (string) | (null); startTimeUnixNano: string; traceId?: (string) | (null); };
+export type O11ySearchLogsRequest = { attributeColumns?: (Array<O11yLogAttributeRef>) | (null); attributeFilters?: (Array<O11yLogAttributeFilter>) | (null); bodyContains?: (string) | (null); conversationId?: (string) | (null); endTimeUnixNano: string; limit?: (number) | (null); minimumSeverity?: (number) | (null); resourceFilters?: (Array<O11yLogResourceFilter>) | (null); serviceName?: (string) | (null); spanId?: (string) | (null); startTimeUnixNano: string; traceId?: (string) | (null); };
 
 export type O11ySearchLogsResponse = { commitId: string; order: O11yLogOrder; resourceColumns: Array<O11yLogResourceColumn>; rows: Array<O11yLogRow>; sinkRevision: O11ySinkRevision; tableId: string; truncation?: (O11yLogTruncation) | (null); versionId: string; };
 
@@ -147,7 +155,7 @@ export type O11ySearchMetricPointsRequest = { endTimeUnixNano: string; limit?: (
 
 export type O11ySearchMetricPointsResponse = { order: O11yMetricOrder; points: Array<O11yMetricPoint>; tableId: string; truncation?: (O11yMetricTruncation) | (null); versionId: string; };
 
-export type O11ySearchTracesRequest = { endTimeUnixNano: string; limit?: (number) | (null); serviceName?: (string) | (null); startTimeUnixNano: string; };
+export type O11ySearchTracesRequest = { conversationId?: (string) | (null); endTimeUnixNano: string; limit?: (number) | (null); serviceName?: (string) | (null); startTimeUnixNano: string; };
 
 export type O11ySearchTracesResponse = { order: O11yTraceOrder; spans: Array<O11ySpanRow>; tableId: string; truncation?: (O11yTraceTruncation) | (null); versionId: string; };
 

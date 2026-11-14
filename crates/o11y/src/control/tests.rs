@@ -773,6 +773,7 @@ mod metrics_tests;
 
 fn log_search() -> SearchLogsRequest {
     SearchLogsRequest {
+        conversation_id: None,
         start_time_unix_nano: 1_u64.into(),
         end_time_unix_nano: 10_u64.into(),
         service_name: None,
@@ -1096,3 +1097,47 @@ mod alert_rules_tests;
 
 #[path = "log_otlp_tests.rs"]
 mod log_otlp_tests;
+
+#[tokio::test]
+async fn conversations_validate_window_and_conceal_inaccessible_sinks() {
+    let fixture = Fixture::new().await;
+    let hidden = fixture.named[0].sink.snapshot.reference.id.clone();
+    let window = |start: u64, end: u64| ConversationWindow {
+        start_time_unix_nano: start.into(),
+        end_time_unix_nano: end.into(),
+    };
+    for request in [
+        window(100, 100),
+        window(20, 1),
+        window(0, 86_400_000_000_001),
+    ] {
+        assert_eq!(
+            error_status(
+                fixture
+                    .client
+                    .list_conversations(auth("delegate-a"), hidden.clone(), request)
+                    .await
+            ),
+            400
+        );
+    }
+    assert!(
+        fixture
+            .platform
+            .received_requests()
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    for id in [hidden, SinkId(Uuid::new_v4())] {
+        assert_eq!(
+            error_status(
+                fixture
+                    .client
+                    .list_conversations(auth("delegate-a"), id, window(1, 2))
+                    .await
+            ),
+            404
+        );
+    }
+}
