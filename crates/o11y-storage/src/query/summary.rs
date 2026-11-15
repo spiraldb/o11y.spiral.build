@@ -3,10 +3,13 @@
 //! own selection is omitted from its counts so alternative values remain visible.
 use arrow_array::{BooleanArray, StringViewArray, UInt8Array};
 use spiral::Table;
-use spiral::case_when;
 use spiral::emit::{Aggregate, Emit, OTHER_COLUMN, ROWS_COLUMN};
-use vortex_array::expr::{Expression as VortexExpression, binary, lt_eq};
+use vortex_array::expr::{
+    Expression as VortexExpression, binary, lt_eq, nested_case_when as case_when,
+};
 use vortex_array::scalar_fn::fns::operators::Operator;
+
+use crate::expression::to_wire;
 
 use super::*;
 
@@ -235,7 +238,7 @@ fn volume_scan_options(
     request: &SummarizeLogsRequest,
     sink: &SinkId,
 ) -> Result<ScanOptions, DomainError> {
-    let expression = |expression| Expression::new(expression).map_err(|_| DomainError::Invalid);
+    let expression = |expression| to_wire(expression).map_err(|_| DomainError::Invalid);
     let mut filter = request.filter();
     if request.exclude_own_facet_filter {
         filter.minimum_severity = None;
@@ -259,7 +262,6 @@ fn volume_scan_options(
 /// The record's bucket: the log time used for window filtering (nonzero event time, then
 /// observed time, then ingestion time), as whole bucket widths from the window start.
 fn bucket_index(request: &SummarizeLogsRequest) -> Result<VortexExpression, DomainError> {
-    let invalid = |_| DomainError::Invalid;
     let start = request.start_time_unix_nanos;
     let time = case_when(
         vec![
@@ -270,12 +272,10 @@ fn bucket_index(request: &SummarizeLogsRequest) -> Result<VortexExpression, Doma
             ),
         ],
         Some(col("ingested_at_unix_nano")),
-    )
-    .map_err(invalid)?;
+    );
     // The filter admits only records in the window. Clamping keeps the subtraction defined
     // for any row the projection might see before the filter applies.
-    let from_start =
-        case_when(vec![(lt(time.clone(), lit(start)), lit(start))], Some(time)).map_err(invalid)?;
+    let from_start = case_when(vec![(lt(time.clone(), lit(start)), lit(start))], Some(time));
     Ok(binary(
         Operator::Div,
         binary(Operator::Sub, from_start, lit(start)),
@@ -295,7 +295,7 @@ fn severity_band() -> Result<VortexExpression, DomainError> {
             )
         })
         .collect();
-    case_when(branches, Some(lit(0_u8))).map_err(|_| DomainError::Invalid)
+    Ok(case_when(branches, Some(lit(0_u8))))
 }
 
 fn volume_counts(

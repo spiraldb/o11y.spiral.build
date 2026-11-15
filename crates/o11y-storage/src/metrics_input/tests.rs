@@ -1,3 +1,5 @@
+use crate::expression::DecodeVortex;
+
 use super::*;
 use crate::metrics_projection::tests::{export, fixture, snapshot};
 use crate::project_metrics;

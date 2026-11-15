@@ -5,6 +5,7 @@
 //! may produce duplicate logs when the caller retries. The host owns admission and retries.
 
 mod append_schema;
+mod expression;
 use append_schema::align_append;
 
 mod metrics;

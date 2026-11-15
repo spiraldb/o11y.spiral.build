@@ -1,5 +1,7 @@
 //! Bounded stored-order log reads. The host supplies current delegated user ∩ installation
 //! authority; no installation/producer fallback, cache, cursor or embedded engine exists.
+use crate::expression::to_wire;
+
 use std::collections::{BTreeMap, HashSet};
 use std::time::Instant;
 
@@ -331,7 +333,7 @@ fn query_error(error: SdkError) -> DomainError {
 }
 
 fn sink_filter(sink: &SinkId) -> Result<Expression, DomainError> {
-    Expression::new(eq(col("sink_id"), lit(sink.to_string()))).map_err(|_| DomainError::Invalid)
+    to_wire(eq(col("sink_id"), lit(sink.to_string()))).map_err(|_| DomainError::Invalid)
 }
 
 fn scan_options(
@@ -353,7 +355,7 @@ fn scan_options(
             .map(|name| {
                 Ok(NamedExpression::new(
                     name.as_str(),
-                    Expression::new(col(name.as_str())).map_err(|_| DomainError::Invalid)?,
+                    to_wire(col(name.as_str())).map_err(|_| DomainError::Invalid)?,
                 ))
             })
             .collect::<Result<Vec<_>, DomainError>>()?;
@@ -397,14 +399,14 @@ fn log_filter(request: &SearchLogsRequest, sink: &SinkId) -> Result<Expression, 
             ),
         ),
     );
-    let mut filter = Expression::new(best_available_time).map_err(|_| DomainError::Invalid)?;
+    let mut filter = to_wire(best_available_time).map_err(|_| DomainError::Invalid)?;
     filter = filter
         .and(&sink_filter(sink)?)
         .map_err(|_| DomainError::Invalid)?;
     if let Some(service) = &request.service_name {
         filter = filter
             .and(
-                &Expression::new(eq(col("service_name"), lit(service.clone())))
+                &to_wire(eq(col("service_name"), lit(service.clone())))
                     .map_err(|_| DomainError::Invalid)?,
             )
             .map_err(|_| DomainError::Invalid)?;
@@ -412,7 +414,7 @@ fn log_filter(request: &SearchLogsRequest, sink: &SinkId) -> Result<Expression, 
     if let Some(severity) = request.minimum_severity {
         filter = filter
             .and(
-                &Expression::new(gt_eq(col("severity_number"), lit(severity)))
+                &to_wire(gt_eq(col("severity_number"), lit(severity)))
                     .map_err(|_| DomainError::Invalid)?,
             )
             .map_err(|_| DomainError::Invalid)?;
@@ -421,8 +423,8 @@ fn log_filter(request: &SearchLogsRequest, sink: &SinkId) -> Result<Expression, 
         let contains = Expression::call(
             "spql.str.contains",
             vec![
-                Expression::new(col("body_text")).map_err(|_| DomainError::Invalid)?,
-                Expression::new(lit(body.clone())).map_err(|_| DomainError::Invalid)?,
+                to_wire(col("body_text")).map_err(|_| DomainError::Invalid)?,
+                to_wire(lit(body.clone())).map_err(|_| DomainError::Invalid)?,
             ],
         )
         .map_err(|_| DomainError::Invalid)?;
@@ -431,7 +433,7 @@ fn log_filter(request: &SearchLogsRequest, sink: &SinkId) -> Result<Expression, 
     if let Some(trace) = &request.trace_id {
         filter = filter
             .and(
-                &Expression::new(eq(col("trace_id"), lit(trace.as_slice())))
+                &to_wire(eq(col("trace_id"), lit(trace.as_slice())))
                     .map_err(|_| DomainError::Invalid)?,
             )
             .map_err(|_| DomainError::Invalid)?;
@@ -439,13 +441,13 @@ fn log_filter(request: &SearchLogsRequest, sink: &SinkId) -> Result<Expression, 
     if let Some(span) = &request.span_id {
         filter = filter
             .and(
-                &Expression::new(eq(col("span_id"), lit(span.as_slice())))
+                &to_wire(eq(col("span_id"), lit(span.as_slice())))
                     .map_err(|_| DomainError::Invalid)?,
             )
             .map_err(|_| DomainError::Invalid)?;
     }
     for resource in &request.resource_filters {
-        let predicate = Expression::new(eq(
+        let predicate = to_wire(eq(
             col(resource.column_name.as_str()),
             lit(resource.value.clone()),
         ))

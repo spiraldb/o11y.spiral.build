@@ -24,6 +24,7 @@ use spiral::api::apps::objects::InstallationStatus;
 use spiral::auth::{
     AppTokenVerifier, CredentialChain, PrivateKeyCredentials, PrivateKeyJwtProvider, TokenSource,
 };
+use spiral::expr::{col, eq, lit};
 use spiral::http::default_http_client;
 use spiral::{AuthHeader, CallError, Client, Error as SdkError, Expression, ScanOptions, Table};
 use std::env;
@@ -39,7 +40,6 @@ use tokio_postgres::{
 };
 use url::Url;
 use uuid::Uuid;
-use vortex_array::expr::{col, eq, lit};
 
 const LOGS_PATH: &str = "logs_qualification";
 const SPANS_PATH: &str = "spans_qualification";
@@ -708,7 +708,7 @@ async fn verify(fixture: &Fixture, app_key: &str, run: &Path) -> Result<(), &'st
         let mut stream = table
             .scan(ScanOptions {
                 filter: Some(
-                    Expression::new(eq(
+                    Expression::try_from(eq(
                         col("trace_id"),
                         lit(proof.traces[index].as_bytes().as_slice()),
                     ))

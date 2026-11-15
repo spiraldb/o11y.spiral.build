@@ -25,10 +25,10 @@ use prost::Message;
 use reqwest::Url;
 use serde::Deserialize;
 use spiral::auth::{CredentialChain, PrivateKeyCredentials, PrivateKeyJwtProvider, TokenSource};
+use spiral::expr::{col, eq, lit, or};
 use spiral::http::default_http_client;
 use spiral::{Client, Error as SdkError, Expression, ScanOptions};
 use uuid::Uuid;
-use vortex_array::expr::{col, eq, lit, or};
 
 const TABLE_PATH: &str = "logs_qualification";
 #[derive(Deserialize)]
@@ -230,7 +230,7 @@ async fn qualify() -> Result<(), &'static str> {
     let mut stream = reopened
         .scan(ScanOptions {
             filter: Some(
-                Expression::new(or(
+                Expression::try_from(or(
                     eq(col("body_text"), lit(expected[0].0.clone())),
                     eq(col("body_text"), lit(expected[1].0.clone())),
                 ))

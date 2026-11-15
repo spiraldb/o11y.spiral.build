@@ -1,3 +1,5 @@
+use crate::expression::DecodeVortex;
+
 use super::*;
 use crate::metrics_projection::tests::snapshot;
 use arrow_array::ArrayRef;
