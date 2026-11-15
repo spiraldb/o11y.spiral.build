@@ -3284,10 +3284,6 @@ dependencies = [
  "tracing",
  "url",
  "uuid",
- "vortex-array",
- "vortex-arrow",
- "vortex-error",
- "vortex-session",
 ]
 
 [[package]]

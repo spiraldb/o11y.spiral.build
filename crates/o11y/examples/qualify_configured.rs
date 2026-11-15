@@ -27,6 +27,7 @@ use prost::Message as _;
 use serde::Deserialize;
 use spiral::api::apps::objects::InstallationStatus;
 use spiral::auth::{CredentialChain, PrivateKeyCredentials, PrivateKeyJwtProvider, TokenSource};
+use spiral::expr::{col, eq, lit};
 use spiral::http::default_http_client;
 use spiral::{AuthHeader, CallError, Client, Expression, ScanOptions};
 use tokio_postgres::{
@@ -35,7 +36,6 @@ use tokio_postgres::{
 };
 use url::Url;
 use uuid::Uuid;
-use vortex_array::expr::{col, eq, lit};
 
 const TABLE_PATH: &str = "logs_qualification";
 const SERVICE: &str = "o11y-configured-qualification";
@@ -402,7 +402,7 @@ async fn qualify() -> Result<(), &'static str> {
     let mut stream = table
         .scan(ScanOptions {
             filter: Some(
-                Expression::new(eq(col("body_text"), lit(marker.clone())))
+                Expression::try_from(eq(col("body_text"), lit(marker.clone())))
                     .map_err(|_| "native exact-marker predicate invalid")?,
             ),
             limit: Some(3),

@@ -24,6 +24,7 @@ use o11y_telemetry::otlp::{
 };
 use prost::Message;
 use serde::{Deserialize, Serialize};
+use spiral::expr::{col, eq, lit};
 use spiral::{
     AuthHeader, CallError, Client, Error as SdkError, Expression, ScanOptions,
     api::apps::objects::InstallationStatus,
@@ -40,7 +41,6 @@ use std::{
 use tokio_postgres::{Config, NoTls, config::Host};
 use url::Url;
 use uuid::Uuid;
-use vortex_array::expr::{col, eq, lit};
 type Result<T> = std::result::Result<T, &'static str>;
 const PATHS: [&str; 3] = ["linux_logs", "linux_spans", "linux_points"];
 const SIGNALS: [&str; 3] = ["logs", "traces", "metrics"];
@@ -686,7 +686,7 @@ async fn verify(
                 let mut stream = table
                     .scan(ScanOptions {
                         filter: Some(
-                            Expression::new(eq(
+                            Expression::try_from(eq(
                                 col("service_name"),
                                 lit(marker(f, phase, transport)),
                             ))

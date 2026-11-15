@@ -9,6 +9,8 @@ use vortex_array::{
 };
 use vortex_session::VortexSession;
 
+use crate::expression::DecodeVortex;
+
 use super::*;
 use crate::{
     project_traces,

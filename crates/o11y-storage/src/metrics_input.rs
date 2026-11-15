@@ -9,6 +9,8 @@
 //! batch option: a received Arrow batch/transport allocation can exceed protobuf budgets before
 //! cells are inspected. Limits are query-input/accounting bounds, not a hard RSS ceiling.
 
+use crate::expression::to_wire;
+
 use std::collections::HashSet;
 use std::mem::size_of;
 use std::time::Instant;
@@ -36,7 +38,7 @@ use o11y_telemetry::{
     series_identity,
 };
 use prost::Message;
-use spiral::{Error as SdkError, Expression, Project, ScanOptions, Table};
+use spiral::{Error as SdkError, Project, ScanOptions, Table};
 use tokio::time::timeout_at;
 use vortex_array::expr::{and, col, eq, gt_eq, lit, lt};
 
@@ -386,7 +388,7 @@ fn scan_options(
     }
     Ok(ScanOptions {
         columns: Some(columns),
-        filter: Some(Expression::new(predicate).map_err(|_| MetricsInputError::Invalid)?),
+        filter: Some(to_wire(predicate).map_err(|_| MetricsInputError::Invalid)?),
         limit: Some(
             (if metadata {
                 limits.max_metadata_rows

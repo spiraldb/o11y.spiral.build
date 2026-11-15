@@ -22,6 +22,8 @@ use vortex_array::{IntoArray, VortexSessionExecute};
 use vortex_arrow::ArrowSessionExt;
 use vortex_session::VortexSession;
 
+use crate::expression::DecodeVortex;
+
 use super::*;
 
 fn sink() -> SinkId {
