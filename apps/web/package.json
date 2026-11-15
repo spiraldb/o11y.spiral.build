@@ -10,8 +10,8 @@
   },
   "dependencies": {
     "@o11y/api": "0.1.0-dev",
-    "@spiraldb/react": "0.1.3",
-    "@spiraldb/sdk": "0.1.8",
+    "@spiraldb/react": "0.1.6",
+    "@spiraldb/sdk": "0.1.12",
     "@tanstack/react-query": "5.107.1",
     "apache-arrow": "21.2.0",
     "echarts": "6.1.0",
@@ -20,7 +20,7 @@
     "react-router": "8.5.1"
   },
   "devDependencies": {
-    "@testing-library/dom": "10.4.1",
+    "@testing-library/dom": "10.4.2",
     "@testing-library/react": "16.3.3"
   }
 }
