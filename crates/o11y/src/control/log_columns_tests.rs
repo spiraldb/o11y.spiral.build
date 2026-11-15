@@ -157,7 +157,7 @@ async fn schema_publication(fixture: &Fixture, next: Uuid, publish_ok: bool) {
             let [WireSchemaChange::AddColumn(add)] = changes.as_slice() else {
                 panic!("expected one nullable column addition")
             };
-            let field: Field = serde_json::from_value(add.field.0.clone()).unwrap();
+            let field = add.field.to_field().unwrap();
             assert_eq!(field, Field::new("attr_environment", DataType::Utf8, true));
             assert!(
                 request.receipts.is_empty(),

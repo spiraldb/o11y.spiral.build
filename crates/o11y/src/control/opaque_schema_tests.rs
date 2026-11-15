@@ -1,9 +1,9 @@
 //! Unknown customer expressions must not block unrelated app projections.
+use std::collections::HashMap;
+
 use super::*;
 use arrow_array::{ArrayRef, BooleanArray, RecordBatch, StringArray, UInt8Array, UInt64Array};
-use base64::Engine;
 use futures::{StreamExt, TryStreamExt, stream};
-use prost::Message;
 use spiral::api::scandal::{
     MergeAggregateRequest, PlanScanRequest, PlannedSplit, ReadScanRequest, RowRange, Split,
     TableDescription,
@@ -11,78 +11,46 @@ use spiral::api::scandal::{
 use spiral::emit::{OTHER_COLUMN, ROWS_COLUMN};
 use spiral::scandal::{
     SplitBatch,
-    schema::dtype::{self, d_type::DtypeType},
     wire::{ARROW_STREAM, attach_progress, encode_ipc, read_scan_schema},
 };
 use spiral_contract::header::decode_header_request;
 
 fn description(required: bool) -> TableDescription {
     let mut fields = logs_schema().fields().to_vec();
-    fields.push(Arc::new(Field::new(
-        "customer_tensor",
-        DataType::Utf8,
-        true,
-    )));
-    let mut proto = crate::schema_fixture::table_schema(&Schema::new(fields), &["customer_tensor"]);
-    let root = match proto.dtype.as_mut().unwrap().dtype_type.as_mut().unwrap() {
-        DtypeType::Struct(root) => root,
-        _ => unreachable!(),
-    };
-    let index = root
-        .names
-        .iter()
-        .position(|name| {
-            name == if required {
-                "service_name"
-            } else {
-                "customer_tensor"
-            }
-        })
-        .unwrap();
-    let primitive = |ptype| dtype::DType {
-        dtype_type: Some(DtypeType::Primitive(dtype::Primitive {
-            r#type: ptype as i32,
-            nullable: false,
-        })),
-    };
-    root.dtypes[index].dtype_type = if required {
-        Some(DtypeType::Primitive(dtype::Primitive {
-            r#type: dtype::PType::PtypeI64 as i32,
-            nullable: true,
-        }))
-    } else {
-        Some(DtypeType::Extension(Box::new(dtype::Extension {
-            id: "spql.Tensor".into(),
-            storage_dtype: Some(Box::new(dtype::DType {
-                dtype_type: Some(DtypeType::Struct(dtype::Struct {
-                    names: vec!["data".into(), "shape".into()],
-                    dtypes: vec![
-                        dtype::DType {
-                            dtype_type: Some(DtypeType::List(Box::new(dtype::List {
-                                element_type: Some(Box::new(primitive(dtype::PType::PtypeF32))),
-                                nullable: false,
-                            }))),
-                        },
-                        dtype::DType {
-                            dtype_type: Some(DtypeType::FixedSizeList(Box::new(
-                                dtype::FixedSizeList {
-                                    element_type: Some(Box::new(primitive(dtype::PType::PtypeI32))),
-                                    size: 2,
-                                    nullable: false,
-                                },
-                            ))),
-                        },
-                    ],
-                    nullable: true,
-                })),
-            })),
-            metadata: Some(b"{}".to_vec()),
-        })))
-    };
-    TableDescription {
-        schema: base64::engine::general_purpose::STANDARD.encode(proto.encode_to_vec()),
+    if required {
+        let index = fields
+            .iter()
+            .position(|field| field.name() == "service_name")
+            .unwrap();
+        fields[index] = Arc::new(Field::new("service_name", DataType::Int64, true));
     }
+    let tensor = DataType::Struct(
+        vec![
+            Field::new(
+                "data",
+                DataType::List(Arc::new(Field::new("item", DataType::Float32, false))),
+                false,
+            ),
+            Field::new(
+                "shape",
+                DataType::FixedSizeList(Arc::new(Field::new("item", DataType::Int32, false)), 2),
+                false,
+            ),
+        ]
+        .into(),
+    );
+    fields.push(Arc::new(
+        Field::new("customer_tensor", tensor, true).with_metadata(HashMap::from([
+            (
+                "ARROW:extension:name".into(),
+                "arrow.variable_shape_tensor".into(),
+            ),
+            ("ARROW:extension:metadata".into(), "{}".into()),
+        ])),
+    ));
+    crate::schema_fixture::table_description(&Schema::new(fields), &["customer_tensor"])
 }
+
 fn summary_request() -> SummarizeLogsRequest {
     SummarizeLogsRequest {
         start_time_unix_nano: 1_u64.into(),

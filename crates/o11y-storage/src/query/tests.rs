@@ -1074,7 +1074,7 @@ fn legacy_schema_keeps_ordinary_queries_and_distinguishes_unconfigured_http() {
                 .collect::<Vec<_>>(),
         )
         .unwrap();
-    let description = TableSchema::from_proto(crate::schema_fixture::table_schema(
+    let description = TableSchema::from_description(crate::schema_fixture::table_description(
         legacy.schema().as_ref(),
         &[],
     ))
@@ -1100,13 +1100,13 @@ fn legacy_schema_keeps_ordinary_queries_and_distinguishes_unconfigured_http() {
         validate_http_filters(&filtered, false),
         Err(DomainError::Invalid)
     );
-    let declared = TableSchema::from_proto(crate::schema_fixture::table_schema(
+    let declared = TableSchema::from_description(crate::schema_fixture::table_description(
         source.schema().as_ref(),
         &[HTTP_METHOD_COLUMN, HTTP_STATUS_COLUMN],
     ))
     .unwrap();
     assert!(http_columns_available(&declared).unwrap());
-    let stored_collision = TableSchema::from_proto(crate::schema_fixture::table_schema(
+    let stored_collision = TableSchema::from_description(crate::schema_fixture::table_description(
         source.schema().as_ref(),
         &[],
     ))
