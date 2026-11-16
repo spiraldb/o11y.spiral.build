@@ -31,7 +31,6 @@ fn claim(installation: &str) -> RuleClaim {
             },
         },
         sink: NamedSink {
-            http_column_ids: None,
             name: "test".into(),
             logs_binding: None,
             traces_binding: None,

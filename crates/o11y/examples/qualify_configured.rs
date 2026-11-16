@@ -265,7 +265,6 @@ async fn qualify() -> Result<(), &'static str> {
         installation_id: ClientId::from(fixture.resources.installation_id.clone()),
     };
     let named = NamedSink {
-        http_column_ids: None,
         log_resource_columns: vec![],
         traces_binding: None,
         metrics_binding: None,

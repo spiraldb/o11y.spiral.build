@@ -13,13 +13,13 @@ use arrow_array::{
 };
 use arrow_schema::DataType;
 use o11y_model::{
-    ClientId, ContractVersion, DomainError, HttpColumnIds, InstallationScope, OrgId,
-    ProcessingRevision, Signal, SignalDestination, SinkId, SinkReference, SinkRevision,
-    SinkSnapshot, TableId, logs_processor_revision,
+    ClientId, ContractVersion, DomainError, InstallationScope, OrgId, ProcessingRevision, Signal,
+    SignalDestination, SinkId, SinkReference, SinkRevision, SinkSnapshot, TableId,
+    logs_processor_revision,
 };
 use o11y_storage::{
     LogWrite, SearchLogsRequest, SpiralLogsSearcher, SpiralLogsWriter, SummarizeLogsRequest,
-    ensure_http_log_columns, http_log_column_ids, logs_schema, project_logs,
+    ensure_http_log_columns, logs_schema, project_logs,
 };
 use o11y_telemetry::{
     Logs,
@@ -334,7 +334,7 @@ async fn app_queries(
     c: &Config,
     path: &str,
     id: Uuid,
-    accepted: Option<HttpColumnIds>,
+    has_http_columns: bool,
     count: usize,
 ) -> Result<()> {
     let project = client(c)?
@@ -353,14 +353,12 @@ async fn app_queries(
         snap.installation.clone(),
         TableId(id),
     )
-    .map_err(|_| "app searcher")?
-    .with_http_column_ids(accepted)
-    .map_err(|_| "accepted HTTP IDs")?;
+    .map_err(|_| "app searcher")?;
     let result = searcher
         .search(&snap, search_request())
         .await
         .map_err(|_| "ordinary app search")?;
-    if result.http_columns_available != accepted.is_some()
+    if result.http_columns_available != has_http_columns
         || result.rows.len() != count
         || result.truncation.is_some()
     {
@@ -375,7 +373,7 @@ async fn app_queries(
             .ok_or("app marker missing")?;
         let actual = (row.http_method.as_deref(), row.http_status_code);
         if actual
-            != if accepted.is_some() {
+            != if has_http_columns {
                 expected(index)
             } else {
                 (None, None)
@@ -395,7 +393,7 @@ async fn app_queries(
     filtered.http_status_code = Some(503);
     filtered.max_rows = 1;
     let filtered = searcher.search(&snap, filtered).await;
-    if accepted.is_some() {
+    if has_http_columns {
         let filtered = filtered.map_err(|_| "configured app filter")?;
         if filtered.rows.len() != 1
             || filtered.rows[0].http_status_code != Some(503)
@@ -570,19 +568,7 @@ async fn seed(c: &Config, state: &Path) -> Result<()> {
             .await
             .map_err(|_| "raw reopen")?;
         let raw_values = read(&raw, c, !is_historical, 6).await?;
-        let raw_accepted = if is_historical {
-            None
-        } else {
-            Some(
-                http_log_column_ids(
-                    &raw.schema_definition()
-                        .await
-                        .map_err(|_| "initial accepted description")?,
-                )
-                .map_err(|_| "initial accepted IDs")?,
-            )
-        };
-        app_queries(c, &path, id, raw_accepted, 6).await?;
+        app_queries(c, &path, id, !is_historical, 6).await?;
         let head = project.branch("main").await.map_err(|_| "declare branch")?;
         let declared =
             ensure_http_log_columns(&head.table(&path).await.map_err(|_| "declare source")?)
@@ -603,16 +589,7 @@ async fn seed(c: &Config, state: &Path) -> Result<()> {
             .await
             .map_err(|_| "declared reopen")?;
         read(&declared, c, true, 6).await?;
-        let accepted = Some(
-            http_log_column_ids(
-                &declared
-                    .schema_definition()
-                    .await
-                    .map_err(|_| "declared description")?,
-            )
-            .map_err(|_| "declared IDs")?,
-        );
-        app_queries(c, &path, id, accepted, 6).await?;
+        app_queries(c, &path, id, true, 6).await?;
         writer
             .publish(&snap, &export(c, 6))
             .await
@@ -633,7 +610,7 @@ async fn seed(c: &Config, state: &Path) -> Result<()> {
             .await
             .map_err(|_| "current reopen")?;
         let before_fill = read(&current, c, true, 18).await?;
-        app_queries(c, &path, id, accepted, 18).await?;
+        app_queries(c, &path, id, true, 18).await?;
         for (marker, values) in &raw_values {
             let current = before_fill.get(marker).ok_or("raw marker disappeared")?;
             if &current[..values.len()] != values {
@@ -727,17 +704,7 @@ async fn verify(c: &Config, state: &Path) -> Result<()> {
         {
             return Err("fill changed logical values or RowIDs");
         }
-        app_queries(
-            c,
-            &entry.path,
-            entry.table_id,
-            Some(HttpColumnIds {
-                method: entry.derived_fields[METHOD],
-                status: entry.derived_fields[STATUS],
-            }),
-            18,
-        )
-        .await?;
+        app_queries(c, &entry.path, entry.table_id, true, 18).await?;
         if serde_json::to_value(
             current
                 .schema()
@@ -786,49 +753,107 @@ async fn verify(c: &Config, state: &Path) -> Result<()> {
     }
     Ok(())
 }
-async fn tamper(c: &Config, state: &Path) -> Result<()> {
+async fn replace(c: &Config, state: &Path) -> Result<()> {
     let proof: Proof = serde_json::from_slice(&fs::read(state).map_err(|_| "proof read")?)
         .map_err(|_| "proof decode")?;
     let entry = proof.tables.first().ok_or("proof empty")?;
     let project = client(c)?
         .project(&c.project_id)
-        .map_err(|_| "tamper project")?;
-    let head = project.branch("main").await.map_err(|_| "tamper branch")?;
-    let table = head.table(&entry.path).await.map_err(|_| "tamper source")?;
+        .map_err(|_| "replacement project")?;
+    let head = project
+        .branch("main")
+        .await
+        .map_err(|_| "replacement branch")?;
+    let table = head
+        .table(&entry.path)
+        .await
+        .map_err(|_| "replacement source")?;
     let changed = table
         .replace_derived_column(
             METHOD,
-            to_wire(col("service_name")).map_err(|_| "tamper expression")?,
+            to_wire(col("service_name")).map_err(|_| "replacement expression")?,
         )
         .await
-        .map_err(|_| "tamper replacement")?;
+        .map_err(|_| "replacement declaration")?;
     let mut commit = head.commit();
     commit
         .update_table(&changed)
-        .map_err(|_| "tamper staging")?;
-    commit.publish().await.map_err(|_| "tamper publication")?;
+        .map_err(|_| "replacement staging")?;
+    commit
+        .publish()
+        .await
+        .map_err(|_| "replacement publication")?;
     let snap = snapshot(c, entry.table_id);
     let searcher = SpiralLogsSearcher::new(
-        project,
+        project.clone(),
         "main".into(),
         entry.path.clone(),
         snap.installation.clone(),
         TableId(entry.table_id),
     )
-    .map_err(|_| "tamper searcher")?
-    .with_http_column_ids(Some(HttpColumnIds {
-        method: entry.derived_fields[METHOD],
-        status: entry.derived_fields[STATUS],
-    }))
-    .map_err(|_| "tamper accepted IDs")?;
-    if !matches!(
-        searcher.search(&snap, search_request()).await,
-        Err(DomainError::Unavailable)
-    ) || !matches!(
-        searcher.summarize(&snap, summary_request()).await,
-        Err(DomainError::Unavailable)
-    ) {
-        return Err("wrong same-type recipe was served");
+    .map_err(|_| "replacement searcher")?;
+    let result = searcher
+        .search(&snap, search_request())
+        .await
+        .map_err(|_| "replacement search")?;
+    if !result.http_columns_available
+        || result.rows.len() != 18
+        || result
+            .rows
+            .iter()
+            .any(|row| row.http_method != row.service_name)
+    {
+        return Err("replacement values were not read normally");
+    }
+    let method = result
+        .rows
+        .iter()
+        .find_map(|row| row.http_method.clone())
+        .ok_or("replacement method missing")?;
+    let mut filtered = search_request();
+    filtered.http_method = Some(method.clone());
+    let filtered = searcher
+        .search(&snap, filtered)
+        .await
+        .map_err(|_| "replacement filter")?;
+    if filtered.rows.is_empty()
+        || filtered
+            .rows
+            .iter()
+            .any(|row| row.http_method.as_ref() != Some(&method))
+    {
+        return Err("replacement method filter differs");
+    }
+    let summary = searcher
+        .summarize(&snap, summary_request())
+        .await
+        .map_err(|_| "replacement summary")?;
+    if summary.matched_rows != 18 || summary.http_status_codes.is_none() {
+        return Err("replacement summary differs");
+    }
+    let current = project
+        .table("main", &entry.path)
+        .await
+        .map_err(|_| "replacement reopen")?;
+    if current.identity().version_id != changed.identity().version_id {
+        return Err("replacement reads changed the Table version");
+    }
+    let expected_stored = entry
+        .before_fill
+        .iter()
+        .map(|(marker, values)| {
+            (
+                marker.clone(),
+                values[..logs_schema().fields().len() + 1].to_vec(),
+            )
+        })
+        .collect::<BTreeMap<_, _>>();
+    if read(&current, c, false, 18).await? != expected_stored {
+        return Err("replacement changed stored data or RowIDs");
+    }
+    let old = client(c)?.table_by_id(entry.table_id, entry.before_fill_version);
+    if read(&old, c, true, 18).await? != entry.before_fill {
+        return Err("replacement changed the retained version");
     }
     Ok(())
 }
@@ -837,7 +862,7 @@ async fn main() {
     let args: Vec<_> = env::args().skip(1).collect();
     let result = async {
         if args.len() != 3 {
-            return Err("usage: qualify_http_columns seed|verify|tamper CONFIG_JSON PROOF_JSON");
+            return Err("usage: qualify_http_columns seed|verify|replace CONFIG_JSON PROOF_JSON");
         }
         let config: Config =
             serde_json::from_slice(&fs::read(&args[1]).map_err(|_| "config read")?)
@@ -845,7 +870,7 @@ async fn main() {
         match args[0].as_str() {
             "seed" => seed(&config, Path::new(&args[2])).await,
             "verify" => verify(&config, Path::new(&args[2])).await,
-            "tamper" => tamper(&config, Path::new(&args[2])).await,
+            "replace" => replace(&config, Path::new(&args[2])).await,
             _ => Err("unknown phase"),
         }
     }

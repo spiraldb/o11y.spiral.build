@@ -3,8 +3,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use o11y_api::objects::LogResourceFilter;
 use o11y_api::{O11yClient, server};
-use o11y_model::{ClientId, HttpColumnIds, InstallationScope, OrgId};
-use spiral::TableSchema;
+use o11y_model::{ClientId, InstallationScope, OrgId};
 use spiral::api::apps::objects::{InstallationStatus, InstallationSummary, UserInstallation};
 use spiral::api::authorization::objects::{
     CallerUserIdentity, DelegatedUserInfo, PermissionBatch, PermissionBatchRequest,
@@ -94,10 +93,7 @@ impl Fixture {
             &schema,
             &[HTTP_METHOD_COLUMN, HTTP_STATUS_COLUMN],
         );
-        let accepted =
-            http_log_column_ids(&TableSchema::from_description(description.clone()).unwrap())
-                .unwrap();
-        let fixture = Self::with_options(true, Some(accepted)).await;
+        let fixture = Self::new_with_remote_scandal().await;
         Mock::given(method("POST"))
             .and(path("/oauth/token"))
             .and(body_string_contains("subject_token=delegate-a&"))
@@ -164,9 +160,6 @@ impl Fixture {
         fixture
     }
     async fn with_remote_scandal(remote_scandal: bool) -> Self {
-        Self::with_options(remote_scandal, None).await
-    }
-    async fn with_options(remote_scandal: bool, http_column_ids: Option<HttpColumnIds>) -> Self {
         let database = Database::start().await;
         let db = PostgresSinkDatabase::open(database.client().await)
             .await
@@ -262,7 +255,6 @@ impl Fixture {
             let version = Uuid::new_v4();
             let locator = format!("logs_{index}");
             let value = NamedSink {
-                http_column_ids,
                 log_resource_columns: vec![],
                 traces_binding: None,
                 metrics_binding: None,
@@ -563,7 +555,6 @@ async fn updates_check_old_destination_then_cas_and_retain_old_configuration() {
     );
     assert_eq!(current.sink.lifecycle, SinkLifecycle::Suspended);
     assert_eq!(current.logs_binding, original.logs_binding);
-    assert_eq!(current.http_column_ids, original.http_column_ids);
     assert_eq!(
         current.sink.snapshot.destinations,
         original.sink.snapshot.destinations
@@ -1453,7 +1444,7 @@ async fn reactivation_with_producer_removal_still_requires_reconciliation() {
 }
 
 #[tokio::test]
-async fn replaced_http_column_identity_fails_before_scan_without_mutations() {
+async fn recreated_compatible_http_columns_are_read_without_mutation() {
     let fixture = Fixture::with_http_columns().await;
     let named = &fixture.named[1];
     let mut fields = logs_schema().fields().to_vec();
@@ -1461,14 +1452,11 @@ async fn replaced_http_column_identity_fails_before_scan_without_mutations() {
         Arc::new(Field::new(HTTP_METHOD_COLUMN, DataType::Utf8, true)),
         Arc::new(Field::new(HTTP_STATUS_COLUMN, DataType::Int64, true)),
     ]);
-    // A replacement has the same names, roles and types, but fresh identities.
+    // A replacement may have fresh identities or stored roles; reads use its current types.
     Mock::given(method("POST"))
         .and(path("/tables/describe"))
         .respond_with(ResponseTemplate::new(200).set_body_json(
-            crate::schema_fixture::table_description(
-                &Schema::new(fields),
-                &[HTTP_METHOD_COLUMN, HTTP_STATUS_COLUMN],
-            ),
+            crate::schema_fixture::table_description(&Schema::new(fields), &[]),
         ))
         .with_priority(1)
         .mount(&fixture.platform)
@@ -1481,69 +1469,43 @@ async fn replaced_http_column_identity_fails_before_scan_without_mutations() {
             named.sink.snapshot.reference.id.clone(),
             log_search(),
         )
-        .await;
-    assert_eq!(error_status(response), 503);
+        .await
+        .unwrap();
+    assert!(response.http_columns_available);
     let requests = fixture.platform.received_requests().await.unwrap();
+    assert!(
+        requests[before..]
+            .iter()
+            .any(|request| request.url.path() == "/scans/plan")
+    );
     assert!(
         !requests[before..]
             .iter()
-            .any(|request| request.url.path() == "/scans/plan"
-                || request.url.path().starts_with("/writes/"))
+            .any(|request| request.url.path().starts_with("/writes/"))
     );
 }
 
 #[tokio::test]
-async fn legacy_http_columns_wait_for_active_save_to_accept_identities() {
+async fn existing_http_columns_are_available_without_saving_sink_configuration() {
     let fixture = Fixture::with_http_columns().await;
-    let mut legacy = fixture.named[1].clone();
-    legacy.http_column_ids = None;
-    let store = fixture.db.installation(scope());
-    let legacy = store.replace(legacy).await.unwrap();
-    let id = legacy.sink.snapshot.reference.id.clone();
+    let original = &fixture.named[1];
+    let id = original.sink.snapshot.reference.id.clone();
     let before = fixture.platform.received_requests().await.unwrap().len();
+    let mut request = log_search();
+    request.http_method = Some("GET".into());
     let result = fixture
         .client
-        .search_logs(auth("delegate-a"), id.clone(), log_search())
+        .search_logs(auth("delegate-a"), id.clone(), request)
         .await
         .unwrap();
-    assert!(!result.http_columns_available);
+    assert!(result.http_columns_available);
     assert!(
         !fixture.platform.received_requests().await.unwrap()[before..]
             .iter()
             .any(|request| request.url.path().starts_with("/writes/"))
     );
-    fixture
-        .client
-        .update_sink(
-            auth("delegate-a"),
-            id.clone(),
-            UpdateSinkRequest {
-                expected_revision: legacy.sink.snapshot.reference.revision.clone(),
-                name: legacy.name.clone(),
-                allowed_producer_ids: vec![],
-                lifecycle: EditableSinkLifecycle::Active,
-            },
-        )
-        .await
-        .unwrap();
-    let current = store.named(id.clone()).await.unwrap();
-    assert_eq!(current.http_column_ids, fixture.named[1].http_column_ids);
     assert_eq!(
-        fixture
-            .db
-            .directory()
-            .retained_named(legacy.sink.snapshot.reference)
-            .await
-            .unwrap()
-            .http_column_ids,
-        None
-    );
-    assert!(
-        fixture
-            .client
-            .search_logs(auth("delegate-a"), id, log_search())
-            .await
-            .unwrap()
-            .http_columns_available
+        fixture.db.installation(scope()).named(id).await.unwrap(),
+        *original
     );
 }

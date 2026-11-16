@@ -698,11 +698,11 @@ export function LogsExplorer({
                   spellCheck={false}
                 />
               </Field>
-              {data && !data.httpColumnsAvailable ? <p className="hint">HTTP columns are not enabled for this Table. A sink owner can enable them for historical and future records with General → Save settings. Ordinary log searches remain available.</p> : null}
-              <Field label="HTTP method" hint="Exact and case sensitive. For an older sink, save its settings first to enable HTTP columns.">
+              {data && !data.httpColumnsAvailable ? <p className="hint">HTTP columns are missing from this Table. Ordinary log searches remain available.</p> : null}
+              <Field label="HTTP method" hint="Exact and case sensitive.">
                 <TextField mono disabled={!data?.httpColumnsAvailable} value={filters.httpMethod ?? ""} placeholder="All methods" onChange={(event) => change("httpMethod", event.target.value)} />
               </Field>
-              <Field label="HTTP status" hint="Exact integer status from record attributes; wrong-type values are null.">
+              <Field label="HTTP status" hint="Exact integer status in the current Table column.">
                 <TextField mono disabled={!data?.httpColumnsAvailable} value={filters.httpStatusCode ?? ""} placeholder="All statuses" onChange={(event) => change("httpStatusCode", event.target.value)} />
               </Field>
               <Field label="Minimum severity">

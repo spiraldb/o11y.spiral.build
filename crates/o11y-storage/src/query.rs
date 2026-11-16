@@ -10,7 +10,7 @@ use arrow_array::{
 };
 use arrow_schema::{DataType, Schema};
 use o11y_model::{
-    DomainError, HttpColumnIds, InstallationScope, MAX_RESOURCE_STRING_PROMOTIONS, ProjectCommitId,
+    DomainError, InstallationScope, MAX_RESOURCE_STRING_PROMOTIONS, ProjectCommitId,
     ResourceStringPromotion, Signal, SinkId, SinkSnapshot, TableId, VersionId,
     validate_resource_string_promotions,
 };
@@ -18,7 +18,6 @@ use spiral::{Error as SdkError, Expression, NamedExpression, Project, ScanOption
 use tokio::time::timeout_at;
 use vortex_array::expr::{and, col, eq, gt, gt_eq, lit, lt, or};
 
-use crate::http_columns::http_log_column_ids;
 use crate::{HTTP_METHOD_COLUMN, HTTP_STATUS_COLUMN, StorageError, logs_schema, storage_error};
 
 mod attributes;
@@ -72,9 +71,9 @@ pub struct SearchLogsRequest {
     /// Exact source resource `service.name`. `None` is unconstrained; `Some("")` matches an
     /// explicitly empty string and does not match a missing/null service.
     pub service_name: Option<String>,
-    /// Exact typed HTTP method; empty strings are present values.
+    /// Current HTTP method column value; empty strings are present values.
     pub http_method: Option<String>,
-    /// Exact typed OTLP integer status; strings are never coerced.
+    /// Current Int64 HTTP status column value; strings are never coerced.
     pub http_status_code: Option<i64>,
     /// Exact nonzero native trace ID; matching can cross services unless service_name is set.
     pub trace_id: Option<[u8; 16]>,
@@ -160,9 +159,9 @@ pub struct LogRow {
     pub severity_number: i32,
     pub severity_text: String,
     pub service_name: Option<String>,
-    /// Exact typed HTTP method; empty strings are present values.
+    /// Current HTTP method column value; empty strings are present values.
     pub http_method: Option<String>,
-    /// Exact typed OTLP integer status; strings are never coerced.
+    /// Current Int64 HTTP status column value; strings are never coerced.
     pub http_status_code: Option<i64>,
     /// Null for non-string or absent bodies; original typed values remain in storage.
     pub body_text: Option<String>,
@@ -187,7 +186,7 @@ pub struct SearchLogsResult {
     pub table_id: TableId,
     pub version_id: VersionId,
     pub catalog_commit_id: ProjectCommitId,
-    /// Accepted built-in Derived Column identities match this exact snapshot.
+    /// Both HTTP columns are present with compatible Arrow types at this snapshot.
     pub http_columns_available: bool,
     pub rows: Vec<LogRow>,
     /// None means the matching scan completed at this exact snapshot, not event-time completeness.
@@ -197,7 +196,6 @@ pub struct SearchLogsResult {
 /// Trusted resolved target whose Project MUST use this request's current delegated user
 /// authority intersected with the installation. Persistence scope alone is not authorization.
 pub struct SpiralLogsSearcher {
-    http_column_ids: Option<HttpColumnIds>,
     project: Project,
     branch: String,
     path: String,
@@ -217,7 +215,6 @@ impl SpiralLogsSearcher {
             return Err(DomainError::Invalid);
         }
         Ok(Self {
-            http_column_ids: None,
             project: delegated_user_project,
             branch,
             path,
@@ -233,15 +230,6 @@ impl SpiralLogsSearcher {
     ) -> Result<Self, DomainError> {
         validate_resource_string_promotions(&values)?;
         self.resource_promotions = values;
-        Ok(self)
-    }
-    /// Bind accepted identities from the same retained sink revision as the query target.
-    /// Absence keeps baseline queries available and requires Save to enable HTTP features.
-    pub fn with_http_column_ids(mut self, ids: Option<HttpColumnIds>) -> Result<Self, DomainError> {
-        if let Some(ids) = ids {
-            ids.validate()?;
-        }
-        self.http_column_ids = ids;
         Ok(self)
     }
     pub async fn search(
@@ -286,7 +274,7 @@ impl SpiralLogsSearcher {
         validate_filter_membership(&request.resource_filters, &self.resource_promotions)?;
         let description = table.schema_definition().await.map_err(query_error)?;
         validate_query_schema(&description, &self.resource_promotions)?;
-        let http_columns_available = http_columns_available(&description, self.http_column_ids)?;
+        let http_columns_available = http_columns_available(&description)?;
         let scan = table
             .scan(scan_options(
                 &request,
@@ -550,18 +538,22 @@ fn validate_query_schema(
     validate_resource_schema(schema.as_ref(), promotions)
 }
 
-fn http_columns_available(
-    description: &TableSchema,
-    accepted: Option<HttpColumnIds>,
-) -> Result<bool, DomainError> {
-    let Some(accepted) = accepted else {
-        return Ok(false);
-    };
-    let actual = http_log_column_ids(description).map_err(|_| DomainError::Unavailable)?;
-    if actual != accepted {
-        return Err(DomainError::Unavailable);
+fn http_columns_available(description: &TableSchema) -> Result<bool, DomainError> {
+    let schema = description.schema().map_err(query_error)?;
+    let method = schema.field_with_name(HTTP_METHOD_COLUMN).ok();
+    let status = schema.field_with_name(HTTP_STATUS_COLUMN).ok();
+    match (method, status) {
+        (None, None) => Ok(false),
+        (Some(method), Some(status))
+            if method.data_type() == &DataType::Utf8
+                && status.data_type() == &DataType::Int64
+                && !method.metadata().contains_key("ARROW:extension:name")
+                && !status.metadata().contains_key("ARROW:extension:name") =>
+        {
+            Ok(true)
+        }
+        _ => Err(DomainError::Unavailable),
     }
-    Ok(true)
 }
 
 fn validate_http_filters(request: &SearchLogsRequest, available: bool) -> Result<(), DomainError> {

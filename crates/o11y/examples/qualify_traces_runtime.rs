@@ -375,7 +375,6 @@ async fn prepare(
         installation_id: ClientId::from(fixture.resources.installation_id.clone()),
     };
     let named = NamedSink {
-        http_column_ids: None,
         log_resource_columns: vec![],
         metrics_binding: None,
         name: format!("trace-runtime-{}", fixture.run_id),

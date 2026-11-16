@@ -1,5 +1,5 @@
 use o11y_model::{
-    ClientId, ContractVersion, CurrentSink, DomainError, HttpColumnIds, InstallationScope, OrgId,
+    ClientId, ContractVersion, CurrentSink, DomainError, InstallationScope, OrgId,
     ProcessingRevision, ResourceStringPromotion, Signal, SignalDestination, SinkId, SinkLifecycle,
     SinkReference, SinkRevision, SinkSnapshot, TableId, WorkloadId, logs_processor_revision,
     validate_resource_string_promotions,
@@ -27,8 +27,6 @@ struct RevisionRecord {
     metrics_binding: Option<TableBinding>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     log_resource_columns: Option<Vec<PromotionV2>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    http_column_ids: Option<[Uuid; 2]>,
     lifecycle: LifecycleV1,
     destinations: Vec<DestinationV1>,
     producers: Vec<String>,
@@ -66,7 +64,6 @@ pub(crate) fn encode(value: &NamedSink) -> Result<Vec<u8>, DomainError> {
         organization: snapshot.installation.organization_id.to_string(),
         installation: snapshot.installation.installation_id.to_string(),
         name: value.name.clone(),
-        http_column_ids: value.http_column_ids.map(|ids| [ids.method, ids.status]),
         log_resource_columns: Some(
             value
                 .log_resource_columns
@@ -115,16 +112,12 @@ pub(crate) fn encode(value: &NamedSink) -> Result<Vec<u8>, DomainError> {
 pub(crate) fn decode(bytes: &[u8]) -> Result<NamedSink, DomainError> {
     require_version(bytes)?;
     let record: RevisionRecord = serde_json::from_slice(bytes).map_err(|_| DomainError::Invalid)?;
-    if (record.version == 1
-        && (record.log_resource_columns.is_some() || record.http_column_ids.is_some()))
+    if (record.version == 1 && record.log_resource_columns.is_some())
         || (record.version == 2 && record.log_resource_columns.is_none())
     {
         return Err(DomainError::Invalid);
     }
     let value = NamedSink {
-        http_column_ids: record
-            .http_column_ids
-            .map(|[method, status]| HttpColumnIds { method, status }),
         name: record.name,
         log_resource_columns: record
             .log_resource_columns
@@ -185,12 +178,6 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<NamedSink, DomainError> {
 pub(crate) fn validate(value: &NamedSink) -> Result<(), DomainError> {
     let snapshot = &value.sink.snapshot;
     snapshot.validate()?;
-    if let Some(ids) = value.http_column_ids {
-        ids.validate()?;
-        if value.logs_binding.is_none() {
-            return Err(DomainError::Invalid);
-        }
-    }
     validate_resource_string_promotions(&value.log_resource_columns)?;
     if !value.log_resource_columns.is_empty() {
         let expected = logs_processor_revision(&value.log_resource_columns)?;
@@ -281,11 +268,6 @@ mod tests {
             .unwrap()
             .processing
             .processor = logs_processor_revision(&value.log_resource_columns).unwrap();
-        value.logs_binding = Some(TableBinding::new("project_codec", "main", "logs").unwrap());
-        value.http_column_ids = Some(HttpColumnIds {
-            method: Uuid::new_v4(),
-            status: Uuid::new_v4(),
-        });
         let bytes = encode(&value).unwrap();
         assert_eq!(decode_versioned(&bytes, 2).unwrap(), value);
         assert_eq!(decode_versioned(&bytes, 1), Err(DomainError::Invalid));

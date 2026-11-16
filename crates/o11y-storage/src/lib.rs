@@ -10,7 +10,6 @@ pub use expression::to_wire;
 mod http_columns;
 pub use http_columns::{
     HTTP_METHOD_COLUMN, HTTP_STATUS_COLUMN, ensure_http_log_columns, http_log_column_definitions,
-    http_log_column_ids,
 };
 
 mod append_schema;

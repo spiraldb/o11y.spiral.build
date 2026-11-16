@@ -1,10 +1,6 @@
 //! App-owned HTTP semantics expressed as generic protobuf Derived Columns.
 use crate::expression::to_wire;
-use o11y_model::HttpColumnIds;
-use spiral::arrow_schema::DataType;
-use spiral::scandal::schema::column::Role;
-use spiral::{Expression, NamedExpression, Table, TableSchema};
-use uuid::Uuid;
+use spiral::{Expression, NamedExpression, Table};
 use vortex_array::dtype::Nullability;
 use vortex_array::expr::{col, lit};
 use vortex_array::scalar::Scalar;
@@ -62,38 +58,4 @@ pub async fn ensure_http_log_columns(table: &Table) -> Result<Table, StorageErro
         .ensure_derived_columns(definitions)
         .await
         .map_err(storage_error)
-}
-
-/// Return the identities of the typed built-ins. Accept these identities only after an
-/// authorized canonical declaration; descriptions alone do not establish recipe ownership.
-pub fn http_log_column_ids(description: &TableSchema) -> Result<HttpColumnIds, StorageError> {
-    let schema = description.schema().map_err(storage_error)?;
-    let id = |name: &str, dtype: DataType| {
-        let index = schema
-            .index_of(name)
-            .map_err(|_| StorageError::Unavailable)?;
-        let field = schema.field(index);
-        let column = &description.as_proto().fields[index];
-        if field.data_type() != &dtype
-            || !field.is_nullable()
-            || field.metadata().contains_key("ARROW:extension:name")
-            || !matches!(&column.role, Some(Role::Derived(recipe)) if recipe.semantics_version == 1)
-        {
-            return Err(StorageError::Unavailable);
-        }
-        Uuid::from_slice(
-            &column
-                .identity
-                .as_ref()
-                .ok_or(StorageError::Unavailable)?
-                .field_id,
-        )
-        .map_err(|_| StorageError::Unavailable)
-    };
-    let ids = HttpColumnIds {
-        method: id(HTTP_METHOD_COLUMN, DataType::Utf8)?,
-        status: id(HTTP_STATUS_COLUMN, DataType::Int64)?,
-    };
-    ids.validate().map_err(|_| StorageError::Unavailable)?;
-    Ok(ids)
 }

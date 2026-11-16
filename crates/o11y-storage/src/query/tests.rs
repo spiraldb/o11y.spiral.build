@@ -1066,7 +1066,7 @@ fn http_predicates_use_native_columns_before_the_scan_limit() {
 }
 
 #[test]
-fn legacy_schema_keeps_ordinary_queries_and_distinguishes_unconfigured_http() {
+fn missing_http_columns_keep_baseline_queries_and_present_columns_need_no_configuration() {
     let source = batch(vec![Some("legacy")]);
     let legacy = source
         .project(
@@ -1080,7 +1080,7 @@ fn legacy_schema_keeps_ordinary_queries_and_distinguishes_unconfigured_http() {
         &[],
     ))
     .unwrap();
-    assert!(!http_columns_available(&description, None).unwrap());
+    assert!(!http_columns_available(&description).unwrap());
     let options = scan_options(&request(), &sink(), &[], false).unwrap();
     assert!(
         !options
@@ -1106,25 +1106,54 @@ fn legacy_schema_keeps_ordinary_queries_and_distinguishes_unconfigured_http() {
         &[HTTP_METHOD_COLUMN, HTTP_STATUS_COLUMN],
     ))
     .unwrap();
-    let accepted = http_log_column_ids(&declared).unwrap();
-    assert!(!http_columns_available(&declared, None).unwrap());
-    assert!(http_columns_available(&declared, Some(accepted)).unwrap());
+    assert!(http_columns_available(&declared).unwrap());
     let replacement = TableSchema::from_description(crate::schema_fixture::table_description(
-        source.schema().as_ref(),
-        &[HTTP_METHOD_COLUMN, HTTP_STATUS_COLUMN],
-    ))
-    .unwrap();
-    assert_eq!(
-        http_columns_available(&replacement, Some(accepted)),
-        Err(DomainError::Unavailable)
-    );
-    let stored_collision = TableSchema::from_description(crate::schema_fixture::table_description(
         source.schema().as_ref(),
         &[],
     ))
     .unwrap();
+    assert!(http_columns_available(&replacement).unwrap());
+    let nonnullable = Schema::new(
+        source
+            .schema()
+            .fields()
+            .iter()
+            .map(|field| {
+                if [HTTP_METHOD_COLUMN, HTTP_STATUS_COLUMN].contains(&field.name().as_str()) {
+                    Arc::new(field.as_ref().clone().with_nullable(false))
+                } else {
+                    Arc::clone(field)
+                }
+            })
+            .collect::<Vec<_>>(),
+    );
+    let nonnullable =
+        TableSchema::from_description(crate::schema_fixture::table_description(&nonnullable, &[]))
+            .unwrap();
+    assert!(http_columns_available(&nonnullable).unwrap());
+    let mut fields = source.schema().fields().to_vec();
+    fields.retain(|field| field.name() != HTTP_STATUS_COLUMN);
+    let partial = TableSchema::from_description(crate::schema_fixture::table_description(
+        &Schema::new(fields.clone()),
+        &[],
+    ))
+    .unwrap();
     assert_eq!(
-        http_columns_available(&stored_collision, Some(accepted)),
+        http_columns_available(&partial),
+        Err(DomainError::Unavailable)
+    );
+    fields.push(Arc::new(Field::new(
+        HTTP_STATUS_COLUMN,
+        DataType::Utf8,
+        true,
+    )));
+    let incompatible = TableSchema::from_description(crate::schema_fixture::table_description(
+        &Schema::new(fields),
+        &[],
+    ))
+    .unwrap();
+    assert_eq!(
+        http_columns_available(&incompatible),
         Err(DomainError::Unavailable)
     );
 }

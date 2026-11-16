@@ -192,7 +192,7 @@ impl SpiralLogsSearcher {
         validate_filter_membership(&request.resource_filters, &self.resource_promotions)?;
         let description = table.schema_definition().await.map_err(query_error)?;
         validate_query_schema(&description, &self.resource_promotions)?;
-        let http_columns_available = http_columns_available(&description, self.http_column_ids)?;
+        let http_columns_available = http_columns_available(&description)?;
         validate_http_filters(&request.filter(), http_columns_available)?;
         let http_status = async {
             if http_columns_available {

@@ -220,7 +220,6 @@ fn snapshot() -> SinkSnapshot {
 fn routing_requires_exact_admitted_revision_and_retained_locator() {
     let snapshot = snapshot();
     let retained = NamedSink {
-        http_column_ids: None,
         log_resource_columns: vec![],
         traces_binding: None,
         metrics_binding: None,
@@ -270,7 +269,6 @@ async fn retained_resource_mapping_projects_old_snapshot_against_new_additive_sc
     admitted.destinations[0].processing.processor = logs_processor_revision(from_ref(&a)).unwrap();
     let original_snapshot = admitted.clone();
     let retained = NamedSink {
-        http_column_ids: None,
         log_resource_columns: vec![a.clone()],
         traces_binding: None,
         metrics_binding: None,
@@ -815,7 +813,6 @@ fn trace_routing_uses_the_retained_signal_binding_and_expected_table_identity() 
         processing: snapshot.destinations[0].processing.clone(),
     });
     let retained = NamedSink {
-        http_column_ids: None,
         log_resource_columns: vec![],
         metrics_binding: None,
         name: "signals".into(),
@@ -855,7 +852,6 @@ fn metrics_routing_requires_exact_retained_revision_and_does_not_reload_current_
         processing: snapshot.destinations[0].processing.clone(),
     });
     let retained = NamedSink {
-        http_column_ids: None,
         log_resource_columns: vec![],
         name: "historical metrics".into(),
         logs_binding: Some(LogsBinding::new("project", "main", "logs/old").unwrap()),

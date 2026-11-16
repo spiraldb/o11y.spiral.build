@@ -165,6 +165,5 @@ The hosted service uses the [Cloud Run release workflow](deploy/gcp/README.md).
 from one immutable version and an explicitly configured credentialless official evaluator.
 
 [HTTP log columns](docs/http-log-columns.md) use Spiral Derived Columns for exact
-method/status filtering and full-scan status counts, including historical rows after
-an authorized sink settings save. Writers also declare the columns, while older sinks
-require Save to accept their identities before HTTP explorer features become available.
+method/status filtering and full-scan status counts, including historical rows once the columns are declared. Compatible current columns are
+available without an additional configuration step; replacement expressions change the values read.

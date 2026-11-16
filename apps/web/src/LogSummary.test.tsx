@@ -416,10 +416,13 @@ it("groups HTTP statuses over the filtered summary and applies an exact integer 
   fireEvent.click(within(facets).getByRole("button", { name: /200.*11/ }));
   await waitFor(() => expect(f.bodies("/logs/search").at(-1)?.httpStatusCode).toBe("200"));
   await waitFor(() => expect(f.bodies("/logs/summary").at(-1)?.httpStatusCode).toBe("200"));
+  fireEvent.click(screen.getByText("Filter", { selector: "summary" }));
+  expect((screen.getByRole("textbox", { name: "HTTP method" }) as HTMLInputElement).disabled).toBe(false);
+  expect(screen.queryByText(/save its settings first|General → Save settings/)).toBeNull();
 });
 
 
-it("keeps ordinary exploration available and disables HTTP controls before schema declaration", async () => {
+it("keeps ordinary exploration available when HTTP columns are missing", async () => {
   const f = explorer(summary({ httpStatusCodes: undefined }), undefined, false);
   show(f.runtime);
   await screen.findByText("12 matching logs");
@@ -428,5 +431,6 @@ it("keeps ordinary exploration available and disables HTTP controls before schem
   fireEvent.click(screen.getByText("Filter", { selector: "summary" }));
   expect((screen.getByRole("textbox", { name: "HTTP method" }) as HTMLInputElement).disabled).toBe(true);
   expect((screen.getByRole("textbox", { name: "HTTP status" }) as HTMLInputElement).disabled).toBe(true);
-  expect(screen.getByText(/Ordinary log searches remain available/)).toBeTruthy();
+  expect(screen.getByText(/HTTP columns are missing from this Table/)).toBeTruthy();
+  expect(screen.queryByText(/save its settings first|General → Save settings/)).toBeNull();
 });
