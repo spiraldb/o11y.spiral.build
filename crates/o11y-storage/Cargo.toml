@@ -27,7 +27,6 @@ vortex-array = { git = "https://github.com/vortex-data/vortex.git", rev = "5e08d
 
 [dev-dependencies]
 uuid.workspace = true
-base64 = "0.22"
 arrow-buffer = "59.2"
 wiremock = "0.6"
 vortex-arrow = { git = "https://github.com/vortex-data/vortex.git", rev = "5e08d3a9c80a448c92bd2ab52c509873ba0ccdeb" }

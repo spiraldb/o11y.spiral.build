@@ -2285,7 +2285,6 @@ dependencies = [
  "arrow-array",
  "arrow-buffer",
  "arrow-schema",
- "base64 0.22.1",
  "o11y-model",
  "o11y-telemetry",
  "prost",
