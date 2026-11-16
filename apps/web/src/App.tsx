@@ -31,11 +31,9 @@ export function Brand() {
 export function App({
   runtime,
   configurationError,
-  callbackFailure,
 }: {
   runtime?: BrowserRuntime;
   configurationError?: string;
-  callbackFailure?: unknown;
 }) {
   const [cache] = useState(
     () => new QueryClient({ defaultOptions: { queries: { retry: false } } }),
@@ -67,12 +65,12 @@ export function App({
   return (
     <SpiralProvider
       auth={runtime.auth}
-      apiUrl={runtime.config.apiUrl}
+      apiUrl={runtime.config.origin}
       client={runtime.sdk}
       queryClient={cache}
       brand={{ name: "Observability" }}
     >
-      <ConnectedApp runtime={runtime} callbackFailure={callbackFailure} />
+      <ConnectedApp runtime={runtime} />
     </SpiralProvider>
   );
 }
@@ -116,10 +114,8 @@ function Footer() {
 
 function ConnectedApp({
   runtime,
-  callbackFailure,
 }: {
   runtime: BrowserRuntime;
-  callbackFailure?: unknown;
 }) {
   const { pathname, search, hash } = useLocation();
   const signInDestination =
@@ -148,24 +144,13 @@ function ConnectedApp({
       .signOut()
       .catch(() => setActionError("Could not finish signing out. Try again."));
   };
-  const notices = (
-    <>
-      {callbackFailure && auth.status !== "error" ? (
-        <Callout tone="error" title="Spiral sign-in did not complete">
-          {authMessage(callbackFailure)}
-        </Callout>
-      ) : null}
-      {actionError ? (
-        <Callout tone="error" title="Account action failed">
-          {actionError}
-        </Callout>
-      ) : null}
-    </>
-  );
+  const notices = actionError ? (
+    <Callout tone="error" title="Account action failed">{actionError}</Callout>
+  ) : undefined;
   // A saved session restores quietly: no splash or access page until its state is known.
   if (
     auth.status === "restoring" ||
-    (signedIn && installation.isPending && !callbackFailure && !actionError)
+    (signedIn && installation.isPending && !actionError)
   )
     return <LoadingScreen />;
   if (hasActiveInstallation)
@@ -173,7 +158,7 @@ function ConnectedApp({
       <div className="application console-application">
         <InstallationAccess
           runtime={runtime}
-          notices={callbackFailure || actionError ? notices : undefined}
+          notices={notices}
           account={{
             identity,
             onChangeOrganization: changeOrganization,

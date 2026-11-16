@@ -14,7 +14,6 @@ import { AuthError } from "@spiraldb/sdk";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { App } from "./App.tsx";
-import { finishRedirect } from "./auth.ts";
 import { sinkPath } from "./routes.ts";
 import {
   fixture,
@@ -69,32 +68,6 @@ describe("browser-authenticated application", () => {
     expect(screen.getByText("Sign-in needs attention")).toBeTruthy();
   });
 
-  it("returns to the requested workspace after completing a single-use callback", async () => {
-    const f = fixture();
-    window.history.replaceState(
-      null,
-      "",
-      "/oauth/callback?state=opaque&code=one-use",
-    );
-    const destination = sinkPath(sink.id, "Traces") + "?from=log#result";
-    const callback = vi
-      .spyOn(f.runtime.auth, "handleRedirect")
-      .mockResolvedValue({ returnTo: destination });
-    await finishRedirect(f.runtime, window.location, window.history);
-    render(
-      <StrictMode>
-        <Theme appearance="dark">
-          <BrowserRouter>
-            <App runtime={f.runtime} />
-          </BrowserRouter>
-        </Theme>
-      </StrictMode>,
-    );
-    expect(callback).toHaveBeenCalledTimes(1);
-    const { pathname, search, hash } = window.location;
-    expect(pathname + search + hash).toBe(destination);
-  });
-
   it("asks the SDK to return to the workspace link that prompted sign-in", async () => {
     const destination = sinkPath(sink.id, "Metrics") + "?from=link#filters";
     window.history.replaceState(null, "", destination);
@@ -106,18 +79,7 @@ describe("browser-authenticated application", () => {
     );
   });
 
-  it.each(["https://other.example/setup", "/oauth/callback", "/unrecognized"])(
-    "falls back to home for an invalid callback destination %s",
-    async (returnTo) => {
-      const f = fixture();
-      window.history.replaceState(null, "", "/oauth/callback?state=opaque&code=one-use");
-      vi.spyOn(f.runtime.auth, "handleRedirect").mockResolvedValue({ returnTo });
-      await finishRedirect(f.runtime, window.location, window.history);
-      expect(window.location.pathname + window.location.search).toBe("/");
-    },
-  );
-
-  it("uses verified installation setup links and the same delegated token for platform requests", async () => {
+  it("uses verified installation setup links and the cookie binding for platform requests", async () => {
     const f = fixture(signedIn);
     show(f.runtime);
     const setup = await screen.findByRole("link", { name: "Configure access" });
@@ -126,42 +88,13 @@ describe("browser-authenticated application", () => {
       String(input).includes("/api/apps/user/installation"),
     );
     expect(calls.length).toBeGreaterThan(0);
-    expect(new Headers(calls[0][1]?.headers).get("authorization")).toBe(
-      "Bearer delegated-user-token",
-    );
+    expect(new Headers(calls[0][1]?.headers).get("x-o11y-session")).toBe("test-binding");
     fireEvent.click(
       within(await openAccountMenu()).getByRole("menuitem", { name: "Sign out" }),
     );
     await waitFor(() => expect(f.signOut).toHaveBeenCalledOnce());
     expect(screen.queryByRole("link", { name: "Configure access" })).toBeNull();
     expect(screen.getByRole("button", { name: /Sign in with Spiral/ })).toBeTruthy();
-  });
-
-  it("reports a failed callback even when the SDK retains an existing session", async () => {
-    const f = fixture(signedIn);
-    window.history.replaceState(
-      null,
-      "",
-      "/oauth/callback?state=opaque&error=access_denied",
-    );
-    vi.spyOn(f.runtime.auth, "handleRedirect").mockRejectedValue(
-      new AuthError("authorization_failed", "Denied"),
-    );
-    const failure = await finishRedirect(
-      f.runtime,
-      window.location,
-      window.history,
-    );
-    render(
-      <Theme appearance="dark">
-        <BrowserRouter>
-          <App runtime={f.runtime} callbackFailure={failure} />
-        </BrowserRouter>
-      </Theme>,
-    );
-    expect(screen.getByText("Spiral sign-in did not complete")).toBeTruthy();
-    expect(window.location.search).toBe("");
-    await screen.findByRole("link", { name: "Configure access" });
   });
 
   it("opens the authenticated workspace under the production StrictMode tree", async () => {
@@ -187,22 +120,6 @@ describe("browser-authenticated application", () => {
     expect(screen.getByRole("link", { name: "Configure access" }).getAttribute("href"))
       .toBe(installation.configurationUrl);
     await screen.findByText("No logs matched");
-  });
-
-  it("resolves the SDK token again for each generated app request", async () => {
-    const f = fixture(signedIn);
-    vi.mocked(f.runtime.auth.getAccessToken)
-      .mockResolvedValueOnce("first-delegated-token")
-      .mockResolvedValueOnce("renewed-delegated-token");
-    await f.runtime.api.listSinks({});
-    await f.runtime.api.listSinks({});
-    const tokens = f.request.mock.calls.map(([, init]) =>
-      new Headers(init?.headers).get("authorization"),
-    );
-    expect(tokens).toEqual([
-      "Bearer first-delegated-token",
-      "Bearer renewed-delegated-token",
-    ]);
   });
 
   it("does not restore retired installation results after sign-out", async () => {

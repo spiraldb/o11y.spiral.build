@@ -154,9 +154,7 @@ it("loads official aliases and executes only an explicit generated delegated ran
     endTimeUnixMillis: "1700000060000",
     stepMillis: "30000",
   });
-  expect(new Headers(call[1]?.headers).get("authorization")).toBe(
-    "Bearer delegated-user-token",
-  );
+  expect(new Headers(call[1]?.headers).get("x-o11y-session")).toBe("test-binding");
 });
 
 it("bounds inclusive decimal millisecond ranges without rounding large timestamps", () => {

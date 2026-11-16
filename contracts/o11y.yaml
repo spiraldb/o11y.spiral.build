@@ -4,6 +4,12 @@ name: o11y
 server: https://o11y.spiral.build
 docs: The installed Spiral observability application's resource APIs.
 types:
+  BrowserSession:
+    docs: Verified user and Organization for the current browser session. The expiry is Unix seconds.
+    fields:
+      userId: string
+      organizationId: string
+      expiresAt: uint64
   SinkId:
     docs: Globally unique sink identity; addressed requests derive its installation and destination.
     alias: uuid
@@ -583,6 +589,24 @@ services:
   o11y:
     auth: bearer
     endpoints:
+      get_browser_session:
+        docs: Read the current delegated identity, including setup-only users. The browser ingress supplies the credential from the sealed cookie.
+        method: GET
+        path: /api/browser/session
+        response: BrowserSession
+        errors: [Unauthenticated, NotFound, Unavailable]
+      restore_browser_session:
+        docs: Restore a same-origin browser session, rotating the delegated grant when its access credential expires. The original seven-day deadline is fixed at sign-in.
+        method: POST
+        path: /api/browser/session
+        response: BrowserSession
+        errors: [Unauthenticated, NotFound, Unavailable]
+      end_browser_session:
+        docs: Clear the same-origin browser session. The cookie transport handles removal and issuer revocation.
+        method: DELETE
+        path: /api/browser/session
+        auth: none
+        errors: [InvalidArgument, Unavailable]
       get_health:
         docs: Report process liveness. This endpoint does not contact tenant resources.
         method: GET

@@ -1,4 +1,5 @@
 //! Explicit configured composition. No personal credentials or placeholder ingestion success.
+mod browser_session;
 mod byte_rates;
 mod pubsub_config;
 mod pubsub_message;
@@ -76,15 +77,18 @@ const MAX_PRIVATE_KEY_BYTES: usize = 64 * 1024;
 const DEFAULT_DATABASE_POOL_SIZE: NonZeroUsize = NonZeroUsize::new(4).unwrap();
 const MAX_DATABASE_POOL_SIZE: usize = 16;
 const MAX_PILOT_PUBLISHES: usize = 4;
-const RUNTIME_KEYS: [&str; 12] = [
+const RUNTIME_KEYS: [&str; 15] = [
     "O11Y_APP_CLIENT_ID",
     "O11Y_PUBLIC_ORIGIN",
+    "O11Y_BROWSER_COOKIE_KEY",
+    "O11Y_BROWSER_ORIGIN",
     "O11Y_APP_JWK_FILE",
     "O11Y_APP_JWK_JSON",
     "O11Y_DATABASE_URL",
     "O11Y_DATABASE_POOL_SIZE",
     "O11Y_DATABASE_MIGRATIONS",
     "O11Y_PLATFORM_API_URL",
+    "O11Y_PLATFORM_RESOURCE_URL",
     "O11Y_PLATFORM_AUTH_URL",
     "O11Y_SCANDAL_URL",
     "O11Y_PROMETHEUS_WORKER",
@@ -130,6 +134,9 @@ enum MigrationMode {
 struct RuntimeConfig {
     application_id: ClientId,
     origin: String,
+    cookie: Option<(String, cookie::Key)>,
+    oauth_resource: String,
+    oauth_issuer: String,
     application_key: ApplicationKey,
     database: PostgresConfig,
     database_pool_size: NonZeroUsize,
@@ -180,6 +187,27 @@ impl RuntimeConfig {
         if parsed.scheme() != "https" || parsed.origin().ascii_serialization() != origin {
             return Err(RuntimeError::Configuration);
         }
+        let cookie = match values.get("O11Y_BROWSER_COOKIE_KEY") {
+            Some(_) => {
+                let browser_origin = if values.contains_key("O11Y_BROWSER_ORIGIN") {
+                    text("O11Y_BROWSER_ORIGIN")?
+                } else {
+                    origin.clone()
+                };
+                let url = service_url(&browser_origin)?;
+                if url.scheme() != "https" || url.origin().ascii_serialization() != browser_origin {
+                    return Err(RuntimeError::Configuration);
+                }
+                Some((
+                    browser_origin,
+                    browser_session::cookie_key(&text("O11Y_BROWSER_COOKIE_KEY")?)?,
+                ))
+            }
+            None if values.contains_key("O11Y_BROWSER_ORIGIN") => {
+                return Err(RuntimeError::Configuration);
+            }
+            None => None,
+        };
         let application_key = match (
             values.contains_key("O11Y_APP_JWK_FILE"),
             values.contains_key("O11Y_APP_JWK_JSON"),
@@ -219,6 +247,20 @@ impl RuntimeConfig {
             Some(value) => service_url(value.to_str().ok_or(RuntimeError::Configuration)?),
             None => service_url(default),
         };
+        let api = endpoint("O11Y_PLATFORM_API_URL", "https://api.spiraldb.dev")?;
+        let oauth_resource = if values.contains_key("O11Y_PLATFORM_RESOURCE_URL") {
+            let resource = text("O11Y_PLATFORM_RESOURCE_URL")?;
+            service_url(&resource)?;
+            resource
+        } else {
+            api.as_str().trim_end_matches('/').to_owned()
+        };
+        // OAuth issuer identifiers use exact string comparison, including the trailing slash.
+        let oauth_issuer = if values.contains_key("O11Y_PLATFORM_AUTH_URL") {
+            text("O11Y_PLATFORM_AUTH_URL")?
+        } else {
+            "https://auth.spiraldb.com".to_owned()
+        };
         let prometheus_worker = values
             .get("O11Y_PROMETHEUS_WORKER")
             .map(|value| {
@@ -246,12 +288,15 @@ impl RuntimeConfig {
             intake_limits: byte_rates::intake_limits(values.get("O11Y_INTAKE_BYTE_RATE_LIMITS"))?,
             pubsub: pubsub_config::Config::read(&values)?,
             origin,
+            cookie,
             application_key,
             database,
             database_pool_size,
             database_migrations,
-            api: endpoint("O11Y_PLATFORM_API_URL", "https://api.spiraldb.dev")?,
-            auth: endpoint("O11Y_PLATFORM_AUTH_URL", "https://auth.spiraldb.com")?,
+            api,
+            auth: service_url(&oauth_issuer)?,
+            oauth_issuer,
+            oauth_resource,
             scandal: endpoint("O11Y_SCANDAL_URL", "https://scandal.spiraldb.dev")?,
         }))
     }
@@ -826,6 +871,9 @@ async fn build_with_http(
     config: RuntimeConfig,
     http: ClientWithMiddleware,
 ) -> Result<Router, RuntimeError> {
+    // Background workers share RuntimeConfig but never serve browser sessions.
+    let (origin, key) = config.cookie.as_ref().ok_or(RuntimeError::Configuration)?;
+    let browser = browser_session::Sessions::new(origin.clone(), key.clone(), &config)?;
     let buffer = match config.pubsub.as_ref() {
         None => None,
         Some(pubsub) => {
@@ -863,7 +911,8 @@ async fn build_with_http(
         control =
             control.with_query_host(QueryHost::new(path).map_err(|_| RuntimeError::Configuration)?);
     }
-    let api = bounded_api(api_router(Arc::new(control)));
+    let api = api_router(Arc::new(control));
+    let api = bounded_api(browser.router(api));
     let publisher = DynamicPublisher { directory, clients };
     let intake = intake_router(
         producer,

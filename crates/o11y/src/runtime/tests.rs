@@ -64,6 +64,10 @@ fn configured() -> HashMap<&'static str, OsString> {
     HashMap::from([
         ("O11Y_APP_CLIENT_ID", "client_runtime".into()),
         ("O11Y_PUBLIC_ORIGIN", "https://runtime.example".into()),
+        (
+            "O11Y_BROWSER_COOKIE_KEY",
+            base64::Engine::encode(&base64::engine::general_purpose::STANDARD, [1u8; 64]).into(),
+        ),
         ("O11Y_APP_JWK_FILE", "/private/operator/app.jwk.json".into()),
         (
             "O11Y_DATABASE_URL",
@@ -73,6 +77,16 @@ fn configured() -> HashMap<&'static str, OsString> {
 }
 fn config(values: &HashMap<&str, OsString>) -> Result<Option<RuntimeConfig>, RuntimeError> {
     RuntimeConfig::read(|key| values.get(key).cloned())
+}
+
+#[tokio::test]
+async fn serving_browser_requests_requires_a_sealing_key() {
+    let mut values = configured();
+    values.remove("O11Y_BROWSER_COOKIE_KEY");
+    assert!(matches!(
+        build(config(&values).unwrap().unwrap()).await,
+        Err(RuntimeError::Configuration)
+    ));
 }
 
 #[test]

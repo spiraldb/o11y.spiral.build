@@ -8,7 +8,9 @@ Partial, invalid or unauthorized configuration returns an opaque startup error a
 must stop startup. It never converts such an error into an unconfigured shell.
 
 Set the Application ID, public origin, database DSN and one source for the
-Application signing key.
+Application signing key. The HTTP service also requires `O11Y_BROWSER_COOKIE_KEY`, a shared
+secret containing the standard base64 encoding of 64 random bytes. Background-only roles do
+not use it. Supply the key through the runtime secret store.
 
 ```sh
 export O11Y_APP_CLIENT_ID=client_YOUR_APPLICATION
@@ -32,6 +34,7 @@ Optional endpoint variables default to:
 | Variable | Default |
 | --- | --- |
 | `O11Y_PLATFORM_API_URL` | `https://api.spiraldb.dev` |
+| `O11Y_PLATFORM_RESOURCE_URL` | The configured platform API URL |
 | `O11Y_PLATFORM_AUTH_URL` | `https://auth.spiraldb.com` |
 | `O11Y_SCANDAL_URL` | `https://scandal.spiraldb.dev` |
 

@@ -28,7 +28,7 @@ BACKEND_RECIPE_PATHS = (
     "deploy/container/backend.Dockerfile",
     "deploy/container/build-images.sh",
 )
-REVIEWED_BACKEND_RECIPE = "0f741057c330c9bbf346b3520901cbcbd58d3d1b9b23f52b8512830979beeaf9"
+REVIEWED_BACKEND_RECIPE = "e159964e211700b117b6e9386dec5781009d828902f27ed95a8ac6dfa773dfe5"
 RUN_API = "https://run.googleapis.com/v2/"
 REVISION_TARGET = "TRAFFIC_TARGET_ALLOCATION_TYPE_REVISION"
 MAX_RESPONSE = 1024 * 1024
@@ -260,6 +260,7 @@ def runtime_config(config: Config, service: dict) -> dict:
         or backend_env.get("O11Y_PUBLIC_ORIGIN", {}).get("value") != config.origin
         or backend_env.get("O11Y_APP_CLIENT_ID", {}).get("value") != config.client_id
         or "O11Y_APP_JWK_FILE" in backend_env
+        or not pinned_secret("O11Y_BROWSER_COOKIE_KEY")
         or not pinned_secret("O11Y_APP_JWK_JSON")
         or not pinned_secret("O11Y_DATABASE_URL")
     ):

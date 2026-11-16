@@ -118,12 +118,12 @@ it("applies a facet value as an exact filter and searches immediately", async ()
     "checkout",
   );
 
-  fireEvent.click(within(facets).getByText("Empty string"));
+  fireEvent.click(await within(facets).findByText("Empty string"));
   await waitFor(() => expect(f.bodies("/logs/search")).toHaveLength(3));
   expect(f.bodies("/logs/search")[2].resourceFilters).toEqual([
     { columnName: "attr_environment", value: "" },
   ]);
-  expect(within(facets).getByText(/4 in other values/).textContent).toContain(
+  expect((await within(facets).findByText(/4 in other values/)).textContent).toContain(
     "more than 1,024 distinct values; listed counts can be low",
   );
 
@@ -351,7 +351,8 @@ it("drags across the volume to zoom to a wall-clock range, and Escape cancels a 
   // Double-clicking returns to the window the drag zoomed from: the relative preset.
   const picker = screen.getByLabelText("Time window") as HTMLSelectElement;
   expect(picker.value).toBe("correlation");
-  fireEvent.doubleClick(bars);
+  await within(volume).findByRole("button", { name: /, 9 logs$/ });
+  fireEvent.doubleClick(volume.querySelector(".log-volume-bars")!);
   await waitFor(() => expect(f.bodies("/logs/search")).toHaveLength(3));
   const restored = f.bodies("/logs/search")[2];
   expect(BigInt(restored.endTimeUnixNano) - BigInt(restored.startTimeUnixNano)).toBe(

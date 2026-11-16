@@ -5,8 +5,9 @@ and synchronous OTLP HTTP/protobuf logs publication. See [runtime configuration]
 Without those settings, liveness remains available and tenant operations fail closed.
 
 App resource routes and Rust/TypeScript clients are generated from `contracts/o11y.yaml`.
-OTLP retains its specified protocol types. The public SDK owns browser OAuth, while the
-server verifies and forwards the original delegated user credential. Background ingestion
+OTLP retains its specified protocol types. The Rust HTTP host handles the OAuth callback,
+stores the user session in encrypted HttpOnly cookies and forwards the verified delegated
+credential to Spiral. Background ingestion
 uses a separate renewable installation identity.
 
 The HTTP runtime combines intake, publication and interactive queries. A separate
@@ -77,14 +78,14 @@ terminal runs the browser UI after `npm ci`:
 npm run dev
 ```
 
-Vite serves the UI on `127.0.0.1:5183` and proxies `/api` and `/sinks` to
+Vite serves the UI on `127.0.0.1:5183` and proxies `/oauth/`, `/api` and `/sinks` to
 `http://127.0.0.1:8080`. `O11Y_API_ORIGIN` changes this development proxy target.
 Production web serving is not configured by the Vite development proxy.
 
 The web app uses released `@spiraldb/sdk` BrowserAuth/Client and `@spiraldb/react`
 themes, controls, auth hooks and Project selection. It uses no private Studio packages.
 Configure a registered Application using [the web guide](../apps/web/README.md); its client ID
-must match the backend, and its exact callback/CORS origin must match the running UI.
+must match the backend. Register the UI's exact HTTPS `/oauth/callback` URL.
 
 ## Change the API
 

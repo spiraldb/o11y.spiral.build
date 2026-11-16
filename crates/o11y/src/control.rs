@@ -888,6 +888,31 @@ impl ControlPlane {
 
 #[async_trait]
 impl O11yApi for ControlPlane {
+    async fn get_browser_session(
+        &self,
+        auth: AuthHeader,
+    ) -> ApiResult<o11y_api::objects::BrowserSession> {
+        let context = self
+            .authenticator
+            .authenticate(&auth)
+            .await
+            .map_err(auth_error)?;
+        Ok(o11y_api::objects::BrowserSession {
+            user_id: context.user_id().to_string(),
+            organization_id: context.organization_id().to_string(),
+            expires_at: (context.expires_at_unix_nanos() / 1_000_000_000).into(),
+        })
+    }
+    async fn restore_browser_session(
+        &self,
+        auth: AuthHeader,
+    ) -> ApiResult<o11y_api::objects::BrowserSession> {
+        self.get_browser_session(auth).await
+    }
+    async fn end_browser_session(&self) -> ApiResult<()> {
+        Err(O11yError::Unavailable {}.into())
+    }
+
     async fn create_alert_rule(
         &self,
         auth: AuthHeader,

@@ -146,7 +146,7 @@ it("shows the searched record at once and adds the stored OTLP payload when it l
   expect(within(panel()).getAllByRole("button", { name: /^Cop/ })).toHaveLength(1);
 
   const call = f.request.mock.calls.find(([input]) => String(input).endsWith("/logs/otlp"))!;
-  expect(new Headers(call[1]?.headers).get("authorization")).toBe("Bearer delegated-user-token");
+  expect(new Headers(call[1]?.headers).get("x-o11y-session")).toBe("test-binding");
   expect(call[1]?.method).toBe("POST");
   expect(JSON.parse(String(call[1]?.body))).toEqual({
     commitId: snapshot.commitId,
