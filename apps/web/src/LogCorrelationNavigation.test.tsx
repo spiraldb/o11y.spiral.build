@@ -128,9 +128,7 @@ it("navigates across services with exact span-derived time and fresh repeated re
     endTimeUnixNano: "1700000060000000011",
     limit: 2_000,
   });
-  expect(new Headers(call[1]?.headers).get("authorization")).toBe(
-    "Bearer delegated-user-token",
-  );
+  expect(new Headers(call[1]?.headers).get("x-o11y-session")).toBe("test-binding");
   expect(new URL(String(call[0])).pathname).toBe(
     `/api/sinks/${sink.id}/logs/search`,
   );

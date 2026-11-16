@@ -148,9 +148,7 @@ it("uses current list revision and delegated auth, waits for confirmation, retai
     expectedRevision: "7",
     attributeKey: " team ",
   });
-  expect(new Headers(call[1]?.headers).get("authorization")).toBe(
-    "Bearer delegated-user-token",
-  );
+  expect(new Headers(call[1]?.headers).get("x-o11y-session")).toBe("test-binding");
   expect(screen.queryByText(/Configured attr_team for future/)).toBeNull();
   await act(async () => {
     late.resolve(

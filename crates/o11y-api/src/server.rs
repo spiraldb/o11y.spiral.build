@@ -47,6 +47,10 @@ pub fn router<S: O11yApi + ?Sized>(service: Arc<S>) -> Router {
             put(handle_enable_traces::<S>),
         )
         .route(
+            "/api/browser/session",
+            delete(handle_end_browser_session::<S>),
+        )
+        .route(
             "/api/alert-rules/{rule_id}",
             get(handle_get_alert_rule::<S>),
         )
@@ -54,6 +58,7 @@ pub fn router<S: O11yApi + ?Sized>(service: Arc<S>) -> Router {
             "/api/alert-rules/{rule_id}/evaluation",
             get(handle_get_alert_rule_evaluation::<S>),
         )
+        .route("/api/browser/session", get(handle_get_browser_session::<S>))
         .route("/api/health", get(handle_get_health::<S>))
         .route(
             "/api/sinks/{sink_id}/logs/otlp",
@@ -85,6 +90,10 @@ pub fn router<S: O11yApi + ?Sized>(service: Arc<S>) -> Router {
         .route(
             "/api/sinks/{sink_id}/metrics/query/range",
             post(handle_query_metric_range::<S>),
+        )
+        .route(
+            "/api/browser/session",
+            post(handle_restore_browser_session::<S>),
         )
         .route(
             "/api/sinks/{sink_id}/logs/search",
@@ -198,6 +207,14 @@ async fn handle_enable_traces<S: O11yApi + ?Sized>(
     Ok(json_response(result))
 }
 
+async fn handle_end_browser_session<S: O11yApi + ?Sized>(
+    State(service): State<Arc<S>>,
+    _: EmptyRequest,
+) -> Result<Response, RequestError> {
+    let result = service.end_browser_session().await;
+    Ok(json_response(result))
+}
+
 async fn handle_get_alert_rule<S: O11yApi + ?Sized>(
     State(service): State<Arc<S>>,
     Authorization(auth_header): Authorization,
@@ -217,6 +234,15 @@ async fn handle_get_alert_rule_evaluation<S: O11yApi + ?Sized>(
     let result = service
         .get_alert_rule_evaluation(auth_header, rule_id)
         .await;
+    Ok(json_response(result))
+}
+
+async fn handle_get_browser_session<S: O11yApi + ?Sized>(
+    State(service): State<Arc<S>>,
+    Authorization(auth_header): Authorization,
+    _: EmptyRequest,
+) -> Result<Response, RequestError> {
+    let result = service.get_browser_session(auth_header).await;
     Ok(json_response(result))
 }
 
@@ -330,6 +356,15 @@ async fn handle_query_metric_range<S: O11yApi + ?Sized>(
     let result = service
         .query_metric_range(auth_header, sink_id, request)
         .await;
+    Ok(json_response(result))
+}
+
+async fn handle_restore_browser_session<S: O11yApi + ?Sized>(
+    State(service): State<Arc<S>>,
+    Authorization(auth_header): Authorization,
+    _: EmptyRequest,
+) -> Result<Response, RequestError> {
+    let result = service.restore_browser_session(auth_header).await;
     Ok(json_response(result))
 }
 

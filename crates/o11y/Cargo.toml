@@ -14,6 +14,9 @@ o11y-admission = { path = "../o11y-admission" }
 async-trait.workspace = true
 axum.workspace = true
 bytes.workspace = true
+cookie = { version = "0.18", features = ["private"] }
+ring = "0.17"
+reqwest = { workspace = true, features = ["form"] }
 o11y-api.workspace = true
 spiral-contract.workspace = true
 tokio = { workspace = true, features = ["sync", "time"] }
@@ -50,7 +53,6 @@ url = "2"
 uuid.workspace = true
 
 [dev-dependencies]
-reqwest.workspace = true
 vortex-array = { git = "https://github.com/vortex-data/vortex.git", rev = "d92f4674b68b0b562e17f93c4cb0c364f0bf4544" }
 wiremock = "0.6"
 

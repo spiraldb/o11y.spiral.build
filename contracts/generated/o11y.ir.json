@@ -534,6 +534,41 @@
       "type": "object",
       "x-spiral-kind": "object"
     },
+    "o11y.BrowserSession": {
+      "additionalProperties": false,
+      "description": "Verified user and Organization for the current browser session. The expiry is Unix seconds.",
+      "properties": {
+        "expiresAt": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9]+$",
+              "type": "string"
+            },
+            {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            }
+          ],
+          "x-spiral-safelong": "uint64",
+          "x-spiral-safelong-output": "string",
+          "x-spiral-wire-type": "uint64"
+        },
+        "organizationId": {
+          "type": "string"
+        },
+        "userId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "expiresAt",
+        "organizationId",
+        "userId"
+      ],
+      "type": "object",
+      "x-spiral-kind": "object"
+    },
     "o11y.ConfigureLogResourceColumnRequest": {
       "additionalProperties": false,
       "description": "Add one immutable resource-string mapping at the expected sink revision. The addressed native column must begin attr_ and have at most 64 ASCII characters; the exact nonempty attribute key has at most 1024 UTF8 bytes. A compatible existing nullable UTF8 column may be adopted for future writes. A matching retry returns current configuration without redefining it.",
@@ -3845,6 +3880,23 @@
           "responseBody": "json"
         },
         {
+          "auth": "none",
+          "description": "Clear the same-origin browser session. The cookie transport handles removal and issuer revocation.",
+          "error": "O11YError",
+          "errors": [
+            "O11Y:InvalidArgument",
+            "O11Y:Unavailable"
+          ],
+          "method": "DELETE",
+          "name": "end_browser_session",
+          "path": "/api/browser/session",
+          "pathParameters": [],
+          "request": null,
+          "requestBody": "json",
+          "response": "()",
+          "responseBody": "json"
+        },
+        {
           "auth": "bearer",
           "description": "Derive the rule's sink from its global identity, then check current delegated source visibility.",
           "error": "O11YError",
@@ -3892,6 +3944,24 @@
           "request": null,
           "requestBody": "json",
           "response": "AlertRuleEvaluationResponse",
+          "responseBody": "json"
+        },
+        {
+          "auth": "bearer",
+          "description": "Read the current delegated identity, including setup-only users. The browser ingress supplies the credential from the sealed cookie.",
+          "error": "O11YError",
+          "errors": [
+            "O11Y:Unauthenticated",
+            "O11Y:NotFound",
+            "O11Y:Unavailable"
+          ],
+          "method": "GET",
+          "name": "get_browser_session",
+          "path": "/api/browser/session",
+          "pathParameters": [],
+          "request": null,
+          "requestBody": "json",
+          "response": "BrowserSession",
           "responseBody": "json"
         },
         {
@@ -4160,6 +4230,24 @@
           "request": "QueryMetricRangeRequest",
           "requestBody": "json",
           "response": "QueryMetricRangeResponse",
+          "responseBody": "json"
+        },
+        {
+          "auth": "bearer",
+          "description": "Restore a same-origin browser session, rotating the delegated grant when its access credential expires. The original seven-day deadline is fixed at sign-in.",
+          "error": "O11YError",
+          "errors": [
+            "O11Y:Unauthenticated",
+            "O11Y:NotFound",
+            "O11Y:Unavailable"
+          ],
+          "method": "POST",
+          "name": "restore_browser_session",
+          "path": "/api/browser/session",
+          "pathParameters": [],
+          "request": null,
+          "requestBody": "json",
+          "response": "BrowserSession",
           "responseBody": "json"
         },
         {

@@ -91,13 +91,14 @@ def smoke(backend_image: str, web_image: str) -> None:
         assert status == 200 and b'<div id="root"></div>' in index
         sink_id = "00000000-0000-4000-8000-000000000001"
         for path in (
-            "/oauth/callback",
             "/docs",
             "/docs/",
             "/setup",
             f"/explore/{sink_id}/logs",
         ):
             assert get(port(web), path) == (200, index)
+        # The unconfigured backend owns the OAuth callback even on a static preview.
+        assert get(port(web), "/oauth/callback")[0] == 404
         assert get(port(web), f"/sinks/{sink_id}/v1/logs")[0] == 404
         assert get(port(web), "/assets/not-present.js")[0] == 404
         for asset in re.findall(rb'(?:src|href)="(/assets/[^\"]+)"', index):
@@ -114,7 +115,7 @@ def smoke(backend_image: str, web_image: str) -> None:
                     "web_health": 204,
                     "same_origin_proxy": 200,
                     "unconfigured_readiness": 503,
-                    "callback_fallback": 200,
+                    "unconfigured_oauth_callback": 404,
                     "missing_assets": 404,
                     "nonroot": True,
                     "graceful_exit": [0, 0],

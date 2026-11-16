@@ -593,6 +593,40 @@ impl<'de> DeserializeStrict<'de> for AlertSourceProvenance {
     }
 }
 
+/// Verified user and Organization for the current browser session. The expiry is Unix seconds.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BrowserSession {
+    /// Contract field expiresAt.
+    #[serde(rename = "expiresAt")]
+    pub expires_at: SafeUnsignedLong,
+    /// Contract field organizationId.
+    #[serde(rename = "organizationId")]
+    pub organization_id: String,
+    /// Contract field userId.
+    #[serde(rename = "userId")]
+    pub user_id: String,
+}
+impl<'de> DeserializeStrict<'de> for BrowserSession {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "expiresAt")]
+            expires_at: Strict<SafeUnsignedLong>,
+            #[serde(rename = "organizationId")]
+            organization_id: Strict<String>,
+            #[serde(rename = "userId")]
+            user_id: Strict<String>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            expires_at: wire.expires_at.0,
+            organization_id: wire.organization_id.0,
+            user_id: wire.user_id.0,
+        })
+    }
+}
+
 /// Add one immutable resource-string mapping at the expected sink revision. The addressed native column must begin attr_ and have at most 64 ASCII characters; the exact nonempty attribute key has at most 1024 UTF8 bytes. A compatible existing nullable UTF8 column may be adopted for future writes. A matching retry returns current configuration without redefining it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ConfigureLogResourceColumnRequest {

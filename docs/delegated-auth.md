@@ -1,13 +1,9 @@
 # Delegated interactive authentication
 
-The browser signs in with public SDK `BrowserAuth` (authorization code and PKCE)
-for the configured Application and platform API resource. App HTTP handlers are a
-restricted delegated-platform proxy: they forward that same user credential to
-public platform clients. They do not treat a platform-audience token as proof of
-an independent app resource audience, or substitute app/installation credentials.
-An app-audience JWT cannot be forwarded as a platform API token. This library does
-not implement browser callbacks, routes, session storage, refresh tokens or wire
-DTOs; the public browser SDK owns its OAuth flow.
+The Rust HTTP host handles the registered OAuth callback, seals the delegated credentials in
+HttpOnly cookies, and handles refresh and revocation. Interactive handlers verify and forward
+the same user credential to the public Spiral API. Programmatic delegated bearer calls follow
+the same authorization path. [Browser sessions](../apps/web/README.md#seven-day-httponly-cookie-sessions)
 
 `DelegatedAuthenticator` takes only trusted expected Application ID and API/auth/
 remote ScanDAL endpoints. `authenticate(&AuthHeader)` builds a fresh SDK Client

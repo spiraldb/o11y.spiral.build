@@ -192,8 +192,8 @@ def create(args, client, module: ModuleType) -> Path | None:
             scopes=SCOPES,
             audiences=[origin],
             jwks=app_keys,
-            redirect_uris=["http://127.0.0.1:5183/oauth/callback"],
-            allowed_cors_origins=["http://127.0.0.1:5183"],
+            redirect_uris=[f"{origin}/oauth/callback"],
+            allowed_cors_origins=[origin],
             install_on_sign_in=False,
         ),
     )

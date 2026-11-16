@@ -90,9 +90,7 @@ it("opens a correlated trace through the generated delegated API and displays mi
     traceId: id,
     limit: 200,
   });
-  expect(new Headers(call[1]?.headers).get("authorization")).toBe(
-    "Bearer delegated-user-token",
-  );
+  expect(new Headers(call[1]?.headers).get("x-o11y-session")).toBe("test-binding");
   const other = "1123456789abcdef0123456789abcdef";
   fireEvent.change(screen.getByLabelText("Trace ID"), {
     target: { value: other },

@@ -4,13 +4,27 @@ server {
     root /usr/share/nginx/html;
     index index.html;
     client_max_body_size 1m;
+    # The browser sends multiple bounded sealed cookies on one Cookie header.
+    large_client_header_buffers 4 16k;
+    # OAuth callback and rotation can return several Set-Cookie headers together.
+    proxy_buffer_size 16k;
+    proxy_buffers 8 16k;
     location = /healthz { access_log off; return 204; }
+    location = /oauth/callback {
+        access_log off;
+        proxy_pass ${O11Y_BACKEND_ORIGIN};
+    }
+    location /oauth/cookie/ {
+        access_log off;
+        proxy_pass ${O11Y_BACKEND_ORIGIN};
+    }
     location /api/ {
         proxy_pass ${O11Y_BACKEND_ORIGIN};
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-Proto $scheme;
     }
     location /sinks/ {
+        proxy_set_header Cookie "";
         proxy_pass ${O11Y_BACKEND_ORIGIN};
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-Proto $scheme;
