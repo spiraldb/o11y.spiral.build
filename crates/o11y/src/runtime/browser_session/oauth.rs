@@ -116,12 +116,10 @@ impl Sessions {
                 body.and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
             return Err(
                 match error.as_ref().and_then(|json| json.get("error")?.as_str()) {
-                    Some("invalid_grant") if status.is_client_error() => StatusCode::UNAUTHORIZED,
                     Some("server_error" | "temporarily_unavailable") => {
                         StatusCode::SERVICE_UNAVAILABLE
                     }
-                    // The endpoint refused the request without issuing a credential.
-                    _ if status.is_client_error() => StatusCode::SERVICE_UNAVAILABLE,
+                    _ if status.is_client_error() => StatusCode::UNAUTHORIZED,
                     // A gateway error can hide a successful exchange at the issuer.
                     _ => StatusCode::BAD_GATEWAY,
                 },

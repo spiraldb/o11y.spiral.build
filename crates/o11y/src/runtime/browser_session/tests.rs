@@ -277,27 +277,31 @@ async fn cookie_login_api_and_logout_use_the_delegated_identity() {
     let second = app.clone().oneshot(restore(&cookie, ORIGIN)).await.unwrap();
     assert_eq!(second.status(), StatusCode::OK);
     assert!(second.headers().get(header::SET_COOKIE).is_none());
-    Mock::given(method("POST"))
-        .and(path("/oauth/token"))
-        .and(body_string_contains("refresh_token=rotated-grant"))
-        .respond_with(ResponseTemplate::new(400).set_body_json(json!({"error":"invalid_grant"})))
-        .expect(1)
-        .mount(&server)
-        .await;
     let rotated_grant = browser_cookie(&renewed, grant_name);
-    let rejected = app
-        .clone()
-        .oneshot(restore(&format!("{anchor}; {rotated_grant}"), ORIGIN))
-        .await
-        .unwrap();
-    assert_eq!(rejected.status(), StatusCode::UNAUTHORIZED);
-    assert!(
-        rejected
-            .headers()
-            .get_all(header::SET_COOKIE)
-            .iter()
-            .all(|c| c.to_str().unwrap().contains("Max-Age=0"))
-    );
+    for refusal in [
+        ResponseTemplate::new(400).set_body_json(json!({"error":"invalid_grant"})),
+        ResponseTemplate::new(401).set_body_json(json!({"error":"invalid_client"})),
+        ResponseTemplate::new(400).set_body_json(json!({"error":"unauthorized_client"})),
+        ResponseTemplate::new(400).set_body_json(json!({"error":"invalid_request"})),
+        ResponseTemplate::new(400).set_body_json(json!({"error":"invalid_scope"})),
+        ResponseTemplate::new(403).set_body_string("Forbidden"),
+    ] {
+        let _guard = Mock::given(method("POST"))
+            .and(path("/oauth/token"))
+            .and(body_string_contains("refresh_token=rotated-grant"))
+            .respond_with(refusal)
+            .expect(1)
+            .mount_as_scoped(&server)
+            .await;
+        let rejected = app
+            .clone()
+            .oneshot(restore(&format!("{anchor}; {rotated_grant}"), ORIGIN))
+            .await
+            .unwrap();
+        assert_eq!(rejected.status(), StatusCode::UNAUTHORIZED);
+        let cookies = rejected.headers().get_all(header::SET_COOKIE);
+        assert!(cookies.iter().eq([&clear(access_name), &clear(grant_name)]));
+    }
     // A late refresh response contains credential cookies only. They cannot recreate a logged-out session.
     let orphan = format!("{}; {rotated_grant}", browser_cookie(&renewed, access_name));
     assert_eq!(
@@ -463,8 +467,10 @@ async fn restore_recovers_after_temporary_token_and_verification_failures() {
     };
     let app = state.router(Router::new().route(SESSION_PATH, post(|| async { StatusCode::OK })));
     for temporary in [
+        ResponseTemplate::new(408),
         ResponseTemplate::new(429),
         ResponseTemplate::new(503),
+        ResponseTemplate::new(400).set_body_json(json!({"error":"temporarily_unavailable"})),
         ResponseTemplate::new(500).set_body_json(json!({"error":"server_error"})),
     ] {
         let _guard = Mock::given(method("POST"))
