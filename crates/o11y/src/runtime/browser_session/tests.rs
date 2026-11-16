@@ -435,7 +435,7 @@ fn cookie_lookup_ignores_unrelated_bytes_and_rejects_duplicate_session_cookies()
 }
 
 #[tokio::test]
-async fn restore_recovers_a_rotated_grant_after_verification_is_unavailable() {
+async fn restore_recovers_after_temporary_token_and_verification_failures() {
     let server = MockServer::start().await;
     let state = session_app(&server);
     let session = Session {
@@ -462,6 +462,22 @@ async fn restore_recovers_a_rotated_grant_after_verification_is_unavailable() {
             .unwrap()
     };
     let app = state.router(Router::new().route(SESSION_PATH, post(|| async { StatusCode::OK })));
+    for temporary in [
+        ResponseTemplate::new(429),
+        ResponseTemplate::new(503),
+        ResponseTemplate::new(500).set_body_json(json!({"error":"server_error"})),
+    ] {
+        let _guard = Mock::given(method("POST"))
+            .and(path("/oauth/token"))
+            .and(body_string_contains("refresh_token=original"))
+            .respond_with(temporary)
+            .expect(1)
+            .mount_as_scoped(&server)
+            .await;
+        let unavailable = app.clone().oneshot(restore(&pair(&grant))).await.unwrap();
+        assert_eq!(unavailable.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert!(!unavailable.headers().contains_key(header::SET_COOKIE));
+    }
     let rotated = json!({
         "token_type": "Bearer",
         "access_token": "unverified",
@@ -530,6 +546,60 @@ async fn restore_recovers_a_rotated_grant_after_verification_is_unavailable() {
         assert_eq!(
             renewed.headers()["x-o11y-session-expiry"],
             session.expiry.to_string()
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_connection_failure_before_the_exchange_is_retryable() {
+    let server = MockServer::start().await;
+    let mut app = session_app(&server);
+    // Reserve a loopback port without listening so the connection is refused before dispatch.
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    app.issuer = format!("http://{}", socket.local_addr().unwrap());
+    let result = app
+        .request_tokens(OAuth2Grant::RefreshToken {
+            refresh_token: "original".into(),
+            organization_id: None,
+        })
+        .await;
+    assert!(matches!(result, Err(StatusCode::SERVICE_UNAVAILABLE)));
+}
+
+#[tokio::test]
+async fn renewal_retires_a_grant_when_its_rotation_outcome_is_unknown() {
+    let server = MockServer::start().await;
+    let app = session_app(&server);
+    let session = Session {
+        marker: Uuid::new_v4(),
+        expiry: now() + WEEK,
+        user: "user_one".into(),
+        organization: "org_one".into(),
+    };
+    for response in [
+        ResponseTemplate::new(502),
+        ResponseTemplate::new(504),
+        ResponseTemplate::new(200).set_body_string("{"),
+    ] {
+        let _guard = Mock::given(method("POST"))
+            .and(path("/oauth/token"))
+            .respond_with(response)
+            .expect(1)
+            .mount_as_scoped(&server)
+            .await;
+        let failed = renew(&app, &session, "original".into())
+            .await
+            .err()
+            .unwrap()
+            .response(&session);
+        assert_eq!(failed.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let clearing = failed.headers().get_all(header::SET_COOKIE);
+        assert_eq!(clearing.iter().count(), 2);
+        assert!(
+            clearing
+                .iter()
+                .all(|cookie| cookie.to_str().unwrap().contains("Max-Age=0"))
         );
     }
 }

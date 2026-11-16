@@ -1,4 +1,5 @@
-import { O11yClient } from "@o11y/api";
+import { HttpError, O11yClient, ServiceError, TransportError } from "@o11y/api";
+import { withHttpPolicy } from "@spiraldb/sdk/http";
 import {
   AuthError,
   BrowserAuth,
@@ -19,7 +20,10 @@ export class CookieAuth extends BrowserAuth {
   private marker?: string;
   private cookieExpiry = 0;
   private accessDeadline = 0;
-  private serverTimeOffset = 0;
+  private serverTime = 0;
+  private observedWallTime = 0;
+  private observedMonotonicTime = 0;
+  private retryDelay = 0;
   private restoration?: Promise<void>;
   private ending = false;
   private epoch = 0;
@@ -45,7 +49,9 @@ export class CookieAuth extends BrowserAuth {
     });
     this.pageOrigin = origin;
     this.api = new O11yClient(origin, {
-      fetch: this.sessionFetch,
+      fetch: withHttpPolicy(this.sessionFetch, {
+        retryOwner: { operation: "o11y-session-restore" },
+      }),
       cache: "no-store",
     });
     this.channel =
@@ -80,8 +86,20 @@ export class CookieAuth extends BrowserAuth {
 
   private signedOut() {
     clearTimeout(this.timer);
+    this.retryDelay = 0;
     this.marker = undefined;
     this.update({ status: "signed-out" });
+  }
+
+  private serverNow() {
+    // Wall time includes OS sleep. Monotonic time covers a wall clock set backwards.
+    return (
+      this.serverTime +
+      Math.max(
+        performance.now() - this.observedMonotonicTime,
+        Date.now() - this.observedWallTime,
+      )
+    );
   }
 
   readonly sessionFetch: typeof fetch = async (input, init) => {
@@ -103,15 +121,17 @@ export class CookieAuth extends BrowserAuth {
       !restoring &&
       !(url.pathname === sessionPath && method === "DELETE") &&
       this.marker &&
-      this.accessDeadline <= performance.now()
+      this.accessDeadline <= this.serverNow()
     ) {
       const previous = this.marker;
-      await this.restoreSession();
+      if (!this.retryDelay) await this.restoreSession();
       if (this.marker !== previous)
         throw new AuthError(
           "signed_out",
           "The session has changed. Start again.",
         );
+      if (this.accessDeadline <= this.serverNow())
+        throw new AuthError("network", "Could not renew your browser session.");
     }
     const stamp = this.epoch;
     const sentMarker = this.marker;
@@ -136,27 +156,30 @@ export class CookieAuth extends BrowserAuth {
     if (restoring && response.ok) {
       const serverTime = Number(response.headers.get("x-o11y-server-time")) * 1000;
       const accessExpiry = Number(response.headers.get("x-o11y-access-expiry")) * 1000;
-      this.cookieExpiry =
+      const cookieExpiry =
         Number(response.headers.get("x-o11y-session-expiry")) * 1000;
       if (
-        !Number.isSafeInteger(this.cookieExpiry) ||
-        this.cookieExpiry <= 0 ||
+        !Number.isSafeInteger(cookieExpiry) ||
+        cookieExpiry <= 0 ||
         !Number.isSafeInteger(accessExpiry) ||
         accessExpiry <= 0 ||
         !Number.isSafeInteger(serverTime) ||
         serverTime <= 0
       )
-        throw new Error("Invalid session expiry.");
+        throw new AuthError("invalid_response", "Invalid session expiry.");
       const marker = response.headers.get(markerHeader);
       if (!marker)
-        throw new Error(
+        throw new AuthError(
+          "invalid_response",
           "The session response is missing its identity binding.",
         );
       this.marker = marker;
-      // Map the server's timestamps onto the browser's monotonic clock.
-      this.serverTimeOffset = performance.now() - serverTime;
-      this.accessDeadline = accessExpiry + this.serverTimeOffset;
-    } else if (!restoring && response.status === 401) {
+      this.serverTime = serverTime;
+      this.observedWallTime = Date.now();
+      this.observedMonotonicTime = performance.now();
+      this.accessDeadline = accessExpiry;
+      this.cookieExpiry = cookieExpiry;
+    } else if (!restoring && response.status === 401 && !this.retryDelay) {
       void this.restoreSession();
     }
     return response;
@@ -186,18 +209,18 @@ export class CookieAuth extends BrowserAuth {
       const credentialExpiry = Number(session.expiresAt) * 1000;
       if (!Number.isSafeInteger(credentialExpiry) || credentialExpiry <= 0)
         throw new Error("Invalid credential expiry.");
-      const sessionDeadline = this.cookieExpiry + this.serverTimeOffset;
       this.accessDeadline = Math.min(
         this.accessDeadline,
-        credentialExpiry + this.serverTimeOffset,
-        sessionDeadline,
+        credentialExpiry,
+        this.cookieExpiry,
       );
-      const now = performance.now();
-      if (sessionDeadline <= now) {
+      const now = this.serverNow();
+      if (this.cookieExpiry <= now) {
         this.signedOut();
         return;
       }
       clearTimeout(this.timer);
+      this.retryDelay = 0;
       this.timer = setTimeout(
         () => void this.restoreSession(),
         Math.max(0, this.accessDeadline - now) + 1000,
@@ -206,17 +229,34 @@ export class CookieAuth extends BrowserAuth {
         status: "signed-in",
         userId: session.userId,
         organizationId: session.organizationId,
-        expiresAt: Math.round(Date.now() + (sessionDeadline - now)),
+        expiresAt: Math.round(Date.now() + (this.cookieExpiry - now)),
       });
     } catch (error) {
       if (stamp !== this.epoch || this.closed) return;
-      this.signedOut();
-      const unauthorized =
-        error &&
-        typeof error === "object" &&
-        "status" in error &&
-        error.status === 401;
-      if (!unauthorized) {
+      const status =
+        error instanceof HttpError || error instanceof ServiceError
+          ? error.status
+          : undefined;
+      const remaining = this.marker
+        ? this.cookieExpiry - this.serverNow()
+        : Infinity;
+      if (status === 401 || remaining <= 0) {
+        this.signedOut();
+        return;
+      }
+      const temporary =
+        (error instanceof TransportError && !(error.cause instanceof AuthError)) ||
+        status === 408 ||
+        status === 429 ||
+        (status !== undefined && status >= 500);
+      if (temporary) {
+        this.retryDelay = Math.min(this.retryDelay * 2 || 1000, 60_000);
+        clearTimeout(this.timer);
+        this.timer = setTimeout(this.restoreSession, Math.min(this.retryDelay, remaining));
+      } else {
+        this.signedOut();
+      }
+      if (this.current.status !== "signed-in") {
         this.update({
           status: "error",
           error: new AuthError(

@@ -86,6 +86,7 @@ impl Sessions {
         };
         let http = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(Duration::from_secs(4))
             .timeout(Duration::from_secs(8))
             .build()
             .map_err(|_| RuntimeError::Configuration)?;
@@ -232,6 +233,7 @@ async fn complete(
         .cookies
         .open::<Pending>(headers, LOGIN)
         .ok_or(StatusCode::BAD_REQUEST)?;
+    // Spiral advertises authorization_response_iss_parameter_supported in issuer metadata.
     if input.error.is_some()
         || input.iss.as_deref() != Some(&app.issuer)
         || input.state.as_deref() != Some(&pending.state)
@@ -351,7 +353,7 @@ fn token_cookies(
 
 enum RenewalError {
     EndSession(StatusCode),
-    VerificationUnavailable(Option<HeaderValue>),
+    Unavailable(Option<HeaderValue>),
 }
 
 impl RenewalError {
@@ -366,7 +368,7 @@ impl RenewalError {
                 session.clear_credentials(response.headers_mut());
                 response
             }
-            Self::VerificationUnavailable(grant) => {
+            Self::Unavailable(grant) => {
                 let mut response = api_error(O11yError::Unavailable {});
                 if let Some(cookie) = grant {
                     response.headers_mut().append(header::SET_COOKIE, cookie);
@@ -389,7 +391,10 @@ async fn renew(
             organization_id: None,
         })
         .await
-        .map_err(RenewalError::EndSession)?;
+        .map_err(|status| match status {
+            StatusCode::SERVICE_UNAVAILABLE => RenewalError::Unavailable(None),
+            status => RenewalError::EndSession(status),
+        })?;
     let identity = match verified_access(app, &issued, started).await {
         Ok(identity) => identity,
         Err(StatusCode::SERVICE_UNAVAILABLE) => {
@@ -405,7 +410,7 @@ async fn renew(
                         .ok_or(RenewalError::EndSession(StatusCode::BAD_GATEWAY))
                 })
                 .transpose()?;
-            return Err(RenewalError::VerificationUnavailable(grant));
+            return Err(RenewalError::Unavailable(grant));
         }
         Err(status) => return Err(RenewalError::EndSession(status)),
     };

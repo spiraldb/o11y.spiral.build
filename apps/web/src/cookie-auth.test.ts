@@ -5,7 +5,7 @@ import { configuration, createRuntime } from "./auth.ts";
 
 const origin = window.location.origin;
 const expiry = Math.floor(Date.now() / 1000) + 300;
-function identity(marker: string, accessExpiry = expiry, serverTime = expiry - 300) {
+function identity(marker: string, accessExpiry = expiry, serverTime = expiry - 300, sessionExpiry = expiry + 600000) {
   return Response.json(
     {
       userId: "user_one",
@@ -17,7 +17,7 @@ function identity(marker: string, accessExpiry = expiry, serverTime = expiry - 3
         "x-o11y-server-time": String(serverTime),
         "x-o11y-session": marker,
         "x-o11y-access-expiry": String(accessExpiry),
-        "x-o11y-session-expiry": String(expiry + 600000),
+        "x-o11y-session-expiry": String(sessionExpiry),
       },
     },
   );
@@ -27,6 +27,7 @@ afterEach(() => {
   opened.splice(0).forEach((auth) => auth.dispose());
   sessionStorage.clear();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   vi.useRealTimers();
 });
 
@@ -134,4 +135,70 @@ it.each([-48, 48])("renews on server time with a browser clock offset of %i hour
   await vi.advanceTimersByTimeAsync(1001);
   expect(transport).toHaveBeenCalledTimes(2);
   expect(auth.getState().status).toBe("signed-in");
+});
+
+it("retains the workspace and backs off while renewal is unavailable", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("navigator", {
+    locks: { request: (_name: string, run: () => Promise<unknown>) => run() },
+  });
+  const serverTime = expiry - 300;
+  const transport = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(identity("one", serverTime + 1, serverTime))
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockRejectedValueOnce(new TypeError("Offline"))
+    .mockResolvedValueOnce(identity("one", serverTime + 305, serverTime + 5))
+    .mockResolvedValueOnce(Response.json({}));
+  const auth = new CookieAuth("client_test", transport, origin);
+  opened.push(auth);
+  await auth.restoreSession();
+  const workspace = auth.getState();
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(auth.getState()).toBe(workspace);
+  const write = () => auth.sessionFetch(`${origin}/api/sinks`, { method: "POST" });
+  await expect(write()).rejects.toThrow(/renew/);
+  expect(transport).toHaveBeenCalledTimes(2);
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(auth.getState()).toBe(workspace);
+  await vi.advanceTimersByTimeAsync(1999);
+  expect(transport).toHaveBeenCalledTimes(3);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(transport).toHaveBeenCalledTimes(4);
+  await write();
+  expect(transport.mock.calls.map(([, init]) => init?.method)).toEqual(Array(5).fill("POST"));
+  expect(new Headers(transport.mock.calls[4][1]?.headers).get("x-o11y-session")).toBe("one");
+});
+
+it("ends retries at the original session deadline during an outage", async () => {
+  vi.useFakeTimers();
+  const serverTime = expiry - 300;
+  const transport = vi.fn<typeof fetch>(async () => new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(identity("one", serverTime + 1, serverTime, serverTime + 4));
+  const auth = new CookieAuth("client_test", transport, origin);
+  opened.push(auth);
+  await auth.restoreSession();
+  await vi.advanceTimersByTimeAsync(3000);
+  expect(auth.getState().status).toBe("signed-in");
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(auth.getState().status).toBe("signed-out");
+  const attempts = transport.mock.calls.length;
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(transport).toHaveBeenCalledTimes(attempts);
+});
+
+it("restores before the first write after sleep even when the monotonic clock paused", async () => {
+  vi.useFakeTimers();
+  const serverTime = expiry - 300;
+  const transport = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(identity("one", serverTime + 3, serverTime))
+    .mockResolvedValueOnce(identity("one", serverTime + 3900, serverTime + 3600))
+    .mockResolvedValueOnce(Response.json({}));
+  const auth = new CookieAuth("client_test", transport, origin);
+  opened.push(auth);
+  await auth.restoreSession();
+  vi.setSystemTime(Date.now() + 3600_000);
+  await auth.sessionFetch(`${origin}/api/sinks`, { method: "POST" });
+  expect(transport.mock.calls.map(([input]) => new URL(String(input)).pathname)).toEqual([
+    "/api/browser/session", "/api/browser/session", "/api/sinks",
+  ]);
 });

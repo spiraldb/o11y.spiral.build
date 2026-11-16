@@ -15,6 +15,7 @@ Use the managed Application's public OAuth registration with the exact callback
 origin if the ingest origin differs. The OAuth audience defaults to `O11Y_PLATFORM_API_URL`. Set
 `O11Y_PLATFORM_RESOURCE_URL` on the backend if Spiral grants a different audience. Use the
 exact published issuer identifier for `O11Y_PLATFORM_AUTH_URL`, including any trailing slash.
+Spiral advertises issuer identification in its OAuth metadata, so the callback requires a matching `iss`.
 
 The backend exchanges the code with its PKCE verifier. It identifies the public client by
 `client_id` when exchanging the code, refreshing tokens and revoking the grant.
@@ -30,7 +31,11 @@ the server can use a still-valid access cookie or redeem the current refresh gra
 resource requests only use the access credential. Each rotation checks the user, Organization,
 Application and resource. After the deadline or a rejected grant, the user can sign in again.
 A browser without Web Locks, or a grant issued without refresh, supports sign-in for the access
-token's lifetime. A lost refresh response can require a new sign-in. The browser lock covers
+token's lifetime. During a temporary outage the tab retains its workspace and retries session
+restoration with delays from one second up to one minute, within the original session deadline.
+The server preserves the grant when it cannot connect or the issuer explicitly refuses a request
+temporarily. A lost or unreadable refresh response, including a gateway error with an unknown
+rotation outcome, can require a new sign-in. The browser lock covers
 tabs sharing the same cookie jar; a copied credential is subject to the issuer's replay policy.
 
 Cookie-authenticated mutations check the browser origin and the resource request's session

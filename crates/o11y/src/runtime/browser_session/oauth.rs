@@ -93,13 +93,39 @@ impl Sessions {
             .form(&form)
             .send()
             .await
-            .map_err(|_| StatusCode::BAD_GATEWAY)?;
+            .map_err(|err| {
+                if err.is_connect() {
+                    StatusCode::SERVICE_UNAVAILABLE
+                } else {
+                    // Once sent, the grant may have rotated even if its response was lost.
+                    StatusCode::BAD_GATEWAY
+                }
+            })?;
         if !response.status().is_success() {
-            return Err(if response.status().is_client_error() {
-                StatusCode::UNAUTHORIZED
-            } else {
-                StatusCode::BAD_GATEWAY
-            });
+            let status = response.status();
+            if matches!(
+                status,
+                StatusCode::TOO_MANY_REQUESTS
+                    | StatusCode::REQUEST_TIMEOUT
+                    | StatusCode::SERVICE_UNAVAILABLE
+            ) {
+                return Err(StatusCode::SERVICE_UNAVAILABLE);
+            }
+            let body = super::bounded_bytes(response, 64 * 1024).await;
+            let error =
+                body.and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
+            return Err(
+                match error.as_ref().and_then(|json| json.get("error")?.as_str()) {
+                    Some("invalid_grant") if status.is_client_error() => StatusCode::UNAUTHORIZED,
+                    Some("server_error" | "temporarily_unavailable") => {
+                        StatusCode::SERVICE_UNAVAILABLE
+                    }
+                    // The endpoint refused the request without issuing a credential.
+                    _ if status.is_client_error() => StatusCode::SERVICE_UNAVAILABLE,
+                    // A gateway error can hide a successful exchange at the issuer.
+                    _ => StatusCode::BAD_GATEWAY,
+                },
+            );
         }
         serde_json::from_slice(
             &super::bounded_bytes(response, 64 * 1024)
