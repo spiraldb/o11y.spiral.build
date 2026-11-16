@@ -5,17 +5,18 @@ import { configuration, createRuntime } from "./auth.ts";
 
 const origin = window.location.origin;
 const expiry = Math.floor(Date.now() / 1000) + 300;
-function identity(marker: string) {
+function identity(marker: string, accessExpiry = expiry, serverTime = expiry - 300) {
   return Response.json(
     {
       userId: "user_one",
       organizationId: "org_one",
-      expiresAt: String(expiry + 300),
+      expiresAt: String(accessExpiry + 300),
     },
     {
       headers: {
+        "x-o11y-server-time": String(serverTime),
         "x-o11y-session": marker,
-        "x-o11y-access-expiry": String(expiry),
+        "x-o11y-access-expiry": String(accessExpiry),
         "x-o11y-session-expiry": String(expiry + 600000),
       },
     },
@@ -26,6 +27,7 @@ afterEach(() => {
   opened.splice(0).forEach((auth) => auth.dispose());
   sessionStorage.clear();
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
 it("restores the sealed session and sends only the tab binding through both generated clients", async () => {
@@ -57,7 +59,7 @@ it("restores the sealed session and sends only the tab binding through both gene
       status: "signed-in",
       userId: "user_one",
       organizationId: "org_one",
-      expiresAt: (expiry + 600000) * 1000,
+      expiresAt: expect.any(Number),
     }),
   );
   expect(sessionStorage.getItem(legacy)).toBeNull();
@@ -111,4 +113,25 @@ it("returns to sign-in when the issuer rejects renewal without starting another 
   await auth.restoreSession();
   expect(auth.getState().status).toBe("signed-out");
   expect(signIn).not.toHaveBeenCalled();
+});
+
+it.each([-48, 48])("renews on server time with a browser clock offset of %i hours", async (hours) => {
+  vi.useFakeTimers();
+  const serverTime = expiry - 300;
+  vi.setSystemTime(new Date((serverTime + hours * 3600) * 1000));
+  const transport = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(identity("one", serverTime + 5, serverTime))
+    .mockResolvedValueOnce(identity("one", serverTime + 305, serverTime + 6));
+  const auth = new CookieAuth("client_test", transport, origin);
+  opened.push(auth);
+  await auth.restoreSession();
+  const first = auth.getState();
+  expect(first.status).toBe("signed-in");
+  if (first.status === "signed-in")
+    expect(first.expiresAt - Date.now()).toBe((expiry + 600000 - serverTime) * 1000);
+  await vi.advanceTimersByTimeAsync(4999);
+  expect(transport).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(1001);
+  expect(transport).toHaveBeenCalledTimes(2);
+  expect(auth.getState().status).toBe("signed-in");
 });

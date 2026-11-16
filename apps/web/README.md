@@ -12,8 +12,9 @@ Use the managed Application's public OAuth registration with the exact callback
 `https://YOUR_WEB_HOST/oauth/callback`. The backend and all its web-serving replicas share
 `O11Y_BROWSER_COOKIE_KEY`, a secret containing 64 random bytes encoded as standard base64.
 `O11Y_BROWSER_ORIGIN` defaults to `O11Y_PUBLIC_ORIGIN`. Set it to the exact browser HTTPS
-origin if the ingest origin differs. The backend requests `O11Y_PLATFORM_API_URL` as its
-resource and uses `O11Y_PLATFORM_AUTH_URL` as its issuer.
+origin if the ingest origin differs. The OAuth audience defaults to `O11Y_PLATFORM_API_URL`. Set
+`O11Y_PLATFORM_RESOURCE_URL` on the backend if Spiral grants a different audience. Use the
+exact published issuer identifier for `O11Y_PLATFORM_AUTH_URL`, including any trailing slash.
 
 The backend exchanges the code with its PKCE verifier. It identifies the public client by
 `client_id` when exchanging the code, refreshing tokens and revoking the grant.

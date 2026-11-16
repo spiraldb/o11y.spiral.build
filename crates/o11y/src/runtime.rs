@@ -77,7 +77,7 @@ const MAX_PRIVATE_KEY_BYTES: usize = 64 * 1024;
 const DEFAULT_DATABASE_POOL_SIZE: NonZeroUsize = NonZeroUsize::new(4).unwrap();
 const MAX_DATABASE_POOL_SIZE: usize = 16;
 const MAX_PILOT_PUBLISHES: usize = 4;
-const RUNTIME_KEYS: [&str; 14] = [
+const RUNTIME_KEYS: [&str; 15] = [
     "O11Y_APP_CLIENT_ID",
     "O11Y_PUBLIC_ORIGIN",
     "O11Y_BROWSER_COOKIE_KEY",
@@ -88,6 +88,7 @@ const RUNTIME_KEYS: [&str; 14] = [
     "O11Y_DATABASE_POOL_SIZE",
     "O11Y_DATABASE_MIGRATIONS",
     "O11Y_PLATFORM_API_URL",
+    "O11Y_PLATFORM_RESOURCE_URL",
     "O11Y_PLATFORM_AUTH_URL",
     "O11Y_SCANDAL_URL",
     "O11Y_PROMETHEUS_WORKER",
@@ -134,6 +135,8 @@ struct RuntimeConfig {
     application_id: ClientId,
     origin: String,
     cookie: Option<(String, cookie::Key)>,
+    oauth_resource: String,
+    oauth_issuer: String,
     application_key: ApplicationKey,
     database: PostgresConfig,
     database_pool_size: NonZeroUsize,
@@ -244,6 +247,20 @@ impl RuntimeConfig {
             Some(value) => service_url(value.to_str().ok_or(RuntimeError::Configuration)?),
             None => service_url(default),
         };
+        let api = endpoint("O11Y_PLATFORM_API_URL", "https://api.spiraldb.dev")?;
+        let oauth_resource = if values.contains_key("O11Y_PLATFORM_RESOURCE_URL") {
+            let resource = text("O11Y_PLATFORM_RESOURCE_URL")?;
+            service_url(&resource)?;
+            resource
+        } else {
+            api.as_str().trim_end_matches('/').to_owned()
+        };
+        // OAuth issuer identifiers use exact string comparison, including the trailing slash.
+        let oauth_issuer = if values.contains_key("O11Y_PLATFORM_AUTH_URL") {
+            text("O11Y_PLATFORM_AUTH_URL")?
+        } else {
+            "https://auth.spiraldb.com".to_owned()
+        };
         let prometheus_worker = values
             .get("O11Y_PROMETHEUS_WORKER")
             .map(|value| {
@@ -276,8 +293,10 @@ impl RuntimeConfig {
             database,
             database_pool_size,
             database_migrations,
-            api: endpoint("O11Y_PLATFORM_API_URL", "https://api.spiraldb.dev")?,
-            auth: endpoint("O11Y_PLATFORM_AUTH_URL", "https://auth.spiraldb.com")?,
+            api,
+            auth: service_url(&oauth_issuer)?,
+            oauth_issuer,
+            oauth_resource,
             scandal: endpoint("O11Y_SCANDAL_URL", "https://scandal.spiraldb.dev")?,
         }))
     }

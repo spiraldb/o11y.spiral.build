@@ -44,7 +44,11 @@ impl Sessions {
         };
         let challenge =
             URL_SAFE_NO_PAD.encode(digest::digest(&digest::SHA256, pending.verifier.as_bytes()));
-        let mut url = Url::parse(&format!("{}/oauth/authorize", self.issuer)).ok()?;
+        let mut url = Url::parse(&format!(
+            "{}/oauth/authorize",
+            self.issuer.trim_end_matches('/')
+        ))
+        .ok()?;
         url.query_pairs_mut().extend_pairs([
             ("response_type", "code"),
             ("client_id", &self.client_id),
@@ -65,7 +69,7 @@ impl Sessions {
         grant: OAuth2Grant,
     ) -> Result<OAuth2TokenResponse, axum::http::StatusCode> {
         use axum::http::StatusCode;
-        let endpoint = format!("{}/oauth/token", self.issuer);
+        let endpoint = format!("{}/oauth/token", self.issuer.trim_end_matches('/'));
         #[derive(Serialize)]
         struct Exchange<'a> {
             #[serde(flatten)]
@@ -113,7 +117,10 @@ impl Sessions {
         }
         let response = self
             .http
-            .post(format!("{}/oauth/revoke", self.issuer))
+            .post(format!(
+                "{}/oauth/revoke",
+                self.issuer.trim_end_matches('/')
+            ))
             .form(&Revoke {
                 client_id: &self.client_id,
                 token,

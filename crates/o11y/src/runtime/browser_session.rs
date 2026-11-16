@@ -32,6 +32,7 @@ pub(super) struct Sessions {
     origin: String,
     callback: String,
     issuer: String,
+    api: String,
     resource: String,
     client_id: String,
     cookies: Cookies,
@@ -75,8 +76,9 @@ impl Sessions {
         key: cookie::Key,
         config: &RuntimeConfig,
     ) -> Result<Self, RuntimeError> {
-        let issuer = config.auth.as_str().trim_end_matches('/').to_owned();
-        let resource = config.api.as_str().trim_end_matches('/').to_owned();
+        let issuer = config.oauth_issuer.clone();
+        let api = config.api.as_str().trim_end_matches('/').to_owned();
+        let resource = config.oauth_resource.clone();
         let client_id = config.application_id.to_string();
         let cookies = Cookies {
             key,
@@ -94,6 +96,7 @@ impl Sessions {
             client_id,
             origin,
             issuer,
+            api,
             resource,
             delegated: DelegatedAuthenticator::new(
                 config.application_id.clone(),
@@ -285,7 +288,7 @@ async fn verified_access(
         || issued
             .resource
             .as_deref()
-            .is_some_and(|v| v.trim_end_matches('/') != app.resource)
+            .is_some_and(|v| v != app.resource)
     {
         return Err(StatusCode::UNAUTHORIZED);
     }
@@ -326,46 +329,94 @@ fn token_cookies(
         token: issued.access_token.expose_secret().to_owned(),
         expiry,
     };
-    let grant_cookie = match issued
+    let mut cookies = vec![
+        app.cookies
+            .seal(&session.access_cookie(), access, expiry)
+            .ok_or(StatusCode::BAD_GATEWAY)?,
+    ];
+    // On refresh, an omitted grant leaves the existing cookie and its original deadline intact.
+    if let Some(grant) = issued
         .refresh_token
         .as_deref()
         .filter(|grant| !grant.is_empty())
     {
-        Some(grant) => app
-            .cookies
-            .seal(&session.grant_cookie(), grant, session.expiry)
-            .ok_or(StatusCode::BAD_GATEWAY)?,
-        None => clear(&session.grant_cookie()),
-    };
-    Ok(vec![
-        app.cookies
-            .seal(&session.access_cookie(), access, expiry)
-            .ok_or(StatusCode::BAD_GATEWAY)?,
-        grant_cookie,
-    ])
+        cookies.push(
+            app.cookies
+                .seal(&session.grant_cookie(), grant, session.expiry)
+                .ok_or(StatusCode::BAD_GATEWAY)?,
+        );
+    }
+    Ok(cookies)
+}
+
+enum RenewalError {
+    EndSession(StatusCode),
+    VerificationUnavailable(Option<HeaderValue>),
+}
+
+impl RenewalError {
+    fn response(self, session: &Session) -> Response {
+        match self {
+            Self::EndSession(status) => {
+                let mut response = if status == StatusCode::UNAUTHORIZED {
+                    api_error(O11yError::Unauthenticated {})
+                } else {
+                    api_error(O11yError::Unavailable {})
+                };
+                session.clear_credentials(response.headers_mut());
+                response
+            }
+            Self::VerificationUnavailable(grant) => {
+                let mut response = api_error(O11yError::Unavailable {});
+                if let Some(cookie) = grant {
+                    response.headers_mut().append(header::SET_COOKIE, cookie);
+                }
+                response
+            }
+        }
+    }
 }
 
 async fn renew(
     app: &Sessions,
     session: &Session,
     grant: String,
-) -> Result<(Access, Vec<HeaderValue>), StatusCode> {
+) -> Result<(Access, Vec<HeaderValue>), RenewalError> {
     let started = now();
     let issued = app
         .request_tokens(OAuth2Grant::RefreshToken {
             refresh_token: grant,
             organization_id: None,
         })
-        .await?;
-    let identity = verified_access(app, &issued, started).await?;
+        .await
+        .map_err(RenewalError::EndSession)?;
+    let identity = match verified_access(app, &issued, started).await {
+        Ok(identity) => identity,
+        Err(StatusCode::SERVICE_UNAVAILABLE) => {
+            // The issuer has accepted the grant. Save its replacement for the next verified
+            // restore, but do not issue an access cookie for an unverified identity.
+            let grant = issued
+                .refresh_token
+                .as_deref()
+                .filter(|g| !g.is_empty())
+                .map(|grant| {
+                    app.cookies
+                        .seal(&session.grant_cookie(), grant, session.expiry)
+                        .ok_or(RenewalError::EndSession(StatusCode::BAD_GATEWAY))
+                })
+                .transpose()?;
+            return Err(RenewalError::VerificationUnavailable(grant));
+        }
+        Err(status) => return Err(RenewalError::EndSession(status)),
+    };
     let expiry = identity.expires_at.0.min(session.expiry);
     if identity.user_id != session.user
         || identity.organization_id != session.organization
         || now() >= session.expiry
     {
-        return Err(StatusCode::UNAUTHORIZED);
+        return Err(RenewalError::EndSession(StatusCode::UNAUTHORIZED));
     }
-    let cookies = token_cookies(app, session, &issued, expiry)?;
+    let cookies = token_cookies(app, session, &issued, expiry).map_err(RenewalError::EndSession)?;
     Ok((
         Access {
             token: issued.access_token.expose_secret().to_owned(),
@@ -452,17 +503,7 @@ async fn credential(State(app): State<Arc<Sessions>>, mut req: Request, next: Ne
             };
             match renew(&app, &session, grant).await {
                 Ok(result) => result,
-                Err(status) => {
-                    // A submitted grant may have been consumed even when its response was lost.
-                    // Retire only this generation's credentials and let the user start again.
-                    let mut response = if status == StatusCode::UNAUTHORIZED {
-                        api_error(O11yError::Unauthenticated {})
-                    } else {
-                        api_error(O11yError::Unavailable {})
-                    };
-                    session.clear_credentials(response.headers_mut());
-                    return response;
-                }
+                Err(error) => return error.response(&session),
             }
         }
         None => return api_error(O11yError::Unauthenticated {}),
@@ -478,6 +519,10 @@ async fn credential(State(app): State<Arc<Sessions>>, mut req: Request, next: Ne
         response.headers_mut().append(header::SET_COOKIE, cookie);
     }
     if identity && response.status().is_success() {
+        response.headers_mut().insert(
+            "x-o11y-server-time",
+            HeaderValue::from_str(&now().to_string()).expect("integer header"),
+        );
         response.headers_mut().insert(
             "x-o11y-access-expiry",
             HeaderValue::from_str(&access.expiry.to_string()).expect("integer header"),
@@ -496,13 +541,19 @@ async fn credential(State(app): State<Arc<Sessions>>, mut req: Request, next: Ne
 // These fixed upstream paths implement existing public Spiral/OIDC operations. Request-selected
 // destinations, upstream cookies, redirects and arbitrary platform routes are never forwarded.
 async fn userinfo(State(app): State<Arc<Sessions>>, headers: HeaderMap) -> Response {
-    forward(&app, &headers, format!("{}/userinfo", app.issuer), None).await
+    forward(
+        &app,
+        &headers,
+        format!("{}/userinfo", app.issuer.trim_end_matches('/')),
+        None,
+    )
+    .await
 }
 async fn installation(State(app): State<Arc<Sessions>>, headers: HeaderMap) -> Response {
     forward(
         &app,
         &headers,
-        format!("{}/api/apps/user/installation", app.resource),
+        format!("{}/api/apps/user/installation", app.api),
         None,
     )
     .await
@@ -527,10 +578,7 @@ async fn projects(
     forward(
         &app,
         &parts.headers,
-        format!(
-            "{}/api/apps/user/installations/{id}/projects/list",
-            app.resource
-        ),
+        format!("{}/api/apps/user/installations/{id}/projects/list", app.api),
         Some(bytes),
     )
     .await

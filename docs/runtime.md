@@ -34,6 +34,7 @@ Optional endpoint variables default to:
 | Variable | Default |
 | --- | --- |
 | `O11Y_PLATFORM_API_URL` | `https://api.spiraldb.dev` |
+| `O11Y_PLATFORM_RESOURCE_URL` | The configured platform API URL |
 | `O11Y_PLATFORM_AUTH_URL` | `https://auth.spiraldb.com` |
 | `O11Y_SCANDAL_URL` | `https://scandal.spiraldb.dev` |
 

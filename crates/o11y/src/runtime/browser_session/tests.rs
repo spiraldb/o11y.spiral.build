@@ -11,6 +11,7 @@ use wiremock::{
 };
 
 const ORIGIN: &str = "https://observability.example";
+const RESOURCE: &str = "https://audience.example/stack/";
 const TOKEN: &str = "delegated-test-credential";
 const TEST_KEY: &str = include_str!("../testdata/application-test-only.jwk.json");
 
@@ -23,7 +24,11 @@ fn session_app(server: &MockServer) -> Sessions {
             "O11Y_DATABASE_URL",
             "host=127.0.0.1 user=test dbname=test".into(),
         ),
-        ("O11Y_PLATFORM_AUTH_URL", server.uri().into()),
+        (
+            "O11Y_PLATFORM_AUTH_URL",
+            format!("{}/", server.uri()).into(),
+        ),
+        ("O11Y_PLATFORM_RESOURCE_URL", RESOURCE.into()),
         ("O11Y_PLATFORM_API_URL", server.uri().into()),
     ]);
     let config = RuntimeConfig::read(|k| values.get(k).cloned())
@@ -58,7 +63,7 @@ fn browser_cookie(response: &Response, name: &str) -> String {
 async fn cookie_login_api_and_logout_use_the_delegated_identity() {
     let server = MockServer::start().await;
     let identity = json!({"userId":"user_one", "organizationId":"org_one"});
-    Mock::given(method("POST")).and(path("/oauth/token")).and(body_string_contains("grant_type=authorization_code")).respond_with(ResponseTemplate::new(200).set_body_json(json!({"token_type":"Bearer", "expires_in":1800,"access_token":TOKEN,"refresh_token":"first-grant","resource":server.uri()}))).expect(1).mount(&server).await;
+    Mock::given(method("POST")).and(path("/oauth/token")).and(body_string_contains("grant_type=authorization_code")).respond_with(ResponseTemplate::new(200).set_body_json(json!({"token_type":"Bearer", "expires_in":1800,"access_token":TOKEN,"refresh_token":"first-grant","resource":RESOURCE}))).expect(1).mount(&server).await;
     Mock::given(method("POST")).and(path("/oauth/token")).and(body_string_contains("refresh_token=first-grant")).respond_with(ResponseTemplate::new(200).set_body_json(json!({"token_type":"Bearer","access_token":TOKEN,"expires_in":900,"refresh_token":"rotated-grant"}))).expect(1).mount(&server).await;
     Mock::given(method("PUT")).and(path("/api/authorization/credential/verify")).and(matches_header("authorization", format!("Bearer {TOKEN}"))).respond_with(ResponseTemplate::new(200).set_body_json(json!({"caller":{"type":"user","user":identity},"delegation":{"clientId":"client_test","user":identity,"scopes":"projects:read"},"browserOrigins":[],"restricted":true,"expiresAt":(now()+1200).to_string()}))).mount(&server).await;
     Mock::given(method("GET"))
@@ -97,12 +102,35 @@ async fn cookie_login_api_and_logout_use_the_delegated_identity() {
     let location = Url::parse(response.headers()[header::LOCATION].to_str().unwrap()).unwrap();
     let params: HashMap<_, _> = location.query_pairs().into_owned().collect();
     assert_eq!(params["code_challenge_method"], "S256");
+    assert_eq!(params["resource"], RESOURCE);
     let mut callback = Url::parse(&format!("{ORIGIN}/oauth/callback")).unwrap();
-    callback.query_pairs_mut().extend_pairs([
-        ("iss", server.uri().as_str()),
-        ("state", &params["state"]),
-        ("code", "test-code"),
-    ]);
+    callback
+        .query_pairs_mut()
+        .extend_pairs([("state", params["state"].as_str()), ("code", "test-code")]);
+    for issuer in [
+        None,
+        Some(server.uri()),
+        Some("https://other.example".into()),
+    ] {
+        let mut wrong = callback.clone();
+        if let Some(issuer) = issuer {
+            wrong.query_pairs_mut().append_pair("iss", &issuer);
+        }
+        let rejected = app
+            .clone()
+            .oneshot(
+                request(Method::GET, &wrong[url::Position::BeforePath..])
+                    .header(header::COOKIE, &pending)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(rejected.status(), StatusCode::BAD_REQUEST);
+    }
+    callback
+        .query_pairs_mut()
+        .append_pair("iss", &format!("{}/", server.uri()));
     let callback_path = &callback[url::Position::BeforePath..];
     let result = app
         .clone()
@@ -155,6 +183,12 @@ async fn cookie_login_api_and_logout_use_the_delegated_identity() {
         )
         .await
         .unwrap();
+    let server_time: u64 = status.headers()["x-o11y-server-time"]
+        .to_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(server_time.abs_diff(now()) <= 5);
     let marker = &status.headers()[MARKER];
     let expiry: u64 = status.headers()["x-o11y-session-expiry"]
         .to_str()
@@ -301,7 +335,7 @@ async fn cookie_login_api_and_logout_use_the_delegated_identity() {
     };
     let exchange = form("/oauth/token");
     assert_eq!(exchange["grant_type"], "authorization_code");
-    assert_eq!(exchange["resource"], server.uri());
+    assert_eq!(exchange["resource"], RESOURCE);
     assert_eq!(
         URL_SAFE_NO_PAD.encode(digest::digest(
             &digest::SHA256,
@@ -322,6 +356,9 @@ async fn cookie_login_api_and_logout_use_the_delegated_identity() {
             fields.get("client_id").map(|id| id.as_ref()),
             Some("client_test")
         );
+        if call.url.path() == "/oauth/token" {
+            assert_eq!(fields["resource"], RESOURCE);
+        }
         assert!(!call.headers.contains_key(header::AUTHORIZATION));
         for credential in ["client_assertion", "client_assertion_type", "client_secret"] {
             assert!(!fields.contains_key(credential));
@@ -364,4 +401,135 @@ fn seal_is_bound_to_its_cookie_name_deployment_and_expiry() {
         HeaderValue::from_str(&format!("{pair}; {pair}")).unwrap(),
     );
     assert!(cookies.open::<String>(&headers, SESSION).is_none());
+}
+
+#[test]
+fn cookie_key_accepts_wrapped_base64_and_checks_decoded_size() {
+    use base64::engine::general_purpose::STANDARD;
+    let encoded = STANDARD.encode([31; 64]);
+    let wrapped = format!("{}\r\n{}\n", &encoded[..64], &encoded[64..]);
+    assert_eq!(cookie_key(&wrapped).unwrap().master(), &[31; 64]);
+    assert!(cookie_key(&STANDARD.encode([31; 63])).is_err());
+    assert!(cookie_key(&format!("!{wrapped}")).is_err());
+}
+
+#[test]
+fn cookie_lookup_ignores_unrelated_bytes_and_rejects_duplicate_session_cookies() {
+    let cookies = Cookies {
+        key: cookie::Key::generate(),
+        binding: ORIGIN.into(),
+    };
+    let sealed = cookies.seal(SESSION, "session", now() + 100).unwrap();
+    let pair = sealed.to_str().unwrap().split(';').next().unwrap();
+    let mut headers = HeaderMap::new();
+    let mut line = b"language=fran\xe7ais; ".to_vec();
+    line.extend_from_slice(pair.as_bytes());
+    headers.append(header::COOKIE, HeaderValue::from_bytes(&line).unwrap());
+    assert_eq!(
+        cookies.open::<String>(&headers, SESSION).as_deref(),
+        Some("session")
+    );
+    let duplicate = [SESSION.as_bytes(), b"=\xff"].concat();
+    headers.append(header::COOKIE, HeaderValue::from_bytes(&duplicate).unwrap());
+    assert!(cookies.open::<String>(&headers, SESSION).is_none());
+}
+
+#[tokio::test]
+async fn restore_recovers_a_rotated_grant_after_verification_is_unavailable() {
+    let server = MockServer::start().await;
+    let state = session_app(&server);
+    let session = Session {
+        marker: Uuid::new_v4(),
+        expiry: now() + WEEK,
+        user: "user_one".into(),
+        organization: "org_one".into(),
+    };
+    let anchor = state
+        .cookies
+        .seal(SESSION, &session, session.expiry)
+        .unwrap();
+    let grant = state
+        .cookies
+        .seal(&session.grant_cookie(), "original", session.expiry)
+        .unwrap();
+    let pair = |h: &HeaderValue| h.to_str().unwrap().split(';').next().unwrap().to_owned();
+    let anchor = pair(&anchor);
+    let restore = |grant: &str| {
+        HttpRequest::post(SESSION_PATH)
+            .header(header::ORIGIN, ORIGIN)
+            .header(header::COOKIE, format!("{anchor}; {grant}"))
+            .body(Body::empty())
+            .unwrap()
+    };
+    let app = state.router(Router::new().route(SESSION_PATH, post(|| async { StatusCode::OK })));
+    let rotated = json!({
+        "token_type": "Bearer",
+        "access_token": "unverified",
+        "expires_in": 300,
+        "refresh_token": "replacement"
+    });
+    Mock::given(method("POST"))
+        .and(path("/oauth/token"))
+        .and(body_string_contains("refresh_token=original"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(rotated))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(path("/api/authorization/credential/verify"))
+        .and(matches_header("authorization", "Bearer unverified"))
+        .respond_with(ResponseTemplate::new(503))
+        .mount(&server)
+        .await;
+    let unavailable = app.clone().oneshot(restore(&pair(&grant))).await.unwrap();
+    assert_eq!(unavailable.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        unavailable
+            .headers()
+            .get_all(header::SET_COOKIE)
+            .iter()
+            .count(),
+        1
+    );
+    let replacement = browser_cookie(&unavailable, &session.grant_cookie());
+
+    // The issuer returns only an access token on both subsequent refreshes.
+    Mock::given(method("POST"))
+        .and(path("/oauth/token"))
+        .and(body_string_contains("refresh_token=replacement"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "token_type":"Bearer", "access_token":TOKEN, "expires_in":300
+        })))
+        .expect(2)
+        .mount(&server)
+        .await;
+    let identity = json!({"userId":session.user, "organizationId":session.organization});
+    let verified = json!({
+        "caller": {"type": "user", "user": identity},
+        "delegation": {"clientId": "client_test", "user": identity, "scopes": "projects:read"},
+        "browserOrigins": [],
+        "restricted": true,
+        "expiresAt": (now() + 300).to_string()
+    });
+    Mock::given(path("/api/authorization/credential/verify"))
+        .and(matches_header("authorization", format!("Bearer {TOKEN}")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(verified))
+        .mount(&server)
+        .await;
+    Mock::given(path("/api/apps/user/installation"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .mount(&server)
+        .await;
+    for _ in 0..2 {
+        let renewed = app.clone().oneshot(restore(&replacement)).await.unwrap();
+        assert_eq!(renewed.status(), StatusCode::OK);
+        assert_eq!(
+            renewed.headers().get_all(header::SET_COOKIE).iter().count(),
+            1
+        );
+        browser_cookie(&renewed, &session.access_cookie());
+        assert_eq!(
+            renewed.headers()["x-o11y-session-expiry"],
+            session.expiry.to_string()
+        );
+    }
 }

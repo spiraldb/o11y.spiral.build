@@ -18,7 +18,8 @@ export class CookieAuth extends BrowserAuth {
   private readonly api: O11yClient;
   private marker?: string;
   private cookieExpiry = 0;
-  private accessExpiry = 0;
+  private accessDeadline = 0;
+  private serverTimeOffset = 0;
   private restoration?: Promise<void>;
   private ending = false;
   private epoch = 0;
@@ -102,7 +103,7 @@ export class CookieAuth extends BrowserAuth {
       !restoring &&
       !(url.pathname === sessionPath && method === "DELETE") &&
       this.marker &&
-      this.accessExpiry <= Date.now()
+      this.accessDeadline <= performance.now()
     ) {
       const previous = this.marker;
       await this.restoreSession();
@@ -133,15 +134,17 @@ export class CookieAuth extends BrowserAuth {
     )
       throw new DOMException("Session changed", "AbortError");
     if (restoring && response.ok) {
-      this.accessExpiry =
-        Number(response.headers.get("x-o11y-access-expiry")) * 1000;
+      const serverTime = Number(response.headers.get("x-o11y-server-time")) * 1000;
+      const accessExpiry = Number(response.headers.get("x-o11y-access-expiry")) * 1000;
       this.cookieExpiry =
         Number(response.headers.get("x-o11y-session-expiry")) * 1000;
       if (
         !Number.isSafeInteger(this.cookieExpiry) ||
         this.cookieExpiry <= 0 ||
-        !Number.isSafeInteger(this.accessExpiry) ||
-        this.accessExpiry <= 0
+        !Number.isSafeInteger(accessExpiry) ||
+        accessExpiry <= 0 ||
+        !Number.isSafeInteger(serverTime) ||
+        serverTime <= 0
       )
         throw new Error("Invalid session expiry.");
       const marker = response.headers.get(markerHeader);
@@ -150,6 +153,9 @@ export class CookieAuth extends BrowserAuth {
           "The session response is missing its identity binding.",
         );
       this.marker = marker;
+      // Map the server's timestamps onto the browser's monotonic clock.
+      this.serverTimeOffset = performance.now() - serverTime;
+      this.accessDeadline = accessExpiry + this.serverTimeOffset;
     } else if (!restoring && response.status === 401) {
       void this.restoreSession();
     }
@@ -177,26 +183,30 @@ export class CookieAuth extends BrowserAuth {
           )
         : await this.api.getBrowserSession();
       if (stamp !== this.epoch || this.closed) return;
-      const expiresAt = Math.min(
-        this.cookieExpiry,
-        this.accessExpiry,
-        Number(session.expiresAt) * 1000,
+      const credentialExpiry = Number(session.expiresAt) * 1000;
+      if (!Number.isSafeInteger(credentialExpiry) || credentialExpiry <= 0)
+        throw new Error("Invalid credential expiry.");
+      const sessionDeadline = this.cookieExpiry + this.serverTimeOffset;
+      this.accessDeadline = Math.min(
+        this.accessDeadline,
+        credentialExpiry + this.serverTimeOffset,
+        sessionDeadline,
       );
-      if (!Number.isSafeInteger(expiresAt) || expiresAt <= Date.now()) {
+      const now = performance.now();
+      if (sessionDeadline <= now) {
         this.signedOut();
         return;
       }
-      this.accessExpiry = expiresAt;
       clearTimeout(this.timer);
       this.timer = setTimeout(
         () => void this.restoreSession(),
-        expiresAt - Date.now() + 1000,
+        Math.max(0, this.accessDeadline - now) + 1000,
       );
       this.update({
         status: "signed-in",
         userId: session.userId,
         organizationId: session.organizationId,
-        expiresAt: this.cookieExpiry,
+        expiresAt: Math.round(Date.now() + (sessionDeadline - now)),
       });
     } catch (error) {
       if (stamp !== this.epoch || this.closed) return;

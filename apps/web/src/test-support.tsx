@@ -159,6 +159,7 @@ export function fixture(
       return Response.json(
         { userId: initial.userId, organizationId: initial.organizationId, expiresAt: expiry },
         { headers: {
+          "x-o11y-server-time": String(Math.floor(Date.now() / 1000)),
           "x-o11y-session": "test-binding",
           "x-o11y-access-expiry": expiry,
           "x-o11y-session-expiry": expiry,

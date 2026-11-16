@@ -19,7 +19,7 @@ pub(super) fn now() -> u64 {
 
 pub(in crate::runtime) fn cookie_key(value: &str) -> Result<Key, RuntimeError> {
     let bytes = STANDARD
-        .decode(value)
+        .decode(value.split_ascii_whitespace().collect::<String>())
         .map_err(|_| RuntimeError::Configuration)?;
     if bytes.len() != 64 {
         return Err(RuntimeError::Configuration);
@@ -86,14 +86,17 @@ impl Cookies {
     pub fn open<T: DeserializeOwned>(&self, headers: &HeaderMap, name: &str) -> Option<T> {
         let mut value = None;
         for header in headers.get_all(header::COOKIE) {
-            for field in header.to_str().ok()?.split(';') {
-                if let Some((key, data)) = field.trim().split_once('=')
-                    && key == name
-                {
+            for field in header.as_bytes().split(|&byte| byte == b';') {
+                let field = field.trim_ascii();
+                let Some(index) = field.iter().position(|&byte| byte == b'=') else {
+                    continue;
+                };
+                if &field[..index] == name.as_bytes() {
+                    let data = &field[index + 1..];
                     if value.is_some() || data.len() > 4096 {
                         return None;
                     }
-                    value = Some(data);
+                    value = Some(std::str::from_utf8(data).ok()?);
                 }
             }
         }
