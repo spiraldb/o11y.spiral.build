@@ -1,7 +1,6 @@
 use arrow_array::{BinaryArray, StringArray, UInt64Array};
 use futures::{StreamExt, TryStreamExt, stream};
 use o11y_api::objects::GetLogOtlpRequest;
-use o11y_storage::VortexExpressionExt;
 use o11y_telemetry::otlp::{
     common::v1::{AnyValue, any_value::Value},
     logs::v1::LogRecord,
@@ -14,11 +13,11 @@ use spiral::api::tables::objects::{
     SecretToken, SignedAccess, StorageAccess, StorageBinding, StorageMode,
 };
 use spiral::arrow_schema::{DataType, Field, Schema};
+use spiral::expr::{col, eq, lit};
 use spiral::scandal::{
     SplitBatch,
     wire::{ARROW_STREAM, attach_progress, encode_ipc, read_scan_schema},
 };
-use vortex_array::expr::{col, eq, lit};
 use wiremock::matchers::body_string_contains;
 
 use super::*;
@@ -213,7 +212,7 @@ async fn log_otlp_reads_only_the_requested_row_in_a_retained_catalog_snapshot() 
         }],
     };
     let predicate =
-        spiral::Expression::new(eq(col("sink_id"), lit(selected.reference.id.to_string())))
+        spiral::Expression::try_from(eq(col("sink_id"), lit(selected.reference.id.to_string())))
             .unwrap();
     Mock::given(method("POST"))
         .and(path("/scans/plan"))

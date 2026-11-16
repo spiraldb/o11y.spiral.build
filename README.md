@@ -166,4 +166,5 @@ from one immutable version and an explicitly configured credentialless official 
 
 [HTTP log columns](docs/http-log-columns.md) use Spiral Derived Columns for exact
 method/status filtering and full-scan status counts, including historical rows after
-an authorized sink settings save or the next successful publication.
+an authorized sink settings save. Writers also declare the columns, while older sinks
+require Save to accept their identities before HTTP explorer features become available.

@@ -2,7 +2,8 @@
 //! Filters precede row limits; only descriptor scalars are projected. Sorted output describes
 //! the observed subset, never global-first entries or a cursor. Arrow batches can allocate
 //! beyond the accounted response budget; neither physical scan bytes nor hard RSS are bounded.
-use crate::VortexExpressionExt;
+use crate::expression::to_wire;
+
 use std::{
     collections::BTreeSet,
     time::{Duration, Instant},
@@ -12,7 +13,7 @@ use arrow_array::{Array, BooleanArray, Int32Array, RecordBatch, StringArray};
 use o11y_model::{
     DomainError, InstallationScope, Signal, SinkId, SinkSnapshot, TableId, VersionId,
 };
-use spiral::{Error as SdkError, Expression, Project, ScanOptions};
+use spiral::{Error as SdkError, Project, ScanOptions};
 use tokio::time::timeout_at;
 use vortex_array::expr::{and, col, eq, gt_eq, like, lit, lt};
 
@@ -225,7 +226,7 @@ fn scan_options(
     }
     Ok(ScanOptions {
         columns: Some(COLUMNS.iter().map(|v| v.to_string()).collect()),
-        filter: Some(Expression::new(predicate).map_err(|_| DomainError::Invalid)?),
+        filter: Some(to_wire(predicate).map_err(|_| DomainError::Invalid)?),
         limit: Some(request.max_rows as u64 + 1),
         batch_rows: Some(128),
         ..Default::default()

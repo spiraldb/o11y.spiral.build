@@ -1,4 +1,3 @@
-use crate::expression::testing::DecodeExpression;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -9,6 +8,8 @@ use vortex_array::arrays::bool::BoolArrayExt;
 use vortex_array::arrays::{BoolArray, PrimitiveArray, StructArray, VarBinArray};
 use vortex_array::{IntoArray, VortexSessionExecute};
 use vortex_session::VortexSession;
+
+use crate::expression::DecodeVortex;
 
 use super::*;
 
@@ -53,7 +54,7 @@ fn project(expression: &Expression, rows: &[(u64, u64, u64, i32)]) -> PrimitiveA
     .into_array();
     let session = VortexSession::empty();
     array
-        .apply(&expression.to_vortex(&session))
+        .apply(&expression.to_vortex(&session).unwrap())
         .unwrap()
         .execute::<PrimitiveArray>(&mut session.create_execution_ctx())
         .unwrap()
@@ -192,7 +193,7 @@ fn explorer_counts_ignore_only_the_filter_on_the_grouped_field() {
     .into_array();
     let session = VortexSession::empty();
     let matching_rows = |options: ScanOptions| {
-        let expression = options.filter.unwrap().to_vortex(&session);
+        let expression = options.filter.unwrap().to_vortex(&session).unwrap();
         let mask = array
             .clone()
             .apply(&expression)

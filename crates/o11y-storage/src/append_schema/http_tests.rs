@@ -16,8 +16,8 @@ use spiral::api::catalog::objects::{
     ResourceServiceId, ResourceState, VersionId,
 };
 use spiral::api::scandal::objects::{
-    AppendedFragments, DerivedColumnValidation, DescribeTableRequest, FragmentReceipt,
-    PreparedWriteReceipt, ScandalError, ValidateDerivedColumnsRequest,
+    AppendedFragments, DescribeTableRequest, FinalizeWriteRequest, FragmentReceipt,
+    PreparedWriteReceipt, ScandalError, SchemaChange, WriteBase,
 };
 use spiral::api::tables::objects::{
     CreateVersionResponse, ReadVersionResponse, SecretToken, SignedAccess, StorageAccess,
@@ -31,7 +31,6 @@ use wiremock::{
     matchers::{body_json, method, path},
 };
 
-use crate::http_columns::validate_http_log_column_definitions;
 use crate::{
     HTTP_METHOD_COLUMN, HTTP_STATUS_COLUMN, LogWrite, SpiralLogsWriter, SpiralMetricsWriter,
     SpiralTracesWriter, StorageError, logs_schema, metrics_schema, resource_string_column,
@@ -186,15 +185,6 @@ impl Fixture {
             .mount(&server)
             .await;
         Mock::given(method("POST"))
-            .and(path("/tables/validate-derived-columns"))
-            .respond_with(
-                ResponseTemplate::new(200).set_body_json(DerivedColumnValidation {
-                    missing_columns: vec![],
-                }),
-            )
-            .mount(&server)
-            .await;
-        Mock::given(method("POST"))
             .and(path("/writes/append"))
             .respond_with(ResponseTemplate::new(200).set_body_json(AppendedFragments {
                 receipts: vec![FragmentReceipt {
@@ -205,16 +195,15 @@ impl Fixture {
             .await;
         Mock::given(method("POST"))
             .and(path("/writes/finalize"))
-            .respond_with(
+            .respond_with(move |request: &wiremock::Request| {
+                let request: FinalizeWriteRequest = serde_json::from_slice(&request.body).unwrap();
+                let unchanged = matches!(&request.base, WriteBase::Edit(edit) if edit.schema_changes.as_ref().is_some_and(|changes| changes.iter().all(|change| matches!(change, SchemaChange::AddDerivedColumn(_)))));
                 ResponseTemplate::new(200).set_body_json(PreparedWriteReceipt {
-                    base_version: Some(version),
-                    resource_id: table,
-                    sequence: 2_u64.into(),
-                    version_id: next,
-                }),
-            )
-            .mount(&server)
-            .await;
+                    base_version: Some(version), resource_id: table,
+                    sequence: if unchanged { 1_u64.into() } else { 2_u64.into() },
+                    version_id: if unchanged { version } else { next },
+                })
+            }).mount(&server).await;
         Mock::given(method("POST"))
             .and(path(format!("/api/tables/{table}/versions")))
             .respond_with(
@@ -394,13 +383,22 @@ async fn each_writer_fetches_exact_schema_before_one_append_and_commit() {
             "computed columns are never writer input for {signal:?}"
         );
         if signal == Signal::Logs {
-            let validation = requests
+            let declaration = requests
                 .iter()
-                .find(|r| r.url.path() == "/tables/validate-derived-columns")
+                .find(|r| r.url.path() == "/writes/finalize")
                 .unwrap();
-            let expected: ValidateDerivedColumnsRequest =
-                serde_json::from_slice(&validation.body).unwrap();
-            assert_eq!(expected.expected_derived_columns.len(), 2);
+            let declaration: FinalizeWriteRequest =
+                serde_json::from_slice(&declaration.body).unwrap();
+            let WriteBase::Edit(edit) = declaration.base else {
+                panic!("schema edit")
+            };
+            let changes = edit.schema_changes.unwrap();
+            assert_eq!(changes.len(), 2);
+            assert!(
+                changes
+                    .iter()
+                    .all(|change| matches!(change, SchemaChange::AddDerivedColumn(_)))
+            );
             let input = StreamReader::try_new(Cursor::new(&requests[append].body), None).unwrap();
             let schema = input.schema();
             for name in [HTTP_METHOD_COLUMN, HTTP_STATUS_COLUMN, "customer_computed"] {
@@ -588,91 +586,5 @@ async fn grouped_logs_with_configured_promotion_use_one_append_and_catalog_publi
     assert_eq!(
         missing.server.received_requests().await.unwrap().len(),
         previous
-    );
-}
-
-#[tokio::test]
-async fn same_type_recipe_replacement_fails_read_validation_without_writes() {
-    let fixture = Fixture::new(Signal::Logs, logs_schema(), 200).await;
-    Mock::given(method("POST"))
-        .and(path("/tables/validate-derived-columns"))
-        .respond_with(
-            ResponseTemplate::new(400).set_body_json(
-                ScandalError::InvalidArgument {
-                    message: "different pinned definition".into(),
-                }
-                .envelope(Uuid::new_v4().to_string()),
-            ),
-        )
-        .with_priority(1)
-        .mount(&fixture.server)
-        .await;
-    let head = fixture
-        .client
-        .project(PROJECT)
-        .unwrap()
-        .branch("main")
-        .await
-        .unwrap();
-    let table = head.table("telemetry").await.unwrap();
-    // Names, roles and output types alone look configured; the host must check the recipe.
-    assert_eq!(
-        table
-            .schema_definition()
-            .await
-            .unwrap()
-            .derived_columns()
-            .unwrap()
-            .len(),
-        3
-    );
-    assert_eq!(
-        validate_http_log_column_definitions(&table).await,
-        Err(StorageError::Unavailable)
-    );
-    assert!(
-        !fixture
-            .server
-            .received_requests()
-            .await
-            .unwrap()
-            .iter()
-            .any(|request| request.url.path().starts_with("/writes/")
-                || request.url.path().ends_with("/operations/publish"))
-    );
-}
-
-#[tokio::test]
-async fn missing_expected_http_column_fails_validation_without_writes() {
-    let fixture = Fixture::new(Signal::Logs, logs_schema(), 200).await;
-    Mock::given(method("POST"))
-        .and(path("/tables/validate-derived-columns"))
-        .respond_with(
-            ResponseTemplate::new(200).set_body_json(DerivedColumnValidation {
-                missing_columns: vec![HTTP_STATUS_COLUMN.into()],
-            }),
-        )
-        .with_priority(1)
-        .mount(&fixture.server)
-        .await;
-    let head = fixture
-        .client
-        .project(PROJECT)
-        .unwrap()
-        .branch("main")
-        .await
-        .unwrap();
-    let table = head.table("telemetry").await.unwrap();
-    assert_eq!(
-        validate_http_log_column_definitions(&table).await,
-        Err(StorageError::Unavailable)
-    );
-    let requests = fixture.server.received_requests().await.unwrap();
-    assert!(
-        !requests
-            .iter()
-            .any(|request| request.url.path().starts_with("/writes/")
-                || request.url.path() == "/scans/plan"
-                || request.url.path().ends_with("/operations/publish"))
     );
 }

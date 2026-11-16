@@ -1,6 +1,5 @@
 //! Opt-in real configured-runtime proof against one explicitly owned existing fixture.
 //! Creates only the fixture's local sink row and one synthetic log; never cloud resources.
-use o11y_storage::VortexExpressionExt;
 use std::env;
 use std::fs::File;
 use std::io::Read as _;
@@ -28,6 +27,7 @@ use prost::Message as _;
 use serde::Deserialize;
 use spiral::api::apps::objects::InstallationStatus;
 use spiral::auth::{CredentialChain, PrivateKeyCredentials, PrivateKeyJwtProvider, TokenSource};
+use spiral::expr::{col, eq, lit};
 use spiral::http::default_http_client;
 use spiral::{AuthHeader, CallError, Client, Expression, ScanOptions};
 use tokio_postgres::{
@@ -36,7 +36,6 @@ use tokio_postgres::{
 };
 use url::Url;
 use uuid::Uuid;
-use vortex_array::expr::{col, eq, lit};
 
 const TABLE_PATH: &str = "logs_qualification";
 const SERVICE: &str = "o11y-configured-qualification";
@@ -266,6 +265,7 @@ async fn qualify() -> Result<(), &'static str> {
         installation_id: ClientId::from(fixture.resources.installation_id.clone()),
     };
     let named = NamedSink {
+        http_column_ids: None,
         log_resource_columns: vec![],
         traces_binding: None,
         metrics_binding: None,
@@ -403,7 +403,7 @@ async fn qualify() -> Result<(), &'static str> {
     let mut stream = table
         .scan(ScanOptions {
             filter: Some(
-                Expression::new(eq(col("body_text"), lit(marker.clone())))
+                Expression::try_from(eq(col("body_text"), lit(marker.clone())))
                     .map_err(|_| "native exact-marker predicate invalid")?,
             ),
             limit: Some(3),

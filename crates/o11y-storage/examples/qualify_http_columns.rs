@@ -1,6 +1,6 @@
 //! Opt-in local-service proof. The operator owns fixture setup, bounded fill and cleanup.
 //! Run `seed` before fill and `verify` after each bounded fill; all endpoints must be loopback.
-use o11y_storage::VortexExpressionExt;
+use o11y_storage::to_wire;
 use std::{
     collections::BTreeMap,
     env, fs,
@@ -13,13 +13,13 @@ use arrow_array::{
 };
 use arrow_schema::DataType;
 use o11y_model::{
-    ClientId, ContractVersion, DomainError, InstallationScope, OrgId, ProcessingRevision, Signal,
-    SignalDestination, SinkId, SinkReference, SinkRevision, SinkSnapshot, TableId,
-    logs_processor_revision,
+    ClientId, ContractVersion, DomainError, HttpColumnIds, InstallationScope, OrgId,
+    ProcessingRevision, Signal, SignalDestination, SinkId, SinkReference, SinkRevision,
+    SinkSnapshot, TableId, logs_processor_revision,
 };
 use o11y_storage::{
     LogWrite, SearchLogsRequest, SpiralLogsSearcher, SpiralLogsWriter, SummarizeLogsRequest,
-    ensure_http_log_columns, logs_schema, project_logs,
+    ensure_http_log_columns, http_log_column_ids, logs_schema, project_logs,
 };
 use o11y_telemetry::{
     Logs,
@@ -34,7 +34,7 @@ use prost::Message;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value as Json, json};
 use spiral::{
-    CallError, Client, Error as SdkError, Expression, ScanOptions, Table,
+    CallError, Client, Error as SdkError, ScanOptions, Table,
     api::scandal::objects::ScandalError,
     api::tasks::{
         DerivedColumnFillDefinition, TaskDefinition, TaskReadTarget, TaskReadTargetLatestOnBranch,
@@ -334,7 +334,7 @@ async fn app_queries(
     c: &Config,
     path: &str,
     id: Uuid,
-    has_http_columns: bool,
+    accepted: Option<HttpColumnIds>,
     count: usize,
 ) -> Result<()> {
     let project = client(c)?
@@ -353,12 +353,14 @@ async fn app_queries(
         snap.installation.clone(),
         TableId(id),
     )
-    .map_err(|_| "app searcher")?;
+    .map_err(|_| "app searcher")?
+    .with_http_column_ids(accepted)
+    .map_err(|_| "accepted HTTP IDs")?;
     let result = searcher
         .search(&snap, search_request())
         .await
         .map_err(|_| "ordinary app search")?;
-    if result.http_columns_available != has_http_columns
+    if result.http_columns_available != accepted.is_some()
         || result.rows.len() != count
         || result.truncation.is_some()
     {
@@ -373,7 +375,7 @@ async fn app_queries(
             .ok_or("app marker missing")?;
         let actual = (row.http_method.as_deref(), row.http_status_code);
         if actual
-            != if has_http_columns {
+            != if accepted.is_some() {
                 expected(index)
             } else {
                 (None, None)
@@ -393,7 +395,7 @@ async fn app_queries(
     filtered.http_status_code = Some(503);
     filtered.max_rows = 1;
     let filtered = searcher.search(&snap, filtered).await;
-    if has_http_columns {
+    if accepted.is_some() {
         let filtered = filtered.map_err(|_| "configured app filter")?;
         if filtered.rows.len() != 1
             || filtered.rows[0].http_status_code != Some(503)
@@ -568,7 +570,19 @@ async fn seed(c: &Config, state: &Path) -> Result<()> {
             .await
             .map_err(|_| "raw reopen")?;
         let raw_values = read(&raw, c, !is_historical, 6).await?;
-        app_queries(c, &path, id, !is_historical, 6).await?;
+        let raw_accepted = if is_historical {
+            None
+        } else {
+            Some(
+                http_log_column_ids(
+                    &raw.schema_definition()
+                        .await
+                        .map_err(|_| "initial accepted description")?,
+                )
+                .map_err(|_| "initial accepted IDs")?,
+            )
+        };
+        app_queries(c, &path, id, raw_accepted, 6).await?;
         let head = project.branch("main").await.map_err(|_| "declare branch")?;
         let declared =
             ensure_http_log_columns(&head.table(&path).await.map_err(|_| "declare source")?)
@@ -589,7 +603,16 @@ async fn seed(c: &Config, state: &Path) -> Result<()> {
             .await
             .map_err(|_| "declared reopen")?;
         read(&declared, c, true, 6).await?;
-        app_queries(c, &path, id, true, 6).await?;
+        let accepted = Some(
+            http_log_column_ids(
+                &declared
+                    .schema_definition()
+                    .await
+                    .map_err(|_| "declared description")?,
+            )
+            .map_err(|_| "declared IDs")?,
+        );
+        app_queries(c, &path, id, accepted, 6).await?;
         writer
             .publish(&snap, &export(c, 6))
             .await
@@ -610,7 +633,7 @@ async fn seed(c: &Config, state: &Path) -> Result<()> {
             .await
             .map_err(|_| "current reopen")?;
         let before_fill = read(&current, c, true, 18).await?;
-        app_queries(c, &path, id, true, 18).await?;
+        app_queries(c, &path, id, accepted, 18).await?;
         for (marker, values) in &raw_values {
             let current = before_fill.get(marker).ok_or("raw marker disappeared")?;
             if &current[..values.len()] != values {
@@ -704,7 +727,17 @@ async fn verify(c: &Config, state: &Path) -> Result<()> {
         {
             return Err("fill changed logical values or RowIDs");
         }
-        app_queries(c, &entry.path, entry.table_id, true, 18).await?;
+        app_queries(
+            c,
+            &entry.path,
+            entry.table_id,
+            Some(HttpColumnIds {
+                method: entry.derived_fields[METHOD],
+                status: entry.derived_fields[STATUS],
+            }),
+            18,
+        )
+        .await?;
         if serde_json::to_value(
             current
                 .schema()
@@ -765,7 +798,7 @@ async fn tamper(c: &Config, state: &Path) -> Result<()> {
     let changed = table
         .replace_derived_column(
             METHOD,
-            Expression::new(col("service_name")).map_err(|_| "tamper expression")?,
+            to_wire(col("service_name")).map_err(|_| "tamper expression")?,
         )
         .await
         .map_err(|_| "tamper replacement")?;
@@ -782,7 +815,12 @@ async fn tamper(c: &Config, state: &Path) -> Result<()> {
         snap.installation.clone(),
         TableId(entry.table_id),
     )
-    .map_err(|_| "tamper searcher")?;
+    .map_err(|_| "tamper searcher")?
+    .with_http_column_ids(Some(HttpColumnIds {
+        method: entry.derived_fields[METHOD],
+        status: entry.derived_fields[STATUS],
+    }))
+    .map_err(|_| "tamper accepted IDs")?;
     if !matches!(
         searcher.search(&snap, search_request()).await,
         Err(DomainError::Unavailable)

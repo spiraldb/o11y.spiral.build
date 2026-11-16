@@ -22,8 +22,8 @@ use std::time::Duration;
 use deadpool_postgres::Manager;
 use futures::future::BoxFuture;
 use o11y_model::{
-    CurrentSink, DomainError, InstallationScope, ResourceStringPromotion, Signal, SinkId,
-    SinkLifecycle, SinkReference, SinkRepository, SinkRevision, SinkSnapshot,
+    CurrentSink, DomainError, HttpColumnIds, InstallationScope, ResourceStringPromotion, Signal,
+    SinkId, SinkLifecycle, SinkReference, SinkRepository, SinkRevision, SinkSnapshot,
 };
 use serde::{Deserialize, Serialize};
 use session::{Connections, Policy, configure};
@@ -36,6 +36,8 @@ use tokio_postgres::{Client, Row, Transaction};
 /// Display name and lifecycle accompanying a retained immutable configuration revision.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct NamedSink {
+    /// Accepted on a configuration write, never learned from an ordinary read.
+    pub http_column_ids: Option<HttpColumnIds>,
     pub name: String,
     pub logs_binding: Option<TableBinding>,
     pub traces_binding: Option<TableBinding>,

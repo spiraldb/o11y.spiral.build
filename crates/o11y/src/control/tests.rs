@@ -3,7 +3,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use o11y_api::objects::LogResourceFilter;
 use o11y_api::{O11yClient, server};
-use o11y_model::{ClientId, InstallationScope, OrgId};
+use o11y_model::{ClientId, HttpColumnIds, InstallationScope, OrgId};
+use spiral::TableSchema;
 use spiral::api::apps::objects::{InstallationStatus, InstallationSummary, UserInstallation};
 use spiral::api::authorization::objects::{
     CallerUserIdentity, DelegatedUserInfo, PermissionBatch, PermissionBatchRequest,
@@ -15,8 +16,8 @@ use spiral::api::catalog::objects::{
     ResourceServiceId, ResourceState,
 };
 use spiral::api::scandal::objects::{
-    ArrowSchema, DerivedColumnValidation, ScanInfo, ScanPlan, ScandalError,
-    ValidateDerivedColumnsRequest,
+    ArrowSchema, FinalizeWriteRequest, PreparedWriteReceipt, ScanInfo, ScanPlan, ScandalError,
+    SchemaChange, WriteBase,
 };
 use spiral::api::tables::objects::{
     ReadVersionResponse, SecretToken, SignedAccess, StorageAccess, StorageBinding, StorageMode,
@@ -83,7 +84,20 @@ impl Fixture {
         Self::with_remote_scandal(true).await
     }
     async fn with_http_columns() -> Self {
-        let fixture = Self::new_with_remote_scandal().await;
+        let mut fields = logs_schema().fields().to_vec();
+        fields.extend([
+            Arc::new(Field::new(HTTP_METHOD_COLUMN, DataType::Utf8, true)),
+            Arc::new(Field::new(HTTP_STATUS_COLUMN, DataType::Int64, true)),
+        ]);
+        let schema = Schema::new(fields);
+        let description = crate::schema_fixture::table_description(
+            &schema,
+            &[HTTP_METHOD_COLUMN, HTTP_STATUS_COLUMN],
+        );
+        let accepted =
+            http_log_column_ids(&TableSchema::from_description(description.clone()).unwrap())
+                .unwrap();
+        let fixture = Self::with_options(true, Some(accepted)).await;
         Mock::given(method("POST"))
             .and(path("/oauth/token"))
             .and(body_string_contains("subject_token=delegate-a&"))
@@ -93,29 +107,25 @@ impl Fixture {
             })))
             .mount(&fixture.platform)
             .await;
-        let mut fields = logs_schema().fields().to_vec();
-        fields.extend([
-            Arc::new(Field::new(HTTP_METHOD_COLUMN, DataType::Utf8, true)),
-            Arc::new(Field::new(HTTP_STATUS_COLUMN, DataType::Int64, true)),
-        ]);
-        let schema = Schema::new(fields);
         Mock::given(method("POST"))
             .and(path("/tables/describe"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(
-                crate::schema_fixture::table_description(
-                    &schema,
-                    &[HTTP_METHOD_COLUMN, HTTP_STATUS_COLUMN],
-                ),
-            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(description))
             .mount(&fixture.platform)
             .await;
         Mock::given(method("POST"))
-            .and(path("/tables/validate-derived-columns"))
-            .respond_with(
-                ResponseTemplate::new(200).set_body_json(DerivedColumnValidation {
-                    missing_columns: vec![],
-                }),
-            )
+            .and(path("/writes/finalize"))
+            .respond_with(|request: &wiremock::Request| {
+                let request: FinalizeWriteRequest = serde_json::from_slice(&request.body).unwrap();
+                let WriteBase::Edit(edit) = request.base else {
+                    panic!("expected edit")
+                };
+                ResponseTemplate::new(200).set_body_json(PreparedWriteReceipt {
+                    resource_id: request.table.table_id,
+                    base_version: Some(edit.version_id),
+                    version_id: edit.version_id,
+                    sequence: 1_u64.into(),
+                })
+            })
             .mount(&fixture.platform)
             .await;
         Mock::given(method("POST"))
@@ -154,6 +164,9 @@ impl Fixture {
         fixture
     }
     async fn with_remote_scandal(remote_scandal: bool) -> Self {
+        Self::with_options(remote_scandal, None).await
+    }
+    async fn with_options(remote_scandal: bool, http_column_ids: Option<HttpColumnIds>) -> Self {
         let database = Database::start().await;
         let db = PostgresSinkDatabase::open(database.client().await)
             .await
@@ -249,6 +262,7 @@ impl Fixture {
             let version = Uuid::new_v4();
             let locator = format!("logs_{index}");
             let value = NamedSink {
+                http_column_ids,
                 log_resource_columns: vec![],
                 traces_binding: None,
                 metrics_binding: None,
@@ -500,7 +514,7 @@ async fn updates_check_old_destination_then_cas_and_retain_old_configuration() {
     let requests = fixture.platform.received_requests().await.unwrap();
     let plans = requests
         .iter()
-        .filter(|request| request.url.path() == "/tables/validate-derived-columns")
+        .filter(|request| request.url.path() == "/writes/finalize")
         .collect::<Vec<_>>();
     assert!(!plans.is_empty());
     let metadata_request_count = plans.len();
@@ -509,8 +523,19 @@ async fn updates_check_old_destination_then_cas_and_retain_old_configuration() {
             request.headers.get("authorization").unwrap(),
             "Bearer inert-delegate-a-scandal"
         );
-        let request: ValidateDerivedColumnsRequest = serde_json::from_slice(&request.body).unwrap();
-        let expected = request.expected_derived_columns;
+        let request: FinalizeWriteRequest = serde_json::from_slice(&request.body).unwrap();
+        let WriteBase::Edit(edit) = request.base else {
+            panic!("expected edit")
+        };
+        let expected = edit
+            .schema_changes
+            .unwrap()
+            .into_iter()
+            .map(|change| match change {
+                SchemaChange::AddDerivedColumn(value) => value,
+                _ => panic!("expected canonical declaration"),
+            })
+            .collect::<Vec<_>>();
         assert_eq!(
             expected
                 .iter()
@@ -522,7 +547,8 @@ async fn updates_check_old_destination_then_cas_and_retain_old_configuration() {
     assert!(
         !requests
             .iter()
-            .any(|request| request.url.path().starts_with("/writes/")),
+            .any(|request| request.url.path() == "/writes/append"
+                || request.url.path().ends_with("/operations/publish")),
         "an unchanged declaration must not publish a new Table version"
     );
     let current = fixture
@@ -537,6 +563,7 @@ async fn updates_check_old_destination_then_cas_and_retain_old_configuration() {
     );
     assert_eq!(current.sink.lifecycle, SinkLifecycle::Suspended);
     assert_eq!(current.logs_binding, original.logs_binding);
+    assert_eq!(current.http_column_ids, original.http_column_ids);
     assert_eq!(
         current.sink.snapshot.destinations,
         original.sink.snapshot.destinations
@@ -566,7 +593,7 @@ async fn updates_check_old_destination_then_cas_and_retain_old_configuration() {
             .await
             .unwrap()
             .iter()
-            .filter(|request| request.url.path() == "/tables/validate-derived-columns")
+            .filter(|request| request.url.path() == "/writes/finalize")
             .count(),
         metadata_request_count,
         "a denied update must not inspect the Table schema"
@@ -1254,7 +1281,7 @@ async fn restrictive_updates_do_not_depend_on_http_column_reconciliation() {
                 .await
                 .unwrap();
             Mock::given(method("POST"))
-                .and(path("/tables/validate-derived-columns"))
+                .and(path("/writes/finalize"))
                 .respond_with(
                     ResponseTemplate::new(status).set_body_json(
                         ScandalError::InvalidArgument {
@@ -1309,7 +1336,7 @@ async fn restrictive_updates_do_not_depend_on_http_column_reconciliation() {
             let requests = fixture.platform.received_requests().await.unwrap();
             assert!(requests[before..].iter().all(|request| !matches!(
                 request.url.path(),
-                "/tables/describe" | "/tables/validate-derived-columns" | "/scans/plan"
+                "/tables/describe" | "/writes/finalize" | "/scans/plan"
             )
                 && !request.url.path().starts_with("/writes/")));
         }
@@ -1320,7 +1347,7 @@ async fn restrictive_updates_do_not_depend_on_http_column_reconciliation() {
 async fn suspension_with_a_producer_addition_still_requires_reconciliation() {
     let fixture = Fixture::with_http_columns().await;
     Mock::given(method("POST"))
-        .and(path("/tables/validate-derived-columns"))
+        .and(path("/writes/finalize"))
         .respond_with(
             ResponseTemplate::new(400).set_body_json(
                 ScandalError::InvalidArgument {
@@ -1384,7 +1411,7 @@ async fn reactivation_with_producer_removal_still_requires_reconciliation() {
         .await
         .unwrap();
     Mock::given(method("POST"))
-        .and(path("/tables/validate-derived-columns"))
+        .and(path("/writes/finalize"))
         .respond_with(
             ResponseTemplate::new(400).set_body_json(
                 ScandalError::InvalidArgument {
@@ -1422,5 +1449,101 @@ async fn reactivation_with_producer_removal_still_requires_reconciliation() {
             .await
             .unwrap(),
         named
+    );
+}
+
+#[tokio::test]
+async fn replaced_http_column_identity_fails_before_scan_without_mutations() {
+    let fixture = Fixture::with_http_columns().await;
+    let named = &fixture.named[1];
+    let mut fields = logs_schema().fields().to_vec();
+    fields.extend([
+        Arc::new(Field::new(HTTP_METHOD_COLUMN, DataType::Utf8, true)),
+        Arc::new(Field::new(HTTP_STATUS_COLUMN, DataType::Int64, true)),
+    ]);
+    // A replacement has the same names, roles and types, but fresh identities.
+    Mock::given(method("POST"))
+        .and(path("/tables/describe"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(
+            crate::schema_fixture::table_description(
+                &Schema::new(fields),
+                &[HTTP_METHOD_COLUMN, HTTP_STATUS_COLUMN],
+            ),
+        ))
+        .with_priority(1)
+        .mount(&fixture.platform)
+        .await;
+    let before = fixture.platform.received_requests().await.unwrap().len();
+    let response = fixture
+        .client
+        .search_logs(
+            auth("delegate-a"),
+            named.sink.snapshot.reference.id.clone(),
+            log_search(),
+        )
+        .await;
+    assert_eq!(error_status(response), 503);
+    let requests = fixture.platform.received_requests().await.unwrap();
+    assert!(
+        !requests[before..]
+            .iter()
+            .any(|request| request.url.path() == "/scans/plan"
+                || request.url.path().starts_with("/writes/"))
+    );
+}
+
+#[tokio::test]
+async fn legacy_http_columns_wait_for_active_save_to_accept_identities() {
+    let fixture = Fixture::with_http_columns().await;
+    let mut legacy = fixture.named[1].clone();
+    legacy.http_column_ids = None;
+    let store = fixture.db.installation(scope());
+    let legacy = store.replace(legacy).await.unwrap();
+    let id = legacy.sink.snapshot.reference.id.clone();
+    let before = fixture.platform.received_requests().await.unwrap().len();
+    let result = fixture
+        .client
+        .search_logs(auth("delegate-a"), id.clone(), log_search())
+        .await
+        .unwrap();
+    assert!(!result.http_columns_available);
+    assert!(
+        !fixture.platform.received_requests().await.unwrap()[before..]
+            .iter()
+            .any(|request| request.url.path().starts_with("/writes/"))
+    );
+    fixture
+        .client
+        .update_sink(
+            auth("delegate-a"),
+            id.clone(),
+            UpdateSinkRequest {
+                expected_revision: legacy.sink.snapshot.reference.revision.clone(),
+                name: legacy.name.clone(),
+                allowed_producer_ids: vec![],
+                lifecycle: EditableSinkLifecycle::Active,
+            },
+        )
+        .await
+        .unwrap();
+    let current = store.named(id.clone()).await.unwrap();
+    assert_eq!(current.http_column_ids, fixture.named[1].http_column_ids);
+    assert_eq!(
+        fixture
+            .db
+            .directory()
+            .retained_named(legacy.sink.snapshot.reference)
+            .await
+            .unwrap()
+            .http_column_ids,
+        None
+    );
+    assert!(
+        fixture
+            .client
+            .search_logs(auth("delegate-a"), id, log_search())
+            .await
+            .unwrap()
+            .http_columns_available
     );
 }

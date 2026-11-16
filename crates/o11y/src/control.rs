@@ -38,7 +38,8 @@ use o11y_storage::{
     SearchMetricsResult, SearchTracesRequest as DomainTraceRequest, SpiralLogsSearcher,
     SpiralMetricsSearcher, SpiralTracesSearcher, StorageError,
     SummarizeLogsRequest as DomainSummaryRequest, TraceSearchLimit, TraceSelection,
-    ensure_http_log_columns, logs_schema, metrics_schema, read_log_detail, traces_schema,
+    ensure_http_log_columns, http_log_column_ids, logs_schema, metrics_schema, read_log_detail,
+    traces_schema,
 };
 use spiral::api::scandal::objects::ScandalError;
 use spiral::{Error as SdkError, PublishError, ScanOptions, Table};
@@ -375,7 +376,11 @@ impl ControlPlane {
         // A suspension or producer removal must remain available during a storage outage.
         // Reactivation and any producer addition still require ordinary schema reconciliation.
         if !restricts_admission {
-            self.reconcile_http_columns(&context, &named).await?;
+            let table = self.reconcile_http_columns(&context, &named).await?;
+            named.http_column_ids = Some(
+                http_log_column_ids(&table.schema_definition().await.map_err(sdk_error)?)
+                    .map_err(http_columns_error)?,
+            );
         }
         named.name = request.name;
         named.sink.snapshot.allowed_producer_ids = request
@@ -412,7 +417,12 @@ impl ControlPlane {
         let table = self
             .provision(&context, &binding, RecordBatch::new_empty(logs_schema()))
             .await?;
+        let http_column_ids = Some(
+            http_log_column_ids(&table.schema_definition().await.map_err(sdk_error)?)
+                .map_err(http_columns_error)?,
+        );
         let named = NamedSink {
+            http_column_ids,
             log_resource_columns: vec![],
             traces_binding: None,
             metrics_binding: None,
@@ -763,7 +773,10 @@ impl ControlPlane {
                 destination.table_id.clone(),
             )
             .map_err(domain_error)?
-            .with_resource_promotions(named.log_resource_columns.clone())
+            .with_http_column_ids(named.http_column_ids)
+            .and_then(|searcher| {
+                searcher.with_resource_promotions(named.log_resource_columns.clone())
+            })
             .map_err(domain_error)?;
             let result = searcher
                 .search(&named.sink.snapshot, request)
@@ -855,7 +868,10 @@ impl ControlPlane {
                 destination.table_id.clone(),
             )
             .map_err(domain_error)?
-            .with_resource_promotions(named.log_resource_columns.clone())
+            .with_http_column_ids(named.http_column_ids)
+            .and_then(|searcher| {
+                searcher.with_resource_promotions(named.log_resource_columns.clone())
+            })
             .map_err(domain_error)?
             .summarize(&named.sink.snapshot, request)
             .await

@@ -26,6 +26,7 @@ fn scope() -> InstallationScope {
 }
 fn sink(scope: &InstallationScope) -> NamedSink {
     NamedSink {
+        http_column_ids: None,
         log_resource_columns: vec![],
         traces_binding: None,
         metrics_binding: None,
@@ -623,6 +624,10 @@ async fn signal_bindings_roundtrip_without_changing_historical_locators() {
     let store = db.store(&scope).await;
     let mut original = sink(&scope);
     original.logs_binding = Some(LogsBinding::new("project_trace_state", "main", "logs").unwrap());
+    original.http_column_ids = Some(HttpColumnIds {
+        method: Uuid::new_v4(),
+        status: Uuid::new_v4(),
+    });
     store.create(original.clone()).await.unwrap();
     let mut next = original.clone();
     next.traces_binding = Some(LogsBinding::new("project_trace_state", "main", "spans").unwrap());

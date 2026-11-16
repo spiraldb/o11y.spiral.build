@@ -1,5 +1,6 @@
+use crate::expression::DecodeVortex;
+
 use super::*;
-use crate::expression::testing::DecodeExpression;
 use crate::metrics_projection::tests::export;
 use crate::{
     metrics_projection::tests::{fixture, snapshot},
@@ -96,7 +97,7 @@ fn actual_public_name_series_time_service_and_sink_kernels_precede_limit() {
     ] {
         let options = scan_options(&request(selection), &sink).unwrap();
         assert_eq!(options.limit, Some(3));
-        let expression = options.filter.unwrap().to_vortex(&session);
+        let expression = options.filter.unwrap().to_vortex(&session).unwrap();
         let actual = array
             .clone()
             .apply(&expression)

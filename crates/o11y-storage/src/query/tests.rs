@@ -1,4 +1,3 @@
-use crate::expression::testing::DecodeExpression;
 use std::time::Duration;
 
 use arrow_array::{
@@ -22,6 +21,8 @@ use vortex_array::proto::expr::Expr;
 use vortex_array::{IntoArray, VortexSessionExecute};
 use vortex_arrow::ArrowSessionExt;
 use vortex_session::VortexSession;
+
+use crate::expression::DecodeVortex;
 
 use super::*;
 
@@ -141,7 +142,7 @@ fn actual_public_expression_kernels_enforce_time_service_and_severity_before_lim
     .unwrap()
     .into_array();
     let session = VortexSession::empty();
-    let expression = options.filter.unwrap().to_vortex(&session);
+    let expression = options.filter.unwrap().to_vortex(&session).unwrap();
     let mut ctx = session.create_execution_ctx();
     let actual = array
         .apply(&expression)
@@ -381,7 +382,7 @@ fn correlated_selection(batch: &RecordBatch, request: &SearchLogsRequest) -> Rec
         .arrow()
         .from_arrow_record_batch(batch.clone(), schema.as_ref())
         .unwrap();
-    let filter = options.filter.unwrap().to_vortex(&session);
+    let filter = options.filter.unwrap().to_vortex(&session).unwrap();
     let matches = native
         .clone()
         .apply(&filter)
@@ -1054,7 +1055,7 @@ fn http_predicates_use_native_columns_before_the_scan_limit() {
     .into_array();
     let session = VortexSession::empty();
     let matched = array
-        .apply(&options.filter.unwrap().to_vortex(&session))
+        .apply(&options.filter.unwrap().to_vortex(&session).unwrap())
         .unwrap()
         .execute::<BoolArray>(&mut session.create_execution_ctx())
         .unwrap();
@@ -1079,7 +1080,7 @@ fn legacy_schema_keeps_ordinary_queries_and_distinguishes_unconfigured_http() {
         &[],
     ))
     .unwrap();
-    assert!(!http_columns_available(&description).unwrap());
+    assert!(!http_columns_available(&description, None).unwrap());
     let options = scan_options(&request(), &sink(), &[], false).unwrap();
     assert!(
         !options
@@ -1105,11 +1106,25 @@ fn legacy_schema_keeps_ordinary_queries_and_distinguishes_unconfigured_http() {
         &[HTTP_METHOD_COLUMN, HTTP_STATUS_COLUMN],
     ))
     .unwrap();
-    assert!(http_columns_available(&declared).unwrap());
+    let accepted = http_log_column_ids(&declared).unwrap();
+    assert!(!http_columns_available(&declared, None).unwrap());
+    assert!(http_columns_available(&declared, Some(accepted)).unwrap());
+    let replacement = TableSchema::from_description(crate::schema_fixture::table_description(
+        source.schema().as_ref(),
+        &[HTTP_METHOD_COLUMN, HTTP_STATUS_COLUMN],
+    ))
+    .unwrap();
+    assert_eq!(
+        http_columns_available(&replacement, Some(accepted)),
+        Err(DomainError::Unavailable)
+    );
     let stored_collision = TableSchema::from_description(crate::schema_fixture::table_description(
         source.schema().as_ref(),
         &[],
     ))
     .unwrap();
-    assert!(!http_columns_available(&stored_collision).unwrap());
+    assert_eq!(
+        http_columns_available(&stored_collision, Some(accepted)),
+        Err(DomainError::Unavailable)
+    );
 }

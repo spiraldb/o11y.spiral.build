@@ -1,6 +1,7 @@
 //! Bounded stored-order log reads. The host supplies current delegated user ∩ installation
 //! authority; no installation/producer fallback, cache, cursor or embedded engine exists.
-use crate::VortexExpressionExt;
+use crate::expression::to_wire;
+
 use std::collections::{BTreeMap, HashSet};
 use std::time::Instant;
 
@@ -9,17 +10,15 @@ use arrow_array::{
 };
 use arrow_schema::{DataType, Schema};
 use o11y_model::{
-    DomainError, InstallationScope, MAX_RESOURCE_STRING_PROMOTIONS, ProjectCommitId,
+    DomainError, HttpColumnIds, InstallationScope, MAX_RESOURCE_STRING_PROMOTIONS, ProjectCommitId,
     ResourceStringPromotion, Signal, SinkId, SinkSnapshot, TableId, VersionId,
     validate_resource_string_promotions,
 };
-use spiral::{
-    Error as SdkError, Expression, NamedExpression, Project, ScanOptions, Table, TableSchema,
-};
+use spiral::{Error as SdkError, Expression, NamedExpression, Project, ScanOptions, TableSchema};
 use tokio::time::timeout_at;
 use vortex_array::expr::{and, col, eq, gt, gt_eq, lit, lt, or};
 
-use crate::http_columns::validate_http_log_column_definitions;
+use crate::http_columns::http_log_column_ids;
 use crate::{HTTP_METHOD_COLUMN, HTTP_STATUS_COLUMN, StorageError, logs_schema, storage_error};
 
 mod attributes;
@@ -188,7 +187,7 @@ pub struct SearchLogsResult {
     pub table_id: TableId,
     pub version_id: VersionId,
     pub catalog_commit_id: ProjectCommitId,
-    /// Both built-in HTTP fields are declared Derived Columns at this exact snapshot.
+    /// Accepted built-in Derived Column identities match this exact snapshot.
     pub http_columns_available: bool,
     pub rows: Vec<LogRow>,
     /// None means the matching scan completed at this exact snapshot, not event-time completeness.
@@ -198,6 +197,7 @@ pub struct SearchLogsResult {
 /// Trusted resolved target whose Project MUST use this request's current delegated user
 /// authority intersected with the installation. Persistence scope alone is not authorization.
 pub struct SpiralLogsSearcher {
+    http_column_ids: Option<HttpColumnIds>,
     project: Project,
     branch: String,
     path: String,
@@ -217,6 +217,7 @@ impl SpiralLogsSearcher {
             return Err(DomainError::Invalid);
         }
         Ok(Self {
+            http_column_ids: None,
             project: delegated_user_project,
             branch,
             path,
@@ -232,6 +233,15 @@ impl SpiralLogsSearcher {
     ) -> Result<Self, DomainError> {
         validate_resource_string_promotions(&values)?;
         self.resource_promotions = values;
+        Ok(self)
+    }
+    /// Bind accepted identities from the same retained sink revision as the query target.
+    /// Absence keeps baseline queries available and requires Save to enable HTTP features.
+    pub fn with_http_column_ids(mut self, ids: Option<HttpColumnIds>) -> Result<Self, DomainError> {
+        if let Some(ids) = ids {
+            ids.validate()?;
+        }
+        self.http_column_ids = ids;
         Ok(self)
     }
     pub async fn search(
@@ -276,8 +286,7 @@ impl SpiralLogsSearcher {
         validate_filter_membership(&request.resource_filters, &self.resource_promotions)?;
         let description = table.schema_definition().await.map_err(query_error)?;
         validate_query_schema(&description, &self.resource_promotions)?;
-        let http_columns_available = http_columns_available(&description)?;
-        validate_http_definitions_if_configured(&table, http_columns_available).await?;
+        let http_columns_available = http_columns_available(&description, self.http_column_ids)?;
         let scan = table
             .scan(scan_options(
                 &request,
@@ -361,7 +370,7 @@ fn query_error(error: SdkError) -> DomainError {
 }
 
 fn sink_filter(sink: &SinkId) -> Result<Expression, DomainError> {
-    Expression::new(eq(col("sink_id"), lit(sink.to_string()))).map_err(|_| DomainError::Invalid)
+    to_wire(eq(col("sink_id"), lit(sink.to_string()))).map_err(|_| DomainError::Invalid)
 }
 
 fn scan_options(
@@ -388,7 +397,7 @@ fn scan_options(
             .map(|name| {
                 Ok(NamedExpression::new(
                     name.as_str(),
-                    Expression::new(col(name.as_str())).map_err(|_| DomainError::Invalid)?,
+                    to_wire(col(name.as_str())).map_err(|_| DomainError::Invalid)?,
                 ))
             })
             .collect::<Result<Vec<_>, DomainError>>()?;
@@ -432,32 +441,32 @@ fn log_filter(request: &SearchLogsRequest, sink: &SinkId) -> Result<Expression, 
             ),
         ),
     );
-    let mut filter = Expression::new(best_available_time).map_err(|_| DomainError::Invalid)?;
+    let mut filter = to_wire(best_available_time).map_err(|_| DomainError::Invalid)?;
     filter = filter
         .and(&sink_filter(sink)?)
         .map_err(|_| DomainError::Invalid)?;
     if let Some(service) = &request.service_name {
         filter = filter
             .and(
-                &Expression::new(eq(col("service_name"), lit(service.clone())))
+                &to_wire(eq(col("service_name"), lit(service.clone())))
                     .map_err(|_| DomainError::Invalid)?,
             )
             .map_err(|_| DomainError::Invalid)?;
     }
     if let Some(method) = &request.http_method {
-        let predicate = Expression::new(eq(col(HTTP_METHOD_COLUMN), lit(method.clone())))
+        let predicate = to_wire(eq(col(HTTP_METHOD_COLUMN), lit(method.clone())))
             .map_err(|_| DomainError::Invalid)?;
         filter = filter.and(&predicate).map_err(|_| DomainError::Invalid)?;
     }
     if let Some(status) = request.http_status_code {
-        let predicate = Expression::new(eq(col(HTTP_STATUS_COLUMN), lit(status)))
-            .map_err(|_| DomainError::Invalid)?;
+        let predicate =
+            to_wire(eq(col(HTTP_STATUS_COLUMN), lit(status))).map_err(|_| DomainError::Invalid)?;
         filter = filter.and(&predicate).map_err(|_| DomainError::Invalid)?;
     }
     if let Some(severity) = request.minimum_severity {
         filter = filter
             .and(
-                &Expression::new(gt_eq(col("severity_number"), lit(severity)))
+                &to_wire(gt_eq(col("severity_number"), lit(severity)))
                     .map_err(|_| DomainError::Invalid)?,
             )
             .map_err(|_| DomainError::Invalid)?;
@@ -466,8 +475,8 @@ fn log_filter(request: &SearchLogsRequest, sink: &SinkId) -> Result<Expression, 
         let contains = Expression::call(
             "spql.str.contains",
             vec![
-                Expression::new(col("body_text")).map_err(|_| DomainError::Invalid)?,
-                Expression::new(lit(body.clone())).map_err(|_| DomainError::Invalid)?,
+                to_wire(col("body_text")).map_err(|_| DomainError::Invalid)?,
+                to_wire(lit(body.clone())).map_err(|_| DomainError::Invalid)?,
             ],
         )
         .map_err(|_| DomainError::Invalid)?;
@@ -476,7 +485,7 @@ fn log_filter(request: &SearchLogsRequest, sink: &SinkId) -> Result<Expression, 
     if let Some(trace) = &request.trace_id {
         filter = filter
             .and(
-                &Expression::new(eq(col("trace_id"), lit(trace.as_slice())))
+                &to_wire(eq(col("trace_id"), lit(trace.as_slice())))
                     .map_err(|_| DomainError::Invalid)?,
             )
             .map_err(|_| DomainError::Invalid)?;
@@ -484,13 +493,13 @@ fn log_filter(request: &SearchLogsRequest, sink: &SinkId) -> Result<Expression, 
     if let Some(span) = &request.span_id {
         filter = filter
             .and(
-                &Expression::new(eq(col("span_id"), lit(span.as_slice())))
+                &to_wire(eq(col("span_id"), lit(span.as_slice())))
                     .map_err(|_| DomainError::Invalid)?,
             )
             .map_err(|_| DomainError::Invalid)?;
     }
     for resource in &request.resource_filters {
-        let predicate = Expression::new(eq(
+        let predicate = to_wire(eq(
             col(resource.column_name.as_str()),
             lit(resource.value.clone()),
         ))
@@ -503,21 +512,6 @@ fn log_filter(request: &SearchLogsRequest, sink: &SinkId) -> Result<Expression, 
             .map_err(|_| DomainError::Invalid)?;
     }
     Ok(filter)
-}
-
-async fn validate_http_definitions_if_configured(
-    table: &Table,
-    available: bool,
-) -> Result<(), DomainError> {
-    if available {
-        validate_http_log_column_definitions(table)
-            .await
-            .map_err(|error| match error {
-                StorageError::NotFound => DomainError::NotFound,
-                _ => DomainError::Unavailable,
-            })?;
-    }
-    Ok(())
 }
 
 fn validate_query_schema(
@@ -556,27 +550,18 @@ fn validate_query_schema(
     validate_resource_schema(schema.as_ref(), promotions)
 }
 
-fn http_columns_available(description: &TableSchema) -> Result<bool, DomainError> {
-    let derived_columns = description.derived_columns().map_err(query_error)?;
-    if ![HTTP_METHOD_COLUMN, HTTP_STATUS_COLUMN]
-        .iter()
-        .all(|name| derived_columns.iter().any(|column| column == name))
-    {
+fn http_columns_available(
+    description: &TableSchema,
+    accepted: Option<HttpColumnIds>,
+) -> Result<bool, DomainError> {
+    let Some(accepted) = accepted else {
         return Ok(false);
+    };
+    let actual = http_log_column_ids(description).map_err(|_| DomainError::Unavailable)?;
+    if actual != accepted {
+        return Err(DomainError::Unavailable);
     }
-    let schema = description
-        .project_schema(&[HTTP_METHOD_COLUMN, HTTP_STATUS_COLUMN])
-        .map_err(query_error)?;
-    Ok([
-        (HTTP_METHOD_COLUMN, DataType::Utf8),
-        (HTTP_STATUS_COLUMN, DataType::Int64),
-    ]
-    .into_iter()
-    .all(|(name, dtype)| {
-        schema
-            .field_with_name(name)
-            .is_ok_and(|field| field.data_type() == &dtype && field.is_nullable())
-    }))
+    Ok(true)
 }
 
 fn validate_http_filters(request: &SearchLogsRequest, available: bool) -> Result<(), DomainError> {

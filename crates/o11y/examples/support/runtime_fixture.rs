@@ -10,7 +10,6 @@ use o11y_model::{
     SinkRevision, SinkSnapshot, TableId, WorkloadId,
 };
 use o11y_state::{NamedSink, PostgresSinkDatabase, TableBinding};
-use o11y_storage::VortexExpressionExt;
 use o11y_storage::{logs_schema, metrics_schema, traces_schema};
 use o11y_telemetry::otlp::{
     collector::{
@@ -25,6 +24,7 @@ use o11y_telemetry::otlp::{
 };
 use prost::Message;
 use serde::{Deserialize, Serialize};
+use spiral::expr::{col, eq, lit};
 use spiral::{
     AuthHeader, CallError, Client, Error as SdkError, Expression, ScanOptions,
     api::apps::objects::InstallationStatus,
@@ -41,7 +41,6 @@ use std::{
 use tokio_postgres::{Config, NoTls, config::Host};
 use url::Url;
 use uuid::Uuid;
-use vortex_array::expr::{col, eq, lit};
 type Result<T> = std::result::Result<T, &'static str>;
 const PATHS: [&str; 3] = ["linux_logs", "linux_spans", "linux_points"];
 const SIGNALS: [&str; 3] = ["logs", "traces", "metrics"];
@@ -239,6 +238,7 @@ async fn seed(f: &Fixture, key: &str, run: &Path) -> Result<()> {
     }
     store
         .create(NamedSink {
+            http_column_ids: None,
             log_resource_columns: vec![],
             name: format!("linux-{}", f.run_id),
             logs_binding: Some(binding(0)?),
@@ -687,7 +687,7 @@ async fn verify(
                 let mut stream = table
                     .scan(ScanOptions {
                         filter: Some(
-                            Expression::new(eq(
+                            Expression::try_from(eq(
                                 col("service_name"),
                                 lit(marker(f, phase, transport)),
                             ))

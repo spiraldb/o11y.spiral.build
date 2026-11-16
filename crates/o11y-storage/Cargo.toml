@@ -21,6 +21,7 @@ thiserror.workspace = true
 spiral-contract.workspace = true
 prost = "0.14"
 serde_json.workspace = true
+uuid.workspace = true
 
 tokio = { workspace = true, features = ["time"] }
 vortex-array = { git = "https://github.com/vortex-data/vortex.git", rev = "5e08d3a9c80a448c92bd2ab52c509873ba0ccdeb" }
@@ -31,7 +32,6 @@ arrow-buffer = "59.2"
 wiremock = "0.6"
 vortex-arrow = { git = "https://github.com/vortex-data/vortex.git", rev = "5e08d3a9c80a448c92bd2ab52c509873ba0ccdeb" }
 vortex-session = { git = "https://github.com/vortex-data/vortex.git", rev = "5e08d3a9c80a448c92bd2ab52c509873ba0ccdeb" }
-uuid.workspace = true
 serde.workspace = true
 reqwest.workspace = true
 spiral-sdk = { path = "../../.upstream/spiraldb/lang/rust/spiral-sdk", default-features = false, features = [

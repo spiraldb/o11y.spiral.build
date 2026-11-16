@@ -1,7 +1,7 @@
 //! Log counts for the explorer's volume chart and value facets. Each grouped scan applies
 //! native search predicates to the same authorized Table version. In the explorer, a field's
 //! own selection is omitted from its counts so alternative values remain visible.
-use crate::VortexExpressionExt;
+use crate::expression::to_wire;
 use arrow_array::{BooleanArray, StringViewArray, UInt8Array};
 use spiral::Table;
 use spiral::emit::{Aggregate, Emit, OTHER_COLUMN, ROWS_COLUMN};
@@ -192,8 +192,7 @@ impl SpiralLogsSearcher {
         validate_filter_membership(&request.resource_filters, &self.resource_promotions)?;
         let description = table.schema_definition().await.map_err(query_error)?;
         validate_query_schema(&description, &self.resource_promotions)?;
-        let http_columns_available = http_columns_available(&description)?;
-        validate_http_definitions_if_configured(&table, http_columns_available).await?;
+        let http_columns_available = http_columns_available(&description, self.http_column_ids)?;
         validate_http_filters(&request.filter(), http_columns_available)?;
         let http_status = async {
             if http_columns_available {
@@ -264,7 +263,7 @@ fn volume_scan_options(
     request: &SummarizeLogsRequest,
     sink: &SinkId,
 ) -> Result<ScanOptions, DomainError> {
-    let expression = |expression| Expression::new(expression).map_err(|_| DomainError::Invalid);
+    let expression = |expression| to_wire(expression).map_err(|_| DomainError::Invalid);
     let mut filter = request.filter();
     if request.exclude_own_facet_filter {
         filter.minimum_severity = None;

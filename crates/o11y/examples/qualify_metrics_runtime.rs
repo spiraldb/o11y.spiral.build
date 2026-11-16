@@ -11,7 +11,6 @@ use o11y_model::{
     SinkRevision, SinkSnapshot, TableId, WorkloadId,
 };
 use o11y_state::{LogsBinding, NamedSink, PostgresSinkDatabase};
-use o11y_storage::VortexExpressionExt;
 use o11y_storage::{logs_schema, metrics_schema};
 use o11y_telemetry::{
     Metrics, descriptor_identity,
@@ -30,6 +29,7 @@ use prost::Message;
 use serde::{Deserialize, Serialize};
 use spiral::api::apps::objects::InstallationStatus;
 use spiral::auth::{CredentialChain, PrivateKeyCredentials, PrivateKeyJwtProvider, TokenSource};
+use spiral::expr::{col, eq, lit};
 use spiral::http::default_http_client;
 use spiral::{AuthHeader, CallError, Client, Error as SdkError, Expression, ScanOptions, Table};
 use std::env;
@@ -45,7 +45,6 @@ use tokio_postgres::{
 };
 use url::Url;
 use uuid::Uuid;
-use vortex_array::expr::{col, eq, lit};
 
 const LOGS_PATH: &str = "logs_qualification";
 #[derive(Deserialize, Serialize)]
@@ -416,6 +415,7 @@ async fn prepare(
         installation_id: ClientId::from(fixture.resources.installation_id.clone()),
     };
     let named = NamedSink {
+        http_column_ids: None,
         log_resource_columns: vec![],
         name: format!("metrics-runtime-{}", fixture.run_id),
         logs_binding: Some(
@@ -627,8 +627,11 @@ async fn verify(fixture: &Fixture, app_key: &str, run: &Path) -> Result<(), &'st
         let mut stream = table
             .scan(ScanOptions {
                 filter: Some(
-                    Expression::new(eq(col("service_name"), lit(proof.services[index].clone())))
-                        .map_err(|_| "native exact service predicate invalid")?,
+                    Expression::try_from(eq(
+                        col("service_name"),
+                        lit(proof.services[index].clone()),
+                    ))
+                    .map_err(|_| "native exact service predicate invalid")?,
                 ),
                 limit: Some(41),
                 batch_rows: Some(41),

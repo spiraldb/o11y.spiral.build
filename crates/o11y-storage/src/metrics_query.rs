@@ -1,5 +1,6 @@
 //! Bounded raw-point selection. No aggregation, deduplication, PromQL or completeness claim.
-use crate::VortexExpressionExt;
+use crate::expression::to_wire;
+
 use crate::{StorageError, storage_error};
 use arrow_array::{
     Array, BinaryArray, BooleanArray, Float64Array, Int32Array, Int64Array, RecordBatch,
@@ -9,7 +10,7 @@ use o11y_model::{
     DomainError, InstallationScope, Signal, SinkId, SinkSnapshot, TableId, VersionId,
 };
 use o11y_telemetry::otlp::metrics::v1::DataPointFlags;
-use spiral::{Error as SdkError, Expression, Project, ScanOptions};
+use spiral::{Error as SdkError, Project, ScanOptions};
 use std::time::Instant;
 use tokio::time::timeout_at;
 use vortex_array::expr::{and, col, eq, gt_eq, lit, lt};
@@ -224,7 +225,7 @@ impl SpiralMetricsSearcher {
     }
 }
 fn scan_options(request: &SearchMetricsRequest, sink: &SinkId) -> Result<ScanOptions, DomainError> {
-    let mut filter = Expression::new(and(
+    let mut filter = to_wire(and(
         eq(col("sink_id"), lit(sink.to_string())),
         and(
             gt_eq(col("time_unix_nano"), lit(request.start_time_unix_nanos)),
@@ -237,12 +238,12 @@ fn scan_options(request: &SearchMetricsRequest, sink: &SinkId) -> Result<ScanOpt
         MetricSelection::SeriesKey(v) => eq(col("series_key"), lit(v.as_slice())),
     };
     filter = filter
-        .and(&Expression::new(selection).map_err(|_| DomainError::Invalid)?)
+        .and(&to_wire(selection).map_err(|_| DomainError::Invalid)?)
         .map_err(|_| DomainError::Invalid)?;
     if let Some(service) = &request.service_name {
         filter = filter
             .and(
-                &Expression::new(eq(col("service_name"), lit(service.clone())))
+                &to_wire(eq(col("service_name"), lit(service.clone())))
                     .map_err(|_| DomainError::Invalid)?,
             )
             .map_err(|_| DomainError::Invalid)?;

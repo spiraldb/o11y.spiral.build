@@ -236,6 +236,7 @@ async fn seed(f: &Fixture, key: &str, run: &Path) -> Result<()> {
     }
     store
         .create(NamedSink {
+            http_column_ids: None,
             name: format!("resource-{}", f.run_id),
             logs_binding: Some(
                 TableBinding::new(f.resources.project_id.clone(), "main", TABLE_PATH)

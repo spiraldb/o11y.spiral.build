@@ -1,4 +1,3 @@
-use crate::expression::testing::DecodeExpression;
 use std::time::Duration;
 
 use o11y_telemetry::otlp::trace::v1::Span;
@@ -9,6 +8,8 @@ use vortex_array::{
     arrays::{BoolArray, PrimitiveArray, StructArray, VarBinArray},
 };
 use vortex_session::VortexSession;
+
+use crate::expression::DecodeVortex;
 
 use super::*;
 use crate::{
@@ -54,7 +55,7 @@ fn actual_public_binary_predicate_matches_id_and_sink_before_native_limit() {
     .into_array();
     let session = VortexSession::empty();
     let mut ctx = session.create_execution_ctx();
-    let expression = options.filter.unwrap().to_vortex(&session);
+    let expression = options.filter.unwrap().to_vortex(&session).unwrap();
     let actual = array
         .apply(&expression)
         .unwrap()
@@ -100,7 +101,8 @@ fn actual_public_window_kernels_use_start_time_half_open_and_exact_service() {
         .unwrap()
         .filter
         .unwrap()
-        .to_vortex(&session);
+        .to_vortex(&session)
+        .unwrap();
     let actual = array
         .apply(&expression)
         .unwrap()

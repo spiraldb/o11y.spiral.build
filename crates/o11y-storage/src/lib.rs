@@ -5,11 +5,12 @@
 //! may produce duplicate logs when the caller retries. The host owns admission and retries.
 
 mod expression;
-pub use expression::VortexExpressionExt;
+pub use expression::to_wire;
 
 mod http_columns;
 pub use http_columns::{
     HTTP_METHOD_COLUMN, HTTP_STATUS_COLUMN, ensure_http_log_columns, http_log_column_definitions,
+    http_log_column_ids,
 };
 
 mod append_schema;
@@ -176,7 +177,6 @@ impl SpiralLogsWriter {
         if table.identity().resource_id != self.table_id.0 {
             return Err(StorageError::NotFound);
         }
-        let table = ensure_http_log_columns(&table).await?;
         let target_schema = table
             .schema_definition()
             .await
@@ -189,6 +189,7 @@ impl SpiralLogsWriter {
             &target_schema,
             &self.resource_promotions,
         )?;
+        let table = ensure_http_log_columns(&table).await?;
         let next = table.append(batch).await.map_err(storage_error)?;
         let mut commit = head.commit();
         commit

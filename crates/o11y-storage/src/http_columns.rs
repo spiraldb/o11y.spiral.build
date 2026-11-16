@@ -1,6 +1,10 @@
 //! App-owned HTTP semantics expressed as generic protobuf Derived Columns.
-use crate::VortexExpressionExt;
-use spiral::{Expression, NamedExpression, Table};
+use crate::expression::to_wire;
+use o11y_model::HttpColumnIds;
+use spiral::arrow_schema::DataType;
+use spiral::scandal::schema::column::Role;
+use spiral::{Expression, NamedExpression, Table, TableSchema};
+use uuid::Uuid;
 use vortex_array::dtype::Nullability;
 use vortex_array::expr::{col, lit};
 use vortex_array::scalar::Scalar;
@@ -29,15 +33,15 @@ pub fn http_log_column_definitions() -> Result<Vec<(String, Expression)>, Storag
         let expression = Expression::call(
             "spql.proto.get",
             vec![
-                Expression::new(col("log_record_proto")).map_err(|_| StorageError::Invalid)?,
-                Expression::new(lit(Scalar::binary(
+                to_wire(col("log_record_proto")).map_err(|_| StorageError::Invalid)?,
+                to_wire(lit(Scalar::binary(
                     DESCRIPTOR.to_vec(),
                     Nullability::NonNullable,
                 )))
                 .map_err(|_| StorageError::Invalid)?,
-                Expression::new(lit("opentelemetry.proto.logs.v1.LogRecord"))
+                to_wire(lit("opentelemetry.proto.logs.v1.LogRecord"))
                     .map_err(|_| StorageError::Invalid)?,
-                Expression::new(lit(path)).map_err(|_| StorageError::Invalid)?,
+                to_wire(lit(path)).map_err(|_| StorageError::Invalid)?,
             ],
         )
         .map_err(|_| StorageError::Invalid)?;
@@ -60,21 +64,36 @@ pub async fn ensure_http_log_columns(table: &Table) -> Result<Table, StorageErro
         .map_err(storage_error)
 }
 
-/// Read-only assertion of the recipes at an exact Table version. A replacement, unavailable
-/// Host function or lost authority fails the read; it never changes a definition.
-pub(crate) async fn validate_http_log_column_definitions(
-    table: &Table,
-) -> Result<(), StorageError> {
-    let expected = http_log_column_definitions()?
-        .into_iter()
-        .map(|(name, expression)| NamedExpression::new(name, expression))
-        .collect();
-    let missing = table
-        .validate_derived_columns(expected)
-        .await
-        .map_err(storage_error)?;
-    if !missing.is_empty() {
-        return Err(StorageError::Unavailable);
-    }
-    Ok(())
+/// Return the identities of the typed built-ins. Accept these identities only after an
+/// authorized canonical declaration; descriptions alone do not establish recipe ownership.
+pub fn http_log_column_ids(description: &TableSchema) -> Result<HttpColumnIds, StorageError> {
+    let schema = description.schema().map_err(storage_error)?;
+    let id = |name: &str, dtype: DataType| {
+        let index = schema
+            .index_of(name)
+            .map_err(|_| StorageError::Unavailable)?;
+        let field = schema.field(index);
+        let column = &description.as_proto().fields[index];
+        if field.data_type() != &dtype
+            || !field.is_nullable()
+            || field.metadata().contains_key("ARROW:extension:name")
+            || !matches!(&column.role, Some(Role::Derived(recipe)) if recipe.semantics_version == 1)
+        {
+            return Err(StorageError::Unavailable);
+        }
+        Uuid::from_slice(
+            &column
+                .identity
+                .as_ref()
+                .ok_or(StorageError::Unavailable)?
+                .field_id,
+        )
+        .map_err(|_| StorageError::Unavailable)
+    };
+    let ids = HttpColumnIds {
+        method: id(HTTP_METHOD_COLUMN, DataType::Utf8)?,
+        status: id(HTTP_STATUS_COLUMN, DataType::Int64)?,
+    };
+    ids.validate().map_err(|_| StorageError::Unavailable)?;
+    Ok(ids)
 }

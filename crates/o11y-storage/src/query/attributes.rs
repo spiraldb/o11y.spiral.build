@@ -1,7 +1,7 @@
 //! OTLP attribute columns and filters, read from the stored protobuf payloads with the
 //! server-side `spql.proto.decode` / `spql.proto.get` functions. Only the projected attributes
 //! are decoded, and filters run inside the scan before its row limit.
-use crate::VortexExpressionExt;
+use crate::expression::to_wire;
 use std::collections::HashSet;
 
 use arrow_array::{
@@ -185,14 +185,14 @@ fn proto_call(
     Expression::call(
         function,
         vec![
-            Expression::new(col(source.column())).map_err(invalid)?,
-            Expression::new(lit(Scalar::binary(
+            to_wire(col(source.column())).map_err(invalid)?,
+            to_wire(lit(Scalar::binary(
                 OTLP_LOGS_DESCRIPTOR.to_vec(),
                 Nullability::NonNullable,
             )))
             .map_err(invalid)?,
-            Expression::new(lit(source.message())).map_err(invalid)?,
-            Expression::new(lit(selection)).map_err(invalid)?,
+            to_wire(lit(source.message())).map_err(invalid)?,
+            to_wire(lit(selection)).map_err(invalid)?,
         ],
     )
     .map_err(invalid)
@@ -251,7 +251,7 @@ pub(super) fn filter(filter: &AttributeFilter) -> Result<Expression, DomainError
     )?;
     Expression::call(
         filter.operator.function(),
-        vec![extracted, Expression::new(lit(value)).map_err(invalid)?],
+        vec![extracted, to_wire(lit(value)).map_err(invalid)?],
     )
     .map_err(invalid)
 }

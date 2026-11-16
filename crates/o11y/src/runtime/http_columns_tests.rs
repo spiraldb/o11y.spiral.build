@@ -196,6 +196,7 @@ async fn setup(kind: &str) -> Setup {
     database
         .installation(installation.clone())
         .create(NamedSink {
+            http_column_ids: None,
             name: format!("{kind} HTTP {run}"),
             logs_binding: Some(LogsBinding::new(&fixture.project_id, "main", &path).unwrap()),
             traces_binding: None,

@@ -1,5 +1,6 @@
+use crate::expression::DecodeVortex;
+
 use super::*;
-use crate::expression::testing::DecodeExpression;
 use crate::metrics_projection::tests::snapshot;
 use arrow_array::ArrayRef;
 use std::sync::Arc;
@@ -111,7 +112,7 @@ fn native_literal_prefix_sink_time_service_filters_precede_n_plus_one_limit() {
     assert_eq!(options.limit, Some(5));
     assert_eq!(options.batch_rows, Some(128));
     assert_eq!(options.columns.unwrap(), COLUMNS);
-    let filter = options.filter.unwrap().to_vortex(&session);
+    let filter = options.filter.unwrap().to_vortex(&session).unwrap();
     let actual = array
         .apply(&filter)
         .unwrap()

@@ -80,3 +80,21 @@ pub trait SinkRepository: Send + Sync {
         reference: SinkReference,
     ) -> BoxFuture<'_, Result<SinkSnapshot, DomainError>>;
 }
+
+/// Accepted identities of the app's two built-in HTTP columns on its logs destination.
+/// Replacing or recreating a Derived Column assigns a fresh identity.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct HttpColumnIds {
+    pub method: Uuid,
+    pub status: Uuid,
+}
+
+impl HttpColumnIds {
+    /// Require two distinct nonempty column identities.
+    pub fn validate(&self) -> Result<(), DomainError> {
+        if self.method.is_nil() || self.status.is_nil() || self.method == self.status {
+            return Err(DomainError::Invalid);
+        }
+        Ok(())
+    }
+}

@@ -1,5 +1,6 @@
 //! Native filtered spans reads over one immutable Table version, with no assembly/completion claim.
-use crate::VortexExpressionExt;
+use crate::expression::to_wire;
+
 use std::time::Instant;
 
 use arrow_array::{
@@ -8,7 +9,7 @@ use arrow_array::{
 use o11y_model::{
     DomainError, InstallationScope, Signal, SinkId, SinkSnapshot, TableId, VersionId,
 };
-use spiral::{Error as SdkError, Expression, Project, ScanOptions};
+use spiral::{Error as SdkError, Project, ScanOptions};
 use tokio::time::timeout_at;
 use vortex_array::expr::{and, col, eq, gt_eq, lit, lt};
 
@@ -216,13 +217,13 @@ impl SpiralTracesSearcher {
     }
 }
 fn scan_options(request: &SearchTracesRequest, sink: &SinkId) -> Result<ScanOptions, DomainError> {
-    let mut filter = Expression::new(eq(col("sink_id"), lit(sink.to_string())))
-        .map_err(|_| DomainError::Invalid)?;
+    let mut filter =
+        to_wire(eq(col("sink_id"), lit(sink.to_string()))).map_err(|_| DomainError::Invalid)?;
     match &request.selection {
         TraceSelection::TraceId(id) => {
             filter = filter
                 .and(
-                    &Expression::new(eq(col("trace_id"), lit(id.as_slice())))
+                    &to_wire(eq(col("trace_id"), lit(id.as_slice())))
                         .map_err(|_| DomainError::Invalid)?,
                 )
                 .map_err(|_| DomainError::Invalid)?
@@ -234,7 +235,7 @@ fn scan_options(request: &SearchTracesRequest, sink: &SinkId) -> Result<ScanOpti
         } => {
             filter = filter
                 .and(
-                    &Expression::new(and(
+                    &to_wire(and(
                         gt_eq(col("start_time_unix_nano"), lit(*start_time_unix_nanos)),
                         lt(col("start_time_unix_nano"), lit(*end_time_unix_nanos)),
                     ))
@@ -244,7 +245,7 @@ fn scan_options(request: &SearchTracesRequest, sink: &SinkId) -> Result<ScanOpti
             if let Some(service) = service_name {
                 filter = filter
                     .and(
-                        &Expression::new(eq(col("service_name"), lit(service.clone())))
+                        &to_wire(eq(col("service_name"), lit(service.clone())))
                             .map_err(|_| DomainError::Invalid)?,
                     )
                     .map_err(|_| DomainError::Invalid)?;

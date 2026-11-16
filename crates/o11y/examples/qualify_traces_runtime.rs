@@ -8,7 +8,6 @@ use o11y_model::{
     SinkRevision, SinkSnapshot, TableId, WorkloadId,
 };
 use o11y_state::{LogsBinding, NamedSink, PostgresSinkDatabase};
-use o11y_storage::VortexExpressionExt;
 use o11y_storage::{logs_schema, traces_schema};
 use o11y_telemetry::otlp::{
     collector::trace::v1::{ExportTraceServiceRequest, ExportTraceServiceResponse},
@@ -25,6 +24,7 @@ use spiral::api::apps::objects::InstallationStatus;
 use spiral::auth::{
     AppTokenVerifier, CredentialChain, PrivateKeyCredentials, PrivateKeyJwtProvider, TokenSource,
 };
+use spiral::expr::{col, eq, lit};
 use spiral::http::default_http_client;
 use spiral::{AuthHeader, CallError, Client, Error as SdkError, Expression, ScanOptions, Table};
 use std::env;
@@ -40,7 +40,6 @@ use tokio_postgres::{
 };
 use url::Url;
 use uuid::Uuid;
-use vortex_array::expr::{col, eq, lit};
 
 const LOGS_PATH: &str = "logs_qualification";
 const SPANS_PATH: &str = "spans_qualification";
@@ -376,6 +375,7 @@ async fn prepare(
         installation_id: ClientId::from(fixture.resources.installation_id.clone()),
     };
     let named = NamedSink {
+        http_column_ids: None,
         log_resource_columns: vec![],
         metrics_binding: None,
         name: format!("trace-runtime-{}", fixture.run_id),
@@ -709,7 +709,7 @@ async fn verify(fixture: &Fixture, app_key: &str, run: &Path) -> Result<(), &'st
         let mut stream = table
             .scan(ScanOptions {
                 filter: Some(
-                    Expression::new(eq(
+                    Expression::try_from(eq(
                         col("trace_id"),
                         lit(proof.traces[index].as_bytes().as_slice()),
                     ))

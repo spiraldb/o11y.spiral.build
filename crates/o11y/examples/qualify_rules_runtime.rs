@@ -234,6 +234,7 @@ async fn seed(f: &Fixture, key: &str, run: &Path) -> Result<()> {
     }
     store
         .create(NamedSink {
+            http_column_ids: None,
             name: format!("rules-{}", f.run_id),
             logs_binding: None,
             traces_binding: None,
