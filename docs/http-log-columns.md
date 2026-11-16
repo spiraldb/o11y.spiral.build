@@ -19,7 +19,10 @@ Reads do not edit the schema, compare stored field identities or bind expected r
 Missing HTTP columns leave ordinary log searches available; incompatible columns fail with
 the ordinary schema error. Unavailable functions fail normal execution.
 
-The host/SDK Arrow IPC schema wire format requires matching versions.
+Update every ScanDAL host before deploying this app version. Existing SDK clients keep
+using the established schema wire shapes; the new app requires the additive Table description
+API and idempotent Derived Column declarations. Table descriptions carry their Arrow schema
+as explicit IPC. The app does not infer writable columns from a legacy schema response.
 
 In the log explorer, **Filter** provides exact HTTP method and integer status filters.
 **HTTP status** in Field values counts the complete filtered scan, independently of

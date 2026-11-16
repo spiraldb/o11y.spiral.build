@@ -1,6 +1,6 @@
 use base64::Engine;
 use prost::Message;
-use spiral::api::scandal::{ArrowSchema, TableDescription};
+use spiral::api::scandal::{ArrowIpcSchema, TableDescription};
 use spiral::arrow_schema::{DataType, Field, Schema};
 use spiral::scandal::schema::{self, column::Role};
 use uuid::Uuid;
@@ -14,7 +14,7 @@ pub(crate) fn table_description(schema: &Schema, derived: &[&str]) -> TableDescr
             .collect(),
     };
     TableDescription {
-        schema: ArrowSchema::from_schema(schema).unwrap(),
+        schema: ArrowIpcSchema::from_schema(schema).unwrap(),
         metadata: base64::engine::general_purpose::STANDARD.encode(metadata.encode_to_vec()),
     }
 }
