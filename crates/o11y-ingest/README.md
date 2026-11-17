@@ -20,8 +20,8 @@ is exactly the configured canonical application origin, such as `https://o11y.sp
 regardless of transport. Descendants, queries, fragments and additional audiences are rejected.
 HTTP selects the sink in its URL. Standard fixed gRPC paths require exactly one
 `x-o11y-sink-id` metadata value containing the lowercase hyphenated sink UUID.
-This is routing only: producer Workload, installation, Organization, current allowlist,
-lifecycle and live installation checks authorize the selected sink across both protocols.
+For either protocol, intake authorizes the selected sink by checking its lifecycle, the
+Workload allowlist, a matching Organization, and the current installation permit.
 The requested signal must be configured in the checked snapshot.
 
 Use [the stock Collector JWT bearer recipe](../../docs/collector-credentials.md)

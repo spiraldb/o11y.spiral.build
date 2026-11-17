@@ -153,8 +153,9 @@ The hosted service uses the [Cloud Run release workflow](deploy/gcp/README.md).
   [runtime qualification](docs/metrics-runtime-qualification.md): canonical points, native
   distribution arrays, exact numeric wire types and bounded raw observation selection.
 - [Sink state](docs/state-adapter.md) and [producer authentication](docs/auth-adapter.md):
-  immutable PostgreSQL revisions and public SDK credential verification with a mandatory
-  current installation check and platform-enforced write authorization.
+  immutable PostgreSQL revisions, public SDK credential verification, and admission based on the
+  Workload allowlist, matching Organization, and current installation grant. Spiral enforces
+  write authorization when the app uses its installation credential.
 - [Owned Spiral fixtures](docs/spiral-fixture.md): opt-in real-service provisioning, ownership
   checks and cleanup limited to the run.
 - [Optional backend experiments](docs/local-integration.md): isolated PostgreSQL/JetStream,

@@ -126,7 +126,7 @@ impl Fixture {
         }
     }
     fn claims(&self) -> Value {
-        json!({"iss":self.server.uri(),"sub":"work_fixture","client_id":"work_fixture","org_id":"org_fixture","inst":"inst_fixture","aud":"https://o11y.example","exp":now().unwrap()/1_000_000_000+300})
+        json!({"iss":self.server.uri(),"sub":"work_fixture","client_id":"work_fixture","org_id":"org_fixture","aud":"https://o11y.example","exp":now().unwrap()/1_000_000_000+300})
     }
     fn token(&self, claims: &Value, ec: bool) -> String {
         self.token_named(claims, ec, if ec { "ec" } else { "rsa" })
@@ -213,11 +213,11 @@ async fn exact_audience_identity_and_strict_expiry() {
         claims[key] = value;
         assert_eq!(f.check(&claims).await, Err(AdmissionError::Unauthorized));
     }
-    for key in ["inst", "org_id"] {
-        let mut claims = base.clone();
-        claims[key] = json!("wrong");
-        assert_eq!(f.check(&claims).await, Err(AdmissionError::NotFound));
-    }
+    let mut claims = base.clone();
+    claims.as_object_mut().unwrap().remove("org_id");
+    assert_eq!(f.check(&claims).await, Err(AdmissionError::NotFound));
+    claims["org_id"] = json!("org_other");
+    assert_eq!(f.check(&claims).await, Err(AdmissionError::NotFound));
     let mut claims = base.clone();
     claims["sub"] = json!("work_other");
     claims["client_id"] = json!("work_other");
@@ -234,6 +234,7 @@ async fn exact_audience_identity_and_strict_expiry() {
 async fn fresh_lifecycle_and_installation_admission_conceal_denials() {
     let f = Fixture::new().await;
     let claims = f.claims();
+    assert!(claims.get("inst").is_none());
     f.check(&claims).await.unwrap();
     for lifecycle in [
         SinkLifecycle::Suspended,

@@ -16,8 +16,9 @@ Routing never grants authority: each selected sink independently checks the Work
 extra audiences, query strings, fragments and trailing slashes fail. The SDK
 checks RS256/ES256 signature, discovery issuer and lifetime; this adapter also
 checks expiry without the SDK's 30-second clock-skew allowance. Subject and
-client ID must be the same nonempty `work_` identity. Installation, Organization
-and producer allowlist must match the current active sink snapshot.
+client ID must be the same nonempty `work_` identity. The token's `org_id` must
+match the active sink's installation Organization, and the Workload must be on
+the sink's producer allowlist.
 
 `InstallationAdmission` is a mandatory async boundary, called on every request.
 Its implementation must check current active installation binding using
