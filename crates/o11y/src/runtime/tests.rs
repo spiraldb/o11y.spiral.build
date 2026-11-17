@@ -124,6 +124,21 @@ fn absent_partial_and_invalid_configuration_fail_closed() {
 }
 
 #[test]
+fn segment_ingest_selects_only_the_configured_table_on_main() {
+    let mut values = configured();
+    for invalid in ["", "logs", "00000000-0000-0000-0000-000000000000"] {
+        values.insert("O11Y_LOGS_INGEST_TABLE_ID", invalid.into());
+        assert!(matches!(config(&values), Err(RuntimeError::Configuration)));
+    }
+    let id = TableId(Uuid::new_v4());
+    values.insert("O11Y_LOGS_INGEST_TABLE_ID", id.to_string().into());
+    let ingest = LogsIngestTable::new(config(&values).unwrap().unwrap().logs_ingest_table.unwrap());
+    assert!(ingest.matches(&id, "main"));
+    assert!(!ingest.matches(&id, "staging"));
+    assert!(!ingest.matches(&TableId(Uuid::new_v4()), "main"));
+}
+
+#[test]
 fn application_key_requires_one_explicit_bounded_source() {
     let mut values = configured();
     values.insert("O11Y_APP_JWK_JSON", "{}".into());
@@ -299,6 +314,7 @@ async fn retained_resource_mapping_projects_old_snapshot_against_new_additive_sc
     let platform = MockServer::start().await;
     let observed = Arc::new(AtomicUsize::new(0));
     let publisher = DynamicPublisher {
+        logs_ingest_table: None,
         directory: database.directory(),
         clients: Arc::new(InstallationClients {
             admission: SpiralInstallationAdmission::new(
@@ -473,39 +489,34 @@ async fn retained_resource_mapping_projects_old_snapshot_against_new_additive_sc
 }
 
 #[test]
-fn buffered_logs_require_the_destination_and_every_publication_scope() {
+fn segment_ingest_requires_the_destination_and_table_write_scopes() {
     let mut grant = InstallationGrant {
         projects: InstallationProjects {
             all: false,
             project_ids: vec!["logs-project".into()],
         },
-        scopes: [
-            "catalog:read",
-            "catalog:write",
-            "tables:read",
-            "tables:write",
-        ]
-        .map(String::from)
-        .to_vec(),
+        scopes: ["catalog:read", "tables:read", "tables:write"]
+            .map(String::from)
+            .to_vec(),
     };
-    assert!(check_buffered_logs_grant(Some(&grant), "logs-project").is_ok());
+    assert!(check_ingest_logs_grant(Some(&grant), "logs-project").is_ok());
     assert!(matches!(
-        check_buffered_logs_grant(Some(&grant), "different-project"),
+        check_ingest_logs_grant(Some(&grant), "different-project"),
         Err(PublishError::NotFound)
     ));
     assert!(matches!(
-        check_buffered_logs_grant(None, "logs-project"),
+        check_ingest_logs_grant(None, "logs-project"),
         Err(PublishError::NotFound)
     ));
 
     grant.projects.all = true;
     grant.projects.project_ids.clear();
-    assert!(check_buffered_logs_grant(Some(&grant), "different-project").is_ok());
+    assert!(check_ingest_logs_grant(Some(&grant), "different-project").is_ok());
     for removed_scope in grant.scopes.clone() {
         let mut narrowed = grant.clone();
         narrowed.scopes.retain(|scope| *scope != removed_scope);
         assert!(matches!(
-            check_buffered_logs_grant(Some(&narrowed), "logs-project"),
+            check_ingest_logs_grant(Some(&narrowed), "logs-project"),
             Err(PublishError::NotFound)
         ));
     }

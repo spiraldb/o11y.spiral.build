@@ -57,50 +57,45 @@ no schema changes at startup. See the [Cloud Run deployment guide](../deploy/gcp
 
 ## Buffered logs canary
 
-The deployed smoke uses synchronous Catalog publication. For the dedicated
-[US-East canary](https://github.com/spiraldb/o11y.spiral.build/issues/25), provision
-one Pub/Sub topic and attach its pull subscription before enabling the intake.
-Keep the dedicated active sink on its base logs schema for the pilot. Set the same
-`O11Y_PUBSUB_LOGS_SINK_ID` on both processes.
+For a logs Table on `main`, set `O11Y_LOGS_INGEST_TABLE_ID` to its stable Table UUID
+on the intake service. The authenticated sink snapshot still selects the destination
+and its resource columns. The UUID selects the write mode only. Other Tables,
+other branches, traces and metrics use synchronous Catalog publication.
 
-| Process | Additional variable | Value |
-| --- | --- | --- |
-| `o11y` | `O11Y_PUBSUB_LOGS_TOPIC` | `projects/PROJECT/topics/TOPIC` |
-| `o11y logs-worker` | `O11Y_PUBSUB_LOGS_SUBSCRIPTION` | `projects/PROJECT/subscriptions/SUBSCRIPTION` |
+For this Table, a successful nonempty OTLP response means Spiral stored the projected
+rows as one durable segment. Search sees them after a fold publishes to `main`.
+A lost response can cause Collector retries and duplicate rows. When Spiral is
+unavailable, intake returns a retryable failure and the Collector's configured
+queue and retry limits apply.
 
-Both processes require the Application, database and platform settings above.
-On GCP, attach separate service identities. Grant the intake identity Pub/Sub
-Publisher on the topic and the worker identity Pub/Sub Subscriber on the
-subscription. The worker also needs the app database and renewable Spiral
-installation authority. Give it a continuously running process. Test the
-identities and subscription on synthetic data before enabling a service mirror.
-
-The intake accepts the canary's logs after Pub/Sub confirms the publish. The
-message retains the accepted sink revision, producer identity, timestamp and
-original protobuf. The revision identifies the destination, schema and
-processor. The worker collects compatible requests for up to two seconds,
-64 messages or 4 MiB of raw OTLP, subject to the writer's 10,000-row and
-16 MiB projected-data bounds. It checks current installation and sink authority
-and commits to the retained Table. It then acknowledges the messages. Traces,
-metrics and logs for other sinks use synchronous Catalog publication.
-
-Expect retries and occasional duplicates after ambiguous publication or lost
-acknowledgments. During a platform failure or suspension, uncommitted
-deliveries remain eligible for redelivery. Monitor the oldest unacknowledged
-message age against the subscription's retention limit. The worker logs
-aggregate committed rows, raw and projected bytes, and acceptance-to-commit
-age. Measure query visibility independently. To roll back a mirror, disable
-its Collector branch and drain the subscription before removing the worker.
-
-For local testing, set `O11Y_PUBSUB_EMULATOR_ENDPOINT` on each process to the
-official emulator's loopback HTTP URL including its port. The app uses
-anonymous credentials for that endpoint. Run the emulator tests with its
-URL in `O11Y_TEST_PUBSUB_EMULATOR`. The local qualification command starts the
-pinned emulator in Docker, runs the two fault tests, and stops its container.
-
-```sh
-deploy/local/pubsub-qualification.sh
-```
+1. Deploy compatible ScanDAL and SDK readers (Rust SDK 0.1.18 or compatible).
+   The first fold writes Arbor metadata feature 3. Verify that the Project has
+   active or autoscaling [Worker capacity](https://docs.spiraldb.com/docs/services/worker-pools)
+   that advertises `spiral.table.fold@1`. A submitted fold stays ready until a
+   compatible Worker claims it.
+2. As a Project editor, configure an interval Automation for `spiral.table.fold@1`,
+   with `tableResourceId` set to the stable Table UUID and `readTarget` set to
+   `latestOnBranch` with the Project's **main branch ID**. The shortest supported
+   interval is 60 seconds. The Application does not own the schedule. See
+   [accept rows for a later fold](https://docs.spiraldb.com/docs/services/tables/write-rows#accept-rows-for-a-later-fold)
+   and [create an interval Automation](https://docs.spiraldb.com/docs/services/tasks/automations#create-an-interval-automation).
+3. On an isolated Table, send a uniquely marked record through the stock Collector,
+   verify OTLP success and read the marker independently after the fold. Measure
+   acknowledgment-to-visibility time. Check Automation runs and rejected segments
+   when that time grows. Nullable column additions are supported. A fold can reject
+   segments after an incompatible schema change, so drain pending segments before
+   dropping, renaming or retyping columns.
+4. To move a live Pub/Sub sink, stop new publishes to the topic (route new requests to
+   synchronous publication on the updated intake by leaving the UUID unset). Keep
+   the pinned old worker running until in-flight deliveries finish and the subscription
+   backlog and oldest unacknowledged age are zero. Drain **before the first fold on
+   that Table**, since the old worker may use an incompatible SDK. Verify the last
+   committed rows, remove the old Pub/Sub intake settings and enable the fold and UUID
+   for the mirror. Retire the drained worker. The new backend image has no
+   `logs-worker` command.
+5. To return to synchronous publication, unset the UUID on the updated intake.
+   Keep the Automation running until already accepted segments are folded.
+   Continue using a feature-3-compatible reader and writer after rollback.
 
 ## Input byte-rate policy
 

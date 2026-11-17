@@ -77,7 +77,7 @@ inputs = [
 ]
 
 # The workspace's tests under nextest, and the ignored qualification tests against the real
-# Prometheus reference evaluator and the Pub/Sub emulator.
+# Prometheus reference evaluator.
 [jobs.rust-test]
 inputs = [
   "/crates/",
@@ -88,7 +88,6 @@ inputs = [
   "/fixtures/otel/",
   "/.config/nextest.toml",
   "/adapters/prometheus/",
-  "/deploy/local/pubsub-qualification.sh",
 ]
 
 # Typecheck, unit tests and the production build of the web app and the generated client.

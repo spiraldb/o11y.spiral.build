@@ -133,7 +133,7 @@ jobs:
 
   rust-test:
     # Builds and runs every test, the ignored qualifications against the real Prometheus reference
-    # evaluator and the Pub/Sub emulator included. PostgreSQL tests start their own containers.
+    # evaluator included. PostgreSQL tests start their own containers.
     needs: plan
     if: fromJSON(needs.plan.outputs.run)['rust-test']
     runs-on: runs-on=${{ github.run_id }}-${{ github.run_attempt }}-rust-test/family=c8a+m8a/cpu=32/image=ubuntu24-full-x64/spot=false/extras=s3-cache/volume=100gb:gp3:1000mbs:16000iops

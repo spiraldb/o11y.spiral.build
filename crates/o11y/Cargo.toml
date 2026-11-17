@@ -24,9 +24,6 @@ tokio = { workspace = true, features = ["sync", "time"] }
 arrow-array = "59.2"
 deadpool-postgres.workspace = true
 futures.workspace = true
-google-cloud-auth = { version = "1.18.0", default-features = false }
-google-cloud-gax = { version = "1.15.0", default-features = false }
-google-cloud-pubsub = { version = "1.7.0", default-features = false }
 o11y-auth = { path = "../o11y-auth" }
 o11y-model = { path = "../o11y-model" }
 o11y-state = { path = "../o11y-state" }
@@ -53,7 +50,7 @@ url = "2"
 uuid.workspace = true
 
 [dev-dependencies]
-vortex-array = { git = "https://github.com/vortex-data/vortex.git", rev = "d92f4674b68b0b562e17f93c4cb0c364f0bf4544" }
+vortex-array = { git = "https://github.com/vortex-data/vortex.git", rev = "5e08d3a9c80a448c92bd2ab52c509873ba0ccdeb" }
 wiremock = "0.6"
 
 tower.workspace = true

@@ -9,8 +9,7 @@ async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
     if let Some(mode) = arguments.next() {
         match mode.to_str().filter(|_| arguments.next().is_none()) {
             Some("rules-worker") => o11y::runtime::run_configured_rules_worker(shutdown()).await?,
-            Some("logs-worker") => o11y::runtime::run_configured_logs_worker(shutdown()).await?,
-            _ => return Err("usage: o11y [rules-worker|logs-worker]".into()),
+            _ => return Err("usage: o11y [rules-worker]".into()),
         }
         return Ok(());
     }

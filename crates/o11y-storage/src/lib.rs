@@ -1,7 +1,7 @@
 //! Bounded, conventional at-least-once logs storage through public Spiral APIs.
 //!
 //! A host supplies an authorized target and an immutable sink snapshot. For nonempty writes,
-//! success means the Table append and Catalog publish returned successfully. Ambiguous failures
+//! success means Catalog publication or durable segment acceptance on a fold-enabled Table. Ambiguous failures
 //! may produce duplicate logs when the caller retries. The host owns admission and retries.
 
 mod append_schema;
@@ -39,6 +39,7 @@ pub use traces::SpiralTracesWriter;
 pub use traces_projection::{project_traces, traces_schema};
 pub use traces_query::*;
 
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use o11y_model::{
@@ -47,7 +48,7 @@ use o11y_model::{
 };
 use o11y_telemetry::Logs;
 use spiral::api::scandal::objects::ScandalError;
-use spiral::{Error as SdkError, Project, PublishError};
+use spiral::{Error as SdkError, Project, PublishError, Table};
 use spiral_contract::call::CallError;
 
 /// Opaque failures safe for an intake adapter to map without logging upstream payloads.
@@ -63,6 +64,42 @@ pub enum StorageError {
     Ambiguous,
 }
 
+/// One main-branch Table with an operator-configured fold. Keep its SDK writer across
+/// requests to the same immutable version under the same installation authority.
+pub struct LogsIngestTable {
+    id: TableId,
+    handle: std::sync::Mutex<Option<(InstallationScope, Table)>>,
+}
+
+impl LogsIngestTable {
+    pub fn new(id: TableId) -> Self {
+        Self {
+            id,
+            handle: Default::default(),
+        }
+    }
+
+    pub fn matches(&self, id: &TableId, branch: &str) -> bool {
+        self.id == *id && branch == "main"
+    }
+
+    fn handle(
+        &self,
+        installation: &InstallationScope,
+        table: Table,
+    ) -> Result<Table, StorageError> {
+        let mut cached = self.handle.lock().map_err(|_| StorageError::Unavailable)?;
+        if let Some((scope, previous)) = cached.as_ref()
+            && scope == installation
+            && previous.identity() == table.identity()
+        {
+            return Ok(previous.clone());
+        }
+        *cached = Some((installation.clone(), table.clone()));
+        Ok(table)
+    }
+}
+
 /// Host-resolved destination, never a request DTO or authorization grant.
 ///
 /// The trusted host resolves real Project/branch/path ownership with public APIs and current
@@ -71,6 +108,7 @@ pub enum StorageError {
 /// Configure the Project's client with remote ScanDAL and renewable installation credentials;
 /// this adapter never initializes an embedded runtime or desktop disk cache.
 pub struct SpiralLogsWriter {
+    ingest: Option<Arc<LogsIngestTable>>,
     resource_promotions: Vec<ResourceStringPromotion>,
     project: Project,
     branch: String,
@@ -91,6 +129,7 @@ impl SpiralLogsWriter {
             return Err(StorageError::Invalid);
         }
         Ok(Self {
+            ingest: None,
             resource_promotions: vec![],
             project,
             branch,
@@ -98,6 +137,15 @@ impl SpiralLogsWriter {
             installation,
             table_id,
         })
+    }
+
+    /// Accept durable segments only for the exact main-branch destination with a fold.
+    pub fn with_ingest_table(mut self, table: Arc<LogsIngestTable>) -> Result<Self, StorageError> {
+        if !table.matches(&self.table_id, &self.branch) {
+            return Err(StorageError::Invalid);
+        }
+        self.ingest = Some(table);
+        Ok(self)
     }
 
     /// Configure definitions from the same retained immutable sink revision as the snapshot.
@@ -127,8 +175,7 @@ impl SpiralLogsWriter {
         Ok(())
     }
 
-    /// Await append then Catalog publication. The host bounds concurrent calls and the entire
-    /// future with its request deadline. A timeout must never be converted into success.
+    /// Await durable segment acceptance or Catalog publication within the host's request deadline.
     pub async fn publish(&self, snapshot: &SinkSnapshot, logs: &Logs) -> Result<(), StorageError> {
         let ingested_at = u64::try_from(
             SystemTime::now()
@@ -147,8 +194,8 @@ impl SpiralLogsWriter {
         .await
     }
 
-    /// Append and publish a bounded group from one immutable sink snapshot in a single Catalog
-    /// commit. The host is responsible for grouping requests that were accepted with this snapshot.
+    /// Write a bounded group from one immutable sink snapshot as a single segment or commit.
+    /// The host groups requests that were accepted with this snapshot.
     /// Retrying after an unknown publication outcome may duplicate already published rows.
     pub async fn publish_batch(
         &self,
@@ -176,6 +223,11 @@ impl SpiralLogsWriter {
             &target_schema,
             &self.resource_promotions,
         )?;
+        if let Some(ingest) = &self.ingest {
+            let table = ingest.handle(&self.installation, table)?;
+            table.ingest(batch).await.map_err(storage_error)?;
+            return Ok(());
+        }
         let next = table.append(batch).await.map_err(storage_error)?;
         let mut commit = head.commit();
         commit
