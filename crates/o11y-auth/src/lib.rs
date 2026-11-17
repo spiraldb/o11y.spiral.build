@@ -182,9 +182,9 @@ impl<R: SinkRepository, I: InstallationAdmission> ProducerAuthenticator<R, I> {
             .await
             .map_err(resource_error)?;
         let snapshot = current.snapshot;
+        // Each Organization has at most one installation of this app, so org_id identifies it.
         if current.lifecycle != SinkLifecycle::Active
             || snapshot.reference.id != sink
-            || claims.inst.as_deref() != Some(snapshot.installation.installation_id.as_str())
             || claims.org_id.as_deref() != Some(snapshot.installation.organization_id.as_str())
             || !snapshot.allowed_producer_ids.contains(&producer_id)
         {

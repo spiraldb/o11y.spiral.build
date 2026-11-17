@@ -48,7 +48,9 @@ seven days from sign-in. Browser tabs coordinate renewal and logout. [Web sessio
 
 Interactive requests use delegated user authority intersected with the active installation.
 Collectors use short-lived application-audience Workload credentials, checked against the sink's
-allowed producer identities. Background workers obtain renewable installation credentials.
+allowed producer identities and the Organization of its installation. Intake also checks the
+current installation grant. Background workers obtain renewable installation credentials, which
+Spiral uses to enforce current installation authority on platform calls.
 
 These authorities are not interchangeable. A signed ingestion token grants no query access.
 Checking a user's identity does not authorize serving their request with broader installation

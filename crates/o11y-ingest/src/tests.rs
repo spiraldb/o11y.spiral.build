@@ -230,7 +230,7 @@ fn signed_token(
     expires: u64,
 ) -> String {
     let claims = json!({"iss":server.uri(), "sub":"work_fixture", "client_id":"work_fixture",
-        "org_id":snapshot.installation.organization_id.as_str(), "inst":snapshot.installation.installation_id.as_str(),
+        "org_id":snapshot.installation.organization_id.as_str(),
         "aud":"https://o11y.example", "exp": expires});
     let input = format!(
         "{}.{}",
