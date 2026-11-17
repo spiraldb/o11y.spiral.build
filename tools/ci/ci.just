@@ -25,9 +25,7 @@ ci-rust-lint:
       contracts 'just contracts-check' \
       deny 'just lint-deps'
 
-# `build` compiles the tests and the Prometheus reference evaluator, and pulls the Pub/Sub
-# emulator meanwhile; `run` runs every test, the ignored qualification tests included, against
-# both, retried and reported as JUnit. Two steps, so the job's timings show compile and test time.
+# Build the tests and reference evaluator, then run all tests including its qualification.
 [group('ci')]
 ci-rust-test step:
     #!/usr/bin/env bash
@@ -36,17 +34,14 @@ ci-rust-test step:
     [[ "$target" == /* ]] || target="$PWD/$target"
     case "{{ step }}" in
       build)
-        deploy/local/pubsub-qualification.sh --pull &
-        pull=$!
         {{ nextest }} --no-run
         (cd adapters/prometheus && go build -mod=readonly -o "$target/o11y-prometheus" .)
-        wait "$pull"
         ;;
       run)
         mkdir -p "{{ ci_out }}/junit"
         status=0
         O11Y_TEST_PROMETHEUS_WORKER="$target/o11y-prometheus" \
-          deploy/local/pubsub-qualification.sh {{ nextest }} --run-ignored all || status=$?
+          {{ nextest }} --run-ignored all || status=$?
         cp "$target/nextest/ci/junit.xml" "{{ ci_out }}/junit/nextest.xml" 2>/dev/null || true
         exit "$status"
         ;;

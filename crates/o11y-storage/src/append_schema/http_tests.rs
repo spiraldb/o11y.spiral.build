@@ -540,3 +540,88 @@ async fn grouped_logs_with_configured_promotion_use_one_append_and_catalog_publi
         previous
     );
 }
+
+#[tokio::test]
+async fn main_table_ingest_reuses_writer_and_awaits_segment_receipt_without_publishing() {
+    use spiral::api::scandal::objects::{Segment, WriteSegmentRequest};
+    use spiral::api::tables::objects::IngestWriter;
+    use spiral_contract::header::decode_header_request;
+
+    let fixture = Fixture::new(Signal::Logs, logs_schema(), 200).await;
+    let id = &fixture.snapshot.destinations[0].table_id;
+    let ingest = Arc::new(crate::LogsIngestTable::new(id.clone()));
+    let make_writer = |branch: &str| {
+        SpiralLogsWriter::new(
+            fixture.client.project(PROJECT).unwrap(),
+            branch.into(),
+            "telemetry".into(),
+            fixture.installation.clone(),
+            id.clone(),
+        )
+        .unwrap()
+        .with_ingest_table(ingest.clone())
+    };
+    assert!(matches!(make_writer("staging"), Err(StorageError::Invalid)));
+    let writer_id = Uuid::now_v7();
+    Mock::given(method("POST"))
+        .and(path(format!("/api/tables/{id}/ingest-writers")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(IngestWriter { writer_id }))
+        .expect(1)
+        .mount(&fixture.server)
+        .await;
+    let version = fixture.version;
+    let resource_id = id.0;
+    let logs = Logs::decode(include_bytes!("../../../../fixtures/otel/logs.pb").to_vec()).unwrap();
+    let rows = logs.records().count() as u64;
+    let sequences = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let received = sequences.clone();
+    Mock::given(method("POST"))
+        .and(path("/writes/segments"))
+        .respond_with(move |r: &wiremock::Request| {
+            let request: WriteSegmentRequest =
+                decode_header_request(r.headers["scandal-request"].to_str().unwrap()).unwrap();
+            assert_eq!(request.table.table_id, resource_id);
+            assert_eq!(request.base, version);
+            assert_eq!(request.writer, writer_id);
+            assert!(!r.body.is_empty());
+            received.lock().unwrap().push(request.sequence.0);
+            if request.sequence.0 == 2 {
+                return ResponseTemplate::new(503).set_body_json(
+                    ScandalError::Unavailable {
+                        message: "fixture".into(),
+                    }
+                    .envelope(Uuid::new_v4().to_string()),
+                );
+            }
+            ResponseTemplate::new(200).set_body_json(Segment {
+                duplicate: false,
+                rows: rows.into(),
+                sequence: request.sequence,
+                writer: writer_id,
+            })
+        })
+        .mount(&fixture.server)
+        .await;
+    for expected in [Ok(()), Ok(()), Err(StorageError::Unavailable)] {
+        assert_eq!(
+            make_writer("main")
+                .unwrap()
+                .publish(&fixture.snapshot, &logs)
+                .await,
+            expected
+        );
+    }
+    assert_eq!(sequences.lock().unwrap().as_slice(), &[0, 1, 2]);
+    assert!(
+        !fixture
+            .server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .any(|r| {
+                matches!(r.url.path(), "/writes/append" | "/writes/finalize")
+                    || r.url.path().ends_with("/operations/publish")
+            })
+    );
+}

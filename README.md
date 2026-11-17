@@ -48,11 +48,10 @@ use an explicit installation fixture. A separate hosted test verified browser si
 delegated sink creation, and signed-in search for a log sent by a stock Collector.
 [Hosted smoke and release evidence](https://github.com/spiraldb/o11y.spiral.build/issues/22)
 
-Most sinks publish synchronously before acknowledging intake. One hosted logs pilot can
-acknowledge after Pub/Sub accepts the batch. Its writer groups compatible requests and
-acknowledges Pub/Sub after Catalog publication. The
-[pilot results](https://github.com/spiraldb/o11y.spiral.build/issues/25) cover restart recovery
-and bounded sample traffic.
+For a logs Table with a fold Automation, the intake acknowledges after Spiral durably
+accepts the batch through `Table::ingest`. Search sees the rows after
+`spiral.table.fold@1` publishes them on `main`. Other destinations publish
+synchronously. See [buffered logs setup and migration](docs/runtime.md#buffered-logs-canary).
 
 The sink's [resource string column editor](docs/log-resource-columns-ui.md) configures exact
 resource attributes as native nullable columns for future accepted log requests. Definitions

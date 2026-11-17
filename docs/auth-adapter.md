@@ -39,18 +39,12 @@ NotFound response. Transport and protocol failures, throttling and server
 errors return Unavailable with no upstream diagnostic text. Project and Table
 operations use the installation's own credentials.
 
-This check gates producer admission on both intake paths. Synchronous intake
-acknowledges after Catalog publication. For the configured buffered logs sink,
-intake checks that the approved grant covers the destination Project and the
-`catalog:read`, `catalog:write`, `tables:read` and `tables:write` scopes before
-submitting the batch to Pub/Sub. Intake acknowledges after Pub/Sub accepts it.
-
-On replay, the writer checks the current sink lifecycle, installation binding
-and approved grant for the retained destination. Spiral checks authorization
-on the actual Table and Catalog operations under the installation credential.
-Pub/Sub is acknowledged only after publication. If the installation is
-suspended or its approved grant is narrowed, accepted messages remain eligible
-for redelivery within the subscription's retention period.
+This check gates producer admission on both write paths. For the configured ingest Table,
+the intake checks that the installation's approved grant covers the destination Project
+and the `catalog:read`, `tables:read` and `tables:write` scopes. The installation
+credential resolves the current Table and writes the projected segment. OTLP succeeds
+after Spiral confirms durable acceptance. A Project operator configures the platform
+fold Automation under separate authority.
 
 The permit has a five-second immediate-use freshness window from completion of
 the installation check. It records recent admission, not a promise that credentials

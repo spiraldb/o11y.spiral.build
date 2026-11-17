@@ -28,8 +28,8 @@ o11y configuration and state.
    Application in a test organization and confirm a stock Collector's OTLP HTTP/protobuf
    export appears in Logs. The nginx ingress forwards OTLP HTTP/protobuf to the backend.
 
-Use synchronous writes for this hosted smoke test. Sustained internal mirroring has a
-separate Pub/Sub gate in the [o11y epic](https://github.com/spiraldb/o11y.spiral.build/issues/1).
+Use synchronous writes for the initial hosted smoke. For the US-East logs mirror,
+follow the [Table ingest and Pub/Sub drain procedure](../../docs/runtime.md#buffered-logs-canary).
 
 ### Runtime settings
 

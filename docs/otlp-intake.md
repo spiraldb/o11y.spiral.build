@@ -49,10 +49,9 @@ No claim of preserving unknown future protobuf fields in Tables follows from int
 
 Empty exports complete as an authenticated no-op. Each nonempty export waits for
 durable acceptance of the full request. The synchronous path awaits Catalog
-publication. For the dedicated buffered logs pilot, success follows confirmation
-from Pub/Sub. The subscriber uses renewable installation credentials and
-acknowledges messages after Catalog publication. See the
-[canary runtime configuration](runtime.md#buffered-logs-canary).
+publication. For the configured logs Table on `main`, the SDK confirms durable
+segment acceptance. A platform fold later publishes the rows for search.
+See the [canary runtime configuration](runtime.md#buffered-logs-canary).
 
 ## Bounds and outcomes
 
@@ -118,10 +117,8 @@ The narrow protocol behavior follows the [OTLP specification](https://openteleme
 Retryable HTTP responses include `Retry-After: 1`. gRPC uses standard status codes without
 `Retry-After` or a `RetryInfo` detail. A deadline drops the local future;
 it cannot undo an external commit already in flight. A failure, lost response or
-client retry may duplicate records. Publishers classify ambiguous commits or
-unconfirmed Pub/Sub acceptance as retryable failures. The intake semaphore bounds
-active local requests. The Pub/Sub publisher retains a separate permit until the
-SDK reports its outcome, including after HTTP cancellation.
+client retry may duplicate records. An unavailable or unconfirmed segment write
+is retryable. The existing intake permits bound concurrent requests on both paths.
 
 ## Validation and release state
 

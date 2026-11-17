@@ -48,12 +48,10 @@ Preserve these instructions in issue/PR handoffs:
 - The standard telemetry path is OTel SDKs -> stock Collector -> OTLP. The hosted smoke
   test keeps synchronous publication before acknowledgment. Use stock `oauth2client`
   with a mounted Workload RSA PEM for Collector credentials and keep token-file helpers
-  confined to historical qualification fixtures. Before sustained internal
-  mirroring, qualify the one-canary logs pilot with one shared GCP Pub/Sub topic and pull
-  subscription as specified in Epic #1. The pilot acknowledges OTLP after Pub/Sub acceptance
-  and acknowledges Pub/Sub after Catalog publication. Keep the Spiral writer independent
-  of Pub/Sub and defer a pluggable broker API. Existing JetStream profiles are qualification
-  experiments.
+  confined to historical qualification fixtures. For buffered logs, qualify native
+  Spiral segment acceptance on a single Table on main before switching the US-East
+  mirror. The operator owns the fold Automation. Drain already accepted Pub/Sub
+  messages before retiring the previous pilot worker.
 - Table maintenance belongs to Table policies. Do not build an app compaction/maintenance
   scheduler or give an app first-party Task permissions.
 - Schema evolution and cheap column appends are first-class. Enrichments use additional Tables
