@@ -53,7 +53,7 @@ url = "2"
 uuid.workspace = true
 
 [dev-dependencies]
-vortex-array = { git = "https://github.com/vortex-data/vortex.git", rev = "d92f4674b68b0b562e17f93c4cb0c364f0bf4544" }
+vortex-array = { git = "https://github.com/vortex-data/vortex.git", rev = "5e08d3a9c80a448c92bd2ab52c509873ba0ccdeb" }
 wiremock = "0.6"
 
 tower.workspace = true

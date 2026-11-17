@@ -209,20 +209,35 @@ def create(args, client, module: ModuleType) -> Path | None:
     installation = client.apps.review_installation(
         installation.id, apps_wire.AppsInstallationReview(approve=True, requested=grant)
     )
-    if installation.status != "active" or installation.approved != grant:
+    approved = installation.approved
+    if (
+        installation.status != "active"
+        or approved is None
+        or approved.projects != grant.projects
+        or sorted(approved.scopes) != sorted(grant.scopes)
+    ):
         raise ValueError("installation is not active with the exact requested grant")
     workload = client.workloads.create_workload(
         project.id, workloads_wire.WorkloadsCreateWorkloadRequest(name=manifest["name"])
     ).workload
     manifest["resources"]["workload_id"] = workload.id
     save(state, manifest)
-    client.workloads.update_workload(
+    audience_policy = workloads_wire.WorkloadsWorkloadAudiences(
+        only=workloads_wire.WorkloadsApplicationAudiences(urls=[origin])
+    )
+    updated = client.workloads.patch_workload(
         workload.id,
-        workloads_wire.WorkloadsUpdateWorkloadRequest(
-            name=manifest["name"],
-            audiences=[origin],
+        workloads_wire.WorkloadsPatchWorkloadRequest(
+            revision=workload.revision,
+            operations=[
+                workloads_wire.WorkloadsWorkloadUpdateOperation(
+                    set_audiences=workloads_wire.WorkloadsSetAudiences(audiences=audience_policy)
+                )
+            ],
         ),
     )
+    if updated.audiences != audience_policy:
+        raise ValueError("Workload audience does not match the fixture origin")
     client.workloads.add_key(
         workload.id, workloads_wire.WorkloadsCreateKeyRequest(jwk=producer_key)
     )
