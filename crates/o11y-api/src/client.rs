@@ -70,7 +70,10 @@ impl O11yClient {
         self.http = http.into();
         self
     }
-    /// Add a resource-string column after current delegated logs Table write authority. Publish the nullable schema addition before retaining the new app revision. If config persistence fails, a nullable unconfigured column may remain; an exact retry is safe. No historical backfill or cross-store atomicity is implied.
+    /// Add a resource-string column after current delegated logs Table write authority. Publish the
+    /// nullable schema addition before retaining the new app revision. If config persistence fails,
+    /// a nullable unconfigured column may remain; an exact retry is safe. No historical backfill or
+    /// cross-store atomicity is implied.
     pub async fn configure_log_resource_column_http(
         &self,
         auth_header: AuthHeader,
@@ -110,7 +113,8 @@ impl O11yClient {
         serde_json::from_slice(&bytes)
             .map_err(|_| CallError::protocol_response(status, "invalid JSON response"))
     }
-    /// Create an alert rule after checking current delegated visibility and metrics Table write authority. Rule storage never grants access to its source.
+    /// Create an alert rule after checking current delegated visibility and metrics Table write
+    /// authority. Rule storage never grants access to its source.
     pub async fn create_alert_rule_http(
         &self,
         auth_header: AuthHeader,
@@ -142,7 +146,8 @@ impl O11yClient {
         serde_json::from_slice(&bytes)
             .map_err(|_| CallError::protocol_response(status, "invalid JSON response"))
     }
-    /// Create the addressed sink and a stable logs Table using the delegated user's approved Project authority. A conflicting configuration never overwrites an existing sink.
+    /// Create the addressed sink and a stable logs Table using the delegated user's approved
+    /// Project authority. A conflicting configuration never overwrites an existing sink.
     pub async fn create_sink_http(
         &self,
         auth_header: AuthHeader,
@@ -174,7 +179,8 @@ impl O11yClient {
         serde_json::from_slice(&bytes)
             .map_err(|_| CallError::protocol_response(status, "invalid JSON response"))
     }
-    /// Tombstone the rule at its expected revision after checking current delegated source write authority. Customer telemetry remains owned by the customer.
+    /// Tombstone the rule at its expected revision after checking current delegated source write
+    /// authority. Customer telemetry remains owned by the customer.
     pub async fn delete_alert_rule_http(
         &self,
         auth_header: AuthHeader,
@@ -206,7 +212,8 @@ impl O11yClient {
         serde_json::from_slice(&bytes)
             .map_err(|_| CallError::protocol_response(status, "invalid JSON response"))
     }
-    /// Resolve one metric definition with the current delegated user and complete bounded metadata from a single immutable Table version.
+    /// Resolve one metric definition with the current delegated user and complete bounded metadata
+    /// from a single immutable Table version.
     pub async fn describe_metric_http(
         &self,
         auth_header: AuthHeader,
@@ -240,7 +247,9 @@ impl O11yClient {
         serde_json::from_slice(&bytes)
             .map_err(|_| CallError::protocol_response(status, "invalid JSON response"))
     }
-    /// Discover native metric definitions observed in a bounded window using the current delegated user credential and exact source version. It does not decode point protobufs or enumerate an unbounded catalog.
+    /// Discover native metric definitions observed in a bounded window using the current delegated
+    /// user credential and exact source version. It does not decode point protobufs or enumerate an
+    /// unbounded catalog.
     pub async fn discover_metric_names_http(
         &self,
         auth_header: AuthHeader,
@@ -275,7 +284,8 @@ impl O11yClient {
         serde_json::from_slice(&bytes)
             .map_err(|_| CallError::protocol_response(status, "invalid JSON response"))
     }
-    /// Enable a stable raw-points Table after checking current delegated write authority to all configured destinations and the newly provisioned Table.
+    /// Enable a stable raw-points Table after checking current delegated write authority to all
+    /// configured destinations and the newly provisioned Table.
     pub async fn enable_metrics_http(
         &self,
         auth_header: AuthHeader,
@@ -308,7 +318,8 @@ impl O11yClient {
         serde_json::from_slice(&bytes)
             .map_err(|_| CallError::protocol_response(status, "invalid JSON response"))
     }
-    /// Enable traces after checking delegated write authority to the existing sink and newly provisioned Table. Existing trace configuration is returned for a matching retry.
+    /// Enable traces after checking delegated write authority to the existing sink and newly
+    /// provisioned Table. Existing trace configuration is returned for a matching retry.
     pub async fn enable_traces_http(
         &self,
         auth_header: AuthHeader,
@@ -341,7 +352,8 @@ impl O11yClient {
         serde_json::from_slice(&bytes)
             .map_err(|_| CallError::protocol_response(status, "invalid JSON response"))
     }
-    /// Clear the same-origin browser session. The cookie transport handles removal and issuer revocation.
+    /// Clear the same-origin browser session. The cookie transport handles removal and issuer
+    /// revocation.
     pub async fn end_browser_session_http(&self) -> Result<(), CallError<O11yError>> {
         let mut url = self.base.clone();
         {
@@ -360,7 +372,8 @@ impl O11yClient {
         serde_json::from_slice(&bytes)
             .map_err(|_| CallError::protocol_response(status, "invalid JSON response"))
     }
-    /// Derive the rule's sink from its global identity, then check current delegated source visibility.
+    /// Derive the rule's sink from its global identity, then check current delegated source
+    /// visibility.
     pub async fn get_alert_rule_http(
         &self,
         auth_header: AuthHeader,
@@ -388,7 +401,8 @@ impl O11yClient {
         serde_json::from_slice(&bytes)
             .map_err(|_| CallError::protocol_response(status, "invalid JSON response"))
     }
-    /// Read the current bounded evaluation state after checking current delegated source visibility. Pending and firing conditions do not imply notification delivery.
+    /// Read the current bounded evaluation state after checking current delegated source
+    /// visibility. Pending and firing conditions do not imply notification delivery.
     pub async fn get_alert_rule_evaluation_http(
         &self,
         auth_header: AuthHeader,
@@ -417,7 +431,8 @@ impl O11yClient {
         serde_json::from_slice(&bytes)
             .map_err(|_| CallError::protocol_response(status, "invalid JSON response"))
     }
-    /// Read the current delegated identity, including setup-only users. The browser ingress supplies the credential from the sealed cookie.
+    /// Read the current delegated identity, including setup-only users. The browser ingress
+    /// supplies the credential from the sealed cookie.
     pub async fn get_browser_session_http(
         &self,
         auth_header: AuthHeader,
@@ -458,7 +473,9 @@ impl O11yClient {
         serde_json::from_slice(&bytes)
             .map_err(|_| CallError::protocol_response(status, "invalid JSON response"))
     }
-    /// Inspect one selected log with current delegated sink and Table read authority. Missing and hidden rows have the same response. The payload is bounded and oversized records fail with QueryBudgetExceeded.
+    /// Inspect one selected log with current delegated sink and Table read authority. Missing and
+    /// hidden rows have the same response. The payload is bounded and oversized records fail with
+    /// QueryBudgetExceeded.
     pub async fn get_log_otlp_http(
         &self,
         auth_header: AuthHeader,
@@ -492,7 +509,8 @@ impl O11yClient {
         serde_json::from_slice(&bytes)
             .map_err(|_| CallError::protocol_response(status, "invalid JSON response"))
     }
-    /// Check that the configured application can read its PostgreSQL migration ledger through the application pool.
+    /// Check that the configured application can read its PostgreSQL migration ledger through the
+    /// application pool.
     pub async fn get_readiness_http(&self) -> Result<(), CallError<O11yError>> {
         let mut url = self.base.clone();
         {
@@ -538,7 +556,8 @@ impl O11yClient {
         serde_json::from_slice(&bytes)
             .map_err(|_| CallError::protocol_response(status, "invalid JSON response"))
     }
-    /// List bounded rule definitions after checking current delegated source visibility. Evaluation state is a separate resource read.
+    /// List bounded rule definitions after checking current delegated source visibility. Evaluation
+    /// state is a separate resource read.
     pub async fn list_alert_rules_http(
         &self,
         auth_header: AuthHeader,
@@ -567,7 +586,9 @@ impl O11yClient {
         serde_json::from_slice(&bytes)
             .map_err(|_| CallError::protocol_response(status, "invalid JSON response"))
     }
-    /// List the sink's configured resource-string columns after checking current delegated visibility and exact destination schema. Promotion definitions belong to retained app revisions, never arbitrary Arrow field metadata.
+    /// List the sink's configured resource-string columns after checking current delegated
+    /// visibility and exact destination schema. Promotion definitions belong to retained app
+    /// revisions, never arbitrary Arrow field metadata.
     pub async fn list_log_resource_columns_http(
         &self,
         auth_header: AuthHeader,
@@ -597,7 +618,8 @@ impl O11yClient {
         serde_json::from_slice(&bytes)
             .map_err(|_| CallError::protocol_response(status, "invalid JSON response"))
     }
-    /// List visible sinks in the caller's current installation, filtering resource authorization before pagination.
+    /// List visible sinks in the caller's current installation, filtering resource authorization
+    /// before pagination.
     pub async fn list_sinks_http(
         &self,
         auth_header: AuthHeader,
@@ -660,7 +682,8 @@ impl O11yClient {
             .map_ok(|page| stream::iter(page.sinks.into_iter().map(Ok::<_, CallError<O11yError>>)))
             .try_flatten()
     }
-    /// Read committed spans for one trace ID using the delegated user and native ID predicate before result limits.
+    /// Read committed spans for one trace ID using the delegated user and native ID predicate
+    /// before result limits.
     pub async fn lookup_trace_http(
         &self,
         auth_header: AuthHeader,
@@ -694,7 +717,8 @@ impl O11yClient {
         serde_json::from_slice(&bytes)
             .map_err(|_| CallError::protocol_response(status, "invalid JSON response"))
     }
-    /// Evaluate a saved rule with the same current delegated user credential, without changing background state. Disabled rules may be previewed; source authority is still required.
+    /// Evaluate a saved rule with the same current delegated user credential, without changing
+    /// background state. Disabled rules may be previewed; source authority is still required.
     pub async fn preview_alert_rule_http(
         &self,
         auth_header: AuthHeader,
@@ -727,7 +751,8 @@ impl O11yClient {
         serde_json::from_slice(&bytes)
             .map_err(|_| CallError::protocol_response(status, "invalid JSON response"))
     }
-    /// Evaluate a complete bounded instant vector with the same delegated user credential. No installation fallback or persisted rule state is involved.
+    /// Evaluate a complete bounded instant vector with the same delegated user credential. No
+    /// installation fallback or persisted rule state is involved.
     pub async fn query_metric_instant_http(
         &self,
         auth_header: AuthHeader,
@@ -762,7 +787,9 @@ impl O11yClient {
         serde_json::from_slice(&bytes)
             .map_err(|_| CallError::protocol_response(status, "invalid JSON response"))
     }
-    /// Execute the pinned reference Prometheus evaluator against complete bounded data read with the same delegated user credential. Worker processes receive protobuf data and no credentials.
+    /// Execute the pinned reference Prometheus evaluator against complete bounded data read with
+    /// the same delegated user credential. Worker processes receive protobuf data and no
+    /// credentials.
     pub async fn query_metric_range_http(
         &self,
         auth_header: AuthHeader,
@@ -797,7 +824,8 @@ impl O11yClient {
         serde_json::from_slice(&bytes)
             .map_err(|_| CallError::protocol_response(status, "invalid JSON response"))
     }
-    /// Restore a same-origin browser session, rotating the delegated grant when its access credential expires. The original seven-day deadline is fixed at sign-in.
+    /// Restore a same-origin browser session, rotating the delegated grant when its access
+    /// credential expires. The original seven-day deadline is fixed at sign-in.
     pub async fn restore_browser_session_http(
         &self,
         auth_header: AuthHeader,
@@ -820,7 +848,8 @@ impl O11yClient {
         serde_json::from_slice(&bytes)
             .map_err(|_| CallError::protocol_response(status, "invalid JSON response"))
     }
-    /// Read a bounded filtered window from the sink's exact committed Table version using current delegated user authority.
+    /// Read a bounded filtered window from the sink's exact committed Table version using current
+    /// delegated user authority.
     pub async fn search_logs_http(
         &self,
         auth_header: AuthHeader,
@@ -854,7 +883,8 @@ impl O11yClient {
         serde_json::from_slice(&bytes)
             .map_err(|_| CallError::protocol_response(status, "invalid JSON response"))
     }
-    /// Select raw metric observations using native sink/name-or-series/time predicates before result limits, with the current delegated user credential.
+    /// Select raw metric observations using native sink/name-or-series/time predicates before
+    /// result limits, with the current delegated user credential.
     pub async fn search_metric_points_http(
         &self,
         auth_header: AuthHeader,
@@ -889,7 +919,8 @@ impl O11yClient {
         serde_json::from_slice(&bytes)
             .map_err(|_| CallError::protocol_response(status, "invalid JSON response"))
     }
-    /// Read a bounded committed span window using delegated user authority and native predicates before result limits.
+    /// Read a bounded committed span window using delegated user authority and native predicates
+    /// before result limits.
     pub async fn search_traces_http(
         &self,
         auth_header: AuthHeader,
@@ -923,7 +954,9 @@ impl O11yClient {
         serde_json::from_slice(&bytes)
             .map_err(|_| CallError::protocol_response(status, "invalid JSON response"))
     }
-    /// Count a filtered window's records by time bucket and severity, with the most frequent service and configured resource-column values, from the sink's exact committed Table version using current delegated user authority.
+    /// Count a filtered window's records by time bucket and severity, with the most frequent
+    /// service and configured resource-column values, from the sink's exact committed Table version
+    /// using current delegated user authority.
     pub async fn summarize_logs_http(
         &self,
         auth_header: AuthHeader,
@@ -957,7 +990,8 @@ impl O11yClient {
         serde_json::from_slice(&bytes)
             .map_err(|_| CallError::protocol_response(status, "invalid JSON response"))
     }
-    /// Check current delegated source write authority before revision conflicts or idempotent retries. Saving resets evaluation and pending state.
+    /// Check current delegated source write authority before revision conflicts or idempotent
+    /// retries. Saving resets evaluation and pending state.
     pub async fn update_alert_rule_http(
         &self,
         auth_header: AuthHeader,
@@ -989,7 +1023,8 @@ impl O11yClient {
         serde_json::from_slice(&bytes)
             .map_err(|_| CallError::protocol_response(status, "invalid JSON response"))
     }
-    /// Update name, producer allowlist and lifecycle after checking current delegated write authority to the existing destination.
+    /// Update name, producer allowlist and lifecycle after checking current delegated write
+    /// authority to the existing destination.
     pub async fn update_sink_http(
         &self,
         auth_header: AuthHeader,
