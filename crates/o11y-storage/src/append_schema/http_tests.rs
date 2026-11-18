@@ -543,7 +543,7 @@ async fn grouped_logs_with_configured_promotion_use_one_append_and_catalog_publi
 }
 
 #[tokio::test]
-async fn main_table_ingest_reuses_writer_and_awaits_segment_receipt_without_publishing() {
+async fn main_table_ingest_holds_table_and_schema_and_resolves_again_after_a_failure() {
     use spiral::api::scandal::objects::{Segment, WriteSegmentRequest};
     use spiral::api::tables::objects::IngestWriter;
     use spiral_contract::header::decode_header_request;
@@ -585,8 +585,9 @@ async fn main_table_ingest_reuses_writer_and_awaits_segment_receipt_without_publ
             assert_eq!(request.base, version);
             assert_eq!(request.writer, writer_id);
             assert!(!r.body.is_empty());
-            received.lock().unwrap().push(request.sequence.0);
-            if request.sequence.0 == 2 {
+            let mut received = received.lock().unwrap();
+            received.push(request.sequence.0);
+            if received.as_slice() == [0, 1, 2] {
                 return ResponseTemplate::new(503).set_body_json(
                     ScandalError::Unavailable {
                         message: "fixture".into(),
@@ -603,7 +604,7 @@ async fn main_table_ingest_reuses_writer_and_awaits_segment_receipt_without_publ
         })
         .mount(&fixture.server)
         .await;
-    for expected in [Ok(()), Ok(()), Err(StorageError::Unavailable)] {
+    for expected in [Ok(()), Ok(()), Err(StorageError::Unavailable), Ok(())] {
         assert_eq!(
             make_writer("main")
                 .unwrap()
@@ -612,17 +613,23 @@ async fn main_table_ingest_reuses_writer_and_awaits_segment_receipt_without_publ
             expected
         );
     }
-    assert_eq!(sequences.lock().unwrap().as_slice(), &[0, 1, 2]);
-    assert!(
-        !fixture
-            .server
-            .received_requests()
-            .await
-            .unwrap()
-            .iter()
-            .any(|r| {
-                matches!(r.url.path(), "/writes/append" | "/writes/finalize")
-                    || r.url.path().ends_with("/operations/publish")
-            })
-    );
+    // The failed segment is retried under its writer and number.
+    assert_eq!(sequences.lock().unwrap().as_slice(), &[0, 1, 2, 2]);
+    let requests = fixture.server.received_requests().await.unwrap();
+    // The Table and its schema are resolved on the first write and again after the failure.
+    // Branch reads are not counted: the SDK's background fold request also reads `main`.
+    for resolution in ["/namespace/resolve", "/scans/plan"] {
+        assert_eq!(
+            requests
+                .iter()
+                .filter(|r| r.url.path().ends_with(resolution))
+                .count(),
+            2,
+            "{resolution}"
+        );
+    }
+    assert!(!requests.iter().any(|r| {
+        matches!(r.url.path(), "/writes/append" | "/writes/finalize")
+            || r.url.path().ends_with("/operations/publish")
+    }));
 }
