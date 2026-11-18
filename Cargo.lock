@@ -1824,6 +1824,9 @@ dependencies = [
  "o11y-state",
  "o11y-storage",
  "o11y-telemetry",
+ "opentelemetry",
+ "opentelemetry-otlp",
+ "opentelemetry_sdk",
  "parking_lot",
  "prost",
  "reqwest",
@@ -1903,6 +1906,9 @@ dependencies = [
  "o11y-model",
  "o11y-storage",
  "o11y-telemetry",
+ "opentelemetry",
+ "opentelemetry-otlp",
+ "opentelemetry_sdk",
  "parking_lot",
  "prost",
  "reqwest",
@@ -2023,6 +2029,7 @@ version = "0.1.0-dev"
 dependencies = [
  "base64 0.22.1",
  "bytes",
+ "opentelemetry",
  "opentelemetry-proto",
  "prost",
  "serde_json",
@@ -2075,6 +2082,35 @@ dependencies = [
  "futures-sink",
  "js-sys",
  "pin-project-lite",
+ "thiserror",
+]
+
+[[package]]
+name = "opentelemetry-http"
+version = "0.32.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5683015d09e2df236ef005b17f6f196f0d5f6313c4fa43a7b6a53b52776e4331"
+dependencies = [
+ "async-trait",
+ "bytes",
+ "http",
+ "opentelemetry",
+ "reqwest",
+]
+
+[[package]]
+name = "opentelemetry-otlp"
+version = "0.32.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9966929966d17620d7c316c643ba62631826e10021409357772d5eea84f62c35"
+dependencies = [
+ "http",
+ "opentelemetry",
+ "opentelemetry-http",
+ "opentelemetry-proto",
+ "opentelemetry_sdk",
+ "prost",
+ "reqwest",
  "thiserror",
 ]
 
@@ -2530,6 +2566,7 @@ checksum = "16a1cfa75cc186dd73d5818e510e042e40927bccc9c236b061cea97e1eb08029"
 dependencies = [
  "base64 0.23.1",
  "bytes",
+ "futures-channel",
  "futures-core",
  "futures-util",
  "h2",

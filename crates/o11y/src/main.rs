@@ -5,6 +5,7 @@ use tokio::net::TcpListener;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
+    let _self_tracing = o11y::self_trace::SelfTracing::from_env()?;
     let mut arguments = env::args_os().skip(1);
     if let Some(mode) = arguments.next() {
         match mode.to_str().filter(|_| arguments.next().is_none()) {

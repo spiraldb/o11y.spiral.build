@@ -529,7 +529,11 @@ impl LogsPublisher for DynamicPublisher {
     ) -> BoxFuture<'_, Result<(), PublishError>> {
         Box::pin(async move {
             let snapshot = sink.snapshot();
-            let (project, target) = self.target(snapshot, Signal::Logs).await?;
+            let (project, target) = o11y_telemetry::self_trace::stage(
+                "o11y.logs.destination",
+                self.target(snapshot, Signal::Logs),
+            )
+            .await?;
             let ingest = self
                 .logs_ingest_table
                 .as_ref()

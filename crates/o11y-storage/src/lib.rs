@@ -203,41 +203,59 @@ impl SpiralLogsWriter {
         writes: &[LogWrite<'_>],
     ) -> Result<(), StorageError> {
         self.validate_snapshot(snapshot)?;
-        let batch = project_log_writes(writes, snapshot)?;
+        let batch = o11y_telemetry::self_trace::stage("o11y.logs.batch", async {
+            project_log_writes(writes, snapshot)
+        })
+        .await?;
         if batch.num_rows() == 0 {
             return Ok(());
         }
-        let head = self
-            .project
-            .branch(&self.branch)
+        let head = o11y_telemetry::self_trace::stage(
+            "o11y.logs.branch",
+            self.project.branch(&self.branch),
+        )
+        .await
+        .map_err(storage_error)?;
+        let table = o11y_telemetry::self_trace::stage("o11y.logs.table", head.table(&self.path))
             .await
             .map_err(storage_error)?;
-        let table = head.table(&self.path).await.map_err(storage_error)?;
         if table.identity().resource_id != self.table_id.0 {
             return Err(StorageError::NotFound);
         }
-        let target_schema = table.schema().await.map_err(storage_error)?;
-        let batch = project_resource_columns(
-            writes.iter().map(|write| write.logs),
-            batch,
-            &target_schema,
-            &self.resource_promotions,
-        )?;
+        let target_schema = o11y_telemetry::self_trace::stage("o11y.logs.schema", table.schema())
+            .await
+            .map_err(storage_error)?;
+        let batch = o11y_telemetry::self_trace::stage("o11y.logs.align_columns", async {
+            project_resource_columns(
+                writes.iter().map(|write| write.logs),
+                batch,
+                &target_schema,
+                &self.resource_promotions,
+            )
+        })
+        .await?;
         if let Some(ingest) = &self.ingest {
             let table = ingest.handle(&self.installation, table)?;
-            table.ingest(batch).await.map_err(storage_error)?;
+            o11y_telemetry::self_trace::stage("o11y.logs.sdk_acceptance", table.ingest(batch))
+                .await
+                .map_err(storage_error)?;
             return Ok(());
         }
-        let next = table.append(batch).await.map_err(storage_error)?;
+        let next =
+            o11y_telemetry::self_trace::stage("o11y.logs.sdk_acceptance", table.append(batch))
+                .await
+                .map_err(storage_error)?;
         let mut commit = head.commit();
         commit
             .update_table(&next)
             .map_err(|_| StorageError::Unavailable)?;
-        commit.publish().await.map_err(|error| match error {
-            PublishError::Unknown { .. } => StorageError::Ambiguous,
-            PublishError::Failed(error) => storage_error(error),
-            _ => StorageError::Unavailable,
-        })?;
+        o11y_telemetry::self_trace::stage("o11y.logs.catalog_publish", commit.publish())
+            .await
+            .map_err(|error| match error {
+                PublishError::Unknown { .. } => StorageError::Ambiguous,
+                PublishError::Failed(error) => storage_error(error),
+                _ => StorageError::Unavailable,
+            })?;
         Ok(())
     }
 }

@@ -65,7 +65,9 @@ where
                 .max_decoding_message_size(state.limits.max_body_bytes),
         );
     }
-    router.layer(from_fn_with_state(state, bounded::<R, I, P, T, M>))
+    router
+        .layer(from_fn_with_state(state, bounded::<R, I, P, T, M>))
+        .layer(axum::middleware::from_fn(super::self_trace::request))
 }
 
 async fn bounded<R, I, P, T, M>(
@@ -103,11 +105,12 @@ where
                 (id.to_string() == value).then_some(SinkId(id))
             })
             .ok_or_else(|| Status::invalid_argument("one canonical x-o11y-sink-id is required"))?;
-        let sink = state
-            .authenticator
-            .authenticate_sink(sink_id, token)
-            .await
-            .map_err(admission)?;
+        let sink = o11y_telemetry::self_trace::stage(
+            "o11y.logs.authorization",
+            state.authenticator.authenticate_sink(sink_id, token),
+        )
+        .await
+        .map_err(admission)?;
         if !sink
             .snapshot()
             .destinations
@@ -121,10 +124,11 @@ where
             Some(sink.snapshot().reference.id.clone()),
         )
         .map_err(|_| Status::unavailable("intake temporarily overloaded"))?;
-        let _scope_permit = state
-            .admission
-            .try_acquire(key.clone())
-            .map_err(|_| Status::unavailable("intake temporarily overloaded"))?;
+        let _scope_permit = o11y_telemetry::self_trace::stage("o11y.logs.admission", async {
+            state.admission.try_acquire(key.clone())
+        })
+        .await
+        .map_err(|_| Status::unavailable("intake temporarily overloaded"))?;
         // Only this authenticated middleware supplies the checked immutable revision.
         // Keep the scope permit in this future through tonic decoding and awaited publication.
         parts.extensions.insert(sink);

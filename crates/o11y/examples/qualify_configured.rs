@@ -191,6 +191,7 @@ fn error_status<E>(error: CallError<E>) -> Option<u16> {
     }
 }
 async fn qualify() -> Result<(), &'static str> {
+    let _self_tracing = o11y::self_trace::SelfTracing::from_env()?;
     let args = env::args().skip(1).collect::<Vec<_>>();
     if args.len() != 6 {
         return Err(

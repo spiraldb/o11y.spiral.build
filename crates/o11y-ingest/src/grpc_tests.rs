@@ -8,7 +8,7 @@ use o11y_telemetry::otlp::collector::trace::v1::{
 use tonic::Request as GrpcRequest;
 use tonic::transport::Channel;
 
-pub(super) struct Server(tokio::task::JoinHandle<()>);
+pub(super) struct Server(pub(super) tokio::task::JoinHandle<()>);
 impl Drop for Server {
     fn drop(&mut self) {
         self.0.abort();

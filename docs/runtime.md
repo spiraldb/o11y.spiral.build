@@ -282,3 +282,8 @@ Interactive delegated clients keep their own authenticator transport and origina
 credentials. Transport failures retain the normal opaque startup/publication errors and never
 fall back to a default client or a broader identity. No fault switch or extra environment
 setting is introduced into the product runtime.
+
+## Application diagnostics
+
+[Opt-in self tracing](self-tracing.md) exports bounded asynchronous OTLP diagnostics
+through a dedicated stock Collector, with trace-intake feedback suppression.
