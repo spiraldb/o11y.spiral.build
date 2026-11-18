@@ -555,6 +555,14 @@ async fn self_traces_propagate_logs_and_suppress_trace_intake_downstream() {
         .find(|span| span.name == "o11y.logs.request")
         .unwrap();
     assert_eq!(root.parent_span_id.to_string(), "0202020202020202");
+    assert!(
+        root.attributes
+            .iter()
+            .any(
+                |attribute| attribute.key.as_str() == "http.response.status_code"
+                    && attribute.value == opentelemetry::Value::I64(200)
+            )
+    );
     for span in &spans {
         assert!(span.events.is_empty());
         assert!(span.links.is_empty());

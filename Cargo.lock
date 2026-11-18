@@ -1922,6 +1922,7 @@ dependencies = [
  "tonic",
  "tonic-types",
  "tower",
+ "tower-http",
  "tracing",
  "tracing-opentelemetry",
  "uuid",
@@ -3409,6 +3410,7 @@ dependencies = [
  "tower",
  "tower-layer",
  "tower-service",
+ "tracing",
  "url",
 ]
 

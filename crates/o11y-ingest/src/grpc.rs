@@ -66,9 +66,9 @@ where
                 .max_decoding_message_size(state.limits.max_body_bytes),
         );
     }
-    router
-        .layer(from_fn_with_state(state, bounded::<R, I, P, T, M>))
-        .layer(axum::middleware::from_fn(super::request_tracing::request))
+    super::request_tracing::trace_requests(
+        router.layer(from_fn_with_state(state, bounded::<R, I, P, T, M>)),
+    )
 }
 
 async fn bounded<R, I, P, T, M>(

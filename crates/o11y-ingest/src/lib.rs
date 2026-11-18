@@ -321,7 +321,7 @@ where
             post(export_metrics::<R, I, P, T, M>),
         );
     }
-    router
+    let router = router
         .fallback(|| async {
             failure(
                 StatusCode::NOT_FOUND,
@@ -331,8 +331,8 @@ where
         .method_not_allowed_fallback(|| async {
             failure(StatusCode::METHOD_NOT_ALLOWED, "method not supported")
         })
-        .with_state(state)
-        .layer(axum::middleware::from_fn(request_tracing::request))
+        .with_state(state);
+    request_tracing::trace_requests(router)
 }
 
 async fn export_traces<R, I, P, T, M>(

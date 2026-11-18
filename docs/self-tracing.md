@@ -7,7 +7,10 @@ Use the dedicated stock Collector receiver in
 [`deploy/collector/self-traces.yaml`](../deploy/collector/self-traces.yaml).
 This change prepares rollout configuration; it does not enable production tracing.
 
-Logs requests produce `o11y.logs.request` server spans for HTTP and gRPC. Child
+Logs requests use the ready-made `tower_http::trace::TraceLayer`, as Spiral does,
+to manage `o11y.logs.request` server spans for HTTP and gRPC, including response
+body polling. Small callbacks select fixed fields, extract the parent and record
+status; raw URI/header defaults are not used. Child
 stages measure authorization, scope admission, destination resolution, batch
 projection, branch/Table/schema resolution, column alignment, SDK acceptance and Catalog publication.
 The SDK acceptance span wraps native segment ingestion when configured; otherwise
@@ -28,7 +31,8 @@ unsampled incoming parent and samples new roots. No trace header is required.
 
 HTTP trace intake and gRPC `TraceService.Export` run with OTel suppression across
 every future poll, including authorization, decoding, SDK calls and publication.
-Metrics intake is suppressed too. A sampled incoming parent cannot re-enable these
+Metrics intake is suppressed too. A small outer suppression middleware wraps
+non-log routes before the ready tracing layer, which creates no span for them. A sampled incoming parent cannot re-enable these
 paths. The host uses ordinary `tracing` spans through a `tracing_opentelemetry` layer,
 following Spiral's existing pattern. Its dynamic per-layer filter exports only spans
 with the explicit `o11y::self_trace` target when OTel suppression is absent. It
