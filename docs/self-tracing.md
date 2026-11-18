@@ -4,7 +4,8 @@ Set `O11Y_SELF_TRACE_ENDPOINT=http://127.0.0.1:4318/v1/traces` to export traces 
 local stock Collector; unset it to disable. Requests use Tower TraceLayer and ordinary
 tracing spans for authorization, admission, destination, batch/schema work and SDK acceptance.
 Only fixed span names and numeric HTTP status are exported, never bodies, credentials or
-telemetry attributes. W3C traceparent/tracestate propagate normally; baggage is excluded.
+telemetry attributes. W3C traceparent/tracestate propagate; baggage is excluded. AlwaysOn sampling retains
+self traces even when an upstream parent is unsampled.
 Trace/metrics intake and downstream work are suppressed. The dynamic OTel layer excludes
 events and automatic client spans, including exporter diagnostics and outbound requests.
 
@@ -27,3 +28,9 @@ real dedicated Trace Table `c31a1e5e-381f-480e-b8ad-675ace24a935`: human SDK rea
 canary trace `764dace06995a1ca8bf41835213b5f9d`. The retained regression verifies actual
 request suppression/queue failure. This assembled proof does not qualify the deployed new
 backend or real log-storage stage timings. No serving traffic was changed during preparation.
+
+Changing the three deployment variables supports enable, pinned image/config/key rotation
+and disable on the next deployment, including a manual workflow run for the same source.
+Unset all three to remove the sidecar, its volumes and backend endpoint/dependency.
+Disable preserves the existing CPU billing policy; it does not guess the prior setting.
+Request status currently records HTTP status; gRPC trailer status is not inspected.

@@ -15,6 +15,7 @@ pub fn init() -> Result<Option<SdkTracerProvider>, &'static str> {
         .build()
         .map_err(|_| "could not initialize self tracing")?;
     let provider = SdkTracerProvider::builder()
+        .with_sampler(opentelemetry_sdk::trace::Sampler::AlwaysOn)
         .with_batch_exporter(exporter)
         .with_resource(Resource::builder_empty().with_service_name("o11y").build())
         .build();

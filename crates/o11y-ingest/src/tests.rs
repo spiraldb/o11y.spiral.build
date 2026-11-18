@@ -500,13 +500,14 @@ async fn self_tracing_is_bounded_and_does_not_trace_its_own_exports() {
     }
     let capture = Capture::default();
     let provider = SdkTracerProvider::builder()
+        .with_sampler(opentelemetry_sdk::trace::Sampler::AlwaysOn)
         .with_batch_exporter(capture.clone())
         .build();
     tracing::subscriber::set_global_default(o11y_telemetry::self_trace::subscriber(&provider))
         .unwrap();
     downstream_span();
     let fixture = Fixture::with_traces(Publisher::default(), IntakeLimits::default(), true).await;
-    let parent = "00-01010101010101010101010101010101-0202020202020202-01";
+    let parent = "00-01010101010101010101010101010101-0202020202020202-00";
     let sink = fixture.snapshot.reference.id.to_string();
     let mut request = fixture.request(payload());
     request

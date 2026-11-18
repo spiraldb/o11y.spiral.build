@@ -228,14 +228,23 @@ def recoverable_traffic(
     return None
 
 
-def normalize_tracing(config: Config, template: dict, containers: dict) -> None:
+def normalize_tracing(config: Config, template: dict, containers: dict, desired: bool) -> None:
     """Remove only the exact opt-in tracing delta before comparing all other runtime inputs."""
     collector = containers.pop("trace-collector", None)
+    if desired and bool(collector) != bool(config.collector_image):
+        raise ReleaseError("Collector presence must match the desired release")
     if collector is not None:
         collector.setdefault("resources", {}).setdefault("cpuIdle", False)
+        image = collector.get("image", "")
+        if not re.fullmatch(
+            re.escape(f"{config.region}-docker.pkg.dev/{config.project}/")
+            + r"[a-z0-9][a-z0-9._-]*/[a-z0-9][a-z0-9._/-]*@sha256:[a-f0-9]{64}",
+            image,
+        ) or (desired and image != config.collector_image):
+            raise ReleaseError("Collector image must match a pinned release reference")
         expected = {
             "name": "trace-collector",
-            "image": config.collector_image,
+            "image": image,
             "args": ["--config=/etc/o11y-traces/config.yaml"],
             "resources": {
                 "limits": {"cpu": "1", "memory": "256Mi"},
@@ -265,17 +274,21 @@ def normalize_tracing(config: Config, template: dict, containers: dict) -> None:
             ("/etc/o11y-traces-key", "collector.pem", config.collector_key),
         ):
             volume = volumes.pop(mounts[path])
-            secret, version = ref.split(":")
             source = volume.get("secret", {})
             items = source.get("items", [])
+            actual_ref = (
+                f"{source.get('secret', '')}:{items[0].get('version', '')}"
+                if len(items) == 1
+                else ""
+            )
             if (
                 set(volume) != {"name", "secret"}
-                or source.get("secret") != secret
+                or not re.fullmatch(r"o11y-self-traces-[a-z0-9-]+:[1-9][0-9]*", actual_ref)
+                or (desired and actual_ref != ref)
                 or set(source) - {"secret", "items", "defaultMode"}
                 or source.get("defaultMode", 292) not in (0, 292)
                 or len(items) != 1
                 or items[0].get("path") != filename
-                or items[0].get("version") != version
                 or set(items[0]) - {"path", "version", "mode"}
                 or items[0].get("mode", 292) not in (0, 292)
             ):
@@ -298,12 +311,13 @@ def normalize_tracing(config: Config, template: dict, containers: dict) -> None:
         resources = container.setdefault("resources", {})
         if collector is not None and resources.get("cpuIdle", False) is not False:
             raise ReleaseError("self tracing requires CPU outside requests")
-        resources.pop("cpuIdle", None)
+        if resources.get("cpuIdle") is False or (config.collector_image and not desired):
+            resources.pop("cpuIdle", None)
         if not resources:
             container.pop("resources")
 
 
-def runtime_config(config: Config, service: dict) -> dict:
+def runtime_config(config: Config, service: dict, *, desired: bool = False) -> dict:
     """Validate the prepared runtime and compare its inputs across image replacement."""
     template = copy.deepcopy(service["template"])
     containers = {container["name"]: container for container in template["containers"]}
@@ -316,10 +330,7 @@ def runtime_config(config: Config, service: dict) -> dict:
     }:
         raise ReleaseError("expected backend and web containers with an optional cloud-sql sidecar")
     backend, web = containers["backend"], containers["web"]
-    if config.collector_image:
-        normalize_tracing(config, template, containers)
-    elif "trace-collector" in containers:
-        raise ReleaseError("trace Collector release configuration is required")
+    normalize_tracing(config, template, containers, desired)
     if (cloud_sql := containers.get("cloud-sql")) is not None:
         image = cloud_sql.get("image")
         if (
@@ -442,12 +453,19 @@ class CloudRun:
         config = self.config
         backend_flags = []
         collector_flags = []
+        template = self.service(allow_failed=True)["template"]
+        backend = next(c for c in template["containers"] if c["name"] == "backend")
+        collector = next(
+            (c for c in template["containers"] if c["name"] == "trace-collector"), None
+        )
+        if collector and not config.collector_image:
+            dependencies = [d for d in backend.get("dependsOn", []) if d != "trace-collector"]
+            backend_flags = [
+                "--remove-env-vars=O11Y_SELF_TRACE_ENDPOINT",
+                "--depends-on=" + ",".join(dependencies),
+            ]
+            collector_flags = []
         if config.collector_image:
-            backend = next(
-                container
-                for container in self.service(allow_failed=True)["template"]["containers"]
-                if container["name"] == "backend"
-            )
             dependencies = sorted(set(backend.get("dependsOn", [])) | {"trace-collector"})
             backend_flags = [
                 "--update-env-vars=O11Y_SELF_TRACE_ENDPOINT=http://127.0.0.1:4318/v1/traces",
@@ -476,6 +494,14 @@ class CloudRun:
                 f"--revision-suffix={tag}",
                 f"--update-labels={RELEASE_SHA_LABEL}={config.sha}",
                 *(["--no-cpu-throttling"] if config.collector_image else []),
+                *(
+                    [
+                        "--remove-containers=trace-collector",
+                        "--remove-volume=" + ",".join(m["name"] for m in collector["volumeMounts"]),
+                    ]
+                    if collector and not config.collector_image
+                    else []
+                ),
                 "--container=backend",
                 f"--image={config.backend_image}",
                 *backend_flags,
@@ -545,8 +571,18 @@ def revision_source(config: Config, name: str, revision: dict) -> str:
     return sha
 
 
-def needs_release(config: Config, previous_sha: str) -> bool:
-    if previous_sha == config.sha:
+def tracing_matches(config: Config, revision: dict) -> bool:
+    template = copy.deepcopy(revision)
+    containers = {c["name"]: c for c in template["containers"]}
+    try:
+        normalize_tracing(config, template, containers, desired=True)
+        return True
+    except ReleaseError:
+        return False
+
+
+def needs_release(config: Config, previous_sha: str, *, config_changed: bool = False) -> bool:
+    if previous_sha == config.sha and not config_changed:
         smoke(config.origin)
         sys.stdout.write("The qualified source is already serving and passed origin smoke.\n")
         return False
@@ -707,8 +743,11 @@ def release(config: Config, cloud: CloudRun, *, reused_backend_revision: str = "
     previous_routes = routes(config, previous)
     previous_runtime = runtime_config(config, previous)
     previous_revision = serving(previous_routes)
+    serving_revision = cloud.revision(previous_revision)
     if not needs_release(
-        config, revision_source(config, previous_revision, cloud.revision(previous_revision))
+        config,
+        revision_source(config, previous_revision, serving_revision),
+        config_changed=not tracing_matches(config, serving_revision),
     ):
         return
 
@@ -751,7 +790,7 @@ def release(config: Config, cloud: CloudRun, *, reused_backend_revision: str = "
     tagged = [target for target in candidate["trafficStatuses"] if target.get("tag") == tag]
     if (
         candidate["uid"] != previous["uid"]
-        or runtime_config(config, candidate) != previous_runtime
+        or runtime_config(config, candidate, desired=True) != previous_runtime
         or tuple(route for route in candidate_routes if route.tag != tag) != previous_routes
         or len(tagged) != 1
         or tagged[0].get("percent", 0) != 0
@@ -856,7 +895,9 @@ def main() -> int:
             name = serving(routes(config, service))
             revision = cloud.revision(name)
             sha = revision_source(config, name, revision)
-            needed = needs_release(config, sha)
+            needed = needs_release(
+                config, sha, config_changed=not tracing_matches(config, revision)
+            )
             backend = (
                 reuse_backend(
                     config,
