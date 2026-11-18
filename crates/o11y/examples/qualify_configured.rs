@@ -461,12 +461,7 @@ async fn qualify() -> Result<(), &'static str> {
 }
 #[tokio::main]
 async fn main() {
-    let provider = o11y::self_trace::init().expect("self trace configuration");
-    let result = qualify().await;
-    if let Some(provider) = provider {
-        let _ = provider.shutdown_with_timeout(Duration::from_secs(3));
-    }
-    if let Err(error) = result {
+    if let Err(error) = qualify().await {
         eprintln!("configured runtime qualification failed: {error}");
         std::process::exit(1);
     }

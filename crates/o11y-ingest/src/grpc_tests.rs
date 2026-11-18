@@ -8,7 +8,7 @@ use o11y_telemetry::otlp::collector::trace::v1::{
 use tonic::Request as GrpcRequest;
 use tonic::transport::Channel;
 
-pub(super) struct Server(pub(super) tokio::task::JoinHandle<()>);
+pub(super) struct Server(tokio::task::JoinHandle<()>);
 impl Drop for Server {
     fn drop(&mut self) {
         self.0.abort();
@@ -17,13 +17,6 @@ impl Drop for Server {
 pub(super) async fn serve(router: Router) -> (Server, Channel) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = format!("http://{}", listener.local_addr().unwrap());
-    use tracing::instrument::WithSubscriber as _;
-    let dispatch = tracing::dispatcher::get_default(Clone::clone);
-    let router = router.layer(axum::middleware::from_fn(
-        move |request: axum::extract::Request, next: axum::middleware::Next| {
-            next.run(request).with_subscriber(dispatch.clone())
-        },
-    ));
     let server = Server(tokio::spawn(async move {
         axum::serve(listener, router).await.unwrap();
     }));

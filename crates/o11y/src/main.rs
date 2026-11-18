@@ -5,19 +5,6 @@ use tokio::net::TcpListener;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
-    let provider = o11y::self_trace::init()?;
-    let result = run().await;
-    if let Some(provider) = provider
-        && provider
-            .shutdown_with_timeout(std::time::Duration::from_secs(3))
-            .is_err()
-    {
-        eprintln!("self tracing shutdown incomplete");
-    }
-    result
-}
-
-async fn run() -> Result<(), Box<dyn Error + Send + Sync>> {
     let mut arguments = env::args_os().skip(1);
     if let Some(mode) = arguments.next() {
         match mode.to_str().filter(|_| arguments.next().is_none()) {
@@ -26,6 +13,7 @@ async fn run() -> Result<(), Box<dyn Error + Send + Sync>> {
         }
         return Ok(());
     }
+    let provider = o11y::self_trace::init()?;
     let bind = env::var("O11Y_BIND").unwrap_or_else(|_| "127.0.0.1:8080".to_owned());
     let router = o11y::runtime::configured_router()
         .await?
@@ -35,6 +23,9 @@ async fn run() -> Result<(), Box<dyn Error + Send + Sync>> {
     axum::serve(listener, router)
         .with_graceful_shutdown(shutdown())
         .await?;
+    if let Some(provider) = provider {
+        let _ = provider.shutdown_with_timeout(std::time::Duration::from_secs(3));
+    }
     Ok(())
 }
 

@@ -9,6 +9,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+opentelemetry-http = "=0.32.0"
 tower-http = { version = "0.6.11", default-features = false, features = ["trace"] }
 tracing-opentelemetry = { version = "=0.33.0", default-features = false }
 tracing = "0.1"
@@ -33,7 +34,6 @@ tonic = { version = "0.14", default-features = false, features = [
 uuid.workspace = true
 
 [dev-dependencies]
-opentelemetry-otlp = { version = "=0.32.0", default-features = false, features = ["trace", "http-proto", "reqwest-blocking-client"] }
 arrow-array = "59.2"
 o11y-storage = { path = "../o11y-storage" }
 serde = { workspace = true, features = ["derive"] }

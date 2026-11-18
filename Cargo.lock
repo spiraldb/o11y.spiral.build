@@ -1824,7 +1824,6 @@ dependencies = [
  "o11y-state",
  "o11y-storage",
  "o11y-telemetry",
- "opentelemetry",
  "opentelemetry-otlp",
  "opentelemetry_sdk",
  "parking_lot",
@@ -1908,7 +1907,7 @@ dependencies = [
  "o11y-storage",
  "o11y-telemetry",
  "opentelemetry",
- "opentelemetry-otlp",
+ "opentelemetry-http",
  "opentelemetry_sdk",
  "parking_lot",
  "prost",
@@ -2092,6 +2091,7 @@ dependencies = [
  "js-sys",
  "pin-project-lite",
  "thiserror",
+ "tracing",
 ]
 
 [[package]]

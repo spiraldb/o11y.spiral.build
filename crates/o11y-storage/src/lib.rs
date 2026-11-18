@@ -228,15 +228,12 @@ impl SpiralLogsWriter {
             .instrument(tracing::info_span!(target: "o11y::self_trace", "o11y.logs.schema"))
             .await
             .map_err(storage_error)?;
-        let batch = tracing::info_span!(target: "o11y::self_trace", "o11y.logs.align_columns")
-            .in_scope(|| {
-                project_resource_columns(
-                    writes.iter().map(|write| write.logs),
-                    batch,
-                    &target_schema,
-                    &self.resource_promotions,
-                )
-            })?;
+        let batch = project_resource_columns(
+            writes.iter().map(|write| write.logs),
+            batch,
+            &target_schema,
+            &self.resource_promotions,
+        )?;
         if let Some(ingest) = &self.ingest {
             let table = ingest.handle(&self.installation, table)?;
             table
@@ -248,26 +245,16 @@ impl SpiralLogsWriter {
                 .map_err(storage_error)?;
             return Ok(());
         }
-        let next = table
-            .append(batch)
-            .instrument(tracing::info_span!(target: "o11y::self_trace", "o11y.logs.sdk_acceptance"))
-            .await
-            .map_err(storage_error)?;
+        let next = table.append(batch).await.map_err(storage_error)?;
         let mut commit = head.commit();
         commit
             .update_table(&next)
             .map_err(|_| StorageError::Unavailable)?;
-        commit
-            .publish()
-            .instrument(
-                tracing::info_span!(target: "o11y::self_trace", "o11y.logs.catalog_publish"),
-            )
-            .await
-            .map_err(|error| match error {
-                PublishError::Unknown { .. } => StorageError::Ambiguous,
-                PublishError::Failed(error) => storage_error(error),
-                _ => StorageError::Unavailable,
-            })?;
+        commit.publish().await.map_err(|error| match error {
+            PublishError::Unknown { .. } => StorageError::Ambiguous,
+            PublishError::Failed(error) => storage_error(error),
+            _ => StorageError::Unavailable,
+        })?;
         Ok(())
     }
 }
