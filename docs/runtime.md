@@ -97,6 +97,18 @@ queue and retry limits apply.
    Keep the Automation running until already accepted segments are folded.
    Continue using a feature-3-compatible reader and writer after rollback.
 
+## Intake concurrency
+
+The process admits up to 256 concurrent OTLP requests globally, per installation and
+per sink. HTTP and gRPC share these limits across signals. A single sink can use the
+full request budget; the 257th simultaneous request receives a retryable response.
+The full-request deadline is 30 seconds and the message bound is 1 MiB.
+
+Set the hosting platform's request concurrency to 256 to expose this application limit.
+On Cloud Run, use `--concurrency=256`; automatic releases preserve the service setting.
+These are admission bounds. Measure CPU, memory, latency and exporter drops under the
+actual workload when choosing the instance count and resource limits.
+
 ## Input byte-rate policy
 
 Intake defaults to 32 MiB/s globally, 8 MiB/s per verified installation and 4 MiB/s per
@@ -187,9 +199,9 @@ Scandal owns native query admission in the shared cell. The local Prometheus eva
 separately admits two jobs per process and one per installation and sink. It holds each
 slot through child reaping and returns `Unavailable` when full.
 OTLP keeps its own
-16-request/30-second/1-MiB limits and protobuf failures. HTTP and gRPC intake share the
-pre-authentication semaphore and full-request deadlines, then a 16 total / 8 per installation /
-4 per sink gate after exact producer, installation and enabled-signal checks, before body
+256-request/30-second/1-MiB limits and protobuf failures. HTTP and gRPC intake share the
+pre-authentication semaphore and full-request deadlines, then a 256 total / 256 per installation /
+256 per sink gate after exact producer, installation and enabled-signal checks, before body
 buffering or protobuf decoding. These permits cover the intake's durable acceptance step.
 Scope pressure
 returns retryable HTTP 503 / gRPC Unavailable; the pre-authentication HTTP overload remains 429. Standard gRPC

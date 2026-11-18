@@ -55,13 +55,14 @@ See the [canary runtime configuration](runtime.md#buffered-logs-canary).
 
 ## Bounds and outcomes
 
-Defaults are a 1 MiB body, 16 global front-door requests and a 30-second full-request
+Defaults are a 1 MiB body, 256 global front-door requests and a 30-second full-request
 deadline. The existing pre-auth global semaphore is shared across protocols and signals.
 A second, shared post-auth gate bounds body decoding/normalization and awaited publication:
-16 global, 8 per verified installation and 4 per verified sink. For custom global `N`,
+256 global, 256 per verified installation and 256 per verified sink. A single sink can
+use the full default request budget. For custom global `N`,
 `IntakeLimits::new` defaults installation capacity to `ceil(N/2)` and sink capacity to
-`ceil(installation/2)`. At `N >= 2` a single verified installation cannot occupy all
-post-auth capacity. `with_scope_limits(per_installation, per_sink)` accepts positive caps
+`ceil(installation/2)`. These constructor-derived caps reserve capacity for other
+installations at `N >= 2`. `with_scope_limits(per_installation, per_sink)` accepts positive caps
 ordered sink <= installation <= global; `None` disables only the sink dimension.
 
 A shared token-bucket gate also bounds fully buffered input attempts: 32 MiB/s globally,

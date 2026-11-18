@@ -60,7 +60,9 @@ control and ingestion routes. Keep the Cloud Run default URL enabled for tag pro
 [runtime secrets](https://docs.cloud.google.com/run/docs/configuring/services/secrets).
 
 Set an explicit Cloud Run instance limit for the pilot. Each backend instance defaults to
-four PostgreSQL connections and permits 16 simultaneous OTLP requests. Leave database
+four PostgreSQL connections and permits 256 simultaneous OTLP requests, including up to
+256 for one installation or sink. Set Cloud Run request concurrency to 256 with
+`--concurrency=256`; automatic releases preserve it. Leave database
 capacity for both the serving and staged revisions, as well as administration. The
 [runtime reference](../../docs/runtime.md) describes the other limits and worker settings.
 
