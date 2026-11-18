@@ -42,13 +42,15 @@ pub use traces_query::*;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use arrow_array::RecordBatch;
+use arrow_schema::SchemaRef;
 use o11y_model::{
     InstallationScope, ResourceStringPromotion, Signal, SinkSnapshot, TableId,
     validate_resource_string_promotions,
 };
 use o11y_telemetry::Logs;
 use spiral::api::scandal::objects::ScandalError;
-use spiral::{Error as SdkError, Project, PublishError, Table};
+use spiral::{BranchHead, Error as SdkError, Project, PublishError, Table};
 use spiral_contract::call::CallError;
 
 /// Opaque failures safe for an intake adapter to map without logging upstream payloads.
@@ -64,18 +66,29 @@ pub enum StorageError {
     Ambiguous,
 }
 
-/// One main-branch Table with an operator-configured fold. Keep its SDK writer across
-/// requests to the same immutable version under the same installation authority.
+/// One main-branch Table with an operator-configured fold. It holds the Table it resolved and
+/// that Table's schema across requests under one installation authority, so a segment write
+/// costs only the SDK's storage binding and the write itself.
 pub struct LogsIngestTable {
     id: TableId,
-    handle: std::sync::Mutex<Option<(InstallationScope, Table)>>,
+    held: std::sync::Mutex<Option<HeldTable>>,
+}
+
+/// A resolved ingest Table, its schema and the installation that resolved it. A stale entry is
+/// resolved again before the next write, keeping the SDK handle while the identity is the same
+/// so a failed segment is retried under its writer and number.
+struct HeldTable {
+    installation: InstallationScope,
+    table: Table,
+    schema: SchemaRef,
+    is_stale: bool,
 }
 
 impl LogsIngestTable {
     pub fn new(id: TableId) -> Self {
         Self {
             id,
-            handle: Default::default(),
+            held: Default::default(),
         }
     }
 
@@ -83,20 +96,54 @@ impl LogsIngestTable {
         self.id == *id && branch == "main"
     }
 
-    fn handle(
+    fn lock(&self) -> Result<std::sync::MutexGuard<'_, Option<HeldTable>>, StorageError> {
+        self.held.lock().map_err(|_| StorageError::Unavailable)
+    }
+
+    /// The fresh Table and schema held for `installation`, if any.
+    fn fresh(
+        &self,
+        installation: &InstallationScope,
+    ) -> Result<Option<(Table, SchemaRef)>, StorageError> {
+        Ok(self.lock()?.as_ref().and_then(|held| {
+            (!held.is_stale && held.installation == *installation)
+                .then(|| (held.table.clone(), Arc::clone(&held.schema)))
+        }))
+    }
+
+    /// Hold `table` and `schema` as resolved for `installation`, keeping the held SDK handle
+    /// when it names the same version.
+    fn hold(
         &self,
         installation: &InstallationScope,
         table: Table,
+        schema: SchemaRef,
     ) -> Result<Table, StorageError> {
-        let mut cached = self.handle.lock().map_err(|_| StorageError::Unavailable)?;
-        if let Some((scope, previous)) = cached.as_ref()
-            && scope == installation
-            && previous.identity() == table.identity()
-        {
-            return Ok(previous.clone());
-        }
-        *cached = Some((installation.clone(), table.clone()));
+        let mut held = self.lock()?;
+        let table = match held.take() {
+            Some(previous)
+                if previous.installation == *installation
+                    && previous.table.identity() == table.identity() =>
+            {
+                previous.table
+            }
+            _ => table,
+        };
+        *held = Some(HeldTable {
+            installation: installation.clone(),
+            table: table.clone(),
+            schema,
+            is_stale: false,
+        });
         Ok(table)
+    }
+
+    /// Resolve the Table and its schema again before the next write.
+    fn mark_stale(&self) -> Result<(), StorageError> {
+        if let Some(held) = self.lock()?.as_mut() {
+            held.is_stale = true;
+        }
+        Ok(())
     }
 }
 
@@ -104,7 +151,8 @@ impl LogsIngestTable {
 ///
 /// The trusted host resolves real Project/branch/path ownership with public APIs and current
 /// installation credentials. No caller-provided Project ID is trusted beside a Table ID.
-/// The writer reopens the branch/path and verifies the stable Table ID on every publish.
+/// The writer reopens the branch/path and verifies the stable Table ID on every Catalog
+/// publication, and when an ingest Table is first resolved or resolved again after a failure.
 /// Configure the Project's client with remote ScanDAL and renewable installation credentials;
 /// this adapter never initializes an embedded runtime or desktop disk cache.
 pub struct SpiralLogsWriter {
@@ -207,27 +255,12 @@ impl SpiralLogsWriter {
         if batch.num_rows() == 0 {
             return Ok(());
         }
-        let head = self
-            .project
-            .branch(&self.branch)
-            .await
-            .map_err(storage_error)?;
-        let table = head.table(&self.path).await.map_err(storage_error)?;
-        if table.identity().resource_id != self.table_id.0 {
-            return Err(StorageError::NotFound);
-        }
-        let target_schema = table.schema().await.map_err(storage_error)?;
-        let batch = project_resource_columns(
-            writes.iter().map(|write| write.logs),
-            batch,
-            &target_schema,
-            &self.resource_promotions,
-        )?;
         if let Some(ingest) = &self.ingest {
-            let table = ingest.handle(&self.installation, table)?;
-            table.ingest(batch).await.map_err(storage_error)?;
-            return Ok(());
+            return self.ingest_batch(ingest, writes, batch).await;
         }
+        let (head, table) = self.resolve().await?;
+        let target_schema = table.schema().await.map_err(storage_error)?;
+        let batch = self.project_resources(writes, batch, &target_schema)?;
         let next = table.append(batch).await.map_err(storage_error)?;
         let mut commit = head.commit();
         commit
@@ -239,6 +272,64 @@ impl SpiralLogsWriter {
             _ => StorageError::Unavailable,
         })?;
         Ok(())
+    }
+
+    /// Store `batch` as a segment of the held ingest Table, resolving the Table and its schema
+    /// first when none is held. A failed write may come from a stale Table or schema, so the
+    /// next write resolves them again.
+    async fn ingest_batch(
+        &self,
+        ingest: &LogsIngestTable,
+        writes: &[LogWrite<'_>],
+        batch: RecordBatch,
+    ) -> Result<(), StorageError> {
+        let (table, schema) = match ingest.fresh(&self.installation)? {
+            Some(held) => held,
+            None => {
+                let (_, table) = self.resolve().await?;
+                let schema = table.schema().await.map_err(storage_error)?;
+                let table = ingest.hold(&self.installation, table, Arc::clone(&schema))?;
+                (table, schema)
+            }
+        };
+        let written = async {
+            let batch = self.project_resources(writes, batch, &schema)?;
+            table.ingest(batch).await.map_err(storage_error)?;
+            Ok(())
+        }
+        .await;
+        if written.is_err() {
+            ingest.mark_stale()?;
+        }
+        written
+    }
+
+    /// The branch head and this writer's Table on it, once its stable ID matches the target.
+    async fn resolve(&self) -> Result<(BranchHead, Table), StorageError> {
+        let head = self
+            .project
+            .branch(&self.branch)
+            .await
+            .map_err(storage_error)?;
+        let table = head.table(&self.path).await.map_err(storage_error)?;
+        if table.identity().resource_id != self.table_id.0 {
+            return Err(StorageError::NotFound);
+        }
+        Ok((head, table))
+    }
+
+    fn project_resources(
+        &self,
+        writes: &[LogWrite<'_>],
+        batch: RecordBatch,
+        schema: &SchemaRef,
+    ) -> Result<RecordBatch, StorageError> {
+        project_resource_columns(
+            writes.iter().map(|write| write.logs),
+            batch,
+            schema,
+            &self.resource_promotions,
+        )
     }
 }
 
