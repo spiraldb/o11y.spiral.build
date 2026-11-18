@@ -110,9 +110,10 @@ export function Documentation({ brand }: { brand: ReactNode }) {
           <ol>
             <li>
               In <strong>Settings</strong>, open <strong>Collector</strong>.
-              In Spiral, configure the producer Workload for the exact HTTPS
-              audience displayed there. Add its <code>work_</code> ID to the
-              sink's <strong>Producer Workload ID</strong> field and save settings.
+              Add the producer Workload's <code>work_</code> ID to the sink's
+              {" "}<strong>Producer Workload ID</strong> field and save settings.
+              The Workload's Organization's app access must admit this application;
+              the Workload needs no audience setting of its own.
             </li>
             <li>
               Generate an RSA key in PEM format and register its public half
@@ -249,11 +250,12 @@ export function Documentation({ brand }: { brand: ReactNode }) {
             <dd>
               The operator needs to configure the deployment's public HTTPS
               ingest address. Sign-in and exploration can continue over local
-              HTTP, but that address cannot be used as the producer audience.
+              HTTP, but Collectors cannot send to that address.
             </dd>
             <dt>The Collector reports unauthorized exports</dt>
             <dd>
-              Check the exact application audience, allowed Workload ID, registered
+              Check that the configuration's <code>resource</code> is the
+              application audience from Collector setup. Check the allowed Workload ID, registered
               key ID and private key mount. Review the Collector's token
               exchange errors. An invalid credential can cause a permanent
               export rejection, and fixing it does not replay data the

@@ -34,14 +34,21 @@ Optional endpoint variables default to:
 | Variable | Default |
 | --- | --- |
 | `O11Y_PLATFORM_API_URL` | `https://api.spiraldb.dev` |
+| `O11Y_APP_AUDIENCE` | `<O11Y_PLATFORM_API_URL>/apps/<O11Y_APP_CLIENT_ID>` |
 | `O11Y_PLATFORM_RESOURCE_URL` | The configured platform API URL |
 | `O11Y_PLATFORM_AUTH_URL` | `https://auth.spiraldb.com` |
 | `O11Y_SCANDAL_URL` | `https://scandal.spiraldb.dev` |
 
 Endpoint URLs must use HTTPS, or HTTP on loopback for explicit local service tests.
-The public audience is always a canonical HTTPS origin with no path, credentials,
+Spiral assigns every app the audience `<stack API>/apps/<app_id>`
+([ADR 083](https://github.com/spiraldb/spiraldb/blob/develop/book/src/adrs/083-spiral-assigns-app-audiences.md));
+for the hosted o11y app that is `https://api.spiraldb.dev/apps/client_13lvvtewOAzy`. Producer
+tokens must name exactly that audience or, for Collectors configured before it, the public
+origin. Set `O11Y_APP_AUDIENCE` only when the stack's API URL differs from
+`O11Y_PLATFORM_API_URL`, and set the web build's `VITE_O11Y_APP_AUDIENCE` to the same value.
+The public origin is always a canonical HTTPS origin with no path, credentials,
 query, fragment or trailing slash. An HTTP server may sit behind its TLS reverse
-proxy; the configured origin, not an untrusted Host header, defines the application audience.
+proxy; the configured values, not an untrusted Host header, define the accepted audiences.
 Optional `O11Y_PROMETHEUS_WORKER` enables bounded reference metric evaluation with an
 absolute executable path; it has no default. See [evaluation configuration and semantics](metrics-evaluation.md).
 The separate `o11y rules-worker` process requires that setting and complete runtime configuration;
@@ -206,7 +213,7 @@ buffering or protobuf decoding. These permits cover the intake's durable accepta
 Scope pressure
 returns retryable HTTP 503 / gRPC Unavailable; the pre-authentication HTTP overload remains 429. Standard gRPC
 method paths select the sink with one canonical UUID in `x-o11y-sink-id` metadata;
-Authorization carries an exact application-origin token. The selected sink
+Authorization carries a token for exactly one accepted application audience. The selected sink
 independently requires its current allowed Workload and matching installation/Organization.
 The listener/proxy must support HTTP/2 (h2c on local loopback or TLS/ALPN publicly);
 HTTP/protobuf uses `/sinks/{id}/v1/logs`, `/sinks/{id}/v1/traces` and
@@ -247,7 +254,7 @@ This is an explicit live test, not a startup action. It checks the active exact
 installation and actual Table identity/owning Project, then creates only the
 fixture's local sink configuration using the committed PostgreSQL state adapter.
 An existing identical configuration is reused; a different one is never overwritten.
-It obtains a renewable producer credential for the canonical HTTPS application audience,
+It obtains a renewable producer credential for the canonical HTTPS application origin,
 sends one current-time synthetic OTLP log, requires a complete official success
 response, and independently reopens the same Table using a renewable installation
 client. The native exact-marker predicate runs before the three-row limit; typed

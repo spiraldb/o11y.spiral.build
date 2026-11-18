@@ -201,6 +201,7 @@ export function SinkSettings({
             runtime={runtime}
             origin={runtime.config.o11yOrigin}
             authUrl={runtime.config.authUrl}
+            appAudience={runtime.config.appAudience}
           />
         ) : current.id === "columns" ? (
           <LogResourceColumns
@@ -424,7 +425,12 @@ function GeneralSettings({
   );
 }
 
-export function collectorConfig(sink: Sink, sinkUrl: string, tokenUrl: string) {
+export function collectorConfig(
+  sink: Sink,
+  sinkUrl: string,
+  tokenUrl: string,
+  appAudience: string,
+) {
   const producer =
     sink.allowedProducerIds.length === 1 ? sink.allowedProducerIds[0] : undefined;
   return `extensions:
@@ -437,7 +443,7 @@ export function collectorConfig(sink: Sink, sinkUrl: string, tokenUrl: string) {
     audience: ${JSON.stringify(tokenUrl)}
     expiry_buffer: 10s
     endpoint_params:
-      resource: [${JSON.stringify(new URL(sinkUrl).origin)}]
+      resource: [${JSON.stringify(appAudience)}]
 receivers:
   otlp:
     protocols:
@@ -483,11 +489,13 @@ function CollectorSetup({
   runtime,
   origin,
   authUrl,
+  appAudience,
 }: {
   sink: Sink;
   runtime: BrowserRuntime;
   origin: string;
   authUrl: string;
+  appAudience: string;
 }) {
   const [tab, setTab] = useState<ConfigTab>("yaml");
   if (!origin.startsWith("https://")) {
@@ -512,7 +520,7 @@ function CollectorSetup({
     ...(sink.traces ? ["traces"] : []),
     ...(sink.metrics ? ["metrics"] : []),
   ];
-  const config = collectorConfig(sink, sinkUrl, tokenUrl);
+  const config = collectorConfig(sink, sinkUrl, tokenUrl, appAudience);
   const keygen = `openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out collector.pem
 openssl pkey -in collector.pem -pubout -out collector.pub`;
   const workloadEnv = producer ? "" : "\n  -e SPIRAL_WORKLOAD_ID=<allowed Workload ID> \\";
@@ -569,11 +577,6 @@ kubectl create configmap spiral-collector-config \\
               .
             </p>
           )}
-          <p>On that Workload in Spiral, add this application's audience:</p>
-          <div className="setup-value">
-            <code>{origin}</code>
-            <CopyButton text={origin} label="Copy audience" />
-          </div>
         </li>
         <li>
           <h4>Register a key</h4>
@@ -809,7 +812,7 @@ function ArrivalRow({
             : result.isError
               ? `Could not check: ${errorMessage(result.error)}`
               : expired
-                ? "No data after 10 minutes. Check the Collector logs, the Workload audience and key ID, and that this sink allows the Workload."
+                ? "No data after 10 minutes. Check the Collector logs, the Workload key ID, and that this sink allows the Workload."
                 : `Waiting for the first record…${hint ? ` ${hint}` : ""}`}
       </span>
       {found ? (

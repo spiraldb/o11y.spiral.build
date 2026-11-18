@@ -10,7 +10,10 @@ The library requires an explicit SDK verifier and state providers. It performs
 no ambient credential discovery, queue append or storage write.
 
 Configure a canonical HTTPS origin such as `https://o11y.example` and construct
-the SDK verifier for that same origin. The only accepted audience is exactly `https://o11y.example`. HTTP routes select
+the SDK verifier for that same origin. `with_app_audience` adds a second SDK verifier for the
+audience Spiral assigns the app, such as `https://api.example/apps/client_o11y`. A token must
+name exactly one audience, and it must be one of those two. The origin remains accepted for
+Collectors configured before Spiral assigned app audiences. HTTP routes select
 the sink; standard gRPC methods require one canonical UUID in `x-o11y-sink-id`.
 Routing never grants authority: each selected sink independently checks the Workload allowlist. Descendants,
 extra audiences, query strings, fragments and trailing slashes fail. The SDK

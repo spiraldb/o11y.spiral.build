@@ -24,6 +24,9 @@ use wiremock::{
     matchers::{header, method, path},
 };
 
+/// The audience Spiral assigns the app: `<stack API>/apps/<app_id>`.
+const APP_AUDIENCE: &str = "https://api.example/apps/client_o11y";
+
 #[derive(Clone)]
 struct Repository(Arc<Mutex<CurrentSink>>);
 impl SinkRepository for Repository {
@@ -108,12 +111,19 @@ impl Fixture {
             "https://o11y.example",
             Url::parse(&server.uri()).unwrap(),
         );
+        let assigned = AppTokenVerifier::new(
+            reqwest::Client::new(),
+            APP_AUDIENCE,
+            Url::parse(&server.uri()).unwrap(),
+        );
         let auth = ProducerAuthenticator::new(
             "https://o11y.example",
             verifier,
             repo.clone(),
             installation.clone(),
         )
+        .unwrap()
+        .with_app_audience(assigned)
         .unwrap();
         Self {
             server,
@@ -228,6 +238,97 @@ async fn exact_audience_identity_and_strict_expiry() {
         f.auth.authenticate(f.sink.clone(), &token).await,
         Err(AdmissionError::Unauthorized)
     );
+}
+
+#[tokio::test]
+async fn assigned_app_audience_or_legacy_origin_but_only_one() {
+    let f = Fixture::new().await;
+    for audience in [
+        json!(APP_AUDIENCE),
+        json!([APP_AUDIENCE]),
+        json!("https://o11y.example"),
+    ] {
+        let mut claims = f.claims();
+        claims["aud"] = audience;
+        f.check(&claims).await.unwrap();
+    }
+    for invalid in [
+        json!("https://api.example/apps/client_other"),
+        json!("https://other.example/apps/client_o11y"),
+        json!("https://api.example/apps/client_o11y/mcp"),
+        json!(format!("{APP_AUDIENCE}/")),
+        json!(format!("{APP_AUDIENCE}?query=1")),
+        json!("https://api.example"),
+        json!([APP_AUDIENCE, "https://o11y.example"]),
+        json!([APP_AUDIENCE, "https://api.example/apps/client_other"]),
+    ] {
+        let mut claims = f.claims();
+        claims["aud"] = invalid;
+        assert_eq!(f.check(&claims).await, Err(AdmissionError::Unauthorized));
+    }
+    // Every other check still applies to the assigned audience.
+    let mut claims = f.claims();
+    claims["aud"] = json!(APP_AUDIENCE);
+    claims["sub"] = json!("work_other");
+    claims["client_id"] = json!("work_other");
+    assert_eq!(f.check(&claims).await, Err(AdmissionError::NotFound));
+    claims["sub"] = json!("user_fixture");
+    claims["client_id"] = json!("user_fixture");
+    assert_eq!(f.check(&claims).await, Err(AdmissionError::Unauthorized));
+}
+
+#[test]
+fn assigned_app_audience_must_be_an_exact_app_url() {
+    let verifier = |audience: &str| {
+        AppTokenVerifier::new(
+            reqwest::Client::new(),
+            audience,
+            Url::parse("https://auth.example").unwrap(),
+        )
+    };
+    let installation = Installation(Arc::new(Mutex::new(Err(AdmissionError::NotFound))));
+    let repository = Repository(Arc::new(Mutex::new(CurrentSink {
+        lifecycle: SinkLifecycle::Deleted,
+        snapshot: SinkSnapshot {
+            version: ContractVersion::V1,
+            reference: SinkReference {
+                id: SinkId(Uuid::new_v4()),
+                revision: SinkRevision(1u64.into()),
+            },
+            installation: InstallationScope {
+                organization_id: OrgId::from("org_fixture"),
+                installation_id: ClientId::from("inst_fixture"),
+            },
+            allowed_producer_ids: vec![],
+            destinations: vec![],
+        },
+    })));
+    let base = || {
+        ProducerAuthenticator::new(
+            "https://o11y.example",
+            verifier("https://o11y.example"),
+            repository.clone(),
+            installation.clone(),
+        )
+        .unwrap()
+    };
+    base().with_app_audience(verifier(APP_AUDIENCE)).unwrap();
+    for invalid in [
+        "https://o11y.example",
+        "https://api.example",
+        "https://api.example/apps/",
+        "https://api.example/apps/client_o11y/",
+        "https://api.example/apps/client_o11y/mcp",
+        "https://api.example/apps/client_o11y?x=1",
+        "https://user@api.example/apps/client_o11y",
+        "ftp://api.example/apps/client_o11y",
+        "not a url",
+    ] {
+        assert!(
+            base().with_app_audience(verifier(invalid)).is_err(),
+            "{invalid}"
+        );
+    }
 }
 
 #[tokio::test]
