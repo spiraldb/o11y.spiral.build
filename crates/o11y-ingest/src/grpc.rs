@@ -68,7 +68,7 @@ where
     }
     router
         .layer(from_fn_with_state(state, bounded::<R, I, P, T, M>))
-        .layer(axum::middleware::from_fn(super::self_trace::request))
+        .layer(axum::middleware::from_fn(super::request_tracing::request))
 }
 
 async fn bounded<R, I, P, T, M>(

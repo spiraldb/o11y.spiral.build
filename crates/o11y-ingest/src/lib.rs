@@ -31,7 +31,7 @@ use tonic_types::pb::Status;
 use uuid::Uuid;
 
 mod grpc;
-mod self_trace;
+mod request_tracing;
 
 /// Publication failure without credential-bearing platform error text.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
@@ -332,7 +332,7 @@ where
             failure(StatusCode::METHOD_NOT_ALLOWED, "method not supported")
         })
         .with_state(state)
-        .layer(axum::middleware::from_fn(self_trace::request))
+        .layer(axum::middleware::from_fn(request_tracing::request))
 }
 
 async fn export_traces<R, I, P, T, M>(
