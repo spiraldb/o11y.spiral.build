@@ -184,7 +184,9 @@ impl IntakeLimits {
 }
 impl Default for IntakeLimits {
     fn default() -> Self {
-        Self::new(1024 * 1024, 16, Duration::from_secs(30)).expect("static intake limits")
+        Self::new(1024 * 1024, 256, Duration::from_secs(30))
+            .and_then(|limits| limits.with_scope_limits(256, Some(256)))
+            .expect("static intake limits")
     }
 }
 

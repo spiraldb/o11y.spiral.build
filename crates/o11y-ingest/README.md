@@ -34,11 +34,12 @@ support HTTP/2 for gRPC and enforce TLS, raw connection/header limits and
 header-read timeouts. Local generated-client tests use HTTP/2 on loopback.
 The library does not implement TLS or provision identities.
 
-All composed protocols share the configured concurrent-request bound (default 16),
+All composed protocols share the configured concurrent-request bound (default 256),
 message byte bound (default 1 MiB) and full request deadline (default 30 seconds).
 After exact producer, current installation and enabled-signal checks, another shared gate
-admits at most 16 normalized requests, 8 per installation and 4 per sink by default, before
-body buffering or decoding. Custom concurrency bounds derive scope caps by successive
+admits at most 256 normalized requests globally, per installation and per sink by default,
+before body buffering or decoding. A single sink can use the full default request budget.
+Custom concurrency bounds derive scope caps by successive
 ceiling-halves; `IntakeLimits::with_scope_limits` validates explicit positive ordered caps.
 Permits cover synchronous publication. Overflow is rejected immediately without a queue.
 These are process-local concurrency bounds, not distributed quotas or fairness guarantees.
