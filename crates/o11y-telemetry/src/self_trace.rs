@@ -1,21 +1,28 @@
-//! Explicit, bounded-cardinality application spans. No events or diagnostic log bridge.
+//! A trace-only subscriber for explicitly authored application diagnostic spans.
 use opentelemetry::{
-    Context, global,
-    trace::{FutureExt, TraceContextExt, Tracer},
+    Context,
+    trace::{FutureExt, TracerProvider},
 };
+use opentelemetry_sdk::trace::SdkTracerProvider;
 use std::future::Future;
+use tracing_subscriber::{Layer, layer::SubscriberExt};
 
-/// Run one stage with the current request as parent, ending even on cancellation.
-pub async fn stage<T>(name: &'static str, future: impl Future<Output = T>) -> T {
-    let context = Context::current();
-    if context.is_telemetry_suppressed() || !context.has_active_span() {
-        return future.await;
-    }
-    let span = global::tracer("o11y.intake").start_with_context(name, &context);
-    let context = context.with_span(span);
-    let result = future.with_context(context.clone()).await;
-    context.span().end();
-    result
+/// Share the production layer with local request/Collector qualification.
+pub fn subscriber(provider: &SdkTracerProvider) -> impl tracing::Subscriber + Send + Sync + use<> {
+    tracing_subscriber::registry().with(
+        tracing_opentelemetry::layer()
+            .with_tracer(provider.tracer("o11y.intake"))
+            .with_location(false)
+            .with_threads(false)
+            .with_filter(tracing_subscriber::filter::dynamic_filter_fn(
+                |metadata, _| {
+                    // Dynamic interest is essential: the same callsite can run inside trace intake.
+                    metadata.is_span()
+                        && metadata.target() == "o11y::self_trace"
+                        && !Context::is_current_telemetry_suppressed()
+                },
+            )),
+    )
 }
 
 /// Suppression applies on every poll, including all awaited downstream work.

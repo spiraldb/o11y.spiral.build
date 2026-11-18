@@ -191,7 +191,6 @@ fn error_status<E>(error: CallError<E>) -> Option<u16> {
     }
 }
 async fn qualify() -> Result<(), &'static str> {
-    let _self_tracing = o11y::self_trace::SelfTracing::from_env()?;
     let args = env::args().skip(1).collect::<Vec<_>>();
     if args.len() != 6 {
         return Err(
@@ -462,7 +461,12 @@ async fn qualify() -> Result<(), &'static str> {
 }
 #[tokio::main]
 async fn main() {
-    if let Err(error) = qualify().await {
+    let provider = o11y::self_trace::init().expect("self trace configuration");
+    let result = qualify().await;
+    if let Some(provider) = provider {
+        let _ = provider.shutdown_with_timeout(Duration::from_secs(3));
+    }
+    if let Err(error) = result {
         eprintln!("configured runtime qualification failed: {error}");
         std::process::exit(1);
     }

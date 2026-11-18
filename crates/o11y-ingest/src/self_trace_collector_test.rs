@@ -1,10 +1,10 @@
 //! Real stock Collector forwarding proof. The fixture publisher records acceptance only;
 //! it does not qualify Spiral storage durability or delegated resource provisioning.
 use super::*;
-use opentelemetry::global;
 use opentelemetry_otlp::WithExportConfig;
 use opentelemetry_sdk::trace::{BatchConfigBuilder, BatchSpanProcessor, SdkTracerProvider};
 use std::process::Command;
+use tracing::instrument::WithSubscriber as _;
 
 struct Collector {
     name: String,
@@ -26,7 +26,16 @@ async fn collector_loopback_has_no_second_generation() {
     let listener = tokio::net::TcpListener::bind("0.0.0.0:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let router = fixture.router.clone();
+    let (dispatch_tx, dispatch_rx) = tokio::sync::oneshot::channel::<tracing::Dispatch>();
     let server = super::grpc_tests::Server(tokio::spawn(async move {
+        let dispatch = dispatch_rx.await.unwrap();
+        let router = router.layer(axum::middleware::from_fn(move |request: axum::extract::Request, next: axum::middleware::Next| {
+            let dispatch = dispatch.clone();
+            async move {
+                assert!(tracing::enabled!(kind: tracing::metadata::Kind::SPAN, target: "o11y::self_trace", tracing::Level::INFO));
+                next.run(request).await
+            }.with_subscriber(dispatch)
+        }));
         axum::serve(listener, router).await.unwrap();
     }));
     let name = format!("o11y-self-trace-{}", Uuid::new_v4());
@@ -70,21 +79,25 @@ service:
         "{}:/etc/otelcol-contrib/config.yaml:ro",
         collector.config.display()
     );
-    let output = Command::new("docker")
-        .args([
-            "run",
-            "--detach",
-            "--rm",
-            "--name",
-            &collector.name,
-            "--publish",
-            "127.0.0.1::4318",
-            "--volume",
-            &mount,
-            "--env",
-            "O11Y_TEST_AUTH",
-            "otel/opentelemetry-collector-contrib:0.165.0",
-        ])
+    let mut command = Command::new("docker");
+    command.args([
+        "run",
+        "--detach",
+        "--rm",
+        "--name",
+        &collector.name,
+        "--publish",
+        "127.0.0.1::4318",
+        "--volume",
+        &mount,
+        "--env",
+        "O11Y_TEST_AUTH",
+    ]);
+    if cfg!(target_os = "linux") {
+        command.args(["--add-host", "host.docker.internal:host-gateway"]);
+    }
+    let output = command
+        .arg("otel/opentelemetry-collector-contrib:0.165.0")
         .env("O11Y_TEST_AUTH", format!("Bearer {}", fixture.token))
         .output()
         .unwrap();
@@ -124,9 +137,14 @@ service:
     let provider = SdkTracerProvider::builder()
         .with_span_processor(processor)
         .build();
-    global::set_tracer_provider(provider.clone());
+    let dispatch = tracing::Dispatch::new(o11y_telemetry::self_trace::subscriber(&provider));
+    dispatch_tx.send(dispatch.clone()).unwrap();
     assert_eq!(
-        fixture.send(fixture.request(payload())).await.status(),
+        fixture
+            .send(fixture.request(payload()))
+            .with_subscriber(dispatch)
+            .await
+            .status(),
         StatusCode::OK
     );
     let forwarded = tokio::time::timeout(Duration::from_secs(10), async {

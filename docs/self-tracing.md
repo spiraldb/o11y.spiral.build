@@ -29,23 +29,25 @@ unsampled incoming parent and samples new roots. No trace header is required.
 HTTP trace intake and gRPC `TraceService.Export` run with OTel suppression across
 every future poll, including authorization, decoding, SDK calls and publication.
 Metrics intake is suppressed too. A sampled incoming parent cannot re-enable these
-paths. The host does not install automatic HTTP/client instrumentation or bridge
-`tracing` events, logs, SDK errors or exporter diagnostics into spans. New automatic
-instrumentation must honor the same suppression context; preserve these tests when
-changing instrumentation or upgrading the OTel major/minor pair.
+paths. The host uses ordinary `tracing` spans through a `tracing_opentelemetry` layer,
+following Spiral's existing pattern. Its dynamic per-layer filter exports only spans
+with the explicit `o11y::self_trace` target when OTel suppression is absent. It
+excludes every event and all automatic SDK/client span targets, avoiding payloads
+and credentials from unrelated instrumentation. Dynamic callsite interest ensures
+the same stage can be traced for logs and suppressed for trace intake. Preserve
+these tests when changing instrumentation or upgrading the OTel pair.
 
-Pinned OpenTelemetry API/exporter 0.32.0 and SDK 0.32.1 use a dedicated blocking
-batch processor thread with a blocking HTTP client. The worker enters OTel
-suppression before any export, and the app's retry wrapper also carries suppression.
-The queue is fixed at 2,048 completed spans plus an export batch of at most 128.
-The queue never waits on an intake request; overflow drops diagnostic spans.
-Exports run every second, each HTTP attempt has a one-second timeout, and a failed
-batch gets one retry after 100 ms. This intentionally bounded best-effort retry
-also retries permanent local receiver failures once. Collector forwarding has its
-own bounded retry policy. Ambiguous exports can duplicate spans. Diagnostic traces
-are not a durable record of every accepted log.
+Pinned OpenTelemetry API/exporter 0.32.0, SDK 0.32.1 and tracing-opentelemetry
+0.33.0 use the standard batch processor on its dedicated thread with a blocking
+HTTP client. The worker enters OTel suppression before export. The queue is fixed
+at 2,048 completed spans plus an export batch of at most 128; overflow drops
+only diagnostics. Exports run every second with a one-second HTTP timeout.
+The SDK exporter attempts each batch once; the stock Collector owns retries.
+Collector forwarding has bounded queue/retry limits. Ambiguous forwarding can
+duplicate spans. Diagnostic traces are not a durable record of every accepted log.
 
-After request draining, the host waits up to three seconds for SDK shutdown.
+The small initializer returns the SDK provider. After request draining, the host
+explicitly waits up to three seconds for its shutdown.
 Unflushed diagnostics can be lost; a final export may still be finishing on the
 SDK worker when the host exits. Initialization errors fail startup with opaque
 text. Exporter failures do not fail or delay a logs publication. Shutdown failure
@@ -109,8 +111,9 @@ is held unavailable and more than 2,048 spans overflow its queue. The real
 Collector test forwards the request's three spans back into the app's authenticated
 HTTP trace intake and checks exactly one export after more than two batch intervals.
 Its unique container/configuration are cleaned up on success and failure.
-The production exporter test verifies real protobuf POSTs, the one-retry bound,
-absence of failure-generated exports and bounded shutdown against a stalled receiver.
+The production exporter test uses ordinary tracing spans through the actual layer
+and verifies real protobuf POSTs, one attempt on receiver failure, absence of
+failure-generated exports and bounded shutdown against a stalled receiver.
 
 The fixture publisher records request acceptance; it is not real Spiral storage.
 Destination and storage-stage changes are scoped wrappers around existing public

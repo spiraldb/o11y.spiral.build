@@ -78,6 +78,8 @@ impl LogsPublisher for Publisher {
         logs: Logs,
     ) -> BoxFuture<'_, Result<(), PublishError>> {
         Box::pin(async move {
+            let _automatic = tracing::info_span!(target: "spiral_http_policy", "http.request", url.full = "https://excluded.example.invalid/path");
+            tracing::warn!(target: "o11y::self_trace", "publication diagnostic event");
             self.captured.lock().push(PublishedRequest {
                 signal: Signal::Logs,
                 snapshot: sink.snapshot().clone(),
@@ -99,12 +101,11 @@ impl TracesPublisher for Publisher {
         traces: Traces,
     ) -> BoxFuture<'_, Result<(), PublishError>> {
         Box::pin(async move {
-            use opentelemetry::trace::{Span, Tracer};
-            let mut span =
-                opentelemetry::global::tracer("test.downstream").start("test.trace_downstream");
+            let _before = tracing::info_span!(target: "o11y::self_trace", "test.trace_downstream");
             tokio::task::yield_now().await;
             assert!(opentelemetry::Context::is_current_telemetry_suppressed());
-            span.end();
+            let _after = tracing::info_span!(target: "o11y::self_trace", "test.trace_downstream_after_await");
+            tracing::warn!(target: "o11y::self_trace", "diagnostic event must not become a span event");
             self.captured.lock().push(PublishedRequest {
                 signal: Signal::Traces,
                 snapshot: sink.snapshot().clone(),
@@ -469,11 +470,25 @@ mod scope_tests;
 
 #[tokio::test]
 async fn self_traces_propagate_logs_and_suppress_trace_intake_downstream() {
-    use opentelemetry::{global, trace::TraceId};
+    if std::env::var_os("O11Y_INTAKE_TRACE_ISOLATED_TEST").is_none() {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "tests::self_traces_propagate_logs_and_suppress_trace_intake_downstream",
+                "--nocapture",
+            ])
+            .env("O11Y_INTAKE_TRACE_ISOLATED_TEST", "1")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+    use opentelemetry::trace::TraceId;
     use opentelemetry_sdk::{
         error::OTelSdkResult,
         trace::{SdkTracerProvider, SpanData, SpanExporter},
     };
+    use tracing::instrument::WithSubscriber as _;
     #[derive(Debug, Clone, Default)]
     struct Capture(Arc<Mutex<Vec<SpanData>>>);
     impl SpanExporter for Capture {
@@ -486,7 +501,32 @@ async fn self_traces_propagate_logs_and_suppress_trace_intake_downstream() {
     let provider = SdkTracerProvider::builder()
         .with_simple_exporter(capture.clone())
         .build();
-    global::set_tracer_provider(provider.clone());
+    let dispatch = tracing::Dispatch::new(o11y_telemetry::self_trace::subscriber(&provider));
+    fn probe() {
+        tracing::info_span!(target: "o11y::self_trace", "test.shared_callsite").in_scope(|| {
+            tracing::warn!(target: "o11y::self_trace", "excluded diagnostic event");
+        });
+    }
+    tracing::dispatcher::with_default(&dispatch, probe);
+    o11y_telemetry::self_trace::suppress(
+        async {
+            tokio::task::yield_now().await;
+            probe();
+        }
+        .with_subscriber(dispatch.clone()),
+    )
+    .await;
+    tracing::dispatcher::with_default(&dispatch, probe);
+    assert_eq!(
+        capture
+            .0
+            .lock()
+            .iter()
+            .filter(|span| span.name == "test.shared_callsite")
+            .count(),
+        2
+    );
+    assert!(capture.0.lock().iter().all(|span| span.events.is_empty()));
     let fixture = Fixture::with_traces(Publisher::default(), IntakeLimits::default(), true).await;
     let parent = "00-01010101010101010101010101010101-0202020202020202-01";
     let trace_id = TraceId::from_hex("01010101010101010101010101010101").unwrap();
@@ -494,7 +534,14 @@ async fn self_traces_propagate_logs_and_suppress_trace_intake_downstream() {
     request
         .headers_mut()
         .insert("traceparent", parent.parse().unwrap());
-    assert_eq!(fixture.send(request).await.status(), StatusCode::OK);
+    assert_eq!(
+        fixture
+            .send(request)
+            .with_subscriber(dispatch.clone())
+            .await
+            .status(),
+        StatusCode::OK
+    );
     let spans = capture
         .0
         .lock()
@@ -522,7 +569,7 @@ async fn self_traces_propagate_logs_and_suppress_trace_intake_downstream() {
     );
     assert!(spans.iter().any(|span| span.name == "o11y.logs.admission"));
     let relevant = |span: &&SpanData| {
-        span.span_context.trace_id() == trace_id || span.name == "test.trace_downstream"
+        span.span_context.trace_id() == trace_id || span.name.starts_with("test.trace_downstream")
     };
     let count = capture.0.lock().iter().filter(relevant).count();
     for _ in 0..3 {
@@ -537,12 +584,49 @@ async fn self_traces_propagate_logs_and_suppress_trace_intake_downstream() {
             include_bytes!("../../../fixtures/otel/traces.pb").as_slice(),
         ))
         .unwrap();
-        assert_eq!(fixture.send(request).await.status(), StatusCode::OK);
+        assert_eq!(
+            fixture
+                .send(request)
+                .with_subscriber(dispatch.clone())
+                .await
+                .status(),
+            StatusCode::OK
+        );
     }
-    let (_server, channel) = grpc_tests::serve(fixture.router.clone()).await;
+    let (_server, channel) = grpc_tests::serve(fixture.router.clone())
+        .with_subscriber(dispatch.clone())
+        .await;
+    use o11y_telemetry::otlp::collector::logs::v1::{
+        ExportLogsServiceRequest, logs_service_client::LogsServiceClient,
+    };
     use o11y_telemetry::otlp::collector::trace::v1::{
         ExportTraceServiceRequest, trace_service_client::TraceServiceClient,
     };
+    let mut logs_request = grpc_tests::authorized(
+        ExportLogsServiceRequest::decode(payload()).unwrap(),
+        &fixture.snapshot.reference.id,
+        &fixture.token,
+    );
+    logs_request.metadata_mut().insert(
+        "traceparent",
+        "00-03030303030303030303030303030303-0404040404040404-01"
+            .parse()
+            .unwrap(),
+    );
+    LogsServiceClient::new(channel.clone())
+        .export(logs_request)
+        .await
+        .unwrap();
+    let grpc_id = TraceId::from_hex("03030303030303030303030303030303").unwrap();
+    assert_eq!(
+        capture
+            .0
+            .lock()
+            .iter()
+            .filter(|span| span.span_context.trace_id() == grpc_id)
+            .count(),
+        3
+    );
     let mut request = grpc_tests::authorized(
         ExportTraceServiceRequest::decode(
             include_bytes!("../../../fixtures/otel/traces.pb").as_slice(),
@@ -563,7 +647,6 @@ async fn self_traces_propagate_logs_and_suppress_trace_intake_downstream() {
     provider.shutdown().unwrap();
 
     // A full, failing exporter queue cannot wait on the logs request path.
-    use opentelemetry::trace::{Span, Tracer};
     use opentelemetry_sdk::{
         error::OTelSdkError,
         trace::{BatchConfigBuilder, BatchSpanProcessor},
@@ -602,9 +685,10 @@ async fn self_traces_propagate_logs_and_suppress_trace_intake_downstream() {
     let provider = SdkTracerProvider::builder()
         .with_span_processor(processor)
         .build();
-    global::set_tracer_provider(provider.clone());
-    let tracer = global::tracer("test.overflow");
-    tracer.start("test.block_exporter").end();
+    let dispatch = tracing::Dispatch::new(o11y_telemetry::self_trace::subscriber(&provider));
+    tracing::dispatcher::with_default(&dispatch, || {
+        let _span = tracing::info_span!(target: "o11y::self_trace", "test.block_exporter");
+    });
     tokio::time::timeout(Duration::from_secs(1), async {
         while !exporter.started.load(Ordering::SeqCst) {
             tokio::task::yield_now().await;
@@ -612,13 +696,17 @@ async fn self_traces_propagate_logs_and_suppress_trace_intake_downstream() {
     })
     .await
     .unwrap();
-    for _ in 0..4096 {
-        tracer.start("test.fill_queue").end();
-    }
+    tracing::dispatcher::with_default(&dispatch, || {
+        for _ in 0..4096 {
+            let _span = tracing::info_span!(target: "o11y::self_trace", "test.fill_queue");
+        }
+    });
     let before = fixture.publisher.captured.lock().len();
     let response = tokio::time::timeout(
         Duration::from_secs(1),
-        fixture.send(fixture.request(payload())),
+        fixture
+            .send(fixture.request(payload()))
+            .with_subscriber(dispatch),
     )
     .await
     .unwrap();

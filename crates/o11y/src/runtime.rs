@@ -17,6 +17,7 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
+use tracing::Instrument as _;
 
 use axum::Router;
 use axum::body::{Body, to_bytes};
@@ -529,11 +530,12 @@ impl LogsPublisher for DynamicPublisher {
     ) -> BoxFuture<'_, Result<(), PublishError>> {
         Box::pin(async move {
             let snapshot = sink.snapshot();
-            let (project, target) = o11y_telemetry::self_trace::stage(
-                "o11y.logs.destination",
-                self.target(snapshot, Signal::Logs),
-            )
-            .await?;
+            let (project, target) = self
+                .target(snapshot, Signal::Logs)
+                .instrument(
+                    tracing::info_span!(target: "o11y::self_trace", "o11y.logs.destination"),
+                )
+                .await?;
             let ingest = self
                 .logs_ingest_table
                 .as_ref()

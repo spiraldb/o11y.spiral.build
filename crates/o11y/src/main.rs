@@ -5,7 +5,19 @@ use tokio::net::TcpListener;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
-    let _self_tracing = o11y::self_trace::SelfTracing::from_env()?;
+    let provider = o11y::self_trace::init()?;
+    let result = run().await;
+    if let Some(provider) = provider
+        && provider
+            .shutdown_with_timeout(std::time::Duration::from_secs(3))
+            .is_err()
+    {
+        eprintln!("self tracing shutdown incomplete");
+    }
+    result
+}
+
+async fn run() -> Result<(), Box<dyn Error + Send + Sync>> {
     let mut arguments = env::args_os().skip(1);
     if let Some(mode) = arguments.next() {
         match mode.to_str().filter(|_| arguments.next().is_none()) {

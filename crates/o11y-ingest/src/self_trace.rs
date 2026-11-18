@@ -1,11 +1,12 @@
 //! Request contexts are established before intake authorization, body reads or publication.
 use axum::{extract::Request, middleware::Next, response::Response};
 use opentelemetry::{
-    Context, KeyValue, global,
+    Context,
     propagation::{Extractor, TextMapPropagator},
-    trace::{FutureExt, SpanKind, TraceContextExt, Tracer},
 };
 use opentelemetry_sdk::propagation::TraceContextPropagator;
+use tracing::Instrument as _;
+use tracing_opentelemetry::OpenTelemetrySpanExt as _;
 
 struct Parent<'a>(&'a axum::http::HeaderMap);
 impl Extractor for Parent<'_> {
@@ -30,39 +31,19 @@ pub(super) async fn request(request: Request, next: Next) -> Response {
     }
     let parent = TraceContextPropagator::new()
         .extract_with_context(&Context::new(), &Parent(request.headers()));
-    let attributes = if path.ends_with("/v1/logs") {
-        vec![
-            KeyValue::new(
-                "http.request.method",
-                if request.method() == axum::http::Method::POST {
-                    "POST"
-                } else {
-                    "_OTHER"
-                },
-            ),
-            KeyValue::new("http.route", "/sinks/{sink_id}/v1/logs"),
-        ]
+    let span = if path.ends_with("/v1/logs") {
+        tracing::info_span!(target: "o11y::self_trace", "o11y.logs.request",
+            otel.kind = "server", http.request.method = if request.method() == axum::http::Method::POST { "POST" } else { "_OTHER" },
+            http.route = "/sinks/{sink_id}/v1/logs", http.response.status_code = tracing::field::Empty)
     } else {
-        vec![
-            KeyValue::new("rpc.system", "grpc"),
-            KeyValue::new("rpc.method", "Export"),
-            KeyValue::new(
-                "rpc.service",
-                "opentelemetry.proto.collector.logs.v1.LogsService",
-            ),
-        ]
+        tracing::info_span!(target: "o11y::self_trace", "o11y.logs.request",
+            otel.kind = "server", rpc.system = "grpc", rpc.method = "Export",
+            rpc.service = "opentelemetry.proto.collector.logs.v1.LogsService",
+            http.response.status_code = tracing::field::Empty, rpc.grpc.status_code = tracing::field::Empty)
     };
-    let span = global::tracer("o11y.intake")
-        .span_builder("o11y.logs.request")
-        .with_kind(SpanKind::Server)
-        .with_attributes(attributes)
-        .start_with_context(&global::tracer("o11y.intake"), &parent);
-    let context = parent.with_span(span);
-    let response = next.run(request).with_context(context.clone()).await;
-    context.span().set_attribute(KeyValue::new(
-        "http.response.status_code",
-        i64::from(response.status().as_u16()),
-    ));
+    let _ = span.set_parent(parent);
+    let response = next.run(request).instrument(span.clone()).await;
+    span.record("http.response.status_code", response.status().as_u16());
     if let Some(status) = response
         .headers()
         .get("grpc-status")
@@ -70,10 +51,7 @@ pub(super) async fn request(request: Request, next: Next) -> Response {
         .and_then(|value| value.parse::<u8>().ok())
         .filter(|value| *value <= 16)
     {
-        context
-            .span()
-            .set_attribute(KeyValue::new("rpc.grpc.status_code", i64::from(status)));
+        span.record("rpc.grpc.status_code", status);
     }
-    context.span().end();
     response
 }

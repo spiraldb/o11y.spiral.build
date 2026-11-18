@@ -3,6 +3,7 @@
 use std::error::Error as _;
 use std::sync::Arc;
 use std::time::Duration;
+use tracing::Instrument as _;
 
 use axum::Router;
 use axum::body::{Body, to_bytes};
@@ -451,11 +452,11 @@ where
     };
     // Verify exact scope and retain one immutable revision before accepting body work.
     // authenticate_sink resolves one immutable revision; never reload it for publication.
-    let sink = match o11y_telemetry::self_trace::stage(
-        "o11y.logs.authorization",
-        state.authenticator.authenticate_sink(SinkId(id), &token),
-    )
-    .await
+    let sink = match state
+        .authenticator
+        .authenticate_sink(SinkId(id), &token)
+        .instrument(tracing::info_span!(target: "o11y::self_trace", "o11y.logs.authorization"))
+        .await
     {
         Ok(sink) => sink,
         Err(error) => return admission_failure(error),
@@ -477,10 +478,8 @@ where
             "intake temporarily overloaded",
         );
     };
-    let Ok(_scope_permit) = o11y_telemetry::self_trace::stage("o11y.logs.admission", async {
-        state.admission.try_acquire(key.clone())
-    })
-    .await
+    let Ok(_scope_permit) = tracing::info_span!(target: "o11y::self_trace", "o11y.logs.admission")
+        .in_scope(|| state.admission.try_acquire(key.clone()))
     else {
         return failure(
             StatusCode::SERVICE_UNAVAILABLE,
