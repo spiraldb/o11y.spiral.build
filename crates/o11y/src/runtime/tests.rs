@@ -124,6 +124,41 @@ fn absent_partial_and_invalid_configuration_fail_closed() {
 }
 
 #[test]
+fn app_audience_defaults_to_the_assigned_stack_url() {
+    let mut values = configured();
+    assert_eq!(
+        config(&values).unwrap().unwrap().app_audience,
+        "https://api.spiraldb.dev/apps/client_runtime"
+    );
+    values.insert("O11Y_PLATFORM_API_URL", "https://api.example/".into());
+    assert_eq!(
+        config(&values).unwrap().unwrap().app_audience,
+        "https://api.example/apps/client_runtime"
+    );
+    values.insert(
+        "O11Y_APP_AUDIENCE",
+        "https://stack.example/apps/client_runtime".into(),
+    );
+    assert_eq!(
+        config(&values).unwrap().unwrap().app_audience,
+        "https://stack.example/apps/client_runtime"
+    );
+    for invalid in [
+        "",
+        "http://stack.example/apps/client_runtime",
+        "https://stack.example/apps/client_runtime?x=1",
+        "https://user@stack.example/apps/client_runtime",
+        "https://STACK.example/apps/client_runtime",
+    ] {
+        values.insert("O11Y_APP_AUDIENCE", invalid.into());
+        assert!(
+            matches!(config(&values), Err(RuntimeError::Configuration)),
+            "{invalid}"
+        );
+    }
+}
+
+#[test]
 fn segment_ingest_selects_only_the_configured_table_on_main() {
     let mut values = configured();
     for invalid in ["", "logs", "00000000-0000-0000-0000-000000000000"] {

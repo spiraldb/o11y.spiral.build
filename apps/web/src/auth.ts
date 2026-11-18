@@ -8,12 +8,15 @@ export interface WebEnvironment {
   VITE_SPIRAL_CLIENT_ID?: string;
   VITE_SPIRAL_AUTH_URL?: string;
   VITE_O11Y_ORIGIN?: string;
+  VITE_O11Y_APP_AUDIENCE?: string;
 }
 
 export interface BrowserConfiguration {
   clientId: string;
   authUrl: string;
   o11yOrigin: string;
+  /** The audience Spiral assigns this app, `<stack API>/apps/<app_id>`, for Collector tokens. */
+  appAudience: string;
   origin: string;
 }
 
@@ -52,6 +55,13 @@ export function configuration(
       environment.VITE_O11Y_ORIGIN ?? origin,
       "VITE_O11Y_ORIGIN",
       true,
+    ),
+    // An unset build argument arrives as an empty string. Match the backend's
+    // O11Y_APP_AUDIENCE default for the production stack.
+    appAudience: endpoint(
+      environment.VITE_O11Y_APP_AUDIENCE?.trim() ||
+        `https://api.spiraldb.dev/apps/${clientId}`,
+      "VITE_O11Y_APP_AUDIENCE",
     ),
   };
 }

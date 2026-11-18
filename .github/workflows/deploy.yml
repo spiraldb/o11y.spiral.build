@@ -51,6 +51,7 @@ jobs:
       O11Y_PUBLIC_ORIGIN: ${{ vars.O11Y_PUBLIC_ORIGIN }}
       O11Y_APP_CLIENT_ID: ${{ vars.O11Y_APP_CLIENT_ID }}
       O11Y_PLATFORM_AUTH_URL: ${{ vars.O11Y_PLATFORM_AUTH_URL }}
+      O11Y_APP_AUDIENCE: ${{ vars.O11Y_APP_AUDIENCE }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:

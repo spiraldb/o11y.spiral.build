@@ -64,9 +64,10 @@ const API_BODY_LIMIT: usize = 1024 * 1024;
 const MAX_PRIVATE_KEY_BYTES: usize = 64 * 1024;
 const DEFAULT_DATABASE_POOL_SIZE: NonZeroUsize = NonZeroUsize::new(4).unwrap();
 const MAX_DATABASE_POOL_SIZE: usize = 16;
-const RUNTIME_KEYS: [&str; 16] = [
+const RUNTIME_KEYS: [&str; 17] = [
     "O11Y_APP_CLIENT_ID",
     "O11Y_PUBLIC_ORIGIN",
+    "O11Y_APP_AUDIENCE",
     "O11Y_BROWSER_COOKIE_KEY",
     "O11Y_BROWSER_ORIGIN",
     "O11Y_APP_JWK_FILE",
@@ -120,6 +121,8 @@ enum MigrationMode {
 struct RuntimeConfig {
     application_id: ClientId,
     origin: String,
+    /// The audience Spiral assigns this app, `<stack API>/apps/<app_id>` (spiraldb ADR 083).
+    app_audience: String,
     cookie: Option<(String, cookie::Key)>,
     oauth_resource: String,
     oauth_issuer: String,
@@ -234,6 +237,19 @@ impl RuntimeConfig {
             None => service_url(default),
         };
         let api = endpoint("O11Y_PLATFORM_API_URL", "https://api.spiraldb.dev")?;
+        // Spiral assigns every app `<stack API>/apps/<app_id>`. Set O11Y_APP_AUDIENCE only when
+        // the stack's API URL differs from O11Y_PLATFORM_API_URL.
+        let app_audience = if values.contains_key("O11Y_APP_AUDIENCE") {
+            text("O11Y_APP_AUDIENCE")?
+        } else {
+            format!(
+                "{}/apps/{application_id}",
+                api.as_str().trim_end_matches('/')
+            )
+        };
+        if service_url(&app_audience)?.as_str() != app_audience {
+            return Err(RuntimeError::Configuration);
+        }
         let oauth_resource = if values.contains_key("O11Y_PLATFORM_RESOURCE_URL") {
             let resource = text("O11Y_PLATFORM_RESOURCE_URL")?;
             service_url(&resource)?;
@@ -284,6 +300,7 @@ impl RuntimeConfig {
                 })
                 .transpose()?,
             origin,
+            app_audience,
             cookie,
             application_key,
             database,
@@ -742,10 +759,17 @@ async fn build_with_http(
     .map_err(|_| RuntimeError::Configuration)?;
     let producer = ProducerAuthenticator::new(
         &config.origin,
-        AppTokenVerifier::new(http, &config.origin, config.auth),
+        AppTokenVerifier::new(http.clone(), &config.origin, config.auth.clone()),
         directory.clone(),
         clients.admission.clone(),
     )
+    .and_then(|producer| {
+        producer.with_app_audience(AppTokenVerifier::new(
+            http,
+            &config.app_audience,
+            config.auth,
+        ))
+    })
     .map_err(|_| RuntimeError::Configuration)?;
     let mut control = ControlPlane::new(delegated, database);
     if let Some(path) = config.prometheus_worker {

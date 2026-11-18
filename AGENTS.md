@@ -89,7 +89,8 @@ service identities, or make lower platform services call higher services through
 New platform dependencies require their owning service's architectural review.
 
 An interactive query uses user authority intersected with the active installation. It cannot
-fall back to a broader installation token. Producers use the exact application-origin audience and have ingestion authority only
+fall back to a broader installation token. Producers use exactly one app audience, Spiral's assigned
+`<stack API>/apps/<app_id>` or the legacy application origin, and have ingestion authority only
 for sinks that currently allow their Workload and match their installation/Organization;
 their credentials cannot query data. Background roles use renewable installation
 authority. Verify exact audience, issuer, signature, lifetime and allowed producer/installation.
