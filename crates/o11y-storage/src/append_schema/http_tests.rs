@@ -130,6 +130,7 @@ impl Fixture {
         let plan = ResponseTemplate::new(schema_status);
         let plan = if schema_status == 200 {
             plan.set_body_json(ScanPlan {
+                scan_id: None,
                 info: ScanInfo {
                     filter_clauses: vec![],
                     final_schema: None,
