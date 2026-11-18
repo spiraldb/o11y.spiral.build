@@ -721,5 +721,104 @@ class ReleaseTest(unittest.TestCase):
         )
 
 
+class TraceCollectorTest(unittest.TestCase):
+    def config(self):
+        from dataclasses import replace
+
+        return replace(
+            CONFIG,
+            collector_image=f"{REGISTRY}/o11y-trace-collector@sha256:{'4' * 64}",
+            collector_config="o11y-self-traces-collector-fixture:1",
+            collector_key="o11y-self-traces-key-fixture:2",
+        )
+
+    def prepared(self):
+        config, cloud = self.config(), FakeCloud()
+        cloud.add_proxy()
+        before = release.runtime_config(config, cloud.data)
+        template = cloud.data["template"]
+        backend = next(c for c in template["containers"] if c["name"] == "backend")
+        backend["env"].append(
+            {"name": "O11Y_SELF_TRACE_ENDPOINT", "value": "http://127.0.0.1:4318/v1/traces"}
+        )
+        backend["dependsOn"] = ["trace-collector"]
+        for container in template["containers"]:
+            container.setdefault("resources", {})["cpuIdle"] = False
+        template["volumes"] = [
+            {
+                "name": name,
+                "secret": {
+                    "secret": ref.split(":")[0],
+                    "items": [{"path": file, "version": ref.split(":")[1]}],
+                },
+            }
+            for name, file, ref in (
+                ("config", "config.yaml", config.collector_config),
+                ("key", "collector.pem", config.collector_key),
+            )
+        ]
+        template["containers"].append(
+            {
+                "name": "trace-collector",
+                "image": config.collector_image,
+                "args": ["--config=/etc/o11y-traces/config.yaml"],
+                "resources": {
+                    "limits": {"cpu": "1", "memory": "256Mi"},
+                    "cpuIdle": False,
+                    "startupCpuBoost": True,
+                },
+                "startupProbe": {
+                    "httpGet": {"path": "/", "port": 13133},
+                    "failureThreshold": 30,
+                    "periodSeconds": 2,
+                    "timeoutSeconds": 1,
+                },
+                "volumeMounts": [
+                    {"name": "config", "mountPath": "/etc/o11y-traces"},
+                    {"name": "key", "mountPath": "/etc/o11y-traces-key"},
+                ],
+            }
+        )
+        return config, cloud, before
+
+    def test_only_reviewed_trace_delta_is_removed_from_runtime_comparison(self):
+        config, cloud, before = self.prepared()
+        self.assertEqual(release.runtime_config(config, cloud.data), before)
+        omitted = copy.deepcopy(cloud.data)
+        for container in omitted["template"]["containers"]:
+            container["resources"].pop("cpuIdle")
+        self.assertEqual(release.runtime_config(config, omitted), before)
+        for change in ("image", "secret", "cpu"):
+            with self.subTest(change=change):
+                altered = copy.deepcopy(cloud.data)
+                if change == "image":
+                    altered["template"]["containers"][-1]["image"] = "unexpected:latest"
+                elif change == "secret":
+                    altered["template"]["volumes"][0]["secret"]["items"][0]["version"] = "latest"
+                else:
+                    altered["template"]["containers"][0]["resources"]["cpuIdle"] = True
+                with self.assertRaises(release.ReleaseError):
+                    release.runtime_config(config, altered)
+        cloud.data["template"]["timeout"] = "45s"
+        self.assertNotEqual(release.runtime_config(config, cloud.data), before)
+
+    def test_stage_adds_collector_without_losing_existing_dependencies(self):
+        cloud = release.CloudRun(self.config())
+        data = FakeCloud().data
+        next(c for c in data["template"]["containers"] if c["name"] == "backend")["dependsOn"] = [
+            "cloud-sql"
+        ]
+        with (
+            patch.object(cloud, "service", return_value=data) as service,
+            patch("release.command") as command,
+        ):
+            cloud.stage("candidate")
+        service.assert_called_once_with(allow_failed=True)
+        args = command.call_args.args[0]
+        self.assertIn("--depends-on=cloud-sql,trace-collector", args)
+        self.assertIn("--no-cpu-throttling", args)
+        self.assertIn("--container=trace-collector", args)
+
+
 if __name__ == "__main__":
     unittest.main()

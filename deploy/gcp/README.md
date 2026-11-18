@@ -77,6 +77,7 @@ Create a `gcp` GitHub environment restricted to `develop`, then set these enviro
 | `GCP_WORKLOAD_IDENTITY_PROVIDER` | Full `projects/NUMBER/locations/global/workloadIdentityPools/POOL/providers/PROVIDER` resource |
 | `GCP_DEPLOY_SERVICE_ACCOUNT` | Dedicated deploy service account email |
 | `O11Y_PUBLIC_ORIGIN`, `O11Y_APP_CLIENT_ID` | The public HTTPS origin and Application ID |
+| `O11Y_TRACE_COLLECTOR_IMAGE`, `O11Y_TRACE_CONFIG_SECRET`, `O11Y_TRACE_KEY_SECRET` | Optional complete set: pinned Collector digest and numeric Secret Manager versions; [self tracing](../../docs/self-tracing.md). |
 | `O11Y_PLATFORM_AUTH_URL` | Public auth issuer used in Collector setup instructions |
 
 `SPIRAL_SOURCE_READ_TOKEN` must be accessible to the workflow while it builds against the

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import os
@@ -97,6 +98,9 @@ class Config:
     client_id: str
     backend_image: str
     web_image: str
+    collector_image: str = ""
+    collector_config: str = ""
+    collector_key: str = ""
 
     @classmethod
     def read(cls, *, require_images: bool = True) -> Config:
@@ -109,6 +113,9 @@ class Config:
             client_id=os.environ["O11Y_APP_CLIENT_ID"],
             backend_image=os.environ["O11Y_BACKEND_IMAGE"] if require_images else "",
             web_image=os.environ["O11Y_WEB_IMAGE"] if require_images else "",
+            collector_image=os.environ.get("O11Y_TRACE_COLLECTOR_IMAGE", ""),
+            collector_config=os.environ.get("O11Y_TRACE_CONFIG_SECRET", ""),
+            collector_key=os.environ.get("O11Y_TRACE_KEY_SECRET", ""),
         )
         if not all(
             re.fullmatch(pattern, value)
@@ -121,10 +128,18 @@ class Config:
             )
         ):
             raise ReleaseError("invalid release target or commit")
-        if not require_images:
-            return config
         registry = re.escape(f"{config.region}-docker.pkg.dev/{config.project}/")
         image_ref = registry + r"[a-z0-9][a-z0-9._-]*/[a-z0-9][a-z0-9._/-]*@sha256:[a-f0-9]{64}"
+        if any((config.collector_image, config.collector_config, config.collector_key)) and not (
+            re.fullmatch(image_ref, config.collector_image)
+            and all(
+                re.fullmatch(r"o11y-self-traces-[a-z0-9-]+:[1-9][0-9]*", ref)
+                for ref in (config.collector_config, config.collector_key)
+            )
+        ):
+            raise ReleaseError("expected a pinned Collector image and two pinned trace secrets")
+        if not require_images:
+            return config
         if config.backend_image == config.web_image or not all(
             re.fullmatch(image_ref, image) for image in (config.backend_image, config.web_image)
         ):
@@ -213,16 +228,98 @@ def recoverable_traffic(
     return None
 
 
+def normalize_tracing(config: Config, template: dict, containers: dict) -> None:
+    """Remove only the exact opt-in tracing delta before comparing all other runtime inputs."""
+    collector = containers.pop("trace-collector", None)
+    if collector is not None:
+        collector.setdefault("resources", {}).setdefault("cpuIdle", False)
+        expected = {
+            "name": "trace-collector",
+            "image": config.collector_image,
+            "args": ["--config=/etc/o11y-traces/config.yaml"],
+            "resources": {
+                "limits": {"cpu": "1", "memory": "256Mi"},
+                "cpuIdle": False,
+                "startupCpuBoost": True,
+            },
+            "startupProbe": {
+                "httpGet": {"path": "/", "port": 13133},
+                "failureThreshold": 30,
+                "periodSeconds": 2,
+                "timeoutSeconds": 1,
+            },
+        }
+        if set(collector) != set(expected) | {"volumeMounts"} or any(
+            collector.get(key) != value for key, value in expected.items()
+        ):
+            raise ReleaseError("Collector image, resources or startup configuration changed")
+        mounts = {entry["mountPath"]: entry["name"] for entry in collector["volumeMounts"]}
+        if len(collector["volumeMounts"]) != 2 or set(mounts) != {
+            "/etc/o11y-traces",
+            "/etc/o11y-traces-key",
+        }:
+            raise ReleaseError("unexpected Collector secret mounts")
+        volumes = {entry["name"]: entry for entry in template.get("volumes", [])}
+        for path, filename, ref in (
+            ("/etc/o11y-traces", "config.yaml", config.collector_config),
+            ("/etc/o11y-traces-key", "collector.pem", config.collector_key),
+        ):
+            volume = volumes.pop(mounts[path])
+            secret, version = ref.split(":")
+            source = volume.get("secret", {})
+            items = source.get("items", [])
+            if (
+                set(volume) != {"name", "secret"}
+                or source.get("secret") != secret
+                or set(source) - {"secret", "items", "defaultMode"}
+                or source.get("defaultMode", 292) not in (0, 292)
+                or len(items) != 1
+                or items[0].get("path") != filename
+                or items[0].get("version") != version
+                or set(items[0]) - {"path", "version", "mode"}
+                or items[0].get("mode", 292) not in (0, 292)
+            ):
+                raise ReleaseError("Collector secrets must match the pinned release references")
+        template["volumes"] = list(volumes.values())
+        if not template["volumes"]:
+            template.pop("volumes")
+        backend = containers["backend"]
+        endpoint = {"name": "O11Y_SELF_TRACE_ENDPOINT", "value": "http://127.0.0.1:4318/v1/traces"}
+        if (
+            backend.get("env", []).count(endpoint) != 1
+            or backend.get("dependsOn", []).count("trace-collector") != 1
+        ):
+            raise ReleaseError("backend must use the ready local Collector")
+        backend["env"].remove(endpoint)
+        backend["dependsOn"].remove("trace-collector")
+        if not backend["dependsOn"]:
+            backend.pop("dependsOn")
+    for container in containers.values():
+        resources = container.setdefault("resources", {})
+        if collector is not None and resources.get("cpuIdle", False) is not False:
+            raise ReleaseError("self tracing requires CPU outside requests")
+        resources.pop("cpuIdle", None)
+        if not resources:
+            container.pop("resources")
+
+
 def runtime_config(config: Config, service: dict) -> dict:
     """Validate the prepared runtime and compare its inputs across image replacement."""
-    template = service["template"]
+    template = copy.deepcopy(service["template"])
     containers = {container["name"]: container for container in template["containers"]}
-    if len(containers) != len(template["containers"]) or containers.keys() - {"cloud-sql"} != {
+    if len(containers) != len(template["containers"]) or containers.keys() - {
+        "cloud-sql",
+        "trace-collector",
+    } != {
         "backend",
         "web",
     }:
         raise ReleaseError("expected backend and web containers with an optional cloud-sql sidecar")
     backend, web = containers["backend"], containers["web"]
+    if config.collector_image:
+        normalize_tracing(config, template, containers)
+    elif "trace-collector" in containers:
+        raise ReleaseError("trace Collector release configuration is required")
     if (cloud_sql := containers.get("cloud-sql")) is not None:
         image = cloud_sql.get("image")
         if (
@@ -343,6 +440,28 @@ class CloudRun:
 
     def stage(self, tag: str) -> None:
         config = self.config
+        backend_flags = []
+        collector_flags = []
+        if config.collector_image:
+            backend = next(
+                container
+                for container in self.service(allow_failed=True)["template"]["containers"]
+                if container["name"] == "backend"
+            )
+            dependencies = sorted(set(backend.get("dependsOn", [])) | {"trace-collector"})
+            backend_flags = [
+                "--update-env-vars=O11Y_SELF_TRACE_ENDPOINT=http://127.0.0.1:4318/v1/traces",
+                "--depends-on=" + ",".join(dependencies),
+            ]
+            collector_flags = [
+                "--container=trace-collector",
+                f"--image={config.collector_image}",
+                "--args=--config=/etc/o11y-traces/config.yaml",
+                "--cpu=1",
+                "--memory=256Mi",
+                "--startup-probe=httpGet.path=/,httpGet.port=13133,failureThreshold=30,periodSeconds=2,timeoutSeconds=1",
+                f"--update-secrets=/etc/o11y-traces/config.yaml={config.collector_config},/etc/o11y-traces-key/collector.pem={config.collector_key}",
+            ]
         command(
             [
                 "gcloud",
@@ -356,11 +475,14 @@ class CloudRun:
                 f"--tag={tag}",
                 f"--revision-suffix={tag}",
                 f"--update-labels={RELEASE_SHA_LABEL}={config.sha}",
+                *(["--no-cpu-throttling"] if config.collector_image else []),
                 "--container=backend",
                 f"--image={config.backend_image}",
+                *backend_flags,
                 "--container=web",
                 f"--image={config.web_image}",
                 "--port=8080",
+                *collector_flags,
             ],
             360,
             "no-traffic deployment",
@@ -647,7 +769,10 @@ def release(config: Config, cloud: CloudRun, *, reused_backend_revision: str = "
         for container in candidate["template"]["containers"]
         if container["name"] != "cloud-sql"
     }
-    if images != {"backend": config.backend_image, "web": config.web_image}:
+    expected_images = {"backend": config.backend_image, "web": config.web_image}
+    if config.collector_image:
+        expected_images["trace-collector"] = config.collector_image
+    if images != expected_images:
         raise ReleaseError("staged revision does not contain the exact image pair")
     tagged_origin = https_origin(tagged[0]["uri"])
     if not tagged_origin.startswith(f"https://{tag}---") or not tagged_origin.endswith(".run.app"):
