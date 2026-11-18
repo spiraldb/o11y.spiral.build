@@ -40,7 +40,7 @@ pub use traces_projection::{project_traces, traces_schema};
 pub use traces_query::*;
 
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use arrow_array::RecordBatch;
 use arrow_schema::SchemaRef;
@@ -66,21 +66,36 @@ pub enum StorageError {
     Ambiguous,
 }
 
-/// One main-branch Table with an operator-configured fold. It holds the Table it resolved and
-/// that Table's schema across requests under one installation authority, so a segment write
+/// How long a resolved ingest Table and its schema serve writes before they are resolved again,
+/// so a schema change or a re-pointed path reaches the writer within this window.
+const HELD_TABLE_REUSE: Duration = Duration::from_secs(60);
+
+/// One main-branch Table with an operator-configured fold. It holds the Table one sink binding
+/// resolved and that Table's schema for [`HELD_TABLE_REUSE`], so a segment write in between
 /// costs only the SDK's storage binding and the write itself.
 pub struct LogsIngestTable {
     id: TableId,
     held: std::sync::Mutex<Option<HeldTable>>,
 }
 
-/// A resolved ingest Table, its schema and the installation that resolved it. A stale entry is
-/// resolved again before the next write, keeping the SDK handle while the identity is the same
-/// so a failed segment is retried under its writer and number.
-struct HeldTable {
+/// Everything [`SpiralLogsWriter::resolve`] checks, so a held Table serves only writers whose
+/// own binding resolved it.
+#[derive(Clone, Eq, PartialEq)]
+struct IngestBinding {
     installation: InstallationScope,
+    project_id: String,
+    branch: String,
+    path: String,
+}
+
+/// A resolved ingest Table and its schema. An expired or stale entry is resolved again before
+/// the next write, keeping the SDK handle while the version is the same, so a failed segment is
+/// retried under its writer and number.
+struct HeldTable {
+    binding: IngestBinding,
     table: Table,
     schema: SchemaRef,
+    resolved_at: Instant,
     is_stale: bool,
 }
 
@@ -100,29 +115,33 @@ impl LogsIngestTable {
         self.held.lock().map_err(|_| StorageError::Unavailable)
     }
 
-    /// The fresh Table and schema held for `installation`, if any.
+    /// The Table and schema held for `binding`, unless stale or resolved too long before `now`.
     fn fresh(
         &self,
-        installation: &InstallationScope,
+        binding: &IngestBinding,
+        now: Instant,
     ) -> Result<Option<(Table, SchemaRef)>, StorageError> {
         Ok(self.lock()?.as_ref().and_then(|held| {
-            (!held.is_stale && held.installation == *installation)
+            (!held.is_stale
+                && held.binding == *binding
+                && now.saturating_duration_since(held.resolved_at) < HELD_TABLE_REUSE)
                 .then(|| (held.table.clone(), Arc::clone(&held.schema)))
         }))
     }
 
-    /// Hold `table` and `schema` as resolved for `installation`, keeping the held SDK handle
-    /// when it names the same version.
+    /// Hold `table` and `schema` as `binding` resolved them at `now`, keeping the held SDK
+    /// handle when it names the same version under the same installation.
     fn hold(
         &self,
-        installation: &InstallationScope,
+        binding: IngestBinding,
         table: Table,
         schema: SchemaRef,
+        now: Instant,
     ) -> Result<Table, StorageError> {
         let mut held = self.lock()?;
         let table = match held.take() {
             Some(previous)
-                if previous.installation == *installation
+                if previous.binding.installation == binding.installation
                     && previous.table.identity() == table.identity() =>
             {
                 previous.table
@@ -130,9 +149,10 @@ impl LogsIngestTable {
             _ => table,
         };
         *held = Some(HeldTable {
-            installation: installation.clone(),
+            binding,
             table: table.clone(),
             schema,
+            resolved_at: now,
             is_stale: false,
         });
         Ok(table)
@@ -152,7 +172,8 @@ impl LogsIngestTable {
 /// The trusted host resolves real Project/branch/path ownership with public APIs and current
 /// installation credentials. No caller-provided Project ID is trusted beside a Table ID.
 /// The writer reopens the branch/path and verifies the stable Table ID on every Catalog
-/// publication, and when an ingest Table is first resolved or resolved again after a failure.
+/// publication, and whenever an ingest Table is resolved: at least once a minute and after a
+/// failed write.
 /// Configure the Project's client with remote ScanDAL and renewable installation credentials;
 /// this adapter never initializes an embedded runtime or desktop disk cache.
 pub struct SpiralLogsWriter {
@@ -275,20 +296,21 @@ impl SpiralLogsWriter {
     }
 
     /// Store `batch` as a segment of the held ingest Table, resolving the Table and its schema
-    /// first when none is held. A failed write may come from a stale Table or schema, so the
-    /// next write resolves them again.
+    /// first when none is held for this writer's binding or the held ones have expired. A failed
+    /// write may come from a stale Table or schema, so the next write resolves them again.
     async fn ingest_batch(
         &self,
         ingest: &LogsIngestTable,
         writes: &[LogWrite<'_>],
         batch: RecordBatch,
     ) -> Result<(), StorageError> {
-        let (table, schema) = match ingest.fresh(&self.installation)? {
+        let binding = self.ingest_binding();
+        let (table, schema) = match ingest.fresh(&binding, Instant::now())? {
             Some(held) => held,
             None => {
                 let (_, table) = self.resolve().await?;
                 let schema = table.schema().await.map_err(storage_error)?;
-                let table = ingest.hold(&self.installation, table, Arc::clone(&schema))?;
+                let table = ingest.hold(binding, table, Arc::clone(&schema), Instant::now())?;
                 (table, schema)
             }
         };
@@ -302,6 +324,15 @@ impl SpiralLogsWriter {
             ingest.mark_stale()?;
         }
         written
+    }
+
+    fn ingest_binding(&self) -> IngestBinding {
+        IngestBinding {
+            installation: self.installation.clone(),
+            project_id: self.project.id().as_str().to_owned(),
+            branch: self.branch.clone(),
+            path: self.path.clone(),
+        }
     }
 
     /// The branch head and this writer's Table on it, once its stable ID matches the target.

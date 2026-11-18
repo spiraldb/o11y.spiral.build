@@ -21,9 +21,12 @@ use spiral::{Client, Error as SdkError};
 use spiral_contract::call::CallError;
 use uuid::Uuid;
 
+use std::time::{Duration, Instant};
+
 use crate::{
-    LogWrite, LogWriteSize, MAX_LOG_WRITES, SpiralLogsWriter, StorageError, log_write_size,
-    logs_schema, project_log_writes, project_logs, storage_error,
+    HELD_TABLE_REUSE, IngestBinding, LogWrite, LogWriteSize, LogsIngestTable, MAX_LOG_WRITES,
+    SpiralLogsWriter, StorageError, log_write_size, logs_schema, project_log_writes, project_logs,
+    storage_error,
 };
 
 fn snapshot() -> SinkSnapshot {
@@ -411,4 +414,41 @@ async fn authenticated_empty_export_does_not_touch_the_network() {
         .publish(&snapshot, &Logs::decode(vec![]).unwrap())
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn a_held_ingest_table_serves_only_its_binding_until_it_expires_or_goes_stale() {
+    let client = Client::builder()
+        .api_url("https://api.example")
+        .scandal_url("https://scandal.example")
+        .build()
+        .unwrap();
+    let id = TableId(Uuid::new_v4());
+    let ingest = LogsIngestTable::new(id.clone());
+    let binding = IngestBinding {
+        installation: snapshot().installation,
+        project_id: "project_test".into(),
+        branch: "main".into(),
+        path: "logs".into(),
+    };
+    let now = Instant::now();
+    let table = client.table_by_id(id.0, Uuid::now_v7());
+    ingest
+        .hold(binding.clone(), table, logs_schema(), now)
+        .unwrap();
+    let last = now + HELD_TABLE_REUSE - Duration::from_millis(1);
+    assert!(ingest.fresh(&binding, last).unwrap().is_some());
+    assert!(
+        ingest
+            .fresh(&binding, now + HELD_TABLE_REUSE)
+            .unwrap()
+            .is_none()
+    );
+    let other_path = IngestBinding {
+        path: "other".into(),
+        ..binding.clone()
+    };
+    assert!(ingest.fresh(&other_path, now).unwrap().is_none());
+    ingest.mark_stale().unwrap();
+    assert!(ingest.fresh(&binding, now).unwrap().is_none());
 }
