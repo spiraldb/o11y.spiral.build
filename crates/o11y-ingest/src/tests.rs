@@ -99,6 +99,8 @@ impl TracesPublisher for Publisher {
         traces: Traces,
     ) -> BoxFuture<'_, Result<(), PublishError>> {
         Box::pin(async move {
+            tokio::task::yield_now().await;
+            downstream_span();
             self.captured.lock().push(PublishedRequest {
                 signal: Signal::Traces,
                 snapshot: sink.snapshot().clone(),
@@ -460,3 +462,113 @@ mod metrics_tests;
 
 #[path = "scope_tests.rs"]
 mod scope_tests;
+
+fn downstream_span() {
+    let _span = tracing::info_span!(target: "o11y::self_trace", "test.trace_downstream");
+}
+
+#[tokio::test]
+async fn self_tracing_is_bounded_and_does_not_trace_its_own_exports() {
+    use o11y_telemetry::otlp::{
+        collector::trace::v1::ExportTraceServiceRequest,
+        trace::v1::{ResourceSpans, ScopeSpans},
+    };
+    use opentelemetry::trace::TraceId;
+    use opentelemetry_sdk::{
+        error::OTelSdkResult,
+        trace::{SdkTracerProvider, SpanData, SpanExporter},
+    };
+    use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+    #[derive(Debug, Clone, Default)]
+    struct Capture {
+        spans: Arc<Mutex<Vec<SpanData>>>,
+        blocked: Arc<AtomicBool>,
+        started: Arc<AtomicBool>,
+    }
+    impl SpanExporter for Capture {
+        async fn export(&self, batch: Vec<SpanData>) -> OTelSdkResult {
+            while self.blocked.load(SeqCst) {
+                self.started.store(true, SeqCst);
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            self.spans.lock().extend(batch.into_iter().filter(|span| {
+                span.span_context.trace_id() == TraceId::from_bytes([1; 16])
+                    || span.name == "test.trace_downstream"
+            }));
+            Err(opentelemetry_sdk::error::OTelSdkError::AlreadyShutdown)
+        }
+    }
+    let capture = Capture::default();
+    let provider = SdkTracerProvider::builder()
+        .with_sampler(opentelemetry_sdk::trace::Sampler::AlwaysOn)
+        .with_batch_exporter(capture.clone())
+        .build();
+    tracing::subscriber::set_global_default(o11y_telemetry::self_trace::subscriber(&provider))
+        .unwrap();
+    downstream_span();
+    let fixture = Fixture::with_traces(Publisher::default(), IntakeLimits::default(), true).await;
+    let parent = "00-01010101010101010101010101010101-0202020202020202-00";
+    let sink = fixture.snapshot.reference.id.to_string();
+    let mut request = fixture.request(payload());
+    request
+        .headers_mut()
+        .insert("traceparent", parent.parse().unwrap());
+    assert_eq!(fixture.send(request).await.status(), StatusCode::OK);
+    let _ = provider.force_flush();
+    let spans = capture.spans.lock().clone();
+    assert_eq!(spans.len(), 4);
+    assert!(spans.iter().any(|span| span.name == "o11y.logs.request"));
+    let raw = ExportTraceServiceRequest {
+        resource_spans: vec![ResourceSpans {
+            scope_spans: vec![ScopeSpans {
+                spans: spans.into_iter().map(Into::into).collect(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }],
+    }
+    .encode_to_vec();
+    for grpc in [false, true] {
+        let mut request = fixture.request(raw.clone());
+        request
+            .headers_mut()
+            .insert("traceparent", parent.parse().unwrap());
+        *request.uri_mut() = format!("/sinks/{sink}/v1/traces").parse().unwrap();
+        if grpc {
+            *request.uri_mut() = "/opentelemetry.proto.collector.trace.v1.TraceService/Export"
+                .parse()
+                .unwrap();
+            let headers = request.headers_mut();
+            headers.insert(header::CONTENT_TYPE, "application/grpc".parse().unwrap());
+            headers.insert("x-o11y-sink-id", sink.parse().unwrap());
+            let mut frame = vec![0];
+            frame.extend((raw.len() as u32).to_be_bytes());
+            frame.extend(&raw);
+            *request.body_mut() = Body::from(frame);
+        }
+        assert_eq!(fixture.send(request).await.status(), StatusCode::OK);
+    }
+    let _ = provider.force_flush();
+    assert_eq!(capture.spans.lock().len(), 4);
+    assert_eq!(fixture.publisher.captured.lock().len(), 3);
+    capture.blocked.store(true, SeqCst);
+    for _ in 0..4096 {
+        let _span = tracing::info_span!(target: "o11y::self_trace", "test.overflow");
+    }
+    tokio::time::timeout(Duration::from_secs(1), async {
+        while !capture.started.load(SeqCst) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    let response = tokio::time::timeout(
+        Duration::from_secs(1),
+        fixture.send(fixture.request(payload())),
+    )
+    .await;
+    capture.blocked.store(false, SeqCst);
+    assert_eq!(response.unwrap().status(), StatusCode::OK);
+    assert_eq!(fixture.publisher.captured.lock().len(), 4);
+    let _ = provider.shutdown_with_timeout(Duration::from_secs(3));
+}

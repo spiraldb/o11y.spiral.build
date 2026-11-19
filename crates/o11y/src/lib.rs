@@ -2,6 +2,7 @@
 
 pub mod control;
 pub mod runtime;
+pub mod self_trace;
 
 use std::sync::Arc;
 

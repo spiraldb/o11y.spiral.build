@@ -7,6 +7,7 @@
 mod append_schema;
 mod expression;
 use append_schema::align_append;
+use tracing::Instrument as _;
 
 mod metrics;
 mod metrics_discovery;
@@ -279,7 +280,8 @@ impl SpiralLogsWriter {
         writes: &[LogWrite<'_>],
     ) -> Result<(), StorageError> {
         self.validate_snapshot(snapshot)?;
-        let batch = project_log_writes(writes, snapshot)?;
+        let batch = tracing::info_span!(target: "o11y::self_trace", "o11y.logs.batch")
+            .in_scope(|| project_log_writes(writes, snapshot))?;
         if batch.num_rows() == 0 {
             return Ok(());
         }
@@ -287,7 +289,11 @@ impl SpiralLogsWriter {
             return self.ingest_batch(ingest, writes, batch).await;
         }
         let (head, table) = self.resolve().await?;
-        let target_schema = table.schema().await.map_err(storage_error)?;
+        let target_schema = table
+            .schema()
+            .instrument(tracing::info_span!(target: "o11y::self_trace", "o11y.logs.schema"))
+            .await
+            .map_err(storage_error)?;
         let batch = self.project_resources(writes, batch, &target_schema)?;
         let next = table.append(batch).await.map_err(storage_error)?;
         let mut commit = head.commit();
@@ -316,7 +322,11 @@ impl SpiralLogsWriter {
             Some(held) => held,
             None => {
                 let (_, table) = self.resolve().await?;
-                let schema = table.schema().await.map_err(storage_error)?;
+                let schema = table
+                    .schema()
+                    .instrument(tracing::info_span!(target: "o11y::self_trace", "o11y.logs.schema"))
+                    .await
+                    .map_err(storage_error)?;
                 let table =
                     ingest.hold(binding.clone(), table, Arc::clone(&schema), Instant::now())?;
                 (table, schema)
@@ -325,7 +335,13 @@ impl SpiralLogsWriter {
         let written = async {
             let batch = self.project_resources(writes, batch, &schema)?;
             let size = log_writes_size(writes)?;
-            ingest.segments.write(binding, table, batch, size).await
+            ingest
+                .segments
+                .write(binding, table, batch, size)
+                .instrument(
+                    tracing::info_span!(target: "o11y::self_trace", "o11y.logs.sdk_acceptance"),
+                )
+                .await
         }
         .await;
         if written.is_err() {
@@ -344,6 +360,7 @@ impl SpiralLogsWriter {
     }
 
     /// The branch head and this writer's Table on it, once its stable ID matches the target.
+    #[tracing::instrument(target = "o11y::self_trace", name = "o11y.logs.metadata", skip_all)]
     async fn resolve(&self) -> Result<(BranchHead, Table), StorageError> {
         let head = self
             .project

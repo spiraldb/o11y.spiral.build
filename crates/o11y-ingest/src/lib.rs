@@ -3,6 +3,7 @@
 use std::error::Error as _;
 use std::sync::Arc;
 use std::time::Duration;
+use tracing::Instrument as _;
 
 use axum::Router;
 use axum::body::{Body, to_bytes};
@@ -30,6 +31,7 @@ use tonic_types::pb::Status;
 use uuid::Uuid;
 
 mod grpc;
+mod request_tracing;
 
 /// Publication failure without credential-bearing platform error text.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
@@ -319,7 +321,7 @@ where
             post(export_metrics::<R, I, P, T, M>),
         );
     }
-    router
+    let router = router
         .fallback(|| async {
             failure(
                 StatusCode::NOT_FOUND,
@@ -329,7 +331,8 @@ where
         .method_not_allowed_fallback(|| async {
             failure(StatusCode::METHOD_NOT_ALLOWED, "method not supported")
         })
-        .with_state(state)
+        .with_state(state);
+    request_tracing::trace_requests(router)
 }
 
 async fn export_traces<R, I, P, T, M>(
@@ -452,6 +455,7 @@ where
     let sink = match state
         .authenticator
         .authenticate_sink(SinkId(id), &token)
+        .instrument(tracing::info_span!(target: "o11y::self_trace", "o11y.logs.authorization"))
         .await
     {
         Ok(sink) => sink,
@@ -474,7 +478,9 @@ where
             "intake temporarily overloaded",
         );
     };
-    let Ok(_scope_permit) = state.admission.try_acquire(key.clone()) else {
+    let Ok(_scope_permit) = tracing::info_span!(target: "o11y::self_trace", "o11y.logs.admission")
+        .in_scope(|| state.admission.try_acquire(key.clone()))
+    else {
         return failure(
             StatusCode::SERVICE_UNAVAILABLE,
             "intake temporarily overloaded",

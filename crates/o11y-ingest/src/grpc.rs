@@ -2,6 +2,7 @@
 //! discarded by its standard decoder. HTTP retains its received bytes in the request wrapper.
 use std::error::Error as _;
 use std::sync::Arc;
+use tracing::Instrument as _;
 
 use axum::Router;
 use axum::body::{Body, to_bytes};
@@ -65,7 +66,9 @@ where
                 .max_decoding_message_size(state.limits.max_body_bytes),
         );
     }
-    router.layer(from_fn_with_state(state, bounded::<R, I, P, T, M>))
+    super::request_tracing::trace_requests(
+        router.layer(from_fn_with_state(state, bounded::<R, I, P, T, M>)),
+    )
 }
 
 async fn bounded<R, I, P, T, M>(
@@ -106,6 +109,7 @@ where
         let sink = state
             .authenticator
             .authenticate_sink(sink_id, token)
+            .instrument(tracing::info_span!(target: "o11y::self_trace", "o11y.logs.authorization"))
             .await
             .map_err(admission)?;
         if !sink
@@ -121,9 +125,8 @@ where
             Some(sink.snapshot().reference.id.clone()),
         )
         .map_err(|_| Status::unavailable("intake temporarily overloaded"))?;
-        let _scope_permit = state
-            .admission
-            .try_acquire(key.clone())
+        let _scope_permit = tracing::info_span!(target: "o11y::self_trace", "o11y.logs.admission")
+            .in_scope(|| state.admission.try_acquire(key.clone()))
             .map_err(|_| Status::unavailable("intake temporarily overloaded"))?;
         // Only this authenticated middleware supplies the checked immutable revision.
         // Keep the scope permit in this future through tonic decoding and awaited publication.
