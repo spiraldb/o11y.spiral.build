@@ -11,13 +11,15 @@ use arrow_array::RecordBatch;
 use spiral::Table;
 use tokio::sync::oneshot;
 
-use crate::{LogWriteSize, MAX_LOG_WRITES, StorageError};
+use crate::{IngestBinding, LogWriteSize, MAX_LOG_WRITES, StorageError};
 
 /// A segment write: its outcome, which every request in the segment shares.
 pub(crate) type SegmentWrite = Pin<Box<dyn Future<Output = Result<(), StorageError>> + Send>>;
 
 /// Writes one segment of the Table holding the rows of the batches, which share one schema.
 pub(crate) type WriteSegment = Box<dyn Fn(Table, Vec<RecordBatch>) -> SegmentWrite + Send + Sync>;
+
+type Done = oneshot::Sender<Result<(), StorageError>>;
 
 /// Requests waiting for a segment, written one group at a time by a task that runs while any
 /// request waits.
@@ -34,18 +36,21 @@ struct Queue {
 }
 
 struct Waiting {
+    binding: IngestBinding,
     table: Table,
     batch: RecordBatch,
     size: LogWriteSize,
-    done: oneshot::Sender<Result<(), StorageError>>,
+    done: Done,
 }
 
-/// Requests written together: the oldest waiting ones for one Table version and schema, within
-/// the limits of one write.
+/// Requests written together: the oldest waiting ones of one binding, Table version and schema,
+/// within the limits of one write. The binding carries the authority the write uses, so a
+/// request's rows are written only with a Table its own binding resolved.
 struct Group {
+    binding: IngestBinding,
     table: Table,
     batches: Vec<RecordBatch>,
-    done: Vec<oneshot::Sender<Result<(), StorageError>>>,
+    done: Vec<Done>,
 }
 
 impl GroupCommit {
@@ -56,10 +61,12 @@ impl GroupCommit {
         }
     }
 
-    /// Store `batch`, a request's rows of `table` of `size`, in the next segment, and return
-    /// that segment's outcome. A request dropped before its group is written is not written.
+    /// Store `batch`, a request's rows of `table` of `size`, which `binding` resolved, in the
+    /// next segment, and return that segment's outcome. A request dropped before its group is
+    /// written is not written, and a write whose requests have all been dropped is cancelled.
     pub(crate) async fn write(
         self: &Arc<Self>,
+        binding: IngestBinding,
         table: Table,
         batch: RecordBatch,
         size: LogWriteSize,
@@ -68,6 +75,7 @@ impl GroupCommit {
         let start_writing = {
             let mut queue = self.lock();
             queue.waiting.push_back(Waiting {
+                binding,
                 table,
                 batch,
                 size,
@@ -82,14 +90,20 @@ impl GroupCommit {
         outcome.await.unwrap_or(Err(StorageError::Unavailable))
     }
 
-    /// Write groups until nothing waits.
+    /// Write groups until nothing waits. A group whose requests have all gone away, as when
+    /// their deadlines pass, stops writing, so a stalled write holds the queue no longer than
+    /// its requests wait for it.
     async fn write_groups(self: Arc<Self>) {
         let mut writing = Writing {
             groups: &self,
             is_done: false,
         };
-        while let Some(group) = self.next_group() {
-            let outcome = (self.write)(group.table, group.batches).await;
+        while let Some(mut group) = self.next_group() {
+            let write = (self.write)(group.table, group.batches);
+            let outcome = tokio::select! {
+                outcome = write => outcome,
+                () = abandoned(&mut group.done) => continue,
+            };
             for done in group.done {
                 let _ = done.send(outcome);
             }
@@ -108,6 +122,7 @@ impl GroupCommit {
         };
         let mut size = first.size;
         let mut group = Group {
+            binding: first.binding,
             table: first.table,
             batches: vec![first.batch],
             done: vec![first.done],
@@ -116,7 +131,8 @@ impl GroupCommit {
             let Some(next) = queue.waiting.front() else {
                 break;
             };
-            let joins = next.table.identity() == group.table.identity()
+            let joins = next.binding == group.binding
+                && next.table.identity() == group.table.identity()
                 && next.batch.schema() == group.batches[0].schema();
             if !joins {
                 break;
@@ -135,6 +151,13 @@ impl GroupCommit {
     /// The queue holds no invariant a panic could break, so a poisoned lock is still usable.
     fn lock(&self) -> MutexGuard<'_, Queue> {
         self.queue.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Wait until every request of a group has gone away.
+async fn abandoned(done: &mut [Done]) {
+    for done in done {
+        done.closed().await;
     }
 }
 
@@ -161,6 +184,7 @@ impl Drop for Writing<'_> {
 #[cfg(test)]
 mod tests {
     use arrow_array::{ArrayRef, Int32Array};
+    use o11y_model::{ClientId, InstallationScope, OrgId};
     use spiral::Client;
     use tokio::sync::Semaphore;
     use tokio::task::JoinHandle;
@@ -215,6 +239,18 @@ mod tests {
         }
     }
 
+    fn binding(installation: &str) -> IngestBinding {
+        IngestBinding {
+            installation: InstallationScope {
+                organization_id: OrgId::from("org_test"),
+                installation_id: ClientId::from(installation),
+            },
+            project_id: "project".into(),
+            branch: "main".into(),
+            path: "telemetry.logs".into(),
+        }
+    }
+
     fn table(version: Uuid) -> Table {
         Client::builder()
             .api_url("https://api.example")
@@ -224,27 +260,23 @@ mod tests {
             .table_by_id(Uuid::nil(), version)
     }
 
-    fn rows(rows: usize) -> RecordBatch {
-        let column: ArrayRef = Arc::new(Int32Array::from(vec![0; rows]));
-        RecordBatch::try_from_iter([("value", column)]).unwrap()
-    }
-
-    fn size(rows: usize) -> LogWriteSize {
-        LogWriteSize {
-            rows,
-            ..LogWriteSize::default()
-        }
-    }
-
-    /// Start a request and let it reach the queue.
+    /// Start a request of `rows` rows of `version`, resolved by `binding`, and let it reach the
+    /// queue.
     async fn send(
         groups: &Arc<GroupCommit>,
-        table: Table,
-        batch: RecordBatch,
-        size: LogWriteSize,
+        binding: &IngestBinding,
+        version: Uuid,
+        rows: usize,
     ) -> JoinHandle<Result<(), StorageError>> {
         let groups = Arc::clone(groups);
-        let request = tokio::spawn(async move { groups.write(table, batch, size).await });
+        let column: ArrayRef = Arc::new(Int32Array::from(vec![0; rows]));
+        let batch = RecordBatch::try_from_iter([("value", column)]).unwrap();
+        let size = LogWriteSize {
+            rows,
+            ..LogWriteSize::default()
+        };
+        let (binding, table) = (binding.clone(), table(version));
+        let request = tokio::spawn(async move { groups.write(binding, table, batch, size).await });
         settle().await;
         request
     }
@@ -259,11 +291,11 @@ mod tests {
     #[tokio::test]
     async fn requests_that_arrive_during_a_write_share_the_next_segment() {
         let (groups, segments) = Segments::group_commit();
-        let version = Uuid::now_v7();
-        let first = send(&groups, table(version), rows(1), size(1)).await;
+        let (sink, version) = (binding("inst_a"), Uuid::now_v7());
+        let first = send(&groups, &sink, version, 1).await;
         let mut waiting = Vec::new();
-        for n in 2..=4 {
-            waiting.push(send(&groups, table(version), rows(n), size(n)).await);
+        for rows in 2..=4 {
+            waiting.push(send(&groups, &sink, version, rows).await);
         }
 
         segments.open();
@@ -277,15 +309,16 @@ mod tests {
     #[tokio::test]
     async fn a_segment_holds_one_table_version_within_one_writes_limits() {
         let (groups, segments) = Segments::group_commit();
+        let sink = binding("inst_a");
         let (version, next_version) = (Uuid::now_v7(), Uuid::now_v7());
-        let mut requests = vec![send(&groups, table(version), rows(1), size(1)).await];
+        let mut requests = vec![send(&groups, &sink, version, 1).await];
         // 6,000 rows each: two pass the 10,000 rows of one write.
         for _ in 0..2 {
-            requests.push(send(&groups, table(version), rows(6_000), size(6_000)).await);
+            requests.push(send(&groups, &sink, version, 6_000).await);
         }
-        requests.push(send(&groups, table(next_version), rows(2), size(2)).await);
+        requests.push(send(&groups, &sink, next_version, 2).await);
         for _ in 0..MAX_LOG_WRITES {
-            requests.push(send(&groups, table(next_version), rows(1), size(1)).await);
+            requests.push(send(&groups, &sink, next_version, 1).await);
         }
 
         segments.open();
@@ -300,12 +333,28 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_segment_holds_the_requests_of_one_binding() {
+        let (groups, segments) = Segments::group_commit();
+        let (a, b, version) = (binding("inst_a"), binding("inst_b"), Uuid::now_v7());
+        let mut requests = vec![send(&groups, &a, version, 1).await];
+        for (sink, rows) in [(&a, 2), (&b, 3), (&a, 4)] {
+            requests.push(send(&groups, sink, version, rows).await);
+        }
+
+        segments.open();
+        for request in requests {
+            assert_eq!(request.await.unwrap(), Ok(()));
+        }
+        assert_eq!(segments.written(), vec![vec![1], vec![2], vec![3], vec![4]]);
+    }
+
+    #[tokio::test]
     async fn a_failed_write_fails_every_request_in_its_segment() {
         let (groups, segments) = Segments::failing_after(Some((1, StorageError::Ambiguous)));
-        let version = Uuid::now_v7();
-        let first = send(&groups, table(version), rows(1), size(1)).await;
-        let second = send(&groups, table(version), rows(2), size(2)).await;
-        let third = send(&groups, table(version), rows(3), size(3)).await;
+        let (sink, version) = (binding("inst_a"), Uuid::now_v7());
+        let first = send(&groups, &sink, version, 1).await;
+        let second = send(&groups, &sink, version, 2).await;
+        let third = send(&groups, &sink, version, 3).await;
 
         segments.open();
         assert_eq!(first.await.unwrap(), Ok(()));
@@ -317,10 +366,10 @@ mod tests {
     #[tokio::test]
     async fn a_request_dropped_while_waiting_is_not_written() {
         let (groups, segments) = Segments::group_commit();
-        let version = Uuid::now_v7();
-        let first = send(&groups, table(version), rows(1), size(1)).await;
-        let dropped = send(&groups, table(version), rows(2), size(2)).await;
-        let kept = send(&groups, table(version), rows(3), size(3)).await;
+        let (sink, version) = (binding("inst_a"), Uuid::now_v7());
+        let first = send(&groups, &sink, version, 1).await;
+        let dropped = send(&groups, &sink, version, 2).await;
+        let kept = send(&groups, &sink, version, 3).await;
         dropped.abort();
         assert!(dropped.await.unwrap_err().is_cancelled());
 
@@ -331,13 +380,28 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_write_whose_requests_all_went_away_stops_and_frees_the_queue() {
+        let (groups, segments) = Segments::group_commit();
+        let (sink, version) = (binding("inst_a"), Uuid::now_v7());
+        let stalled = send(&groups, &sink, version, 1).await;
+        let next = send(&groups, &sink, version, 2).await;
+        stalled.abort();
+        assert!(stalled.await.unwrap_err().is_cancelled());
+        settle().await;
+
+        segments.open();
+        assert_eq!(next.await.unwrap(), Ok(()));
+        assert_eq!(segments.written(), vec![vec![2]]);
+    }
+
+    #[tokio::test]
     async fn a_request_after_the_queue_empties_starts_another_writer() {
         let (groups, segments) = Segments::group_commit();
-        let version = Uuid::now_v7();
+        let (sink, version) = (binding("inst_a"), Uuid::now_v7());
         segments.open();
-        let first = send(&groups, table(version), rows(1), size(1)).await;
+        let first = send(&groups, &sink, version, 1).await;
         assert_eq!(first.await.unwrap(), Ok(()));
-        let second = send(&groups, table(version), rows(2), size(2)).await;
+        let second = send(&groups, &sink, version, 2).await;
         assert_eq!(second.await.unwrap(), Ok(()));
         assert_eq!(segments.written(), vec![vec![1], vec![2]]);
     }

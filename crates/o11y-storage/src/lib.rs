@@ -317,14 +317,15 @@ impl SpiralLogsWriter {
             None => {
                 let (_, table) = self.resolve().await?;
                 let schema = table.schema().await.map_err(storage_error)?;
-                let table = ingest.hold(binding, table, Arc::clone(&schema), Instant::now())?;
+                let table =
+                    ingest.hold(binding.clone(), table, Arc::clone(&schema), Instant::now())?;
                 (table, schema)
             }
         };
         let written = async {
             let batch = self.project_resources(writes, batch, &schema)?;
             let size = log_writes_size(writes)?;
-            ingest.segments.write(table, batch, size).await
+            ingest.segments.write(binding, table, batch, size).await
         }
         .await;
         if written.is_err() {
