@@ -54,6 +54,7 @@ jobs:
       O11Y_TRACE_COLLECTOR_IMAGE: ${{ vars.O11Y_TRACE_COLLECTOR_IMAGE }}
       O11Y_TRACE_CONFIG_SECRET: ${{ vars.O11Y_TRACE_CONFIG_SECRET }}
       O11Y_TRACE_KEY_SECRET: ${{ vars.O11Y_TRACE_KEY_SECRET }}
+      O11Y_APP_AUDIENCE: ${{ vars.O11Y_APP_AUDIENCE }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:

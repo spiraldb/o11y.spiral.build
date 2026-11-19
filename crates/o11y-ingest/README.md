@@ -15,9 +15,10 @@ also enables HTTP metrics and the generated tonic MetricsService on that same Ax
 | gRPC traces | `/opentelemetry.proto.collector.trace.v1.TraceService/Export` |
 | gRPC metrics (all-signals router) | `/opentelemetry.proto.collector.metrics.v1.MetricsService/Export` |
 
-Both use the standard `Authorization: Bearer …` header/metadata. The token audience
-is exactly the configured canonical application origin, such as `https://o11y.spiral.build`,
-regardless of transport. Descendants, queries, fragments and additional audiences are rejected.
+Both use the standard `Authorization: Bearer …` header/metadata. The token names
+exactly one audience, regardless of transport: the audience Spiral assigns the app, such as
+`https://api.spiraldb.dev/apps/client_13lvvtewOAzy`, or the legacy canonical application origin,
+such as `https://o11y.spiral.build`. Descendants, queries, fragments and additional audiences are rejected.
 HTTP selects the sink in its URL. Standard fixed gRPC paths require exactly one
 `x-o11y-sink-id` metadata value containing the lowercase hyphenated sink UUID.
 For either protocol, intake authorizes the selected sink by checking its lifecycle, the
@@ -25,7 +26,7 @@ Workload allowlist, a matching Organization, and the current installation permit
 The requested signal must be configured in the checked snapshot.
 
 Use [the stock Collector JWT bearer recipe](../../docs/collector-credentials.md)
-to configure the Workload and its application audience. For gRPC export to the app,
+to configure the Workload and Collector. For gRPC export to the app,
 use the stock OTLP gRPC exporter at `YOUR_APP_HOST:443` with the same
 `oauth2client/spiral` authenticator and a `headers: {x-o11y-sink-id: SINK_UUID}` setting.
 Choose the exporter

@@ -156,7 +156,7 @@ cargo run -p o11y-ingest --example qualify_spiral_logs -- \
   EXISTING_TABLE_UUID
 ```
 
-The fixture's Workload must have the exact application audience `<origin>`.
+The fixture requests the application origin, which intake still accepts beside the assigned `<stack API>/apps/<app_id>` audience.
 Application and producer credentials use public private-key JWT providers; the
 installation connection renews through the registered Application's assertion
 provider. No ambient credentials or static production-token fallback are used.
