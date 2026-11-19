@@ -100,6 +100,25 @@ fn absent_partial_and_invalid_configuration_fail_closed() {
     ]);
     assert!(config(&unrelated).unwrap().is_none());
     assert!(config(&configured()).unwrap().is_some());
+    for id in ["app_runtime", "client_runtime"] {
+        let mut values = configured();
+        values.insert("O11Y_APP_CLIENT_ID", id.into());
+        assert_eq!(
+            config(&values).unwrap().unwrap().application_id.as_str(),
+            id
+        );
+    }
+    for id in [
+        "app_",
+        "client_",
+        "workload_runtime",
+        "app_bad value",
+        "client_bad\nvalue",
+    ] {
+        let mut values = configured();
+        values.insert("O11Y_APP_CLIENT_ID", id.into());
+        assert!(matches!(config(&values), Err(RuntimeError::Configuration)));
+    }
     for key in [
         "O11Y_APP_CLIENT_ID",
         "O11Y_PUBLIC_ORIGIN",

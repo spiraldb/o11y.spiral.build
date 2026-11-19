@@ -164,8 +164,10 @@ impl RuntimeConfig {
                 .map_err(|_| RuntimeError::Configuration)
         };
         let application_id = text("O11Y_APP_CLIENT_ID")?;
-        if !application_id.starts_with("client_")
-            || application_id.len() <= "client_".len()
+        if application_id
+            .strip_prefix("app_")
+            .or_else(|| application_id.strip_prefix("client_"))
+            .is_none_or(|suffix| suffix.is_empty())
             || application_id
                 .chars()
                 .any(|c| c.is_whitespace() || c.is_control())
