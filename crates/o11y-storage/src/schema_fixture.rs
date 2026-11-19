@@ -9,7 +9,6 @@ use spiral::arrow_schema::Schema;
 use uuid::Uuid;
 
 pub(crate) fn table_description(schema: &Schema, derived: &[&str]) -> TableDescription {
-    let definitions = crate::http_log_column_definitions().unwrap();
     let mut columns = BTreeMap::new();
     let fields = schema
         .fields()
@@ -18,10 +17,6 @@ pub(crate) fn table_description(schema: &Schema, derived: &[&str]) -> TableDescr
             let id = Uuid::new_v4().to_string();
             let role = if derived.contains(&field.name().as_str()) {
                 TableColumn::Derived(DerivedColumnRecipe {
-                    declared_expression: definitions
-                        .iter()
-                        .find(|(name, _)| name == field.name())
-                        .map(|(_, expression)| expression.clone()),
                     semantics_version: 1,
                     expression: PinnedExpression("AQ==".into()),
                     inputs: BTreeMap::new(),

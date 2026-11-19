@@ -504,7 +504,7 @@ async fn updates_check_old_destination_then_cas_and_retain_old_configuration() {
             request.url.path(),
             "/writes/append" | "/writes/finalize"
         ) || request.url.path().ends_with("/operations/publish")),
-        "an unchanged declaration must not publish a new Table version"
+        "existing HTTP column names must not publish a new Table version"
     );
     let current = fixture
         .db

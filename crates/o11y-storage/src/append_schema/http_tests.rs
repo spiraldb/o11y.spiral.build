@@ -17,7 +17,7 @@ use spiral::api::catalog::objects::{
 };
 use spiral::api::scandal::objects::{
     AppendedFragments, DescribeTableRequest, FinalizeWriteRequest, FragmentReceipt,
-    PreparedWriteReceipt, ScandalError, WriteBase,
+    PreparedWriteReceipt, ScandalError, SchemaChange as WireSchemaChange, WriteBase,
 };
 use spiral::api::tables::objects::{
     CreateVersionResponse, ReadVersionResponse, SecretToken, SignedAccess, StorageAccess,
@@ -339,6 +339,115 @@ fn schemas() -> [(Signal, SchemaRef); 3] {
     ]
 }
 #[tokio::test]
+async fn http_setup_adds_only_missing_names_and_accepts_existing_stored_columns() {
+    for existing in [0, 1, 2] {
+        let fixture = Fixture::new(Signal::Logs, logs_schema(), 200).await;
+        let mut fields = logs_schema().fields().to_vec();
+        // Setup uses names only; ordinary reads and writes enforce the column's actual type.
+        for name in [HTTP_METHOD_COLUMN, HTTP_STATUS_COLUMN]
+            .into_iter()
+            .take(existing)
+        {
+            fields.push(Arc::new(Field::new(name, DataType::Boolean, true)));
+        }
+        Mock::given(method("POST"))
+            .and(path("/tables/describe"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(
+                crate::schema_fixture::table_description(&Schema::new(fields), &[]),
+            ))
+            .with_priority(1)
+            .mount(&fixture.server)
+            .await;
+        let table = fixture
+            .client
+            .project(PROJECT)
+            .unwrap()
+            .table("main", "telemetry")
+            .await
+            .unwrap();
+        let next = crate::ensure_http_log_columns(&table).await.unwrap();
+        let requests = fixture.server.received_requests().await.unwrap();
+        let edits = requests
+            .iter()
+            .filter(|request| request.url.path() == "/writes/finalize")
+            .map(|request| serde_json::from_slice::<FinalizeWriteRequest>(&request.body).unwrap())
+            .collect::<Vec<_>>();
+        if existing == 2 {
+            assert_eq!(next.identity(), table.identity());
+            assert!(edits.is_empty());
+        } else {
+            assert_eq!(edits.len(), 1);
+            let WriteBase::Edit(edit) = &edits[0].base else {
+                panic!("expected schema edit")
+            };
+            let changes = edit.schema_changes.as_ref().unwrap();
+            let names = changes
+                .iter()
+                .map(|change| {
+                    let WireSchemaChange::AddDerivedColumn(add) = change else {
+                        panic!("expected derived addition")
+                    };
+                    add.name.as_str()
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(names, [HTTP_METHOD_COLUMN, HTTP_STATUS_COLUMN][existing..]);
+        }
+        assert!(
+            !requests
+                .iter()
+                .any(|request| request.url.path().ends_with("/operations/publish"))
+        );
+    }
+}
+
+#[tokio::test]
+async fn http_setup_schema_conflict_fails_without_retry_or_publication() {
+    let fixture = Fixture::new(Signal::Logs, logs_schema(), 200).await;
+    Mock::given(method("POST"))
+        .and(path("/tables/describe"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(
+            crate::schema_fixture::table_description(&logs_schema(), &[]),
+        ))
+        .with_priority(1)
+        .mount(&fixture.server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/writes/finalize"))
+        .respond_with(
+            ResponseTemplate::new(400).set_body_json(
+                ScandalError::InvalidArgument {
+                    message: "column already exists".into(),
+                }
+                .envelope(Uuid::new_v4().to_string()),
+            ),
+        )
+        .with_priority(1)
+        .mount(&fixture.server)
+        .await;
+    let table = fixture
+        .client
+        .project(PROJECT)
+        .unwrap()
+        .table("main", "telemetry")
+        .await
+        .unwrap();
+    assert!(crate::ensure_http_log_columns(&table).await.is_err());
+    let requests = fixture.server.received_requests().await.unwrap();
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|request| request.url.path() == "/writes/finalize")
+            .count(),
+        1
+    );
+    assert!(
+        !requests
+            .iter()
+            .any(|request| request.url.path().ends_with("/operations/publish"))
+    );
+}
+
+#[tokio::test]
 async fn each_writer_fetches_exact_schema_before_one_append_and_commit() {
     for (signal, schema) in schemas() {
         let mut fields = schema.fields().to_vec();
@@ -394,7 +503,7 @@ async fn each_writer_fetches_exact_schema_before_one_append_and_commit() {
                             serde_json::from_slice(&request.body).unwrap();
                         matches!(request.base, WriteBase::Append(_))
                     }),
-                "matching declarations must not finalize a schema edit"
+                "existing HTTP column names must not finalize a schema edit"
             );
             let input = StreamReader::try_new(Cursor::new(&requests[append].body), None).unwrap();
             let schema = input.schema();

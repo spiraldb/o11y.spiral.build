@@ -19,7 +19,7 @@ use o11y_model::{
 };
 use o11y_storage::{
     LogWrite, SearchLogsRequest, SpiralLogsSearcher, SpiralLogsWriter, SummarizeLogsRequest,
-    ensure_http_log_columns, logs_schema, project_logs,
+    ensure_http_log_columns, http_log_column_definitions, logs_schema, project_logs,
 };
 use o11y_telemetry::{
     Logs,
@@ -34,7 +34,7 @@ use prost::Message;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value as Json, json};
 use spiral::{
-    CallError, Client, Error as SdkError, ScanOptions, Table,
+    CallError, Client, Error as SdkError, ScanOptions, SchemaChange, Table,
     api::scandal::objects::ScandalError,
     api::tasks::{
         DerivedColumnFillDefinition, TaskDefinition, TaskReadTarget, TaskReadTargetLatestOnBranch,
@@ -570,24 +570,39 @@ async fn seed(c: &Config, state: &Path) -> Result<()> {
         let raw_values = read(&raw, c, !is_historical, 6).await?;
         app_queries(c, &path, id, !is_historical, 6).await?;
         let head = project.branch("main").await.map_err(|_| "declare branch")?;
-        let declared =
-            ensure_http_log_columns(&head.table(&path).await.map_err(|_| "declare source")?)
+        let source = head.table(&path).await.map_err(|_| "declare source")?;
+        if is_historical {
+            let declared = ensure_http_log_columns(&source)
                 .await
                 .map_err(|_| "historical declaration")?;
-        if declared.identity().resource_id != id
-            || (!is_historical && declared.identity().version_id != raw.identity().version_id)
-        {
-            return Err("existing declaration was not a true no-op");
+            let mut commit = head.commit();
+            commit
+                .update_table(&declared)
+                .map_err(|_| "declare staging")?;
+            commit.publish().await.map_err(|_| "declare publication")?;
+        } else {
+            let (name, expression) = http_log_column_definitions()
+                .map_err(|_| "HTTP definitions")?
+                .remove(0);
+            let expected = format!("field `{name}` already exists");
+            match source
+                .alter_schema([SchemaChange::AddDerivedColumn { name, expression }])
+                .await
+            {
+                Err(SdkError::Scandal(ScandalError::InvalidArgument { message }))
+                    if message.contains(&expected) => {}
+                _ => return Err("duplicate addition did not return a definite name conflict"),
+            }
         }
-        let mut commit = head.commit();
-        commit
-            .update_table(&declared)
-            .map_err(|_| "declare staging")?;
-        commit.publish().await.map_err(|_| "declare publication")?;
         let declared = reader
             .table("main", &path)
             .await
             .map_err(|_| "declared reopen")?;
+        if declared.identity().resource_id != id
+            || (!is_historical && declared.identity().version_id != raw.identity().version_id)
+        {
+            return Err("duplicate addition changed the published Table");
+        }
         read(&declared, c, true, 6).await?;
         app_queries(c, &path, id, true, 6).await?;
         writer

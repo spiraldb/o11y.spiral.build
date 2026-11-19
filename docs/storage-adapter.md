@@ -95,12 +95,14 @@ the exact immutable Table's description, without planning a scan. The descriptio
 the Arrow schema and column roles so writers omit computed fields.
 
 Update every ScanDAL host before deploying this app version: it requires the additive Table
-description API and idempotent Derived Column declarations. Existing SDK clients retain the
+description API and Derived Columns. Existing SDK clients retain the
 established schema wire shapes; the new description's Arrow schema uses explicit IPC.
 Logical fields carry stable IDs in `spiral:field_id` metadata, and the generated contract
-keys stored/derived roles and recipes by those IDs. Setup and Save compare byte-identical
-original HTTP declarations and add only missing columns; different or missing originals fail
-explicitly. Ingest cache misses read the writable schema without creating schema successors.
+keys stored/derived roles and recipes by those IDs. Setup and Save add only missing HTTP
+column names through ordinary schema changes.
+Existing columns are used regardless of their role or expression; duplicate additions and
+concurrent schema or publication conflicts fail without retry. Ingest cache misses read the
+writable schema without creating schema successors.
 The app's public column routes continue to use ordinary names and types. The app does not infer writable roles from a legacy response.
 No runtime rollout, cloud deployment or released-package qualification is established here.
 Service proofs retain their exact source pins.

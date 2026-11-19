@@ -1,6 +1,6 @@
 //! App-owned HTTP semantics expressed as generic protobuf Derived Columns.
 use crate::expression::to_wire;
-use spiral::{Expression, NamedExpression, Table};
+use spiral::{Expression, SchemaChange, Table};
 use vortex_array::dtype::Nullability;
 use vortex_array::expr::{col, lit};
 use vortex_array::scalar::Scalar;
@@ -48,14 +48,12 @@ pub fn http_log_column_definitions() -> Result<Vec<(String, Expression)>, Storag
 
 /// Declare missing HTTP Derived Columns without rewriting stored telemetry. The caller must
 /// stage and publish the returned Table; exact reads evaluate historical rows before any fill.
-/// Existing built-in names must be Derived Columns with byte-identical original declarations.
+/// Existing names are used as ordinary columns, regardless of their stored or derived role.
 pub async fn ensure_http_log_columns(table: &Table) -> Result<Table, StorageError> {
-    let definitions = http_log_column_definitions()?
+    let schema = table.schema().await.map_err(storage_error)?;
+    let changes = http_log_column_definitions()?
         .into_iter()
-        .map(|(name, expression)| NamedExpression::new(name, expression))
-        .collect();
-    table
-        .ensure_derived_columns(definitions)
-        .await
-        .map_err(storage_error)
+        .filter(|(name, _)| schema.field_with_name(name).is_err())
+        .map(|(name, expression)| SchemaChange::AddDerivedColumn { name, expression });
+    table.alter_schema(changes).await.map_err(storage_error)
 }
