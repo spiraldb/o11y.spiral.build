@@ -77,6 +77,15 @@ pub fn log_write_size(logs: &Logs) -> Result<LogWriteSize, StorageError> {
     Ok(size)
 }
 
+/// The combined size of `writes`, within the limits of one write.
+pub(crate) fn log_writes_size(writes: &[LogWrite<'_>]) -> Result<LogWriteSize, StorageError> {
+    writes
+        .iter()
+        .try_fold(LogWriteSize::default(), |size, write| {
+            size.checked_add(log_write_size(write.logs)?)
+        })
+}
+
 fn charge(used: usize, added: usize, limit: usize) -> Result<usize, StorageError> {
     used.checked_add(added)
         .filter(|total| *total <= limit)

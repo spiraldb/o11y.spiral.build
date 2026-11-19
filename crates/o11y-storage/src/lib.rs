@@ -25,12 +25,16 @@ pub use resource_columns::{
 };
 use resource_columns::{project_resource_columns, validate_promotion_processor};
 
+mod group_commit;
+use group_commit::{GroupCommit, SegmentWrite};
+
 mod log_write;
 mod projection;
 mod query;
 mod traces;
 mod traces_projection;
 mod traces_query;
+use log_write::log_writes_size;
 pub use log_write::{LogWrite, LogWriteSize, MAX_LOG_WRITES, log_write_size};
 use projection::project_log_writes;
 pub use projection::{logs_schema, project_logs};
@@ -72,10 +76,12 @@ const HELD_TABLE_REUSE: Duration = Duration::from_secs(60);
 
 /// One main-branch Table with an operator-configured fold. It holds the Table one sink binding
 /// resolved and that Table's schema for [`HELD_TABLE_REUSE`], so a segment write in between
-/// costs only the SDK's storage binding and the write itself.
+/// costs only the SDK's storage binding and the write itself. Requests that arrive while a
+/// segment is being written are written together as the next segment.
 pub struct LogsIngestTable {
     id: TableId,
     held: std::sync::Mutex<Option<HeldTable>>,
+    segments: Arc<GroupCommit>,
 }
 
 /// Everything [`SpiralLogsWriter::resolve`] checks, so a held Table serves only writers whose
@@ -104,6 +110,7 @@ impl LogsIngestTable {
         Self {
             id,
             held: Default::default(),
+            segments: Arc::new(GroupCommit::new(Box::new(ingest_segment))),
         }
     }
 
@@ -295,7 +302,7 @@ impl SpiralLogsWriter {
         Ok(())
     }
 
-    /// Store `batch` as a segment of the held ingest Table, resolving the Table and its schema
+    /// Store `batch` in a segment of the held ingest Table, resolving the Table and its schema
     /// first when none is held for this writer's binding or the held ones have expired. A failed
     /// write may come from a stale Table or schema, so the next write resolves them again.
     async fn ingest_batch(
@@ -316,8 +323,8 @@ impl SpiralLogsWriter {
         };
         let written = async {
             let batch = self.project_resources(writes, batch, &schema)?;
-            table.ingest(batch).await.map_err(storage_error)?;
-            Ok(())
+            let size = log_writes_size(writes)?;
+            ingest.segments.write(table, batch, size).await
         }
         .await;
         if written.is_err() {
@@ -396,4 +403,16 @@ fn storage_error(error: SdkError) -> StorageError {
         ) => StorageError::NotFound,
         _ => StorageError::Unavailable,
     }
+}
+
+/// Store `batches`, which share one schema, as the next segment of `table`'s ingest writer.
+fn ingest_segment(table: Table, batches: Vec<RecordBatch>) -> SegmentWrite {
+    Box::pin(async move {
+        let schema = batches[0].schema();
+        table
+            .ingest((schema, batches))
+            .await
+            .map_err(storage_error)?;
+        Ok(())
+    })
 }

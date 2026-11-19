@@ -9,7 +9,7 @@ use o11y_model::{Signal, SinkSnapshot};
 use o11y_telemetry::{Logs, otlp::common::v1::any_value::Value};
 use prost::Message;
 
-use crate::{LogWrite, LogWriteSize, MAX_LOG_WRITES, StorageError, log_write_size};
+use crate::{LogWrite, MAX_LOG_WRITES, StorageError, log_writes_size};
 
 /// Fixed V1 schema for creating an empty stable Table before its ID exists.
 /// All columns are nullable to permit subsequent compatible column evolution.
@@ -72,11 +72,7 @@ pub(crate) fn project_log_writes(
     if writes.len() > MAX_LOG_WRITES {
         return Err(StorageError::Invalid);
     }
-    let size = writes
-        .iter()
-        .try_fold(LogWriteSize::default(), |size, write| {
-            size.checked_add(log_write_size(write.logs)?)
-        })?;
+    let size = log_writes_size(writes)?;
     let mut records = Vec::with_capacity(size.rows);
     for write in writes {
         records.extend(
