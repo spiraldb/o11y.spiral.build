@@ -8,8 +8,14 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use arrow_array::RecordBatch;
+use opentelemetry::{
+    Context,
+    trace::{FutureExt as _, SpanContext, TraceContextExt as _},
+};
 use spiral::Table;
 use tokio::sync::oneshot;
+use tracing::{Instrument as _, Span};
+use tracing_opentelemetry::OpenTelemetrySpanExt as _;
 
 use crate::{IngestBinding, LogWriteSize, MAX_LOG_WRITES, StorageError};
 
@@ -41,6 +47,8 @@ struct Waiting {
     batch: RecordBatch,
     size: LogWriteSize,
     done: Done,
+    selected: oneshot::Sender<()>,
+    parent: SpanContext,
 }
 
 /// Requests written together: the oldest waiting ones of one binding, Table version and schema,
@@ -51,6 +59,7 @@ struct Group {
     table: Table,
     batches: Vec<RecordBatch>,
     done: Vec<Done>,
+    parents: Vec<SpanContext>,
 }
 
 impl GroupCommit {
@@ -71,6 +80,13 @@ impl GroupCommit {
         batch: RecordBatch,
         size: LogWriteSize,
     ) -> Result<(), StorageError> {
+        let parent = if Context::is_current_telemetry_suppressed() {
+            SpanContext::NONE
+        } else {
+            Span::current().context().span().span_context().clone()
+        };
+        let queued = tracing::info_span!(target: "o11y::self_trace", "o11y.logs.group_queue");
+        let (selected, selection) = oneshot::channel();
         let (done, outcome) = oneshot::channel();
         let start_writing = {
             let mut queue = self.lock();
@@ -80,12 +96,15 @@ impl GroupCommit {
                 batch,
                 size,
                 done,
+                selected,
+                parent,
             });
             !std::mem::replace(&mut queue.is_writing, true)
         };
         if start_writing {
             tokio::spawn(Arc::clone(self).write_groups());
         }
+        let _ = selection.instrument(queued).await;
         // No outcome arrives only when the writing task ended before writing this request.
         outcome.await.unwrap_or(Err(StorageError::Unavailable))
     }
@@ -99,7 +118,22 @@ impl GroupCommit {
             is_done: false,
         };
         while let Some(mut group) = self.next_group() {
-            let write = (self.write)(group.table, group.batches);
+            let context = group.parents.first().map_or_else(
+                || Context::new().with_telemetry_suppressed(),
+                |parent| Context::new().with_remote_span_context(parent.clone()),
+            );
+            let write = {
+                let _guard = context.clone().attach();
+                let span = tracing::info_span!(target: "o11y::self_trace", parent: None,
+                    "o11y.logs.segment_ingest", group.request_count = group.batches.len() as i64);
+                let _ = span.set_parent(context.clone());
+                for parent in group.parents.iter().skip(1) {
+                    span.add_link(parent.clone());
+                }
+                (self.write)(group.table, group.batches)
+                    .instrument(span)
+                    .with_context(context.clone())
+            };
             let outcome = tokio::select! {
                 outcome = write => outcome,
                 () = abandoned(&mut group.done) => continue,
@@ -120,12 +154,19 @@ impl GroupCommit {
             queue.is_writing = false;
             return None;
         };
+        let _ = first.selected.send(());
         let mut size = first.size;
         let mut group = Group {
             binding: first.binding,
             table: first.table,
             batches: vec![first.batch],
             done: vec![first.done],
+            parents: first
+                .parent
+                .is_valid()
+                .then_some(first.parent)
+                .into_iter()
+                .collect(),
         };
         while group.batches.len() < MAX_LOG_WRITES {
             let Some(next) = queue.waiting.front() else {
@@ -142,6 +183,10 @@ impl GroupCommit {
             };
             size = total;
             let next = queue.waiting.pop_front().expect("a request waits");
+            let _ = next.selected.send(());
+            if next.parent.is_valid() {
+                group.parents.push(next.parent);
+            }
             group.batches.push(next.batch);
             group.done.push(next.done);
         }
@@ -219,6 +264,8 @@ mod tests {
                 let writer = Arc::clone(&writer);
                 Box::pin(async move {
                     writer.opened.acquire().await.unwrap().forget();
+                    let _probe =
+                        tracing::info_span!(target: "o11y::self_trace", "test.group_downstream");
                     let mut written = writer.written.lock().unwrap();
                     written.push(batches.iter().map(RecordBatch::num_rows).collect());
                     match writer.fail_after {
@@ -276,7 +323,11 @@ mod tests {
             ..LogWriteSize::default()
         };
         let (binding, table) = (binding.clone(), table(version));
-        let request = tokio::spawn(async move { groups.write(binding, table, batch, size).await });
+        let request = tokio::spawn(
+            async move { groups.write(binding, table, batch, size).await }
+                .in_current_span()
+                .with_context(Context::current()),
+        );
         settle().await;
         request
     }
@@ -404,5 +455,175 @@ mod tests {
         let second = send(&groups, &sink, version, 2).await;
         assert_eq!(second.await.unwrap(), Ok(()));
         assert_eq!(segments.written(), vec![vec![1], vec![2]]);
+    }
+    #[tokio::test]
+    async fn diagnostic_spans_separate_queueing_and_one_linked_write_and_suppress_background_work()
+    {
+        use opentelemetry::trace::{SpanId, TraceFlags, TraceId, TraceState};
+        use opentelemetry_sdk::{
+            error::OTelSdkResult,
+            trace::{Sampler, SdkTracerProvider, SpanData, SpanExporter},
+        };
+        #[derive(Debug, Clone, Default)]
+        struct Capture(Arc<Mutex<Vec<SpanData>>>);
+        impl SpanExporter for Capture {
+            async fn export(&self, batch: Vec<SpanData>) -> OTelSdkResult {
+                self.0
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .extend(batch.into_iter().filter(|span| {
+                        (1..=4)
+                            .any(|id| span.span_context.trace_id() == TraceId::from_bytes([id; 16]))
+                            || span.name == "test.group_downstream"
+                    }));
+                Ok(())
+            }
+        }
+        let capture = Capture::default();
+        let provider = SdkTracerProvider::builder()
+            .with_sampler(Sampler::AlwaysOn)
+            .with_simple_exporter(capture.clone())
+            .build();
+        tracing::subscriber::set_global_default(o11y_telemetry::self_trace::subscriber(&provider))
+            .unwrap();
+        // Enable this callsite before using it under a suppressed worker context.
+        let probe = tracing::info_span!(target: "o11y::self_trace", "test.group_downstream");
+        drop(probe);
+        let roots: Vec<_> = (1..=4)
+            .map(|id| {
+                let span =
+                    tracing::info_span!(target: "o11y::self_trace", parent: None, "test.request");
+                let context = Context::new().with_remote_span_context(SpanContext::new(
+                    TraceId::from_bytes([id; 16]),
+                    SpanId::from_bytes([id; 8]),
+                    TraceFlags::default(),
+                    true,
+                    TraceState::from_key_value([("vendor", "fixture")]).unwrap(),
+                ));
+                span.set_parent(context).unwrap();
+                span
+            })
+            .collect();
+        let server = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::method("GET"))
+            .respond_with(wiremock::ResponseTemplate::new(404))
+            .mount(&server)
+            .await;
+        let http = o11y_telemetry::self_trace::http(spiral::http::default_http_client().unwrap());
+        let client = Client::builder()
+            .api_url(server.uri())
+            .scandal_url(server.uri())
+            .bearer_token("local-fixture")
+            .http_client(http)
+            .build()
+            .unwrap();
+        let project = client.project("project").unwrap();
+        let _ = project.branch("main").instrument(roots[0].clone()).await;
+        let _ = project
+            .branch("main")
+            .with_context(roots[0].context().with_telemetry_suppressed())
+            .instrument(roots[0].clone())
+            .await;
+        let requests = server.received_requests().await.unwrap();
+        assert_eq!(requests.len(), 2);
+        assert!(
+            requests[0].headers["traceparent"]
+                .to_str()
+                .unwrap()
+                .starts_with("00-01010101010101010101010101010101-")
+        );
+        assert_eq!(requests[0].headers["tracestate"], "vendor=fixture");
+        assert!(!requests[0].headers.contains_key("baggage"));
+        assert!(!requests[1].headers.contains_key("traceparent"));
+        assert!(!requests[1].headers.contains_key("tracestate"));
+        let (groups, segments) = Segments::group_commit();
+        let (sink, version) = (binding("inst_a"), Uuid::now_v7());
+        let first = send(&groups, &sink, version, 1)
+            .instrument(roots[0].clone())
+            .await;
+        let second = send(&groups, &sink, version, 2)
+            .instrument(roots[1].clone())
+            .await;
+        let third = send(&groups, &sink, version, 3)
+            .instrument(roots[2].clone())
+            .await;
+        assert_eq!(
+            capture
+                .0
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|s| s.name == "o11y.logs.group_queue")
+                .count(),
+            1
+        );
+        segments.opened.add_permits(1);
+        assert_eq!(first.await.unwrap(), Ok(()));
+        settle().await;
+        let spans = capture.0.lock().unwrap().clone();
+        assert_eq!(
+            spans
+                .iter()
+                .filter(|s| s.name == "o11y.logs.group_queue")
+                .count(),
+            3
+        );
+        assert_eq!(
+            spans
+                .iter()
+                .filter(|s| s.name == "o11y.logs.segment_ingest")
+                .count(),
+            1
+        );
+        assert!(
+            !second.is_finished() && !third.is_finished(),
+            "selection does not acknowledge publication"
+        );
+        segments.opened.add_permits(1);
+        assert_eq!(second.await.unwrap(), Ok(()));
+        assert_eq!(third.await.unwrap(), Ok(()));
+        let spans = capture.0.lock().unwrap().clone();
+        let group = spans
+            .iter()
+            .find(|s| {
+                s.name == "o11y.logs.segment_ingest"
+                    && s.span_context.trace_id() == TraceId::from_bytes([2; 16])
+            })
+            .unwrap();
+        assert_eq!(
+            group.parent_span_id,
+            roots[1].context().span().span_context().span_id()
+        );
+        assert_eq!(group.links.links.len(), 1);
+        assert_eq!(
+            group.links.links[0].span_context,
+            roots[2].context().span().span_context().clone()
+        );
+        assert!(
+            group
+                .attributes
+                .iter()
+                .any(|a| a.key.as_str() == "group.request_count"
+                    && a.value == opentelemetry::Value::I64(2))
+        );
+        assert_eq!(
+            spans
+                .iter()
+                .filter(|s| s.name == "o11y.logs.segment_ingest")
+                .count(),
+            2
+        );
+        let before = spans.len();
+        let hidden = send(&groups, &sink, version, 4)
+            .with_context(roots[3].context().with_telemetry_suppressed())
+            .await;
+        segments.opened.add_permits(1);
+        assert_eq!(hidden.await.unwrap(), Ok(()));
+        assert_eq!(
+            capture.0.lock().unwrap().len(),
+            before,
+            "suppression reaches spawned work after await"
+        );
+        assert_eq!(segments.written(), vec![vec![1], vec![2, 3], vec![4]]);
     }
 }

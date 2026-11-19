@@ -9,6 +9,8 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+opentelemetry = { version = "=0.32.0", default-features = false, features = ["trace"] }
+tracing-opentelemetry = { version = "=0.33.0", default-features = false }
 tracing = "0.1"
 arrow-array = "59.2"
 arrow-schema = "59.2"
@@ -27,6 +29,7 @@ tokio = { workspace = true, features = ["rt", "sync", "time"] }
 vortex-array = { git = "https://github.com/vortex-data/vortex.git", rev = "5e08d3a9c80a448c92bd2ab52c509873ba0ccdeb" }
 
 [dev-dependencies]
+opentelemetry_sdk = { version = "=0.32.1", default-features = false, features = ["trace"] }
 arrow-buffer = "59.2"
 wiremock = "0.6"
 vortex-arrow = { git = "https://github.com/vortex-data/vortex.git", rev = "5e08d3a9c80a448c92bd2ab52c509873ba0ccdeb" }
