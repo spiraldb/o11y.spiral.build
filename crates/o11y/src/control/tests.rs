@@ -1301,11 +1301,11 @@ async fn restrictive_updates_do_not_depend_on_http_column_reconciliation() {
 async fn suspension_with_a_producer_addition_still_requires_reconciliation() {
     let fixture = Fixture::with_http_columns().await;
     Mock::given(method("POST"))
-        .and(path("/writes/finalize"))
+        .and(path("/tables/describe"))
         .respond_with(
             ResponseTemplate::new(400).set_body_json(
                 ScandalError::InvalidArgument {
-                    message: "conflicting recipe".into(),
+                    message: "fixture metadata failure".into(),
                 }
                 .envelope(Uuid::new_v4().to_string()),
             ),
@@ -1365,11 +1365,11 @@ async fn reactivation_with_producer_removal_still_requires_reconciliation() {
         .await
         .unwrap();
     Mock::given(method("POST"))
-        .and(path("/writes/finalize"))
+        .and(path("/tables/describe"))
         .respond_with(
             ResponseTemplate::new(400).set_body_json(
                 ScandalError::InvalidArgument {
-                    message: "conflicting recipe".into(),
+                    message: "fixture metadata failure".into(),
                 }
                 .envelope(Uuid::new_v4().to_string()),
             ),
