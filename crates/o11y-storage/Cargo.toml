@@ -22,7 +22,7 @@ spiral-contract.workspace = true
 prost = "0.14"
 serde_json.workspace = true
 
-tokio = { workspace = true, features = ["time"] }
+tokio = { workspace = true, features = ["rt", "sync", "time"] }
 vortex-array = { git = "https://github.com/vortex-data/vortex.git", rev = "5e08d3a9c80a448c92bd2ab52c509873ba0ccdeb" }
 
 [dev-dependencies]

@@ -70,7 +70,11 @@ and its resource columns. The UUID selects the write mode only. Other Tables,
 other branches, traces and metrics use synchronous Catalog publication.
 
 For this Table, a successful nonempty OTLP response means Spiral stored the projected
-rows as one durable segment. Search sees them after a fold publishes to `main`.
+rows in a durable segment. Search sees them after a fold publishes to `main`.
+An instance writes one segment at a time. Requests of one installation that arrive
+during a write are stored together as the next segment, up to the row, byte and request
+limits of one write, so a failed segment write fails every request in it. A write is
+cancelled once every request in it has timed out.
 A lost response can cause Collector retries and duplicate rows. When Spiral is
 unavailable, intake returns a retryable failure and the Collector's configured
 queue and retry limits apply.
