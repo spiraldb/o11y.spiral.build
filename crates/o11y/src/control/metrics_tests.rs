@@ -249,6 +249,7 @@ async fn adding_another_signal_does_not_make_a_prior_enable_retry_exact() {
         .and(header("authorization", "Bearer delegate-a"))
         .respond_with(
             ResponseTemplate::new(200).set_body_json(ReadVersionResponse {
+                state: None,
                 parent_version_id: None,
                 project_id: PROJECT.into(),
                 root_uri: "s3://fixture/root".into(),

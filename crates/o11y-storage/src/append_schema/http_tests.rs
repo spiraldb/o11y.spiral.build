@@ -17,7 +17,7 @@ use spiral::api::catalog::objects::{
 };
 use spiral::api::scandal::objects::{
     AppendedFragments, DescribeTableRequest, FinalizeWriteRequest, FragmentReceipt,
-    PreparedWriteReceipt, ScandalError, SchemaChange, WriteBase,
+    PreparedWriteReceipt, ScandalError, WriteBase,
 };
 use spiral::api::tables::objects::{
     CreateVersionResponse, ReadVersionResponse, SecretToken, SignedAccess, StorageAccess,
@@ -108,6 +108,7 @@ impl Fixture {
             .and(path(format!("/api/tables/{table}/versions/{version}")))
             .respond_with(
                 ResponseTemplate::new(200).set_body_json(ReadVersionResponse {
+                    state: None,
                     parent_version_id: None,
                     project_id: PROJECT.into(),
                     root_uri: "spfsu://fixture/".into(),
@@ -195,15 +196,16 @@ impl Fixture {
             .await;
         Mock::given(method("POST"))
             .and(path("/writes/finalize"))
-            .respond_with(move |request: &wiremock::Request| {
-                let request: FinalizeWriteRequest = serde_json::from_slice(&request.body).unwrap();
-                let unchanged = matches!(&request.base, WriteBase::Edit(edit) if edit.schema_changes.as_ref().is_some_and(|changes| changes.iter().all(|change| matches!(change, SchemaChange::AddDerivedColumn(_)))));
+            .respond_with(
                 ResponseTemplate::new(200).set_body_json(PreparedWriteReceipt {
-                    base_version: Some(version), resource_id: table,
-                    sequence: if unchanged { 1_u64.into() } else { 2_u64.into() },
-                    version_id: if unchanged { version } else { next },
-                })
-            }).mount(&server).await;
+                    base_version: Some(version),
+                    resource_id: table,
+                    sequence: 2_u64.into(),
+                    version_id: next,
+                }),
+            )
+            .mount(&server)
+            .await;
         Mock::given(method("POST"))
             .and(path(format!("/api/tables/{table}/versions")))
             .respond_with(
@@ -383,21 +385,16 @@ async fn each_writer_fetches_exact_schema_before_one_append_and_commit() {
             "computed columns are never writer input for {signal:?}"
         );
         if signal == Signal::Logs {
-            let declaration = requests
-                .iter()
-                .find(|r| r.url.path() == "/writes/finalize")
-                .unwrap();
-            let declaration: FinalizeWriteRequest =
-                serde_json::from_slice(&declaration.body).unwrap();
-            let WriteBase::Edit(edit) = declaration.base else {
-                panic!("schema edit")
-            };
-            let changes = edit.schema_changes.unwrap();
-            assert_eq!(changes.len(), 2);
             assert!(
-                changes
+                requests
                     .iter()
-                    .all(|change| matches!(change, SchemaChange::AddDerivedColumn(_)))
+                    .filter(|r| r.url.path() == "/writes/finalize")
+                    .all(|request| {
+                        let request: FinalizeWriteRequest =
+                            serde_json::from_slice(&request.body).unwrap();
+                        matches!(request.base, WriteBase::Append(_))
+                    }),
+                "matching declarations must not finalize a schema edit"
             );
             let input = StreamReader::try_new(Cursor::new(&requests[append].body), None).unwrap();
             let schema = input.schema();
@@ -414,7 +411,7 @@ async fn each_writer_fetches_exact_schema_before_one_append_and_commit() {
                 .iter()
                 .filter(|r| r.url.path() == "/tables/describe")
                 .count(),
-            1
+            if signal == Signal::Logs { 2 } else { 1 }
         );
         assert_eq!(
             requests
@@ -533,7 +530,7 @@ async fn grouped_logs_with_configured_promotion_use_one_append_and_catalog_publi
             .iter()
             .filter(|r| r.url.path() == "/tables/describe")
             .count(),
-        1
+        2
     );
     assert_eq!(
         requests
@@ -665,7 +662,7 @@ async fn main_table_ingest_holds_table_and_schema_and_resolves_again_after_a_fai
     let requests = fixture.server.received_requests().await.unwrap();
     // The Table and its schema are resolved on the first write and again after the failure.
     // Branch reads are not counted: the SDK's background fold request also reads `main`.
-    for resolution in ["/namespace/resolve", "/scans/plan"] {
+    for resolution in ["/namespace/resolve", "/tables/describe"] {
         assert_eq!(
             requests
                 .iter()

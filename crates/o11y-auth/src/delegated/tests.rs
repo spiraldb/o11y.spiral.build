@@ -213,6 +213,7 @@ async fn resource_auth_derives_project_and_checks_same_delegated_identity() {
         .and(header("authorization", format!("Bearer {TOKEN}")))
         .respond_with(
             ResponseTemplate::new(200).set_body_json(ReadVersionResponse {
+                state: None,
                 parent_version_id: None,
                 project_id: "derived_project".into(),
                 root_uri: "s3://fixture/root".into(),
@@ -330,6 +331,7 @@ async fn configuration_denials_changed_caller_and_malformed_batch_fail_closed() 
             .and(path(format!("/api/tables/{table}/versions/{}", version.0)))
             .respond_with(
                 ResponseTemplate::new(200).set_body_json(ReadVersionResponse {
+                    state: None,
                     parent_version_id: None,
                     project_id: "derived_project".into(),
                     root_uri: "s3://fixture/root".into(),

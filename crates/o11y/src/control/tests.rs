@@ -14,10 +14,7 @@ use spiral::api::catalog::objects::{
     ResolvePathRequest, ResolvePathResponse, ResourceDescriptor, ResourceId, ResourceKind,
     ResourceServiceId, ResourceState,
 };
-use spiral::api::scandal::objects::{
-    ArrowSchema, FinalizeWriteRequest, PreparedWriteReceipt, ScanInfo, ScanPlan, ScandalError,
-    SchemaChange, WriteBase,
-};
+use spiral::api::scandal::objects::{ArrowSchema, ScanInfo, ScanPlan, ScandalError};
 use spiral::api::tables::objects::{
     ReadVersionResponse, SecretToken, SignedAccess, StorageAccess, StorageBinding, StorageMode,
 };
@@ -109,24 +106,9 @@ impl Fixture {
             .mount(&fixture.platform)
             .await;
         Mock::given(method("POST"))
-            .and(path("/writes/finalize"))
-            .respond_with(|request: &wiremock::Request| {
-                let request: FinalizeWriteRequest = serde_json::from_slice(&request.body).unwrap();
-                let WriteBase::Edit(edit) = request.base else {
-                    panic!("expected edit")
-                };
-                ResponseTemplate::new(200).set_body_json(PreparedWriteReceipt {
-                    resource_id: request.table.table_id,
-                    base_version: Some(edit.version_id),
-                    version_id: edit.version_id,
-                    sequence: 1_u64.into(),
-                })
-            })
-            .mount(&fixture.platform)
-            .await;
-        Mock::given(method("POST"))
             .and(path("/scans/plan"))
             .respond_with(ResponseTemplate::new(200).set_body_json(ScanPlan {
+                scan_id: None,
                 info: ScanInfo {
                     schema: ArrowSchema::from_schema(&schema).unwrap(),
                     final_schema: None,
@@ -317,6 +299,7 @@ impl Fixture {
                 };
                 let response = if visible {
                     ResponseTemplate::new(200).set_body_json(ReadVersionResponse {
+                        state: None,
                         parent_version_id: None,
                         project_id: PROJECT.into(),
                         root_uri: "s3://fixture/root".into(),
@@ -504,43 +487,23 @@ async fn updates_check_old_destination_then_cas_and_retain_old_configuration() {
     );
     assert_eq!(error_status(if one.is_err() { one } else { two }), 409);
     let requests = fixture.platform.received_requests().await.unwrap();
-    let plans = requests
+    let descriptions = requests
         .iter()
-        .filter(|request| request.url.path() == "/writes/finalize")
+        .filter(|request| request.url.path() == "/tables/describe")
         .collect::<Vec<_>>();
-    assert!(!plans.is_empty());
-    let metadata_request_count = plans.len();
-    for request in plans {
+    assert!(!descriptions.is_empty());
+    let metadata_request_count = descriptions.len();
+    for request in descriptions {
         assert_eq!(
             request.headers.get("authorization").unwrap(),
             "Bearer inert-delegate-a-scandal"
         );
-        let request: FinalizeWriteRequest = serde_json::from_slice(&request.body).unwrap();
-        let WriteBase::Edit(edit) = request.base else {
-            panic!("expected edit")
-        };
-        let expected = edit
-            .schema_changes
-            .unwrap()
-            .into_iter()
-            .map(|change| match change {
-                SchemaChange::AddDerivedColumn(value) => value,
-                _ => panic!("expected canonical declaration"),
-            })
-            .collect::<Vec<_>>();
-        assert_eq!(
-            expected
-                .iter()
-                .map(|value| value.name.as_str())
-                .collect::<Vec<_>>(),
-            [HTTP_METHOD_COLUMN, HTTP_STATUS_COLUMN]
-        );
     }
     assert!(
-        !requests
-            .iter()
-            .any(|request| request.url.path() == "/writes/append"
-                || request.url.path().ends_with("/operations/publish")),
+        !requests.iter().any(|request| matches!(
+            request.url.path(),
+            "/writes/append" | "/writes/finalize"
+        ) || request.url.path().ends_with("/operations/publish")),
         "an unchanged declaration must not publish a new Table version"
     );
     let current = fixture
@@ -584,7 +547,7 @@ async fn updates_check_old_destination_then_cas_and_retain_old_configuration() {
             .await
             .unwrap()
             .iter()
-            .filter(|request| request.url.path() == "/writes/finalize")
+            .filter(|request| request.url.path() == "/tables/describe")
             .count(),
         metadata_request_count,
         "a denied update must not inspect the Table schema"

@@ -151,6 +151,7 @@ async fn unrelated_opaque_derived_column_allows_search_and_summary_but_required_
                     &logs_schema()
                 };
                 ResponseTemplate::new(200).set_body_json(ScanPlan {
+                    scan_id: None,
                     info: ScanInfo {
                         schema: ArrowSchema::from_schema(schema).unwrap(),
                         filter_clauses: vec![],

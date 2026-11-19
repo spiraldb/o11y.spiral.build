@@ -48,7 +48,7 @@ pub fn http_log_column_definitions() -> Result<Vec<(String, Expression)>, Storag
 
 /// Declare missing HTTP Derived Columns without rewriting stored telemetry. The caller must
 /// stage and publish the returned Table; exact reads evaluate historical rows before any fill.
-/// Existing built-in names must be Derived Columns with these exact Host-bound recipes.
+/// Existing built-in names must be Derived Columns with byte-identical original declarations.
 pub async fn ensure_http_log_columns(table: &Table) -> Result<Table, StorageError> {
     let definitions = http_log_column_definitions()?
         .into_iter()

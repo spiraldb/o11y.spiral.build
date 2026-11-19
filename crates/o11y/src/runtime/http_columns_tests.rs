@@ -1,13 +1,12 @@
-//! Opt-in local integration of the actual buffered publisher with real installation authority.
+//! Opt-in local integration of the installation writer with real installation authority.
 use super::*;
 use crate::testing::Database;
 use arrow_array::{Array, BinaryArray, Int64Array, RecordBatch, StringArray};
-use bytes::Bytes;
 use o11y_model::{
-    AcceptedEnvelope, ContractVersion, CurrentSink, InstallationScope, OrgId, ProcessingRevision,
-    SignalDestination, SinkReference, SinkRevision, WorkloadId, logs_processor_revision,
+    ContractVersion, CurrentSink, InstallationScope, OrgId, ProcessingRevision, SignalDestination,
+    SinkId, SinkLifecycle, SinkReference, SinkRevision, WorkloadId, logs_processor_revision,
 };
-use o11y_storage::{log_write_size, logs_schema, project_logs};
+use o11y_storage::{logs_schema, project_logs};
 use o11y_telemetry::{
     Logs,
     otlp::{
@@ -334,30 +333,26 @@ async fn verify(setup: &Setup, incoming_marker: &str) {
 }
 #[tokio::test]
 #[ignore = "requires explicitly provisioned local Application/installation/Project and local ScanDAL"]
-async fn local_buffered_publisher_preserves_http_derived_columns() {
-    let setup = setup("buffered").await;
-    let logs = payload("buffered", "POST", 503);
-    let queued = QueuedLogs {
-        size: log_write_size(&logs).unwrap(),
-        envelope: AcceptedEnvelope {
-            version: ContractVersion::V1,
-            operation_id: Uuid::new_v4(),
-            sink: setup.snapshot.reference.clone(),
-            signal: Signal::Logs,
-            producer_id: setup.fixture.producer_id.clone(),
-            accepted_at_unix_nanos: 1_800_000_000_000_000_002,
-            protobuf: Bytes::copy_from_slice(logs.raw()),
-        },
-        logs,
-    };
+async fn local_installation_writer_preserves_http_derived_columns() {
+    let setup = setup("writer").await;
+    let logs = payload("writer", "POST", 503);
     let publisher = DynamicPublisher {
+        logs_ingest_table: None,
         directory: setup.database.directory(),
         clients: Arc::clone(&setup.clients),
     };
-    // The consumer uses this retained-config/admission/installation writer adapter.
-    publisher.publish_queued(&[queued]).await.unwrap();
-    verify(&setup, "buffered").await;
+    let (project, target) = publisher
+        .target(&setup.snapshot, Signal::Logs)
+        .await
+        .unwrap();
+    logs_writer(&setup.snapshot, project, target)
+        .unwrap()
+        .publish(&setup.snapshot, &logs)
+        .await
+        .unwrap();
+    verify(&setup, "writer").await;
 }
+
 struct Backend(Child);
 impl Drop for Backend {
     fn drop(&mut self) {

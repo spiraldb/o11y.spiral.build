@@ -93,7 +93,12 @@ impl ControlPlane {
                 .into_iter()
                 .find(|table| table.identity().resource_id == destination.table_id.0)
                 .ok_or_else(not_found)?;
-            let schema = table.schema().await.map_err(sdk_error)?;
+            let schema = table
+                .schema_definition()
+                .await
+                .map_err(sdk_error)?
+                .input_schema()
+                .map_err(sdk_error)?;
             validate_log_resource_columns(&schema, &named.log_resource_columns)
                 .map_err(|_| unavailable())?;
             Ok(response(&named, &table))
@@ -142,7 +147,8 @@ impl ControlPlane {
                 return Err(not_found());
             }
             // Even matching retries require current write authority before exposing state.
-            let schema = table.schema().await.map_err(sdk_error)?;
+            let description = table.schema_definition().await.map_err(sdk_error)?;
+            let schema = description.input_schema().map_err(sdk_error)?;
             validate_log_resource_columns(&schema, &named.log_resource_columns)
                 .map_err(|_| unavailable())?;
             if let Some(existing) = named
@@ -180,6 +186,14 @@ impl ControlPlane {
                 validate_log_resource_columns(&schema, &columns).map_err(|_| unavailable())?;
                 table
             } else {
+                if description
+                    .schema()
+                    .map_err(sdk_error)?
+                    .field_with_name(&promotion.column_name)
+                    .is_ok()
+                {
+                    return Err(O11yError::Conflict {});
+                }
                 let field = resource_string_column(&promotion).map_err(|_| invalid())?;
                 let next = table
                     .alter_schema([SchemaChange::AddColumn {
@@ -188,7 +202,12 @@ impl ControlPlane {
                     }])
                     .await
                     .map_err(sdk_error)?;
-                let schema = next.schema().await.map_err(sdk_error)?;
+                let schema = next
+                    .schema_definition()
+                    .await
+                    .map_err(sdk_error)?
+                    .input_schema()
+                    .map_err(sdk_error)?;
                 validate_log_resource_columns(&schema, &columns).map_err(|_| unavailable())?;
                 let mut commit = head.commit();
                 commit.update_table(&next).map_err(|_| unavailable())?;

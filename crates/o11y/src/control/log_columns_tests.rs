@@ -138,6 +138,7 @@ async fn schema_publication(fixture: &Fixture, next: Uuid, publish_ok: bool) {
         .and(path(format!("/api/tables/{table}/versions/{next}")))
         .respond_with(
             ResponseTemplate::new(200).set_body_json(ReadVersionResponse {
+                state: None,
                 parent_version_id: Some(base),
                 project_id: PROJECT.into(),
                 root_uri: "s3://fixture/root".into(),
@@ -378,6 +379,43 @@ async fn compatible_column_adoption_and_exact_retry_do_not_publish_or_redefine_h
             .reference
             .revision,
         SinkRevision(2.into())
+    );
+}
+
+#[tokio::test]
+async fn derived_column_name_cannot_be_adopted_or_redeclared_as_stored() {
+    let fixture = Fixture::new_with_remote_scandal().await;
+    schemas(&fixture, column_schema(), None).await;
+    Mock::given(method("POST"))
+        .and(path("/tables/describe"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(
+            crate::schema_fixture::table_description(&column_schema(), &["attr_environment"]),
+        ))
+        .with_priority(1)
+        .mount(&fixture.platform)
+        .await;
+    let id = fixture.named[1].sink.snapshot.reference.id.clone();
+    assert_eq!(
+        error_status(
+            fixture
+                .client
+                .configure_log_resource_column(
+                    auth("delegate-a"),
+                    id.clone(),
+                    "attr_environment".into(),
+                    request(1),
+                )
+                .await
+        ),
+        409
+    );
+    assert_eq!(
+        writes(&fixture.platform.received_requests().await.unwrap()),
+        0
+    );
+    assert_eq!(
+        fixture.db.installation(scope()).named(id).await.unwrap(),
+        fixture.named[1]
     );
 }
 

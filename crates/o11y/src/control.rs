@@ -41,7 +41,7 @@ use o11y_storage::{
     ensure_http_log_columns, logs_schema, metrics_schema, read_log_detail, traces_schema,
 };
 use spiral::api::scandal::objects::ScandalError;
-use spiral::{Error as SdkError, PublishError, ScanOptions, Table};
+use spiral::{Error as SdkError, PublishError, Table};
 use spiral_contract::auth::AuthHeader;
 use spiral_contract::call::CallError;
 use tokio::time::{timeout, timeout_at};
@@ -164,14 +164,12 @@ impl ControlPlane {
         let is_logs = empty.schema().field_with_name("log_record_proto").is_ok();
         let table = match head.table(&binding.path).await {
             Ok(table) => {
-                let scan = table
-                    .scan(ScanOptions {
-                        limit: Some(1),
-                        ..Default::default()
-                    })
+                let existing = table
+                    .schema_definition()
                     .await
+                    .map_err(sdk_error)?
+                    .input_schema()
                     .map_err(sdk_error)?;
-                let existing = scan.schema();
                 let fields = existing
                     .fields()
                     .iter()
