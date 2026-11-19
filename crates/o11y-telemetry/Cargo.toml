@@ -6,6 +6,10 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+http = "1"
+reqwest.workspace = true
+reqwest-middleware.workspace = true
+reqwest-tracing = { version = "=0.7.1", default-features = false, features = ["opentelemetry_0_32"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["registry", "std"] }
 tracing-opentelemetry = { version = "=0.33.0", default-features = false }

@@ -744,7 +744,9 @@ async fn connect_runtime(
 }
 
 async fn build(config: RuntimeConfig) -> Result<Router, RuntimeError> {
-    let http = default_http_client().map_err(|_| RuntimeError::Platform)?;
+    let http = o11y_telemetry::self_trace::http(
+        default_http_client().map_err(|_| RuntimeError::Platform)?,
+    );
     build_with_http(config, http).await
 }
 async fn build_with_http(

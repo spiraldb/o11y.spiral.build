@@ -34,3 +34,12 @@ and disable on the next deployment, including a manual workflow run for the same
 Unset all three to remove the sidecar, its volumes and backend endpoint/dependency.
 Disable preserves the existing CPU billing policy; it does not guess the prior setting.
 Request status currently records HTTP status; gRPC trailer status is not inspected.
+
+`group_queue` measures each request until it observes selection for a segment. The existing
+`sdk_acceptance` includes that wait and the shared write; it is not pure network time.
+`segment_ingest` records the public SDK call once per physical group, under its first
+traced request, with links to the others (at most 63) and a bounded request count.
+It includes SDK/control-plane/remote work; it cannot identify object-store time by itself.
+The public SDK client propagates W3C trace context through stock reqwest middleware,
+without exporting client spans or baggage; suppressed requests do not propagate it.
+Remote phase attribution additionally requires server instrumentation and configured export.
