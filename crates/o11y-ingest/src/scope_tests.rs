@@ -244,14 +244,14 @@ async fn entered(hold: &Hold) {
 }
 
 #[test]
-fn scope_defaults_leave_capacity_and_custom_caps_are_validated() {
+fn scope_defaults_allow_256_and_custom_caps_are_validated() {
     let defaults = IntakeLimits::default();
     assert_eq!(
         defaults.scope_limits,
         AdmissionLimits {
-            global: 16,
-            per_installation: 8,
-            per_sink: Some(4)
+            global: 256,
+            per_installation: 256,
+            per_sink: Some(256)
         }
     );
     for n in 1..=9 {
@@ -265,7 +265,7 @@ fn scope_defaults_leave_capacity_and_custom_caps_are_validated() {
             assert!(limits.scope_limits.per_installation < n);
         }
     }
-    for (installation, sink) in [(0, None), (17, None), (8, Some(0)), (8, Some(9))] {
+    for (installation, sink) in [(0, None), (257, None), (8, Some(0)), (8, Some(9))] {
         assert!(defaults.with_scope_limits(installation, sink).is_err());
     }
     assert_eq!(
@@ -275,6 +275,40 @@ fn scope_defaults_leave_capacity_and_custom_caps_are_validated() {
             .scope_limits
             .per_sink,
         None
+    );
+}
+
+#[tokio::test]
+async fn default_intake_admits_256_requests_and_recovers_after_overflow() {
+    let f = ScopedFixture::with_limits(IntakeLimits::default()).await;
+    let sink = f.snapshots[0].reference.id.clone();
+    let hold = f.publisher.hold(sink.clone());
+    let mut requests = Vec::new();
+    for _ in 0..256 {
+        let request = f.request(0, Signal::Logs, payload());
+        let router = f.router.clone();
+        requests.push(tokio::spawn(async move {
+            router.oneshot(request).await.unwrap()
+        }));
+        entered(&hold).await;
+    }
+    assert_eq!(hold.active.load(Ordering::SeqCst), 256);
+
+    let (body, polls) = poison();
+    let response = f.send(f.request(0, Signal::Logs, body)).await;
+    assert_eq!(response.headers()[header::RETRY_AFTER], "1");
+    status(response, StatusCode::TOO_MANY_REQUESTS).await;
+    assert_eq!(polls.load(Ordering::SeqCst), 0);
+
+    f.publisher.holds.lock().remove(&sink.0);
+    hold.release.notify_waiters();
+    for request in requests {
+        assert_eq!(request.await.unwrap().status(), StatusCode::OK);
+    }
+    assert_eq!(hold.active.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        f.send(f.request(0, Signal::Logs, payload())).await.status(),
+        StatusCode::OK
     );
 }
 

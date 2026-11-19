@@ -1,6 +1,7 @@
 //! Lossless OTLP intake and borrowed, typed projections. No aggregation or storage adapter.
 
 mod log_json;
+pub mod self_trace;
 pub use log_json::{LogPayloadJson, LogPayloadJsonError, decode_log_payload_json};
 
 use bytes::Bytes;

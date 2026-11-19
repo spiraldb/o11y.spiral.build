@@ -15,17 +15,18 @@ also enables HTTP metrics and the generated tonic MetricsService on that same Ax
 | gRPC traces | `/opentelemetry.proto.collector.trace.v1.TraceService/Export` |
 | gRPC metrics (all-signals router) | `/opentelemetry.proto.collector.metrics.v1.MetricsService/Export` |
 
-Both use the standard `Authorization: Bearer …` header/metadata. The token audience
-is exactly the configured canonical application origin, such as `https://o11y.spiral.build`,
-regardless of transport. Descendants, queries, fragments and additional audiences are rejected.
+Both use the standard `Authorization: Bearer …` header/metadata. The token names
+exactly one audience, regardless of transport: the audience Spiral assigns the app, such as
+`https://api.spiraldb.dev/apps/client_13lvvtewOAzy`, or the legacy canonical application origin,
+such as `https://o11y.spiral.build`. Descendants, queries, fragments and additional audiences are rejected.
 HTTP selects the sink in its URL. Standard fixed gRPC paths require exactly one
 `x-o11y-sink-id` metadata value containing the lowercase hyphenated sink UUID.
-This is routing only: producer Workload, installation, Organization, current allowlist,
-lifecycle and live installation checks authorize the selected sink across both protocols.
+For either protocol, intake authorizes the selected sink by checking its lifecycle, the
+Workload allowlist, a matching Organization, and the current installation permit.
 The requested signal must be configured in the checked snapshot.
 
 Use [the stock Collector JWT bearer recipe](../../docs/collector-credentials.md)
-to configure the Workload and its application audience. For gRPC export to the app,
+to configure the Workload and Collector. For gRPC export to the app,
 use the stock OTLP gRPC exporter at `YOUR_APP_HOST:443` with the same
 `oauth2client/spiral` authenticator and a `headers: {x-o11y-sink-id: SINK_UUID}` setting.
 Choose the exporter
@@ -34,11 +35,12 @@ support HTTP/2 for gRPC and enforce TLS, raw connection/header limits and
 header-read timeouts. Local generated-client tests use HTTP/2 on loopback.
 The library does not implement TLS or provision identities.
 
-All composed protocols share the configured concurrent-request bound (default 16),
+All composed protocols share the configured concurrent-request bound (default 256),
 message byte bound (default 1 MiB) and full request deadline (default 30 seconds).
 After exact producer, current installation and enabled-signal checks, another shared gate
-admits at most 16 normalized requests, 8 per installation and 4 per sink by default, before
-body buffering or decoding. Custom concurrency bounds derive scope caps by successive
+admits at most 256 normalized requests globally, per installation and per sink by default,
+before body buffering or decoding. A single sink can use the full default request budget.
+Custom concurrency bounds derive scope caps by successive
 ceiling-halves; `IntakeLimits::with_scope_limits` validates explicit positive ordered caps.
 Permits cover synchronous publication. Overflow is rejected immediately without a queue.
 These are process-local concurrency bounds, not distributed quotas or fairness guarantees.

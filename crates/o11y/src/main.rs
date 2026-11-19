@@ -9,11 +9,11 @@ async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
     if let Some(mode) = arguments.next() {
         match mode.to_str().filter(|_| arguments.next().is_none()) {
             Some("rules-worker") => o11y::runtime::run_configured_rules_worker(shutdown()).await?,
-            Some("logs-worker") => o11y::runtime::run_configured_logs_worker(shutdown()).await?,
-            _ => return Err("usage: o11y [rules-worker|logs-worker]".into()),
+            _ => return Err("usage: o11y [rules-worker]".into()),
         }
         return Ok(());
     }
+    let provider = o11y::self_trace::init()?;
     let bind = env::var("O11Y_BIND").unwrap_or_else(|_| "127.0.0.1:8080".to_owned());
     let router = o11y::runtime::configured_router()
         .await?
@@ -23,6 +23,9 @@ async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
     axum::serve(listener, router)
         .with_graceful_shutdown(shutdown())
         .await?;
+    if let Some(provider) = provider {
+        let _ = provider.shutdown_with_timeout(std::time::Duration::from_secs(3));
+    }
     Ok(())
 }
 

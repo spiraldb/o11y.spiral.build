@@ -502,7 +502,6 @@ async fn refresh(fixture: &Fixture, producer_key: &str, run: &Path) -> Result<()
     if claims.aud != [audience]
         || claims.sub != fixture.resources.workload_id
         || claims.client_id != fixture.resources.workload_id
-        || claims.inst.as_deref() != Some(&fixture.resources.installation_id)
         || claims.org_id.as_deref() != Some(&fixture.organization_id)
     {
         return Err("SDK verified producer binding mismatch");

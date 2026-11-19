@@ -1,0 +1,44 @@
+# Stock Collector Contrib 0.165.0; only the dedicated o11y self-trace sink.
+extensions:
+  health_check:
+    endpoint: 0.0.0.0:13133
+  oauth2client/spiral:
+    token_url: https://auth.spiraldb.com/oauth/token
+    grant_type: urn:ietf:params:oauth:grant-type:jwt-bearer
+    client_id: work_U3BDRXFyygEH
+    client_certificate_key_file: /etc/o11y-traces-key/collector.pem
+    client_certificate_key_id: o11y-self-traces-20261118-e1517e8d
+    audience: https://auth.spiraldb.com/oauth/token
+    expiry_buffer: 10s
+    endpoint_params:
+      resource: [https://o11y.spiral.build]
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 127.0.0.1:4318
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 96
+exporters:
+  otlp_http/o11y:
+    traces_endpoint: https://o11y.spiral.build/sinks/cd080e8d-d761-42ea-a1c1-a20d87194a08/v1/traces
+    compression: none
+    timeout: 3s
+    auth:
+      authenticator: oauth2client/spiral
+    sending_queue:
+      queue_size: 64
+      num_consumers: 1
+    retry_on_failure:
+      initial_interval: 1s
+      max_interval: 3s
+      max_elapsed_time: 10s
+service:
+  extensions: [health_check, oauth2client/spiral]
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter]
+      exporters: [otlp_http/o11y]

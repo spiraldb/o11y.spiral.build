@@ -199,7 +199,10 @@ impl<'de> DeserializeStrict<'de> for AlertEvaluationHealth {
     }
 }
 
-/// Evaluation health is distinct from instance condition. Failures preserve previous instances and last successful source. Elapsed pending time across errors or missed slots is not proof of continuously observed telemetry. A never-evaluated rule has no fabricated success. Resolved history is bounded; active instances are never silently truncated.
+/// Evaluation health is distinct from instance condition. Failures preserve previous instances and
+/// last successful source. Elapsed pending time across errors or missed slots is not proof of
+/// continuously observed telemetry. A never-evaluated rule has no fabricated success. Resolved
+/// history is bounded; active instances are never silently truncated.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AlertEvaluationState {
     /// Contract field completedAtUnixMillis.
@@ -459,7 +462,10 @@ impl<'de> DeserializeStrict<'de> for AlertRuleRevision {
     }
 }
 
-/// A single-metric official PromQL vector condition. Nonempty vectors activate one instance per complete label set, including zero-valued samples. Interval is 15 through 3600 seconds; for is 0 through 604800 seconds. Structural validation does not establish query support or a successful evaluation. Saving any edit starts fresh evaluation and pending state.
+/// A single-metric official PromQL vector condition. Nonempty vectors activate one instance per
+/// complete label set, including zero-valued samples. Interval is 15 through 3600 seconds; for is 0
+/// through 604800 seconds. Structural validation does not establish query support or a successful
+/// evaluation. Saving any edit starts fresh evaluation and pending state.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AlertRuleSpec {
     /// Contract field forSeconds.
@@ -627,7 +633,10 @@ impl<'de> DeserializeStrict<'de> for BrowserSession {
     }
 }
 
-/// Add one immutable resource-string mapping at the expected sink revision. The addressed native column must begin attr_ and have at most 64 ASCII characters; the exact nonempty attribute key has at most 1024 UTF8 bytes. A compatible existing nullable UTF8 column may be adopted for future writes. A matching retry returns current configuration without redefining it.
+/// Add one immutable resource-string mapping at the expected sink revision. The addressed native
+/// column must begin attr_ and have at most 64 ASCII characters; the exact nonempty attribute key
+/// has at most 1024 UTF8 bytes. A compatible existing nullable UTF8 column may be adopted for
+/// future writes. A matching retry returns current configuration without redefining it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ConfigureLogResourceColumnRequest {
     /// Contract field attributeKey.
@@ -655,7 +664,8 @@ impl<'de> DeserializeStrict<'de> for ConfigureLogResourceColumnRequest {
     }
 }
 
-/// Create the globally addressed rule in the identified sink. An exact retry can return the existing definition after current delegated write authorization.
+/// Create the globally addressed rule in the identified sink. An exact retry can return the
+/// existing definition after current delegated write authorization.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CreateAlertRuleRequest {
     /// Contract field sinkId.
@@ -683,7 +693,8 @@ impl<'de> DeserializeStrict<'de> for CreateAlertRuleRequest {
     }
 }
 
-/// Create a logs sink and stable customer-owned Table in an approved Project. Reuse the addressed sink ID when retrying.
+/// Create a logs sink and stable customer-owned Table in an approved Project. Reuse the addressed
+/// sink ID when retrying.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CreateSinkRequest {
     /// Contract field allowedProducerIds.
@@ -739,7 +750,10 @@ impl<'de> DeserializeStrict<'de> for DeleteAlertRuleRequest {
     }
 }
 
-/// Resolve one exact raw OTLP metric name to the pinned official Prometheus aliases from complete bounded metadata. Optional serviceName selects the exact native resource service.name universe; it is not an inferred PromQL label matcher. No independent name translation or unbounded catalog enumeration is implied.
+/// Resolve one exact raw OTLP metric name to the pinned official Prometheus aliases from complete
+/// bounded metadata. Optional serviceName selects the exact native resource service.name universe;
+/// it is not an inferred PromQL label matcher. No independent name translation or unbounded catalog
+/// enumeration is implied.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DescribeMetricRequest {
     /// Contract field metricName.
@@ -769,7 +783,9 @@ impl<'de> DeserializeStrict<'de> for DescribeMetricRequest {
     }
 }
 
-/// Discover identifying metric definitions observed in a nonempty inclusive-start exclusive-end window of at most seven days. Optional namePrefix is literal and case sensitive; serviceName selects exact native resource service.name. All predicates precede bounded candidate inspection.
+/// Discover identifying metric definitions observed in a nonempty inclusive-start exclusive-end
+/// window of at most seven days. Optional namePrefix is literal and case sensitive; serviceName
+/// selects exact native resource service.name. All predicates precede bounded candidate inspection.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DiscoverMetricNamesRequest {
     /// Contract field endTimeUnixNano.
@@ -821,7 +837,10 @@ impl<'de> DeserializeStrict<'de> for DiscoverMetricNamesRequest {
     }
 }
 
-/// Definitions from one exact immutable Table version, sorted within the observed subset. Truncation means incomplete discovery; these are not globally first names, a persistent catalog, a total count or a cursor page. inspectedRows counts post-native-filter candidates, not physical rows/bytes scanned.
+/// Definitions from one exact immutable Table version, sorted within the observed subset.
+/// Truncation means incomplete discovery; these are not globally first names, a persistent catalog,
+/// a total count or a cursor page. inspectedRows counts post-native-filter candidates, not physical
+/// rows/bytes scanned.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DiscoverMetricNamesResponse {
     /// Contract field definitions.
@@ -913,7 +932,8 @@ impl<'de> DeserializeStrict<'de> for EditableSinkLifecycle {
     }
 }
 
-/// Provision a stable points Table in the existing sink Project/branch, preserving other destinations. Reuse the expected revision for an exact retry.
+/// Provision a stable points Table in the existing sink Project/branch, preserving other
+/// destinations. Reuse the expected revision for an exact retry.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EnableMetricsRequest {
     /// Contract field expectedRevision.
@@ -935,7 +955,8 @@ impl<'de> DeserializeStrict<'de> for EnableMetricsRequest {
     }
 }
 
-/// Provision a stable spans Table in the sink’s existing Project and branch, preserving its logs destination. Retry at the same expected revision.
+/// Provision a stable spans Table in the sink’s existing Project and branch, preserving its logs
+/// destination. Retry at the same expected revision.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EnableTracesRequest {
     /// Contract field expectedRevision.
@@ -957,7 +978,8 @@ impl<'de> DeserializeStrict<'de> for EnableTracesRequest {
     }
 }
 
-/// Exact IEEE-754 binary64 bits encoded as a decimal uint64 string. Decode with integer/bit operations; preserves NaN payloads, infinities and negative zero without JSON number coercion.
+/// Exact IEEE-754 binary64 bits encoded as a decimal uint64 string. Decode with integer/bit
+/// operations; preserves NaN payloads, infinities and negative zero without JSON number coercion.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct Float64Bits(pub SafeUnsignedLong);
@@ -1008,7 +1030,9 @@ impl<'de> DeserializeStrict<'de> for GetLogOtlpRequest {
     }
 }
 
-/// Known stored OTLP LogRecord, Resource and InstrumentationScope messages in OTLP JSON form, with their schema URLs. Absent Resource or Scope is omitted. A present empty message is an object. This is a single record with context, not the original export envelope.
+/// Known stored OTLP LogRecord, Resource and InstrumentationScope messages in OTLP JSON form, with
+/// their schema URLs. Absent Resource or Scope is omitted. A present empty message is an object.
+/// This is a single record with context, not the original export envelope.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GetLogOtlpResponse {
     /// Contract field record.
@@ -1155,7 +1179,9 @@ impl<'de> DeserializeStrict<'de> for ListSinksRequest {
     }
 }
 
-/// A comparison between the first stored value of an attribute and a typed literal, evaluated in the scan before result limits. Absent and non-scalar values, and values of another type, never match, including for neq.
+/// A comparison between the first stored value of an attribute and a typed literal, evaluated in
+/// the scan before result limits. Absent and non-scalar values, and values of another type, never
+/// match, including for neq.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LogAttributeFilter {
     /// Contract field attribute.
@@ -1189,7 +1215,8 @@ impl<'de> DeserializeStrict<'de> for LogAttributeFilter {
     }
 }
 
-/// absent means no attribute has the key, or the Resource is absent. non_scalar means the key holds an array, key/value list or empty value; inspect the record's OTLP form for it.
+/// absent means no attribute has the key, or the Resource is absent. non_scalar means the key holds
+/// an array, key/value list or empty value; inspect the record's OTLP form for it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LogAttributeGap {
     /// A known contract value.
@@ -1233,7 +1260,8 @@ impl<'de> DeserializeStrict<'de> for LogAttributeGap {
     }
 }
 
-/// A typed literal. It matches only a stored value of the same OTLP type, so the integer 200 does not match the string "200". Strings have at most 1024 UTF8 bytes. double is finite decimal text.
+/// A typed literal. It matches only a stored value of the same OTLP type, so the integer 200 does
+/// not match the string "200". Strings have at most 1024 UTF8 bytes. double is finite decimal text.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LogAttributeLiteral {
     /// A known union arm.
@@ -1419,7 +1447,8 @@ impl<'de> DeserializeStrict<'de> for LogAttributeLiteral {
     }
 }
 
-/// How a stored value compares with the literal. Strings and booleans support eq and neq; integers and doubles support all six. Ordering is numeric.
+/// How a stored value compares with the literal. Strings and booleans support eq and neq; integers
+/// and doubles support all six. Ordering is numeric.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LogAttributeOperator {
     /// A known contract value.
@@ -1491,7 +1520,8 @@ impl<'de> DeserializeStrict<'de> for LogAttributeOperator {
     }
 }
 
-/// One exact, case-sensitive attribute key of at most 1024 UTF8 bytes. When a key repeats, the first occurrence in wire order is used, even when it has no scalar value.
+/// One exact, case-sensitive attribute key of at most 1024 UTF8 bytes. When a key repeats, the
+/// first occurrence in wire order is used, even when it has no scalar value.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LogAttributeRef {
     /// Contract field key.
@@ -1519,7 +1549,9 @@ impl<'de> DeserializeStrict<'de> for LogAttributeRef {
     }
 }
 
-/// The stored OTLP message whose attributes are read. record is LogRecord.attributes; resource is Resource.attributes and scope is InstrumentationScope.attributes, each absent when the record had no such message.
+/// The stored OTLP message whose attributes are read. record is LogRecord.attributes; resource is
+/// Resource.attributes and scope is InstrumentationScope.attributes, each absent when the record
+/// had no such message.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LogAttributeSource {
     /// A known contract value.
@@ -1570,7 +1602,8 @@ impl<'de> DeserializeStrict<'de> for LogAttributeSource {
     }
 }
 
-/// The first stored value for a requested key, keeping its OTLP type. double is decimal text, or NaN, Infinity or -Infinity as in OTLP JSON. bytes is standard base64.
+/// The first stored value for a requested key, keeping its OTLP type. double is decimal text, or
+/// NaN, Infinity or -Infinity as in OTLP JSON. bytes is standard base64.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LogAttributeValue {
     /// A known union arm.
@@ -1826,7 +1859,10 @@ impl<'de> DeserializeStrict<'de> for LogAttributeValue {
     }
 }
 
-/// The most frequent values, highest count first, with otherCount records holding values not listed. complete is false when more than 1024 distinct values matched; listed values are then the most frequent of those counted and their counts can be low, while otherCount and the listed counts still sum to every matching record.
+/// The most frequent values, highest count first, with otherCount records holding values not
+/// listed. complete is false when more than 1024 distinct values matched; listed values are then
+/// the most frequent of those counted and their counts can be low, while otherCount and the listed
+/// counts still sum to every matching record.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LogFacet {
     /// Contract field complete.
@@ -1890,7 +1926,8 @@ impl<'de> DeserializeStrict<'de> for LogFacetValue {
     }
 }
 
-/// Counts over the complete filtered scan, bounded to 1024 distinct statuses with the same completeness semantics as LogFacet.
+/// Counts over the complete filtered scan, bounded to 1024 distinct statuses with the same
+/// completeness semantics as LogFacet.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LogHttpStatusCounts {
     /// Contract field complete.
@@ -1924,7 +1961,8 @@ impl<'de> DeserializeStrict<'de> for LogHttpStatusCounts {
     }
 }
 
-/// A current HTTP status column value and its count. The default declaration yields null for absent or wrong-type OTLP values.
+/// A current HTTP status column value and its count. The default declaration yields null for absent
+/// or wrong-type OTLP values.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LogHttpStatusValue {
     /// Contract field count.
@@ -1991,7 +2029,9 @@ impl<'de> DeserializeStrict<'de> for LogOrder {
     }
 }
 
-/// Immutable mapping from one exact OTLP resource attribute key to a nullable native UTF8 log column. Missing or non-string values are null, empty strings remain empty, and duplicate selected keys reject the request. Existing rows are not automatically backfilled.
+/// Immutable mapping from one exact OTLP resource attribute key to a nullable native UTF8 log
+/// column. Missing or non-string values are null, empty strings remain empty, and duplicate
+/// selected keys reject the request. Existing rows are not automatically backfilled.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LogResourceColumn {
     /// Contract field attributeKey.
@@ -2019,7 +2059,9 @@ impl<'de> DeserializeStrict<'de> for LogResourceColumn {
     }
 }
 
-/// Bounded immutable promotion definitions from one sink revision, checked against the identified exact logs Table version. This is configuration and schema provenance, not historical backfill coverage or a global ingestion cutover guarantee.
+/// Bounded immutable promotion definitions from one sink revision, checked against the identified
+/// exact logs Table version. This is configuration and schema provenance, not historical backfill
+/// coverage or a global ingestion cutover guarantee.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LogResourceColumnsResponse {
     /// Contract field columns.
@@ -2087,7 +2129,9 @@ impl<'de> DeserializeStrict<'de> for LogResourceFacet {
     }
 }
 
-/// Exact case-sensitive equality on a configured native resource-string column. Empty strings match present empty values; null values do not match. Column names are literal identifiers, not expressions.
+/// Exact case-sensitive equality on a configured native resource-string column. Empty strings match
+/// present empty values; null values do not match. Column names are literal identifiers, not
+/// expressions.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LogResourceFilter {
     /// Contract field columnName.
@@ -2115,7 +2159,10 @@ impl<'de> DeserializeStrict<'de> for LogResourceFilter {
     }
 }
 
-/// Stored native values at the response Table version. sinkRevision identifies the admitting configuration for this row; it can differ from the response's mapping revision. Resource values retain null and empty strings. Null is not a backfill-coverage or original-attribute provenance claim.
+/// Stored native values at the response Table version. sinkRevision identifies the admitting
+/// configuration for this row; it can differ from the response's mapping revision. Resource values
+/// retain null and empty strings. Null is not a backfill-coverage or original-attribute provenance
+/// claim.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LogRow {
     /// Contract field attributeValues.
@@ -2241,7 +2288,8 @@ impl<'de> DeserializeStrict<'de> for LogRow {
     }
 }
 
-/// Record counts by OpenTelemetry severity range. unspecified counts severity number 0 and values outside 1 to 24.
+/// Record counts by OpenTelemetry severity range. unspecified counts severity number 0 and values
+/// outside 1 to 24.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LogSeverityCounts {
     /// Contract field debug.
@@ -2343,7 +2391,8 @@ impl<'de> DeserializeStrict<'de> for LogTruncation {
     }
 }
 
-/// One equal-width bucket starting at startTimeUnixNano; the final bucket ends at the request's exclusive end.
+/// One equal-width bucket starting at startTimeUnixNano; the final bucket ends at the request's
+/// exclusive end.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LogVolumeBucket {
     /// Contract field counts.
@@ -2371,7 +2420,8 @@ impl<'de> DeserializeStrict<'de> for LogVolumeBucket {
     }
 }
 
-/// An operational namespace binding to reopen and verify against the expected stable signal Table ID, not an authorization claim. The historical type name is retained for compatibility.
+/// An operational namespace binding to reopen and verify against the expected stable signal Table
+/// ID, not an authorization claim. The historical type name is retained for compatibility.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LogsBinding {
     /// Contract field branch.
@@ -2405,7 +2455,8 @@ impl<'de> DeserializeStrict<'de> for LogsBinding {
     }
 }
 
-/// Exact nonzero 16-byte trace ID in hexadecimal. Results are committed spans, not a completeness assertion.
+/// Exact nonzero 16-byte trace ID in hexadecimal. Results are committed spans, not a completeness
+/// assertion.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LookupTraceRequest {
     /// Contract field limit.
@@ -2435,7 +2486,8 @@ impl<'de> DeserializeStrict<'de> for LookupTraceRequest {
     }
 }
 
-/// Descriptor metadata and official aliases from one immutable Table version. Unsupported or ambiguous definitions fail explicitly.
+/// Descriptor metadata and official aliases from one immutable Table version. Unsupported or
+/// ambiguous definitions fail explicitly.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MetricDefinitionResponse {
     /// Contract field aggregationTemporality.
@@ -2637,7 +2689,8 @@ impl<'de> DeserializeStrict<'de> for MetricFamily {
     }
 }
 
-/// One official binary64 sample. Decimal text preserves negative zero and nonfinite values without JSON number coercion. Vector presence, including a zero value, satisfies an alert condition.
+/// One official binary64 sample. Decimal text preserves negative zero and nonfinite values without
+/// JSON number coercion. Vector presence, including a zero value, satisfies an alert condition.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MetricInstantSample {
     /// Contract field labels.
@@ -2699,7 +2752,8 @@ impl<'de> DeserializeStrict<'de> for MetricLabel {
     }
 }
 
-/// Native identifying descriptor tuple. Repeated observations and descriptions do not create duplicate entries; variants in unit/family/temporality/monotonicity remain separate.
+/// Native identifying descriptor tuple. Repeated observations and descriptions do not create
+/// duplicate entries; variants in unit/family/temporality/monotonicity remain separate.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MetricNameDescriptor {
     /// Contract field aggregationTemporality.
@@ -2786,7 +2840,9 @@ impl<'de> DeserializeStrict<'de> for MetricOrder {
     }
 }
 
-/// Raw point projection. Exactly typed integers and double bit patterns stay distinct. Histogram bucket/quantile arrays, exemplars and attributes remain in the canonical customer Table. No retry deduplication, delta accumulation or rate conversion is implied.
+/// Raw point projection. Exactly typed integers and double bit patterns stay distinct. Histogram
+/// bucket/quantile arrays, exemplars and attributes remain in the canonical customer Table. No
+/// retry deduplication, delta accumulation or rate conversion is implied.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MetricPoint {
     /// Contract field aggregationTemporality.
@@ -2928,7 +2984,8 @@ impl<'de> DeserializeStrict<'de> for MetricPoint {
     }
 }
 
-/// One evaluated Prometheus binary64 result. IEEE bits preserve nonfinite values and negative zero in JSON; precision is that of the evaluator, not the raw OTLP observation.
+/// One evaluated Prometheus binary64 result. IEEE bits preserve nonfinite values and negative zero
+/// in JSON; precision is that of the evaluator, not the raw OTLP observation.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MetricRangeSample {
     /// Contract field timeUnixMillis.
@@ -3078,7 +3135,8 @@ impl<'de> DeserializeStrict<'de> for PreviewAlertRuleRequest {
     }
 }
 
-/// Evaluate the saved specification with current delegated user authority. This does not mutate background evaluation, pending state or notification delivery.
+/// Evaluate the saved specification with current delegated user authority. This does not mutate
+/// background evaluation, pending state or notification delivery.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PreviewAlertRuleResponse {
     /// Contract field result.
@@ -3106,7 +3164,10 @@ impl<'de> DeserializeStrict<'de> for PreviewAlertRuleResponse {
     }
 }
 
-/// Evaluate an official PromQL instant vector at an explicit Unix millisecond timestamp over one raw OTLP metric universe. Every selector must select an official alias of that metric. Optional serviceName is an exact native input scope, separate from PromQL labels. Non-vector results and incomplete input fail explicitly.
+/// Evaluate an official PromQL instant vector at an explicit Unix millisecond timestamp over one
+/// raw OTLP metric universe. Every selector must select an official alias of that metric. Optional
+/// serviceName is an exact native input scope, separate from PromQL labels. Non-vector results and
+/// incomplete input fail explicitly.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QueryMetricInstantRequest {
     /// Contract field metricName.
@@ -3148,7 +3209,8 @@ impl<'de> DeserializeStrict<'de> for QueryMetricInstantRequest {
     }
 }
 
-/// Complete bounded instant vector from one exact immutable source version. An empty vector is a successful absence, distinct from unsupported input, budget errors and failed reads.
+/// Complete bounded instant vector from one exact immutable source version. An empty vector is a
+/// successful absence, distinct from unsupported input, budget errors and failed reads.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QueryMetricInstantResponse {
     /// Contract field engine.
@@ -3212,7 +3274,13 @@ impl<'de> DeserializeStrict<'de> for QueryMetricInstantResponse {
     }
 }
 
-/// Evaluate PromQL over exactly one explicit raw OTLP metric name. Every selector must select an official alias of that metric. Evaluation uses Prometheus binary64 values and millisecond timestamps; it does not preserve raw int64 precision. Start and end are inclusive, currently nonnegative, step must be positive. Range/lookback/source and result budgets fail the request rather than returning truncated successful math. Optional serviceName selects the exact native resource service.name universe before input limits; it is separate from PromQL label matching and applies to empty metadata too.
+/// Evaluate PromQL over exactly one explicit raw OTLP metric name. Every selector must select an
+/// official alias of that metric. Evaluation uses Prometheus binary64 values and millisecond
+/// timestamps; it does not preserve raw int64 precision. Start and end are inclusive, currently
+/// nonnegative, step must be positive. Range/lookback/source and result budgets fail the request
+/// rather than returning truncated successful math. Optional serviceName selects the exact native
+/// resource service.name universe before input limits; it is separate from PromQL label matching
+/// and applies to empty metadata too.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QueryMetricRangeRequest {
     /// Contract field endTimeUnixMillis.
@@ -3266,7 +3334,8 @@ impl<'de> DeserializeStrict<'de> for QueryMetricRangeRequest {
     }
 }
 
-/// Complete bounded evaluation of one exact immutable source version. Empty series is a successful empty result, distinct from unsupported input, exceeded budgets, failures and warnings.
+/// Complete bounded evaluation of one exact immutable source version. Empty series is a successful
+/// empty result, distinct from unsupported input, exceeded budgets, failures and warnings.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QueryMetricRangeResponse {
     /// Contract field engine.
@@ -3330,7 +3399,21 @@ impl<'de> DeserializeStrict<'de> for QueryMetricRangeResponse {
     }
 }
 
-/// Search an inclusive start and exclusive end window using event time when nonzero, otherwise observed time, otherwise app ingestion time. Records with all three times zero are outside time-window searches; original timestamp fields are preserved. Text matching is literal and case sensitive. Optional traceId and spanId are exact nonzero hexadecimal IDs of 16 and 8 bytes; spanId requires traceId. An omitted serviceName is unconstrained, while an explicit empty string matches the present empty service name. The optional resourceFilters list accepts at most sixteen distinct configured column names and exact values of at most 1024 UTF8 bytes each. attributeFilters (at most eight) are typed comparisons on OTLP attributes read from the stored record. attributeColumns (at most sixteen distinct references) are returned in each row's attributeValues, in request order. httpMethod and httpStatusCode compare the current http_request_method UTF8 and http_response_status_code Int64 columns exactly. Compatible columns are available without an extra configuration step, and replacement expressions change the values read. The default declarations extract typed OTLP attributes with first-duplicate-key semantics. Ordinary searches remain available when both HTTP columns are absent. All filters precede result limits. Rows use stored order.
+/// Search an inclusive start and exclusive end window using event time when nonzero, otherwise
+/// observed time, otherwise app ingestion time. Records with all three times zero are outside
+/// time-window searches; original timestamp fields are preserved. Text matching is literal and case
+/// sensitive. Optional traceId and spanId are exact nonzero hexadecimal IDs of 16 and 8 bytes;
+/// spanId requires traceId. An omitted serviceName is unconstrained, while an explicit empty string
+/// matches the present empty service name. The optional resourceFilters list accepts at most
+/// sixteen distinct configured column names and exact values of at most 1024 UTF8 bytes each.
+/// attributeFilters (at most eight) are typed comparisons on OTLP attributes read from the stored
+/// record. attributeColumns (at most sixteen distinct references) are returned in each row's
+/// attributeValues, in request order. httpMethod and httpStatusCode compare the current
+/// http_request_method UTF8 and http_response_status_code Int64 columns exactly. Compatible columns
+/// are available without an extra configuration step, and replacement expressions change the values
+/// read. The default declarations extract typed OTLP attributes with first-duplicate-key semantics.
+/// Ordinary searches remain available when both HTTP columns are absent. All filters precede result
+/// limits. Rows use stored order.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SearchLogsRequest {
     /// Contract field attributeColumns.
@@ -3446,7 +3529,10 @@ impl<'de> DeserializeStrict<'de> for SearchLogsRequest {
     }
 }
 
-/// One exact Catalog commit and immutable Table version, with one retained sink mapping revision. Resource columns describe the configured native names returned in every row, not historical backfill coverage or the provenance of adopted existing values. Truncation describes rows omitted by result bounds; no total count or newest-first order is implied.
+/// One exact Catalog commit and immutable Table version, with one retained sink mapping revision.
+/// Resource columns describe the configured native names returned in every row, not historical
+/// backfill coverage or the provenance of adopted existing values. Truncation describes rows
+/// omitted by result bounds; no total count or newest-first order is implied.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SearchLogsResponse {
     /// Contract field commitId.
@@ -3518,7 +3604,9 @@ impl<'de> DeserializeStrict<'de> for SearchLogsResponse {
     }
 }
 
-/// Select exactly one nonempty metricName or canonical lowercase seriesKey hex, with point observation/end time in an inclusive-start exclusive-end window. This returns raw observations, not aggregation or PromQL.
+/// Select exactly one nonempty metricName or canonical lowercase seriesKey hex, with point
+/// observation/end time in an inclusive-start exclusive-end window. This returns raw observations,
+/// not aggregation or PromQL.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SearchMetricPointsRequest {
     /// Contract field endTimeUnixNano.
@@ -3578,7 +3666,8 @@ impl<'de> DeserializeStrict<'de> for SearchMetricPointsRequest {
     }
 }
 
-/// Bounded raw points from one exact immutable version. Duplicate observations remain visible. Stored order and exhausted matching scan do not establish a complete stream or scan-byte bound.
+/// Bounded raw points from one exact immutable version. Duplicate observations remain visible.
+/// Stored order and exhausted matching scan do not establish a complete stream or scan-byte bound.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SearchMetricPointsResponse {
     /// Contract field order.
@@ -3626,7 +3715,8 @@ impl<'de> DeserializeStrict<'de> for SearchMetricPointsResponse {
     }
 }
 
-/// Search span start time in an inclusive start and exclusive end window, with optional exact service name.
+/// Search span start time in an inclusive start and exclusive end window, with optional exact
+/// service name.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SearchTracesRequest {
     /// Contract field endTimeUnixNano.
@@ -3670,7 +3760,8 @@ impl<'de> DeserializeStrict<'de> for SearchTracesRequest {
     }
 }
 
-/// One immutable version with explicit result bounds. Duplicate spans are retained; missing or late parents do not imply a complete trace. No index or physical scan-cost guarantee is implied.
+/// One immutable version with explicit result bounds. Duplicate spans are retained; missing or late
+/// parents do not imply a complete trace. No index or physical scan-cost guarantee is implied.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SearchTracesResponse {
     /// Contract field order.
@@ -3946,7 +4037,10 @@ impl<'de> DeserializeStrict<'de> for SinkPage {
     }
 }
 
-/// One immutable configuration revision, including processor version, signal schema contract, and destination bindings. Implementations must retain this snapshot while accepted backlog or publication recovery references it, including after sink deletion. A retained configuration does not extend current installation or producer authority.
+/// One immutable configuration revision, including processor version, signal schema contract, and
+/// destination bindings. Implementations must retain this snapshot while accepted backlog or
+/// publication recovery references it, including after sink deletion. A retained configuration does
+/// not extend current installation or producer authority.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SinkReference {
     /// Contract field id.
@@ -4085,7 +4179,12 @@ impl<'de> DeserializeStrict<'de> for SpanRow {
     }
 }
 
-/// Count records in the search window before row limits. bucketCount sets the number of equal-width log-time buckets from 1 to 240 (default 60). By default every count uses every filter. With excludeOwnFacetFilter enabled the volume buckets, severities and matchedRows omit minimumSeverity, the service facet omits serviceName, and each resource facet omits only its own resource-column filter. All other filters apply to each count. A request that exceeds its deadline fails.
+/// Count records in the search window before row limits. bucketCount sets the number of equal-width
+/// log-time buckets from 1 to 240 (default 60). By default every count uses every filter. With
+/// excludeOwnFacetFilter enabled the volume buckets, severities and matchedRows omit
+/// minimumSeverity, the service facet omits serviceName, and each resource facet omits only its own
+/// resource-column filter. All other filters apply to each count. A request that exceeds its
+/// deadline fails.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SummarizeLogsRequest {
     /// Contract field attributeFilters.
@@ -4201,7 +4300,9 @@ impl<'de> DeserializeStrict<'de> for SummarizeLogsRequest {
     }
 }
 
-/// Counts over one immutable Table version. matchedRows is the total in the volume buckets. With excludeOwnFacetFilter each value facet has its own total, given by its listed counts plus otherCount.
+/// Counts over one immutable Table version. matchedRows is the total in the volume buckets. With
+/// excludeOwnFacetFilter each value facet has its own total, given by its listed counts plus
+/// otherCount.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SummarizeLogsResponse {
     /// Contract field bucketWidthNanos.
@@ -4388,7 +4489,8 @@ impl<'de> DeserializeStrict<'de> for TraceTruncation {
     }
 }
 
-/// Replace the rule specification at the expected revision after current delegated write authorization. Every edit resets evaluation state and invalidates prior evaluation leases.
+/// Replace the rule specification at the expected revision after current delegated write
+/// authorization. Every edit resets evaluation state and invalidates prior evaluation leases.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UpdateAlertRuleRequest {
     /// Contract field expectedRevision.
@@ -4416,7 +4518,8 @@ impl<'de> DeserializeStrict<'de> for UpdateAlertRuleRequest {
     }
 }
 
-/// Atomically update a sink configuration at the expected revision. This does not move its Table or erase data.
+/// Atomically update a sink configuration at the expected revision. This does not move its Table or
+/// erase data.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UpdateSinkRequest {
     /// Contract field allowedProducerIds.

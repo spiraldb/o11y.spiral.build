@@ -48,7 +48,9 @@ seven days from sign-in. Browser tabs coordinate renewal and logout. [Web sessio
 
 Interactive requests use delegated user authority intersected with the active installation.
 Collectors use short-lived application-audience Workload credentials, checked against the sink's
-allowed producer identities. Background workers obtain renewable installation credentials.
+allowed producer identities and the Organization of its installation. Intake also checks the
+current installation grant. Background workers obtain renewable installation credentials, which
+Spiral uses to enforce current installation authority on platform calls.
 
 These authorities are not interchangeable. A signed ingestion token grants no query access.
 Checking a user's identity does not authorize serving their request with broader installation
@@ -62,11 +64,12 @@ Customer Tables are not deleted merely because the app is uninstalled.
 
 ## Ingestion and publication
 
-OTLP intake validates authority, protocol and budgets, then publishes through the public Spiral
-SDK before acknowledging success. Resolve one sink snapshot for the request. This initial
-synchronous path needs no separate backend buffer or app publication ledger. If asynchronous
-acceptance is added later, its durable envelope freezes destination, configuration/schema/
-processing revision and source identity and contains no reusable credentials.
+OTLP intake validates authority, protocol and budgets, then writes through the
+public Spiral SDK. Resolve one sink snapshot for the request. For a logs Table
+with a configured fold, persist the projected rows with `Table::ingest` before
+acknowledging. Each segment belongs to the resolved Table and carries the admitted
+revision in its rows. A platform Automation folds accepted segments into `main`.
+Other destinations acknowledge after synchronous Catalog publication.
 
 The standard customer path is OTel SDKs -> stock Collector -> an OTLP endpoint. Reuse the
 Collector's bounded persistent export queue and retry machinery. Its local queue is not a

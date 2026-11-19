@@ -59,6 +59,7 @@ Configure public build-time settings before running Vite or building the static 
 | `VITE_SPIRAL_CLIENT_ID`    | Registered Observability Application client ID; required to enable sign-in.                          |
 | `VITE_SPIRAL_AUTH_URL`     | Authorization server base URL; defaults to `https://auth.spiraldb.com`.                              |
 | `VITE_O11Y_ORIGIN`         | HTTPS ingest origin; defaults to the page origin. Set for an HTTP UI to backend `O11Y_PUBLIC_ORIGIN`. |
+| `VITE_O11Y_APP_AUDIENCE`   | Collector token audience; defaults to `https://api.spiraldb.dev/apps/<VITE_SPIRAL_CLIENT_ID>`. Match the backend's `O11Y_APP_AUDIENCE`. |
 
 Use the same Application ID in `VITE_SPIRAL_CLIENT_ID` and `O11Y_APP_CLIENT_ID`. Its approved
 scopes must cover `openid profile email projects:read catalog:read catalog:write tables:read tables:write`.

@@ -87,9 +87,14 @@ impl AuthenticatedSink {
 
 /// Requires an explicit verifier and current-state providers; never discovers credentials.
 /// Construction accepts only a canonical HTTPS origin without credentials, path or suffixes.
+///
+/// Spiral assigns every app the audience `<stack API>/apps/<app_id>` (spiraldb ADR 083).
+/// Collectors configured before that name the public origin instead, so intake accepts a
+/// token whose sole audience is either one; see [`Self::with_app_audience`].
 pub struct ProducerAuthenticator<R, I> {
     verifier: AppTokenVerifier,
     origin: String,
+    assigned: Option<(AppTokenVerifier, String)>,
     sinks: R,
     installations: I,
 }
@@ -118,9 +123,33 @@ impl<R: SinkRepository, I: InstallationAdmission> ProducerAuthenticator<R, I> {
         Ok(Self {
             verifier,
             origin: canonical,
+            assigned: None,
             sinks,
             installations,
         })
+    }
+
+    /// Also accept tokens for the audience Spiral assigns this app, `<stack API>/apps/<app_id>`.
+    /// The verifier's audience must be that exact URL, without credentials, query or fragment.
+    pub fn with_app_audience(mut self, verifier: AppTokenVerifier) -> Result<Self, AdmissionError> {
+        let audience = verifier.audience().to_owned();
+        let url = Url::parse(&audience).map_err(|_| AdmissionError::Configuration)?;
+        let app_id = url.path().strip_prefix("/apps/").unwrap_or_default();
+        if !matches!(url.scheme(), "https" | "http")
+            || url.host_str().is_none()
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || url.query().is_some()
+            || url.fragment().is_some()
+            || app_id.is_empty()
+            || app_id.contains('/')
+            || url.as_str() != audience
+            || audience == self.origin
+        {
+            return Err(AdmissionError::Configuration);
+        }
+        self.assigned = Some((verifier, audience));
+        Ok(self)
     }
 
     /// Returns identity only, without proof for any subsequently loaded routing revision.
@@ -146,13 +175,39 @@ impl<R: SinkRepository, I: InstallationAdmission> ProducerAuthenticator<R, I> {
     }
 
     async fn verify(&self, token: &str) -> Result<AppTokenClaims, AdmissionError> {
-        self.verifier
-            .verify(token)
-            .await
-            .map_err(|error| match error {
-                AppTokenError::Invalid(_) => AdmissionError::Unauthorized,
-                AppTokenError::KeysUnavailable(_) => AdmissionError::Unavailable,
-            })
+        let error = |error| match error {
+            AppTokenError::Invalid(_) => AdmissionError::Unauthorized,
+            AppTokenError::KeysUnavailable(_) => AdmissionError::Unavailable,
+        };
+        // The SDK verifier matches one exact audience. Try the assigned audience first; an
+        // outage reported by either verifier stays 503 rather than becoming a 401.
+        let assigned = match &self.assigned {
+            Some((verifier, _)) => match verifier.verify(token).await {
+                Ok(claims) => return Ok(claims),
+                Err(failure) => Some(error(failure)),
+            },
+            None => None,
+        };
+        match self.verifier.verify(token).await.map_err(error) {
+            Err(AdmissionError::Unauthorized) if assigned == Some(AdmissionError::Unavailable) => {
+                Err(AdmissionError::Unavailable)
+            }
+            result => result,
+        }
+    }
+
+    /// Whether `aud` names exactly one audience this app accepts.
+    fn accepts(&self, aud: &[String]) -> bool {
+        match aud {
+            [audience] => {
+                *audience == self.origin
+                    || self
+                        .assigned
+                        .as_ref()
+                        .is_some_and(|(_, assigned)| audience == assigned)
+            }
+            _ => false,
+        }
     }
 
     async fn admit(
@@ -160,8 +215,8 @@ impl<R: SinkRepository, I: InstallationAdmission> ProducerAuthenticator<R, I> {
         sink: SinkId,
         claims: AppTokenClaims,
     ) -> Result<AuthenticatedSink, AdmissionError> {
-        // The SDK accepts descendants; intake requires only the application origin.
-        if claims.aud != [self.origin.as_str()]
+        // Exactly one audience: the assigned app URL or the legacy public origin.
+        if !self.accepts(&claims.aud)
             || claims.sub != claims.client_id
             || !claims.sub.starts_with("work_")
             || claims.sub.len() == "work_".len()
@@ -182,9 +237,9 @@ impl<R: SinkRepository, I: InstallationAdmission> ProducerAuthenticator<R, I> {
             .await
             .map_err(resource_error)?;
         let snapshot = current.snapshot;
+        // Each Organization has at most one installation of this app, so org_id identifies it.
         if current.lifecycle != SinkLifecycle::Active
             || snapshot.reference.id != sink
-            || claims.inst.as_deref() != Some(snapshot.installation.installation_id.as_str())
             || claims.org_id.as_deref() != Some(snapshot.installation.organization_id.as_str())
             || !snapshot.allowed_producer_ids.contains(&producer_id)
         {

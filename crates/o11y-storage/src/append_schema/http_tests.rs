@@ -588,3 +588,95 @@ async fn grouped_logs_with_configured_promotion_use_one_append_and_catalog_publi
         previous
     );
 }
+
+#[tokio::test]
+async fn main_table_ingest_holds_table_and_schema_and_resolves_again_after_a_failure() {
+    use spiral::api::scandal::objects::{Segment, WriteSegmentRequest};
+    use spiral::api::tables::objects::IngestWriter;
+    use spiral_contract::header::decode_header_request;
+
+    let fixture = Fixture::new(Signal::Logs, logs_schema(), 200).await;
+    let id = &fixture.snapshot.destinations[0].table_id;
+    let ingest = Arc::new(crate::LogsIngestTable::new(id.clone()));
+    let make_writer = |branch: &str| {
+        SpiralLogsWriter::new(
+            fixture.client.project(PROJECT).unwrap(),
+            branch.into(),
+            "telemetry".into(),
+            fixture.installation.clone(),
+            id.clone(),
+        )
+        .unwrap()
+        .with_ingest_table(ingest.clone())
+    };
+    assert!(matches!(make_writer("staging"), Err(StorageError::Invalid)));
+    let writer_id = Uuid::now_v7();
+    Mock::given(method("POST"))
+        .and(path(format!("/api/tables/{id}/ingest-writers")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(IngestWriter { writer_id }))
+        .expect(1)
+        .mount(&fixture.server)
+        .await;
+    let version = fixture.version;
+    let resource_id = id.0;
+    let logs = Logs::decode(include_bytes!("../../../../fixtures/otel/logs.pb").to_vec()).unwrap();
+    let rows = logs.records().count() as u64;
+    let sequences = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let received = sequences.clone();
+    Mock::given(method("POST"))
+        .and(path("/writes/segments"))
+        .respond_with(move |r: &wiremock::Request| {
+            let request: WriteSegmentRequest =
+                decode_header_request(r.headers["scandal-request"].to_str().unwrap()).unwrap();
+            assert_eq!(request.table.table_id, resource_id);
+            assert_eq!(request.base, version);
+            assert_eq!(request.writer, writer_id);
+            assert!(!r.body.is_empty());
+            let mut received = received.lock().unwrap();
+            received.push(request.sequence.0);
+            if received.as_slice() == [0, 1, 2] {
+                return ResponseTemplate::new(503).set_body_json(
+                    ScandalError::Unavailable {
+                        message: "fixture".into(),
+                    }
+                    .envelope(Uuid::new_v4().to_string()),
+                );
+            }
+            ResponseTemplate::new(200).set_body_json(Segment {
+                duplicate: false,
+                rows: rows.into(),
+                sequence: request.sequence,
+                writer: writer_id,
+            })
+        })
+        .mount(&fixture.server)
+        .await;
+    for expected in [Ok(()), Ok(()), Err(StorageError::Unavailable), Ok(())] {
+        assert_eq!(
+            make_writer("main")
+                .unwrap()
+                .publish(&fixture.snapshot, &logs)
+                .await,
+            expected
+        );
+    }
+    // The failed segment is retried under its writer and number.
+    assert_eq!(sequences.lock().unwrap().as_slice(), &[0, 1, 2, 2]);
+    let requests = fixture.server.received_requests().await.unwrap();
+    // The Table and its schema are resolved on the first write and again after the failure.
+    // Branch reads are not counted: the SDK's background fold request also reads `main`.
+    for resolution in ["/namespace/resolve", "/scans/plan"] {
+        assert_eq!(
+            requests
+                .iter()
+                .filter(|r| r.url.path().ends_with(resolution))
+                .count(),
+            2,
+            "{resolution}"
+        );
+    }
+    assert!(!requests.iter().any(|r| {
+        matches!(r.url.path(), "/writes/append" | "/writes/finalize")
+            || r.url.path().ends_with("/operations/publish")
+    }));
+}

@@ -97,7 +97,7 @@ async fn main() -> Result<(), &'static str> {
     ] = args.as_slice()
     else {
         return Err(
-            "usage: renew_collector_token AUTH_URL WORKLOAD_ID PRIVATE_JWK_PATH CANONICAL_HTTPS_APP_AUDIENCE PRIVATE_TOKEN_DIRECTORY",
+            "usage: renew_collector_token AUTH_URL WORKLOAD_ID PRIVATE_JWK_PATH HTTPS_APP_AUDIENCE PRIVATE_TOKEN_DIRECTORY",
         );
     };
     if !workload_id.starts_with("work_") {
@@ -106,11 +106,24 @@ async fn main() -> Result<(), &'static str> {
     let audience: reqwest::Url = app_audience
         .parse()
         .map_err(|_| "invalid application audience URL")?;
+    // Spiral assigns the app `<stack API>/apps/<app_id>`; the legacy public origin is still
+    // accepted for Collectors configured before that.
+    let assigned = audience
+        .path()
+        .strip_prefix("/apps/")
+        .is_some_and(|id| !id.is_empty() && !id.contains('/'));
     if audience.scheme() != "https"
         || audience.host_str().is_none()
-        || app_audience != &audience.origin().ascii_serialization()
+        || !audience.username().is_empty()
+        || audience.password().is_some()
+        || audience.query().is_some()
+        || audience.fragment().is_some()
+        || !(assigned && audience.as_str() == app_audience
+            || app_audience == &audience.origin().ascii_serialization())
     {
-        return Err("audience must be a canonical HTTPS application origin");
+        return Err(
+            "audience must be the app's assigned HTTPS URL (<API>/apps/<app_id>) or its HTTPS origin",
+        );
     }
     let directory = Path::new(output_directory);
     private_directory(directory)?;

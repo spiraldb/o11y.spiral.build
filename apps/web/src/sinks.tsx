@@ -631,8 +631,7 @@ function CreateSink({
           {onCancel ? <Button onClick={onCancel}>Cancel</Button> : null}
         </div>
         <p className="hint">
-          Next, this guide shows the Workload audience, key commands and a
-          Collector configuration filled in for this sink, then checks that
+          Next, this guide shows the key commands and a Collector configuration filled in for this sink, then checks that
           data arrives.
         </p>
       </form>

@@ -49,20 +49,20 @@ No claim of preserving unknown future protobuf fields in Tables follows from int
 
 Empty exports complete as an authenticated no-op. Each nonempty export waits for
 durable acceptance of the full request. The synchronous path awaits Catalog
-publication. For the dedicated buffered logs pilot, success follows confirmation
-from Pub/Sub. The subscriber uses renewable installation credentials and
-acknowledges messages after Catalog publication. See the
-[canary runtime configuration](runtime.md#buffered-logs-canary).
+publication. For the configured logs Table on `main`, the SDK confirms durable
+segment acceptance. A platform fold later publishes the rows for search.
+See the [canary runtime configuration](runtime.md#buffered-logs-canary).
 
 ## Bounds and outcomes
 
-Defaults are a 1 MiB body, 16 global front-door requests and a 30-second full-request
+Defaults are a 1 MiB body, 256 global front-door requests and a 30-second full-request
 deadline. The existing pre-auth global semaphore is shared across protocols and signals.
 A second, shared post-auth gate bounds body decoding/normalization and awaited publication:
-16 global, 8 per verified installation and 4 per verified sink. For custom global `N`,
+256 global, 256 per verified installation and 256 per verified sink. A single sink can
+use the full default request budget. For custom global `N`,
 `IntakeLimits::new` defaults installation capacity to `ceil(N/2)` and sink capacity to
-`ceil(installation/2)`. At `N >= 2` a single verified installation cannot occupy all
-post-auth capacity. `with_scope_limits(per_installation, per_sink)` accepts positive caps
+`ceil(installation/2)`. These constructor-derived caps reserve capacity for other
+installations at `N >= 2`. `with_scope_limits(per_installation, per_sink)` accepts positive caps
 ordered sink <= installation <= global; `None` disables only the sink dimension.
 
 A shared token-bucket gate also bounds fully buffered input attempts: 32 MiB/s globally,
@@ -118,10 +118,8 @@ The narrow protocol behavior follows the [OTLP specification](https://openteleme
 Retryable HTTP responses include `Retry-After: 1`. gRPC uses standard status codes without
 `Retry-After` or a `RetryInfo` detail. A deadline drops the local future;
 it cannot undo an external commit already in flight. A failure, lost response or
-client retry may duplicate records. Publishers classify ambiguous commits or
-unconfirmed Pub/Sub acceptance as retryable failures. The intake semaphore bounds
-active local requests. The Pub/Sub publisher retains a separate permit until the
-SDK reports its outcome, including after HTTP cancellation.
+client retry may duplicate records. An unavailable or unconfirmed segment write
+is retryable. The existing intake permits bound concurrent requests on both paths.
 
 ## Validation and release state
 
@@ -158,7 +156,7 @@ cargo run -p o11y-ingest --example qualify_spiral_logs -- \
   EXISTING_TABLE_UUID
 ```
 
-The fixture's Workload must have the exact application audience `<origin>`.
+The fixture requests the application origin, which intake still accepts beside the assigned `<stack API>/apps/<app_id>` audience.
 Application and producer credentials use public private-key JWT providers; the
 installation connection renews through the registered Application's assertion
 provider. No ambient credentials or static production-token fallback are used.

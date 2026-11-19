@@ -1,11 +1,11 @@
-# Synchronous logs storage
+# Telemetry storage
 
-`o11y-storage` provides public-SDK writers for logs, spans and metric points, plus bounded
-native query adapters. Writers open the checked Project branch/Table, prepare an immutable
-append version and return success only after Catalog publication succeeds. All writers
-adapt to supported nullable schema additions. Logs can project configured resource strings
-into native columns; the app control API owns schema changes and retained definitions.
-The following sections describe the logs path and shared publication boundaries.
+`o11y-storage` provides public-SDK writers and bounded native queries for logs,
+spans and metric points. Writers open the authorized destination and adapt the
+projection to supported nullable schema additions. Logs can also project configured
+resource strings into native columns. Each request normally waits for Catalog
+publication. The [configured logs Table](runtime.md#buffered-logs-canary) uses
+durable segment acceptance and a platform fold on `main`.
 
 ## Authority and target resolution
 

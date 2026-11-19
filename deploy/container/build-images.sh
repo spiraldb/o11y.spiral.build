@@ -7,8 +7,8 @@
 # The backend's binaries compile here, with the runner's compiler cache, against the prepared
 # Spiral source (`just spiral`); backend.Dockerfile then assembles them into the runtime image.
 # O11Y_REUSED_BACKEND names a backend image to pair instead. The web image's public browser
-# configuration comes from O11Y_APP_CLIENT_ID, O11Y_PLATFORM_AUTH_URL
-# and O11Y_PUBLIC_ORIGIN; CI's smoke test uses placeholders.
+# configuration comes from O11Y_APP_CLIENT_ID, O11Y_PLATFORM_AUTH_URL, O11Y_PUBLIC_ORIGIN
+# and optional O11Y_APP_AUDIENCE; CI's smoke test uses placeholders.
 #
 # Prints `backend=IMAGE` and `web=IMAGE` on its last two lines.
 set -euo pipefail
@@ -53,6 +53,7 @@ docker buildx build --load --platform linux/amd64 \
   --build-arg "VITE_SPIRAL_CLIENT_ID=${O11Y_APP_CLIENT_ID:-client_ci_smoke}" \
   --build-arg "VITE_SPIRAL_AUTH_URL=${O11Y_PLATFORM_AUTH_URL:-https://auth.spiraldb.com}" \
   --build-arg "VITE_O11Y_ORIGIN=${O11Y_PUBLIC_ORIGIN:-https://o11y.invalid}" \
+  --build-arg "VITE_O11Y_APP_AUDIENCE=${O11Y_APP_AUDIENCE:-}" \
   --label "org.opencontainers.image.revision=$sha" \
   -f deploy/container/web.Dockerfile -t "$web" .
 

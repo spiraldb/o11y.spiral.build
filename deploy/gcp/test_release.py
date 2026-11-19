@@ -126,7 +126,10 @@ class FakeCloud:
         assert name == PREVIOUS.revision, "source must come from the revision serving traffic"
         return {
             "labels": {release.RELEASE_SHA_LABEL: self.source_sha},
-            "containers": [{"name": "backend", "image": self.serving_backend}],
+            "containers": [
+                {**c, "image": self.serving_backend} if c["name"] == "backend" else c
+                for c in copy.deepcopy(self.data["template"]["containers"])
+            ],
         }
 
     def stage(self, tag):
@@ -695,7 +698,10 @@ class ReleaseTest(unittest.TestCase):
 
     def test_staging_updates_both_images_and_declares_ingress_without_traffic(self):
         cloud = release.CloudRun(CONFIG)
-        with patch.object(release, "command") as run:
+        with (
+            patch.object(release, "command") as run,
+            patch.object(cloud, "service", return_value=FakeCloud().data),
+        ):
             cloud.stage("c-aaaaaaaa-000001")
         run.assert_called_once_with(
             [
@@ -719,6 +725,160 @@ class ReleaseTest(unittest.TestCase):
             360,
             "no-traffic deployment",
         )
+
+
+class TraceCollectorTest(unittest.TestCase):
+    def config(self):
+        from dataclasses import replace
+
+        return replace(
+            CONFIG,
+            collector_image=f"{REGISTRY}/o11y-trace-collector@sha256:{'4' * 64}",
+            collector_config="o11y-self-traces-collector-fixture:1",
+            collector_key="o11y-self-traces-key-fixture:2",
+        )
+
+    def prepared(self):
+        config, cloud = self.config(), FakeCloud()
+        cloud.add_proxy()
+        before = release.runtime_config(config, cloud.data)
+        template = cloud.data["template"]
+        backend = next(c for c in template["containers"] if c["name"] == "backend")
+        backend["env"].append(
+            {"name": "O11Y_SELF_TRACE_ENDPOINT", "value": "http://127.0.0.1:4318/v1/traces"}
+        )
+        backend["dependsOn"] = ["trace-collector"]
+        for container in template["containers"]:
+            container.setdefault("resources", {})["cpuIdle"] = False
+        template["volumes"] = [
+            {
+                "name": name,
+                "secret": {
+                    "secret": ref.split(":")[0],
+                    "items": [{"path": file, "version": ref.split(":")[1]}],
+                },
+            }
+            for name, file, ref in (
+                ("config", "config.yaml", config.collector_config),
+                ("key", "collector.pem", config.collector_key),
+            )
+        ]
+        template["containers"].append(
+            {
+                "name": "trace-collector",
+                "image": config.collector_image,
+                "args": ["--config=/etc/o11y-traces/config.yaml"],
+                "resources": {
+                    "limits": {"cpu": "1", "memory": "256Mi"},
+                    "cpuIdle": False,
+                    "startupCpuBoost": True,
+                },
+                "startupProbe": {
+                    "httpGet": {"path": "/", "port": 13133},
+                    "failureThreshold": 30,
+                    "periodSeconds": 2,
+                    "timeoutSeconds": 1,
+                },
+                "volumeMounts": [
+                    {"name": "config", "mountPath": "/etc/o11y-traces"},
+                    {"name": "key", "mountPath": "/etc/o11y-traces-key"},
+                ],
+            }
+        )
+        return config, cloud, before
+
+    def test_only_reviewed_trace_delta_is_removed_from_runtime_comparison(self):
+        config, cloud, before = self.prepared()
+        self.assertEqual(release.runtime_config(config, cloud.data), before)
+        omitted = copy.deepcopy(cloud.data)
+        for container in omitted["template"]["containers"]:
+            container["resources"].pop("cpuIdle")
+        self.assertEqual(release.runtime_config(config, omitted), before)
+        for change in ("image", "secret", "cpu"):
+            with self.subTest(change=change):
+                altered = copy.deepcopy(cloud.data)
+                if change == "image":
+                    altered["template"]["containers"][-1]["image"] = "unexpected:latest"
+                elif change == "secret":
+                    altered["template"]["volumes"][0]["secret"]["items"][0]["version"] = "latest"
+                else:
+                    altered["template"]["containers"][0]["resources"]["cpuIdle"] = True
+                with self.assertRaises(release.ReleaseError):
+                    release.runtime_config(config, altered)
+        cloud.data["template"]["timeout"] = "45s"
+        self.assertNotEqual(release.runtime_config(config, cloud.data), before)
+
+    def test_trace_rotation_and_disable_preserve_unrelated_runtime(self):
+        from dataclasses import replace
+
+        old, cloud, baseline = self.prepared()
+        new = replace(
+            old,
+            collector_image=old.collector_image.replace("4" * 64, "5" * 64),
+            collector_key="o11y-self-traces-key-fixture:3",
+            collector_config="o11y-self-traces-collector-fixture:2",
+        )
+        self.assertEqual(release.runtime_config(new, cloud.data), baseline)
+        self.assertFalse(release.tracing_matches(new, cloud.data["template"]))
+        rotated = copy.deepcopy(cloud.data)
+        rotated["template"]["containers"][-1]["image"] = new.collector_image
+        rotated["template"]["volumes"][0]["secret"]["items"][0]["version"] = "2"
+        rotated["template"]["volumes"][1]["secret"]["items"][0]["version"] = "3"
+        self.assertEqual(release.runtime_config(new, rotated, desired=True), baseline)
+        # A desired latest template must not hide an old serving revision on retry.
+        self.assertTrue(release.tracing_matches(new, rotated["template"]))
+        self.assertFalse(release.tracing_matches(new, cloud.data["template"]))
+        latest = FakeCloud()
+        latest.data = rotated
+        serving_revision = {**cloud.data["template"], "labels": {release.RELEASE_SHA_LABEL: SHA}}
+        with (
+            patch.object(latest, "revision", return_value=serving_revision),
+            patch.object(latest, "stage", side_effect=RuntimeError("retry staged")) as stage,
+            patch("release.command"),
+            self.assertRaisesRegex(RuntimeError, "retry staged"),
+        ):
+            release.release(new, latest)
+        stage.assert_called_once()
+        disabled = replace(new, collector_image="", collector_config="", collector_key="")
+        self.assertEqual(release.runtime_config(disabled, rotated), baseline)
+        self.assertFalse(release.tracing_matches(disabled, rotated["template"]))
+        backend = next(c for c in rotated["template"]["containers"] if c["name"] == "backend")
+        backend["dependsOn"] = ["cloud-sql", "trace-collector"]
+        api = release.CloudRun(disabled)
+        with patch.object(api, "service", return_value=rotated), patch("release.command") as run:
+            api.stage("candidate")
+        flags = run.call_args.args[0]
+        self.assertIn("--remove-containers=trace-collector", flags)
+        self.assertIn("--remove-volume=config,key", flags)
+        self.assertIn("--depends-on=cloud-sql", flags)
+        rotated["template"]["containers"].pop()
+        rotated["template"].pop("volumes")
+        backend["env"] = [v for v in backend["env"] if v["name"] != "O11Y_SELF_TRACE_ENDPOINT"]
+        backend["dependsOn"].remove("trace-collector")
+        # The SQL dependency is unrelated and must remain in both snapshots.
+        baseline["template"]["containers"]["backend"]["dependsOn"] = ["cloud-sql"]
+        self.assertEqual(release.runtime_config(disabled, rotated, desired=True), baseline)
+        with patch("release.command") as command, patch("release.smoke") as smoke:
+            self.assertTrue(release.needs_release(new, new.sha, config_changed=True))
+        command.assert_called_once()
+        smoke.assert_not_called()
+
+    def test_stage_adds_collector_without_losing_existing_dependencies(self):
+        cloud = release.CloudRun(self.config())
+        data = FakeCloud().data
+        next(c for c in data["template"]["containers"] if c["name"] == "backend")["dependsOn"] = [
+            "cloud-sql"
+        ]
+        with (
+            patch.object(cloud, "service", return_value=data) as service,
+            patch("release.command") as command,
+        ):
+            cloud.stage("candidate")
+        service.assert_called_once_with(allow_failed=True)
+        args = command.call_args.args[0]
+        self.assertIn("--depends-on=cloud-sql,trace-collector", args)
+        self.assertIn("--no-cpu-throttling", args)
+        self.assertIn("--container=trace-collector", args)
 
 
 if __name__ == "__main__":

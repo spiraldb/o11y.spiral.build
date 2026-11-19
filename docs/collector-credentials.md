@@ -1,8 +1,11 @@
 # Renewable Collector producer credentials
 
-A producer uses a dedicated Spiral **Workload** credential for the canonical application audience,
-`https://YOUR_O11Y_HOST`. Add that Workload ID to the sink's allowed producers
-and configure its permitted audience in Spiral. A producer credential cannot query logs.
+A producer uses a dedicated Spiral **Workload** credential for the audience Spiral assigns
+this app, `<stack API>/apps/<app_id>` (`https://api.spiraldb.dev/apps/client_13lvvtewOAzy` for
+the hosted app). Add that Workload ID to the sink's allowed producers. The Workload's
+Organization's app access must admit the app; the Workload needs no audience setting of its own.
+A producer credential cannot query logs. Tokens for the earlier origin audience,
+`https://YOUR_O11Y_HOST`, are still accepted so existing Collectors keep working.
 Do not give the Collector an Application signing key, an installation writer credential,
 or a user's interactive token.
 
@@ -15,8 +18,7 @@ RSA PEM key in the Collector's secret mount. See
 [Spiral's Workload key guide](https://docs.spiraldb.com/docs/services/workloads/private-keys)
 for key creation and public key registration.
 
-1. Give the Workload the canonical HTTPS application audience shown in **Manage → Collector setup**.
-   Allow that Workload in the sink's **Producer Workload IDs**.
+1. Allow the Workload in the sink's **Producer Workload IDs**.
 2. Register the RSA public key on the Workload and record its key ID (`kid`). Mount the
    private PEM read-only at `/etc/otelcol/collector.pem` with read access for the Collector's
    runtime user. The extension requires RSA PEM without a passphrase. Spiral's default
@@ -30,7 +32,7 @@ The generated exporter uses `oauth2client/spiral`. The assertion names the Workl
 as issuer and subject and names Spiral's authorization server token endpoint as its audience
 (`https://auth.spiraldb.com/oauth/token` for the hosted service). The extension sends a
 fresh assertion ID on each exchange. The separate `endpoint_params.resource` names the
-canonical application origin. The resulting Spiral access token has that origin as its sole audience.
+app's assigned audience. The resulting Spiral access token has that URL as its sole audience.
 The exporter endpoint still names the sink, and the app checks its allowed Workloads.
 The generated `expiry_buffer: 10s` lets the Collector reuse short-lived tokens until
 they are close to expiry. See the
@@ -51,7 +53,7 @@ when you need an exporter queue and restart tolerance.
 
 For a logs-only deployment outside the UI, use the [stock Collector example](../deploy/collector/workload-token.yaml).
 Set `SPIRAL_AUTH_TOKEN_URL` to your authorization server's token endpoint, `O11Y_SINK_ENDPOINT`
-to the exact HTTPS sink URL, `O11Y_APP_AUDIENCE` to the canonical HTTPS app origin,
+to the exact HTTPS sink URL, `O11Y_APP_AUDIENCE` to the app's assigned audience,
 and `SPIRAL_WORKLOAD_ID` and `SPIRAL_WORKLOAD_KEY_ID` to the
 registered producer and key. The Collector reads the private PEM from the same path as the
 generated configuration.
@@ -89,7 +91,14 @@ Use exactly one lowercase hyphenated UUID. This selects a sink; its current allo
 installation and Organization checks still authorize intake. The HTTP exporter keeps the sink
 in its endpoint and needs no routing header.
 
-## Static audience rollout
+## Assigned app audience
+
+Spiral now assigns the app `<stack API>/apps/<app_id>` and accepts the earlier origin audience
+through an alias in the authorization server's configuration. The app accepts tokens for either.
+Collector setup shows only the assigned audience. Move existing Collectors' `resource` to it;
+Spiral removes the alias once its logs show no Collector still requesting the origin.
+
+## Static audience rollout (historical)
 
 Existing per-sink access tokens are rejected by the new verifier. Prepare by allowing
 `https://o11y.spiral.build` on each producer Workload while its running Collector keeps

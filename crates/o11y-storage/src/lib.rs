@@ -1,7 +1,7 @@
 //! Bounded, conventional at-least-once logs storage through public Spiral APIs.
 //!
 //! A host supplies an authorized target and an immutable sink snapshot. For nonempty writes,
-//! success means the Table append and Catalog publish returned successfully. Ambiguous failures
+//! success means Catalog publication or durable segment acceptance on a fold-enabled Table. Ambiguous failures
 //! may produce duplicate logs when the caller retries. The host owns admission and retries.
 
 mod expression;
@@ -14,6 +14,7 @@ pub use http_columns::{
 
 mod append_schema;
 use append_schema::align_append;
+use tracing::Instrument as _;
 
 mod metrics;
 mod metrics_discovery;
@@ -32,12 +33,16 @@ pub use resource_columns::{
 };
 use resource_columns::{project_resource_columns, validate_promotion_processor};
 
+mod group_commit;
+use group_commit::{GroupCommit, SegmentWrite};
+
 mod log_write;
 mod projection;
 mod query;
 mod traces;
 mod traces_projection;
 mod traces_query;
+use log_write::log_writes_size;
 pub use log_write::{LogWrite, LogWriteSize, MAX_LOG_WRITES, log_write_size};
 use projection::project_log_writes;
 pub use projection::{logs_schema, project_logs};
@@ -46,15 +51,18 @@ pub use traces::SpiralTracesWriter;
 pub use traces_projection::{project_traces, traces_schema};
 pub use traces_query::*;
 
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use arrow_array::RecordBatch;
+use arrow_schema::SchemaRef;
 use o11y_model::{
     InstallationScope, ResourceStringPromotion, Signal, SinkSnapshot, TableId,
     validate_resource_string_promotions,
 };
 use o11y_telemetry::Logs;
 use spiral::api::scandal::objects::ScandalError;
-use spiral::{Error as SdkError, Project, PublishError};
+use spiral::{BranchHead, Error as SdkError, Project, PublishError, Table};
 use spiral_contract::call::CallError;
 
 /// Opaque failures safe for an intake adapter to map without logging upstream payloads.
@@ -70,14 +78,121 @@ pub enum StorageError {
     Ambiguous,
 }
 
+/// How long a resolved ingest Table and its schema serve writes before they are resolved again,
+/// so a schema change or a re-pointed path reaches the writer within this window.
+const HELD_TABLE_REUSE: Duration = Duration::from_secs(60);
+
+/// One main-branch Table with an operator-configured fold. It holds the Table one sink binding
+/// resolved and that Table's schema for [`HELD_TABLE_REUSE`], so a segment write in between
+/// costs only the SDK's storage binding and the write itself. Requests that arrive while a
+/// segment is being written are written together as the next segment.
+pub struct LogsIngestTable {
+    id: TableId,
+    held: std::sync::Mutex<Option<HeldTable>>,
+    segments: Arc<GroupCommit>,
+}
+
+/// Everything [`SpiralLogsWriter::resolve`] checks, so a held Table serves only writers whose
+/// own binding resolved it.
+#[derive(Clone, Eq, PartialEq)]
+struct IngestBinding {
+    installation: InstallationScope,
+    project_id: String,
+    branch: String,
+    path: String,
+}
+
+/// A resolved ingest Table and its schema. An expired or stale entry is resolved again before
+/// the next write, keeping the SDK handle while the version is the same, so a failed segment is
+/// retried under its writer and number.
+struct HeldTable {
+    binding: IngestBinding,
+    table: Table,
+    schema: SchemaRef,
+    resolved_at: Instant,
+    is_stale: bool,
+}
+
+impl LogsIngestTable {
+    pub fn new(id: TableId) -> Self {
+        Self {
+            id,
+            held: Default::default(),
+            segments: Arc::new(GroupCommit::new(Box::new(ingest_segment))),
+        }
+    }
+
+    pub fn matches(&self, id: &TableId, branch: &str) -> bool {
+        self.id == *id && branch == "main"
+    }
+
+    fn lock(&self) -> Result<std::sync::MutexGuard<'_, Option<HeldTable>>, StorageError> {
+        self.held.lock().map_err(|_| StorageError::Unavailable)
+    }
+
+    /// The Table and schema held for `binding`, unless stale or resolved too long before `now`.
+    fn fresh(
+        &self,
+        binding: &IngestBinding,
+        now: Instant,
+    ) -> Result<Option<(Table, SchemaRef)>, StorageError> {
+        Ok(self.lock()?.as_ref().and_then(|held| {
+            (!held.is_stale
+                && held.binding == *binding
+                && now.saturating_duration_since(held.resolved_at) < HELD_TABLE_REUSE)
+                .then(|| (held.table.clone(), Arc::clone(&held.schema)))
+        }))
+    }
+
+    /// Hold `table` and `schema` as `binding` resolved them at `now`, keeping the held SDK
+    /// handle when it names the same version under the same installation.
+    fn hold(
+        &self,
+        binding: IngestBinding,
+        table: Table,
+        schema: SchemaRef,
+        now: Instant,
+    ) -> Result<Table, StorageError> {
+        let mut held = self.lock()?;
+        let table = match held.take() {
+            Some(previous)
+                if previous.binding.installation == binding.installation
+                    && previous.table.identity() == table.identity() =>
+            {
+                previous.table
+            }
+            _ => table,
+        };
+        *held = Some(HeldTable {
+            binding,
+            table: table.clone(),
+            schema,
+            resolved_at: now,
+            is_stale: false,
+        });
+        Ok(table)
+    }
+
+    /// Resolve the Table and its schema again before the next write.
+    fn mark_stale(&self) -> Result<(), StorageError> {
+        if let Some(held) = self.lock()?.as_mut() {
+            held.is_stale = true;
+        }
+        Ok(())
+    }
+}
+
 /// Host-resolved destination, never a request DTO or authorization grant.
 ///
 /// The trusted host resolves real Project/branch/path ownership with public APIs and current
 /// installation credentials. No caller-provided Project ID is trusted beside a Table ID.
-/// The writer reopens the branch/path and verifies the stable Table ID on every publish.
+/// The writer reopens the branch/path and verifies the stable Table ID on every Catalog
+/// publication, and whenever an ingest Table is resolved: at least once a minute and after a
+/// failed write.
 /// Configure the Project's client with remote ScanDAL and renewable installation credentials;
 /// this adapter never initializes an embedded runtime or desktop disk cache.
 pub struct SpiralLogsWriter {
+    ingest: Option<Arc<LogsIngestTable>>,
     resource_promotions: Vec<ResourceStringPromotion>,
     project: Project,
     branch: String,
@@ -98,6 +213,7 @@ impl SpiralLogsWriter {
             return Err(StorageError::Invalid);
         }
         Ok(Self {
+            ingest: None,
             resource_promotions: vec![],
             project,
             branch,
@@ -105,6 +221,15 @@ impl SpiralLogsWriter {
             installation,
             table_id,
         })
+    }
+
+    /// Accept durable segments only for the exact main-branch destination with a fold.
+    pub fn with_ingest_table(mut self, table: Arc<LogsIngestTable>) -> Result<Self, StorageError> {
+        if !table.matches(&self.table_id, &self.branch) {
+            return Err(StorageError::Invalid);
+        }
+        self.ingest = Some(table);
+        Ok(self)
     }
 
     /// Configure definitions from the same retained immutable sink revision as the snapshot.
@@ -134,8 +259,7 @@ impl SpiralLogsWriter {
         Ok(())
     }
 
-    /// Await append then Catalog publication. The host bounds concurrent calls and the entire
-    /// future with its request deadline. A timeout must never be converted into success.
+    /// Await durable segment acceptance or Catalog publication within the host's request deadline.
     pub async fn publish(&self, snapshot: &SinkSnapshot, logs: &Logs) -> Result<(), StorageError> {
         let ingested_at = u64::try_from(
             SystemTime::now()
@@ -154,8 +278,8 @@ impl SpiralLogsWriter {
         .await
     }
 
-    /// Append and publish a bounded group from one immutable sink snapshot in a single Catalog
-    /// commit. The host is responsible for grouping requests that were accepted with this snapshot.
+    /// Write a bounded group from one immutable sink snapshot as a single segment or commit.
+    /// The host groups requests that were accepted with this snapshot.
     /// Retrying after an unknown publication outcome may duplicate already published rows.
     pub async fn publish_batch(
         &self,
@@ -163,31 +287,22 @@ impl SpiralLogsWriter {
         writes: &[LogWrite<'_>],
     ) -> Result<(), StorageError> {
         self.validate_snapshot(snapshot)?;
-        let batch = project_log_writes(writes, snapshot)?;
+        let batch = tracing::info_span!(target: "o11y::self_trace", "o11y.logs.batch")
+            .in_scope(|| project_log_writes(writes, snapshot))?;
         if batch.num_rows() == 0 {
             return Ok(());
         }
-        let head = self
-            .project
-            .branch(&self.branch)
-            .await
-            .map_err(storage_error)?;
-        let table = head.table(&self.path).await.map_err(storage_error)?;
-        if table.identity().resource_id != self.table_id.0 {
-            return Err(StorageError::NotFound);
+        if let Some(ingest) = &self.ingest {
+            return self.ingest_batch(ingest, writes, batch).await;
         }
+        let (head, table) = self.resolve().await?;
         let target_schema = table
             .schema_definition()
+            .instrument(tracing::info_span!(target: "o11y::self_trace", "o11y.logs.schema"))
             .await
-            .map_err(storage_error)?
-            .input_schema()
             .map_err(storage_error)?;
-        let batch = project_resource_columns(
-            writes.iter().map(|write| write.logs),
-            batch,
-            &target_schema,
-            &self.resource_promotions,
-        )?;
+        let target_schema = target_schema.input_schema().map_err(storage_error)?;
+        let batch = self.project_resources(writes, batch, &target_schema)?;
         let table = ensure_http_log_columns(&table).await?;
         let next = table.append(batch).await.map_err(storage_error)?;
         let mut commit = head.commit();
@@ -200,6 +315,88 @@ impl SpiralLogsWriter {
             _ => StorageError::Unavailable,
         })?;
         Ok(())
+    }
+
+    /// Store `batch` in a segment of the held ingest Table, resolving the Table and its schema
+    /// first when none is held for this writer's binding or the held ones have expired. A failed
+    /// write may come from a stale Table or schema, so the next write resolves them again.
+    async fn ingest_batch(
+        &self,
+        ingest: &LogsIngestTable,
+        writes: &[LogWrite<'_>],
+        batch: RecordBatch,
+    ) -> Result<(), StorageError> {
+        let binding = self.ingest_binding();
+        let (table, schema) = match ingest.fresh(&binding, Instant::now())? {
+            Some(held) => held,
+            None => {
+                let (_, table) = self.resolve().await?;
+                let schema = table
+                    .schema_definition()
+                    .instrument(tracing::info_span!(target: "o11y::self_trace", "o11y.logs.schema"))
+                    .await
+                    .map_err(storage_error)?
+                    .input_schema()
+                    .map_err(storage_error)?;
+                let table =
+                    ingest.hold(binding.clone(), table, Arc::clone(&schema), Instant::now())?;
+                (table, schema)
+            }
+        };
+        let written = async {
+            let batch = self.project_resources(writes, batch, &schema)?;
+            let size = log_writes_size(writes)?;
+            ingest
+                .segments
+                .write(binding, table, batch, size)
+                .instrument(
+                    tracing::info_span!(target: "o11y::self_trace", "o11y.logs.sdk_acceptance"),
+                )
+                .await
+        }
+        .await;
+        if written.is_err() {
+            ingest.mark_stale()?;
+        }
+        written
+    }
+
+    fn ingest_binding(&self) -> IngestBinding {
+        IngestBinding {
+            installation: self.installation.clone(),
+            project_id: self.project.id().as_str().to_owned(),
+            branch: self.branch.clone(),
+            path: self.path.clone(),
+        }
+    }
+
+    /// The branch head and this writer's Table on it, once its stable ID matches the target.
+    #[tracing::instrument(target = "o11y::self_trace", name = "o11y.logs.metadata", skip_all)]
+    async fn resolve(&self) -> Result<(BranchHead, Table), StorageError> {
+        let head = self
+            .project
+            .branch(&self.branch)
+            .await
+            .map_err(storage_error)?;
+        let table = head.table(&self.path).await.map_err(storage_error)?;
+        if table.identity().resource_id != self.table_id.0 {
+            return Err(StorageError::NotFound);
+        }
+        Ok((head, table))
+    }
+
+    fn project_resources(
+        &self,
+        writes: &[LogWrite<'_>],
+        batch: RecordBatch,
+        schema: &SchemaRef,
+    ) -> Result<RecordBatch, StorageError> {
+        project_resource_columns(
+            writes.iter().map(|write| write.logs),
+            batch,
+            schema,
+            &self.resource_promotions,
+        )
     }
 }
 
@@ -239,3 +436,15 @@ fn storage_error(error: SdkError) -> StorageError {
 
 #[cfg(test)]
 mod schema_fixture;
+
+/// Store `batches`, which share one schema, as the next segment of `table`'s ingest writer.
+fn ingest_segment(table: Table, batches: Vec<RecordBatch>) -> SegmentWrite {
+    Box::pin(async move {
+        let schema = batches[0].schema();
+        table
+            .ingest((schema, batches))
+            .await
+            .map_err(storage_error)?;
+        Ok(())
+    })
+}

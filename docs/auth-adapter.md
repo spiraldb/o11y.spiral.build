@@ -10,14 +10,18 @@ The library requires an explicit SDK verifier and state providers. It performs
 no ambient credential discovery, queue append or storage write.
 
 Configure a canonical HTTPS origin such as `https://o11y.example` and construct
-the SDK verifier for that same origin. The only accepted audience is exactly `https://o11y.example`. HTTP routes select
+the SDK verifier for that same origin. `with_app_audience` adds a second SDK verifier for the
+audience Spiral assigns the app, such as `https://api.example/apps/client_o11y`. A token must
+name exactly one audience, and it must be one of those two. The origin remains accepted for
+Collectors configured before Spiral assigned app audiences. HTTP routes select
 the sink; standard gRPC methods require one canonical UUID in `x-o11y-sink-id`.
 Routing never grants authority: each selected sink independently checks the Workload allowlist. Descendants,
 extra audiences, query strings, fragments and trailing slashes fail. The SDK
 checks RS256/ES256 signature, discovery issuer and lifetime; this adapter also
 checks expiry without the SDK's 30-second clock-skew allowance. Subject and
-client ID must be the same nonempty `work_` identity. Installation, Organization
-and producer allowlist must match the current active sink snapshot.
+client ID must be the same nonempty `work_` identity. The token's `org_id` must
+match the active sink's installation Organization, and the Workload must be on
+the sink's producer allowlist.
 
 `InstallationAdmission` is a mandatory async boundary, called on every request.
 Its implementation must check current active installation binding using
@@ -39,18 +43,12 @@ NotFound response. Transport and protocol failures, throttling and server
 errors return Unavailable with no upstream diagnostic text. Project and Table
 operations use the installation's own credentials.
 
-This check gates producer admission on both intake paths. Synchronous intake
-acknowledges after Catalog publication. For the configured buffered logs sink,
-intake checks that the approved grant covers the destination Project and the
-`catalog:read`, `catalog:write`, `tables:read` and `tables:write` scopes before
-submitting the batch to Pub/Sub. Intake acknowledges after Pub/Sub accepts it.
-
-On replay, the writer checks the current sink lifecycle, installation binding
-and approved grant for the retained destination. Spiral checks authorization
-on the actual Table and Catalog operations under the installation credential.
-Pub/Sub is acknowledged only after publication. If the installation is
-suspended or its approved grant is narrowed, accepted messages remain eligible
-for redelivery within the subscription's retention period.
+This check gates producer admission on both write paths. For the configured ingest Table,
+the intake checks that the installation's approved grant covers the destination Project
+and the `catalog:read`, `tables:read` and `tables:write` scopes. The installation
+credential resolves the current Table and writes the projected segment. OTLP succeeds
+after Spiral confirms durable acceptance. A Project operator configures the platform
+fold Automation under separate authority.
 
 The permit has a five-second immediate-use freshness window from completion of
 the installation check. It records recent admission, not a promise that credentials

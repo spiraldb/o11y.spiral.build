@@ -291,9 +291,7 @@ def run(args):
             raise Failure("fixture_not_recorded")
         first = cloud.load(fixture)
         evidence["owned_cloud_ids"] = dict(first["resources"])
-        project_wire, apps_wire, workloads_wire = [
-            cloud.wire(cloud.sdk(), name) for name in ["project", "apps", "workloads"]
-        ]
+        project_wire, apps_wire = [cloud.wire(cloud.sdk(), name) for name in ["project", "apps"]]
         project = client.projects.create_project(
             project_wire.ProjectCreateProjectRequest(
                 description=first["name"], id_prefix="o11y-fixture"
@@ -336,10 +334,6 @@ def run(args):
         second["resources"]["project_id"] = extra_project
         second["sink_id"] = str(uuid.uuid4())
         manifests = [first, second]
-        client.workloads.update_workload(
-            first["resources"]["workload_id"],
-            workloads_wire.WorkloadsUpdateWorkloadRequest(name=first["name"], audiences=[origin]),
-        )
         evidence["owned_cloud_ids"] = dict(first["resources"])
         evidence["extra_project_id"] = extra_project
         evidence["sinks"] = [m["sink_id"] for m in manifests]

@@ -28,8 +28,8 @@ o11y configuration and state.
    Application in a test organization and confirm a stock Collector's OTLP HTTP/protobuf
    export appears in Logs. The nginx ingress forwards OTLP HTTP/protobuf to the backend.
 
-Use synchronous writes for this hosted smoke test. Sustained internal mirroring has a
-separate Pub/Sub gate in the [o11y epic](https://github.com/spiraldb/o11y.spiral.build/issues/1).
+Use synchronous writes for the initial hosted smoke. For the US-East logs mirror,
+follow the [Table ingest and Pub/Sub drain procedure](../../docs/runtime.md#buffered-logs-canary).
 
 ### Runtime settings
 
@@ -38,7 +38,7 @@ separate Pub/Sub gate in the [o11y epic](https://github.com/spiraldb/o11y.spiral
 | Ingress container | `web` on port `8080`, dependent on `backend` |
 | Web backend address | `O11Y_BACKEND_ORIGIN=http://127.0.0.1:8081` |
 | Sidecar | `backend`, with `O11Y_BIND=0.0.0.0:8081` and an HTTP startup probe on port `8081` at `/api/readiness` |
-| Spiral configuration | `O11Y_APP_CLIENT_ID`, `O11Y_PUBLIC_ORIGIN`, `O11Y_PLATFORM_API_URL` (API endpoint, also the default OAuth audience), optional `O11Y_PLATFORM_RESOURCE_URL` (OAuth audience) and `O11Y_PLATFORM_AUTH_URL` (issuer, also displayed in Collector setup). Set `O11Y_SCANDAL_URL` if the stack uses a different query endpoint. |
+| Spiral configuration | `O11Y_APP_CLIENT_ID`, `O11Y_PUBLIC_ORIGIN`, `O11Y_PLATFORM_API_URL` (API endpoint, also the default OAuth audience), optional `O11Y_PLATFORM_RESOURCE_URL` (OAuth audience) and `O11Y_PLATFORM_AUTH_URL` (issuer, also displayed in Collector setup) and optional `O11Y_APP_AUDIENCE` (producer audience, default `<O11Y_PLATFORM_API_URL>/apps/<O11Y_APP_CLIENT_ID>`). Set `O11Y_SCANDAL_URL` if the stack uses a different query endpoint. |
 | Backend secrets | Pinned Secret Manager versions for `O11Y_APP_JWK_JSON`, `O11Y_BROWSER_COOKIE_KEY` (64 random bytes, standard base64) and `O11Y_DATABASE_URL` |
 | Database transport | Set `host=/cloudsql/PROJECT:REGION:INSTANCE` for the managed socket or `host=127.0.0.1 port=5432` for the proxy. Store the database name, user and password with it in the DSN secret. Both connectors encrypt the remote connection. |
 | Database startup | `O11Y_DATABASE_MIGRATIONS=verify` after initialization |
@@ -60,7 +60,9 @@ control and ingestion routes. Keep the Cloud Run default URL enabled for tag pro
 [runtime secrets](https://docs.cloud.google.com/run/docs/configuring/services/secrets).
 
 Set an explicit Cloud Run instance limit for the pilot. Each backend instance defaults to
-four PostgreSQL connections and permits 16 simultaneous OTLP requests. Leave database
+four PostgreSQL connections and permits 256 simultaneous OTLP requests, including up to
+256 for one installation or sink. Set Cloud Run request concurrency to 256 with
+`--concurrency=256`; automatic releases preserve it. Leave database
 capacity for both the serving and staged revisions, as well as administration. The
 [runtime reference](../../docs/runtime.md) describes the other limits and worker settings.
 
@@ -75,7 +77,9 @@ Create a `gcp` GitHub environment restricted to `develop`, then set these enviro
 | `GCP_WORKLOAD_IDENTITY_PROVIDER` | Full `projects/NUMBER/locations/global/workloadIdentityPools/POOL/providers/PROVIDER` resource |
 | `GCP_DEPLOY_SERVICE_ACCOUNT` | Dedicated deploy service account email |
 | `O11Y_PUBLIC_ORIGIN`, `O11Y_APP_CLIENT_ID` | The public HTTPS origin and Application ID |
+| `O11Y_TRACE_COLLECTOR_IMAGE`, `O11Y_TRACE_CONFIG_SECRET`, `O11Y_TRACE_KEY_SECRET` | Optional complete set: pinned Collector digest and numeric Secret Manager versions; [self tracing](../../docs/self-tracing.md). |
 | `O11Y_PLATFORM_AUTH_URL` | Public auth issuer used in Collector setup instructions |
+| `O11Y_APP_AUDIENCE` | Optional. The app audience shown in Collector setup; empty means `https://api.spiraldb.dev/apps/<O11Y_APP_CLIENT_ID>`. Set it, and the backend's `O11Y_APP_AUDIENCE`, only for another stack. |
 
 `SPIRAL_SOURCE_READ_TOKEN` must be accessible to the workflow while it builds against the
 pinned Spiral source. The GitHub environment variables are public configuration. Keep the

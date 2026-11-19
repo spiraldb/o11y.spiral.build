@@ -449,6 +449,21 @@ describe("search and producer input semantics", () => {
 });
 
 describe("Collector producer origin", () => {
+  it("uses a configured application audience for another stack", () => {
+    const f = fixture(signedIn, withSink, {
+      VITE_O11Y_APP_AUDIENCE: "https://api.example/apps/client_ui",
+    });
+    expect(f.runtime.config.appAudience).toBe("https://api.example/apps/client_ui");
+    expect(fixture(signedIn, withSink, { VITE_O11Y_APP_AUDIENCE: "" }).runtime.config.appAudience).toBe(
+      "https://api.spiraldb.dev/apps/client_ui",
+    );
+    expect(() =>
+      fixture(signedIn, withSink, {
+        VITE_O11Y_APP_AUDIENCE: "http://api.example/apps/client_ui",
+      }),
+    ).toThrow(/VITE_O11Y_APP_AUDIENCE/);
+  });
+
   it("keeps HTTP local exploration usable while withholding invalid producer setup", async () => {
     const f = fixture(
       signedIn,
@@ -526,8 +541,15 @@ describe("Collector producer origin", () => {
       const sinkUrl = `https://ingest.example/sinks/${sink.id}`;
       const tokenUrl = "https://auth.example/spiral/oauth/token";
       expect(config).toContain(`endpoint: "${sinkUrl}"`);
-      expect(config).toContain('resource: ["https://ingest.example"]');
+      // Spiral assigns the app `<stack API>/apps/<app_id>`; new Collectors name only that.
+      expect(config).toContain(
+        'resource: ["https://api.spiraldb.dev/apps/client_ui"]',
+      );
+      expect(config).not.toContain('resource: ["https://ingest.example"]');
       expect(config).not.toContain(`resource: ["${sinkUrl}"]`);
+      // A Workload's own audience list no longer gates app-audience tokens.
+      expect(screen.queryByRole("button", { name: "Copy audience" })).toBeNull();
+      expect(screen.queryByText(/add this application's audience/)).toBeNull();
       expect(config).toContain(`token_url: "${tokenUrl}"`);
       expect(config).toContain(`audience: "${tokenUrl}"`);
       expect(config).toContain("authenticator: oauth2client/spiral");

@@ -57,8 +57,7 @@ alone is insufficient. The setup script links the checkout at ignored
 can access the private repository.
 
 The Rust workspace explicitly excludes the source checkout so Cargo uses the
-dependency's own workspace metadata. Version 0.1.14 of the Spiral Rust SDK and
-`spiral-contract` is published. A source-free build of the app used staged packages
+dependency's own workspace metadata. The pinned source is the Rust SDK 0.1.18 release tag. A source-free build of the app used staged packages
 in the [release rehearsal](https://github.com/spiraldb/o11y.spiral.build/issues/22).
 A full development setup using published dependencies still needs the public Axum
 transport and versioned generator bundle tracked in

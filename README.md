@@ -48,11 +48,10 @@ use an explicit installation fixture. A separate hosted test verified browser si
 delegated sink creation, and signed-in search for a log sent by a stock Collector.
 [Hosted smoke and release evidence](https://github.com/spiraldb/o11y.spiral.build/issues/22)
 
-Most sinks publish synchronously before acknowledging intake. One hosted logs pilot can
-acknowledge after Pub/Sub accepts the batch. Its writer groups compatible requests and
-acknowledges Pub/Sub after Catalog publication. The
-[pilot results](https://github.com/spiraldb/o11y.spiral.build/issues/25) cover restart recovery
-and bounded sample traffic.
+For a logs Table with a fold Automation, the intake acknowledges after Spiral durably
+accepts the batch through `Table::ingest`. Search sees the rows after
+`spiral.table.fold@1` publishes them on `main`. Other destinations publish
+synchronously. See [buffered logs setup and migration](docs/runtime.md#buffered-logs-canary).
 
 The sink's [resource string column editor](docs/log-resource-columns-ui.md) configures exact
 resource attributes as native nullable columns for future accepted log requests. Definitions
@@ -154,8 +153,9 @@ The hosted service uses the [Cloud Run release workflow](deploy/gcp/README.md).
   [runtime qualification](docs/metrics-runtime-qualification.md): canonical points, native
   distribution arrays, exact numeric wire types and bounded raw observation selection.
 - [Sink state](docs/state-adapter.md) and [producer authentication](docs/auth-adapter.md):
-  immutable PostgreSQL revisions and public SDK credential verification with a mandatory
-  current installation check and platform-enforced write authorization.
+  immutable PostgreSQL revisions, public SDK credential verification, and admission based on the
+  Workload allowlist, matching Organization, and current installation grant. Spiral enforces
+  write authorization when the app uses its installation credential.
 - [Owned Spiral fixtures](docs/spiral-fixture.md): opt-in real-service provisioning, ownership
   checks and cleanup limited to the run.
 - [Optional backend experiments](docs/local-integration.md): isolated PostgreSQL/JetStream,
