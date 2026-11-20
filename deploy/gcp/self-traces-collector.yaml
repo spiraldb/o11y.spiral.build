@@ -8,10 +8,10 @@ extensions:
     client_id: work_U3BDRXFyygEH
     client_certificate_key_file: /etc/o11y-traces-key/collector.pem
     client_certificate_key_id: o11y-self-traces-20261118-e1517e8d
-    audience: https://auth.spiraldb.com/oauth/token
+    audience: https://auth.spiraldb.com
     expiry_buffer: 10s
     endpoint_params:
-      resource: [https://o11y.spiral.build]
+      resource: [https://api.spiraldb.dev/apps/client_13lvvtewOAzy]
 receivers:
   otlp:
     protocols:
