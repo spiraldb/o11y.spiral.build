@@ -18,7 +18,8 @@ The `gcp` deployment environment enables the pinned official Collector 0.165.0 s
 `O11Y_TRACE_COLLECTOR_IMAGE`, `O11Y_TRACE_CONFIG_SECRET` and `O11Y_TRACE_KEY_SECRET`.
 [Its config](../deploy/gcp/self-traces-collector.yaml) targets dedicated sink
 `cd080e8d-d761-42ea-a1c1-a20d87194a08`, Workload `work_U3BDRXFyygEH`, exact audience
-`https://o11y.spiral.build`; the RSA PEM exists only in Secret Manager. Both secret refs
+`https://api.spiraldb.dev/apps/client_13lvvtewOAzy` (the app's assigned audience); its client
+assertions name the issuer `https://auth.spiraldb.com`. The RSA PEM exists only in Secret Manager. Both secret refs
 are pinned to version 1. The release adds loopback export, Collector startup dependency
 and always-allocated CPU for background export; existing scaling limits remain unchanged.
 This changes Cloud Run billing to instance-based; no cost or capacity claim is established.
