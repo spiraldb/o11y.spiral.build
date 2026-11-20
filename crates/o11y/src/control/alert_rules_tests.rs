@@ -27,6 +27,7 @@ async fn make_readable_to_nonwriter(fixture: &Fixture) {
         .and(header("authorization", "Bearer delegate-b"))
         .respond_with(
             ResponseTemplate::new(200).set_body_json(ReadVersionResponse {
+                state: None,
                 parent_version_id: None,
                 project_id: PROJECT.into(),
                 root_uri: "s3://fixture/root".into(),

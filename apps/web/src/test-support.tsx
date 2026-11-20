@@ -84,6 +84,7 @@ export function logResponse(
     versionId: "00000000-0000-4000-8000-000000000003",
     commitId: "00000000-0000-4000-8000-000000000004",
     order: "stored",
+    httpColumnsAvailable: true,
     rows,
     sinkRevision: "1",
     resourceColumns: [],
@@ -111,6 +112,7 @@ export function summaryResponse(
     severities: { ...none, error: String(matched) },
     services: { values: [], otherCount: "0", complete: true },
     resourceFacets: [],
+    httpStatusCodes: { values: [], otherCount: "0", complete: true },
     matchedRows: String(matched),
   };
 }

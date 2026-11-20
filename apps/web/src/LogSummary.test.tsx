@@ -58,6 +58,7 @@ function explorer(
     | Objects.O11ySummarizeLogsResponse
     | ((request: Objects.O11ySummarizeLogsRequest) => Objects.O11ySummarizeLogsResponse) = summary(),
   searchRows = (_request: Objects.O11ySearchLogsRequest) => [row("summarized record")],
+  httpColumnsAvailable = true,
 ) {
   const f = fixture(signedIn, async (input, init) => {
     const path = new URL(String(input)).pathname;
@@ -66,6 +67,7 @@ function explorer(
     if (path.endsWith("/logs/search"))
       return Response.json({
         ...logResponse(searchRows(JSON.parse(String(init?.body)))),
+        httpColumnsAvailable,
         resourceColumns: [
           { columnName: "attr_environment", attributeKey: "deployment.environment" },
         ],
@@ -398,4 +400,37 @@ it("prints exact counts past the old row cap and keeps search usable when counti
   show(f.runtime);
   await screen.findByText("still searchable");
   expect(await screen.findByText(/^Volume unavailable:/)).toBeTruthy();
+});
+
+it("groups HTTP statuses over the filtered summary and applies an exact integer filter", async () => {
+  const f = explorer(summary({
+    httpStatusCodes: {
+      values: [{ statusCode: "200", count: "11" }, { statusCode: null, count: "1" }],
+      otherCount: "0",
+      complete: true,
+    },
+  }));
+  show(f.runtime);
+  const facets = await screen.findByRole("complementary", { name: "Field values" });
+  await within(facets).findByText("HTTP status");
+  fireEvent.click(within(facets).getByRole("button", { name: /200.*11/ }));
+  await waitFor(() => expect(f.bodies("/logs/search").at(-1)?.httpStatusCode).toBe("200"));
+  await waitFor(() => expect(f.bodies("/logs/summary").at(-1)?.httpStatusCode).toBe("200"));
+  fireEvent.click(screen.getByText("Filter", { selector: "summary" }));
+  expect((screen.getByRole("textbox", { name: "HTTP method" }) as HTMLInputElement).disabled).toBe(false);
+  expect(screen.queryByText(/save its settings first|General → Save settings/)).toBeNull();
+});
+
+
+it("keeps ordinary exploration available when HTTP columns are missing", async () => {
+  const f = explorer(summary({ httpStatusCodes: undefined }), undefined, false);
+  show(f.runtime);
+  await screen.findByText("12 matching logs");
+  await screen.findByText("summarized record");
+  expect(screen.queryByRole("heading", { name: "HTTP status" })).toBeNull();
+  fireEvent.click(screen.getByText("Filter", { selector: "summary" }));
+  expect((screen.getByRole("textbox", { name: "HTTP method" }) as HTMLInputElement).disabled).toBe(true);
+  expect((screen.getByRole("textbox", { name: "HTTP status" }) as HTMLInputElement).disabled).toBe(true);
+  expect(screen.getByText(/HTTP columns are missing from this Table/)).toBeTruthy();
+  expect(screen.queryByText(/save its settings first|General → Save settings/)).toBeNull();
 });

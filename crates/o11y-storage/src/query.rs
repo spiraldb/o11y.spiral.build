@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::time::Instant;
 
 use arrow_array::{
-    Array, BinaryArray, Int32Array, RecordBatch, StringArray, UInt32Array, UInt64Array,
+    Array, BinaryArray, Int32Array, Int64Array, RecordBatch, StringArray, UInt32Array, UInt64Array,
 };
 use arrow_schema::{DataType, Schema};
 use o11y_model::{
@@ -14,11 +14,11 @@ use o11y_model::{
     ResourceStringPromotion, Signal, SinkId, SinkSnapshot, TableId, VersionId,
     validate_resource_string_promotions,
 };
-use spiral::{Error as SdkError, Expression, NamedExpression, Project, ScanOptions};
+use spiral::{Error as SdkError, Expression, NamedExpression, Project, ScanOptions, TableSchema};
 use tokio::time::timeout_at;
 use vortex_array::expr::{and, col, eq, gt, gt_eq, lit, lt, or};
 
-use crate::{StorageError, storage_error};
+use crate::{HTTP_METHOD_COLUMN, HTTP_STATUS_COLUMN, StorageError, logs_schema, storage_error};
 
 mod attributes;
 mod detail;
@@ -33,7 +33,7 @@ const MAX_ROWS: usize = 2_000;
 const MAX_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 const RESPONSE_OVERHEAD: usize = 4096;
 const ROW_ID_COLUMN: &str = "__o11y_log_row_id";
-const COLUMNS: [&str; 12] = [
+const COLUMNS: [&str; 14] = [
     "time_unix_nano",
     "observed_time_unix_nano",
     "ingested_at_unix_nano",
@@ -46,6 +46,8 @@ const COLUMNS: [&str; 12] = [
     "flags",
     "event_name",
     "sink_revision",
+    HTTP_METHOD_COLUMN,
+    HTTP_STATUS_COLUMN,
 ];
 
 /// Exact equality against a configured nullable native resource-string column.
@@ -69,6 +71,10 @@ pub struct SearchLogsRequest {
     /// Exact source resource `service.name`. `None` is unconstrained; `Some("")` matches an
     /// explicitly empty string and does not match a missing/null service.
     pub service_name: Option<String>,
+    /// Current HTTP method column value; empty strings are present values.
+    pub http_method: Option<String>,
+    /// Current Int64 HTTP status column value; strings are never coerced.
+    pub http_status_code: Option<i64>,
     /// Exact nonzero native trace ID; matching can cross services unless service_name is set.
     pub trace_id: Option<[u8; 16]>,
     /// Exact nonzero native span ID. Requires trace_id because span IDs alone are not unique.
@@ -126,6 +132,10 @@ impl SearchLogsRequest {
                 .as_ref()
                 .is_some_and(|value| value.len() > 1024)
             || self
+                .http_method
+                .as_ref()
+                .is_some_and(|value| value.len() > 1024)
+            || self
                 .body_contains
                 .as_ref()
                 .is_some_and(|value| value.is_empty() || value.len() > 1024)
@@ -149,6 +159,10 @@ pub struct LogRow {
     pub severity_number: i32,
     pub severity_text: String,
     pub service_name: Option<String>,
+    /// Current HTTP method column value; empty strings are present values.
+    pub http_method: Option<String>,
+    /// Current Int64 HTTP status column value; strings are never coerced.
+    pub http_status_code: Option<i64>,
     /// Null for non-string or absent bodies; original typed values remain in storage.
     pub body_text: Option<String>,
     pub trace_id: Vec<u8>,
@@ -172,6 +186,8 @@ pub struct SearchLogsResult {
     pub table_id: TableId,
     pub version_id: VersionId,
     pub catalog_commit_id: ProjectCommitId,
+    /// Both HTTP columns are present with compatible Arrow types at this snapshot.
+    pub http_columns_available: bool,
     pub rows: Vec<LogRow>,
     /// None means the matching scan completed at this exact snapshot, not event-time completeness.
     pub truncation: Option<LogSearchLimit>,
@@ -256,8 +272,16 @@ impl SpiralLogsSearcher {
         }
         // Membership is checked only after the delegated read and exact Table identity check.
         validate_filter_membership(&request.resource_filters, &self.resource_promotions)?;
+        let description = table.schema_definition().await.map_err(query_error)?;
+        validate_query_schema(&description, &self.resource_promotions)?;
+        let http_columns_available = http_columns_available(&description)?;
         let scan = table
-            .scan(scan_options(&request, &sink, &self.resource_promotions)?)
+            .scan(scan_options(
+                &request,
+                &sink,
+                &self.resource_promotions,
+                http_columns_available,
+            )?)
             .await
             .map_err(query_error)?;
         validate_resource_schema(scan.schema().as_ref(), &self.resource_promotions)?;
@@ -266,6 +290,7 @@ impl SpiralLogsSearcher {
             table_id: self.table_id.clone(),
             version_id: VersionId(identity.version_id),
             catalog_commit_id: head.snapshot().commit_id(),
+            http_columns_available,
             rows: Vec::new(),
             truncation: None,
         };
@@ -295,7 +320,7 @@ fn consume_batch(
     bytes: &mut usize,
     promotions: &[ResourceStringPromotion],
 ) -> Result<bool, DomainError> {
-    let view = LogBatch::new(batch, promotions)?;
+    let view = LogBatch::new(batch, promotions, result.http_columns_available)?;
     let attributes = AttributeBatch::new(batch, &request.attribute_columns)?;
     for row in 0..batch.num_rows() {
         if Instant::now() >= request.deadline {
@@ -340,9 +365,14 @@ fn scan_options(
     request: &SearchLogsRequest,
     sink: &SinkId,
     promotions: &[ResourceStringPromotion],
+    http_columns_available: bool,
 ) -> Result<ScanOptions, DomainError> {
+    validate_http_filters(request, http_columns_available)?;
     let columns: Vec<String> = COLUMNS
         .iter()
+        .filter(|name| {
+            http_columns_available || !matches!(**name, HTTP_METHOD_COLUMN | HTTP_STATUS_COLUMN)
+        })
         .map(|v| v.to_string())
         .chain(promotions.iter().map(|v| v.column_name.clone()))
         .collect();
@@ -411,6 +441,16 @@ fn log_filter(request: &SearchLogsRequest, sink: &SinkId) -> Result<Expression, 
             )
             .map_err(|_| DomainError::Invalid)?;
     }
+    if let Some(method) = &request.http_method {
+        let predicate = to_wire(eq(col(HTTP_METHOD_COLUMN), lit(method.clone())))
+            .map_err(|_| DomainError::Invalid)?;
+        filter = filter.and(&predicate).map_err(|_| DomainError::Invalid)?;
+    }
+    if let Some(status) = request.http_status_code {
+        let predicate =
+            to_wire(eq(col(HTTP_STATUS_COLUMN), lit(status))).map_err(|_| DomainError::Invalid)?;
+        filter = filter.and(&predicate).map_err(|_| DomainError::Invalid)?;
+    }
     if let Some(severity) = request.minimum_severity {
         filter = filter
             .and(
@@ -462,6 +502,67 @@ fn log_filter(request: &SearchLogsRequest, sink: &SinkId) -> Result<Expression, 
     Ok(filter)
 }
 
+fn validate_query_schema(
+    description: &TableSchema,
+    promotions: &[ResourceStringPromotion],
+) -> Result<(), DomainError> {
+    let canonical = logs_schema();
+    let names: Vec<&str> = canonical
+        .fields()
+        .iter()
+        .map(|field| field.name().as_str())
+        .chain(
+            promotions
+                .iter()
+                .map(|promotion| promotion.column_name.as_str()),
+        )
+        .collect();
+    let schema = description.project_schema(&names).map_err(query_error)?;
+    for expected in canonical.fields() {
+        let actual = schema
+            .field_with_name(expected.name())
+            .map_err(|_| DomainError::Unavailable)?;
+        if actual.data_type() != expected.data_type()
+            || actual.is_nullable() != expected.is_nullable()
+            || [
+                "ARROW:extension:name",
+                "ARROW:extension:metadata",
+                "vortex:extension:metadata:encoding",
+            ]
+            .iter()
+            .any(|key| actual.metadata().get(*key) != expected.metadata().get(*key))
+        {
+            return Err(DomainError::Unavailable);
+        }
+    }
+    validate_resource_schema(schema.as_ref(), promotions)
+}
+
+fn http_columns_available(description: &TableSchema) -> Result<bool, DomainError> {
+    let schema = description.schema().map_err(query_error)?;
+    let method = schema.field_with_name(HTTP_METHOD_COLUMN).ok();
+    let status = schema.field_with_name(HTTP_STATUS_COLUMN).ok();
+    match (method, status) {
+        (None, None) => Ok(false),
+        (Some(method), Some(status))
+            if method.data_type() == &DataType::Utf8
+                && status.data_type() == &DataType::Int64
+                && !method.metadata().contains_key("ARROW:extension:name")
+                && !status.metadata().contains_key("ARROW:extension:name") =>
+        {
+            Ok(true)
+        }
+        _ => Err(DomainError::Unavailable),
+    }
+}
+
+fn validate_http_filters(request: &SearchLogsRequest, available: bool) -> Result<(), DomainError> {
+    if !available && (request.http_method.is_some() || request.http_status_code.is_some()) {
+        return Err(DomainError::Invalid);
+    }
+    Ok(())
+}
+
 fn validate_filter_membership(
     filters: &[ResourceStringFilter],
     promotions: &[ResourceStringPromotion],
@@ -484,7 +585,10 @@ fn validate_resource_schema(
         let field = schema
             .field_with_name(&promotion.column_name)
             .map_err(|_| DomainError::Unavailable)?;
-        if field.data_type() != &DataType::Utf8 || !field.is_nullable() {
+        if field.data_type() != &DataType::Utf8
+            || !field.is_nullable()
+            || field.metadata().contains_key("ARROW:extension:name")
+        {
             return Err(DomainError::Unavailable);
         }
     }
@@ -508,6 +612,11 @@ fn column<'a, T: 'static>(batch: &'a RecordBatch, name: &str) -> Result<&'a T, D
         .and_then(|v| v.as_any().downcast_ref())
         .ok_or(DomainError::Unavailable)
 }
+struct HttpBatch<'a> {
+    method: &'a StringArray,
+    status: &'a Int64Array,
+}
+
 struct LogBatch<'a> {
     row_id: &'a UInt64Array,
     time: &'a UInt64Array,
@@ -516,6 +625,7 @@ struct LogBatch<'a> {
     severity: &'a Int32Array,
     severity_text: &'a StringArray,
     service: &'a StringArray,
+    http: Option<HttpBatch<'a>>,
     body: &'a StringArray,
     trace: &'a BinaryArray,
     span: &'a BinaryArray,
@@ -528,6 +638,7 @@ impl<'a> LogBatch<'a> {
     fn new(
         batch: &'a RecordBatch,
         promotions: &'a [ResourceStringPromotion],
+        http_columns_available: bool,
     ) -> Result<Self, DomainError> {
         validate_resource_schema(batch.schema().as_ref(), promotions)?;
         Ok(Self {
@@ -538,6 +649,14 @@ impl<'a> LogBatch<'a> {
             severity: column(batch, "severity_number")?,
             severity_text: column(batch, "severity_text")?,
             service: column(batch, "service_name")?,
+            http: if http_columns_available {
+                Some(HttpBatch {
+                    method: column(batch, HTTP_METHOD_COLUMN)?,
+                    status: column(batch, HTTP_STATUS_COLUMN)?,
+                })
+            } else {
+                None
+            },
             body: column(batch, "body_text")?,
             trace: column(batch, "trace_id")?,
             span: column(batch, "span_id")?,
@@ -577,6 +696,10 @@ impl<'a> LogBatch<'a> {
         let sizes = [
             self.severity_text.value(row).len(),
             self.event.value(row).len(),
+            self.http
+                .as_ref()
+                .filter(|http| !http.method.is_null(row))
+                .map_or(0, |http| http.method.value(row).len()),
             if self.service.is_null(row) {
                 0
             } else {
@@ -614,6 +737,16 @@ impl<'a> LogBatch<'a> {
             severity_number: self.severity.value(row),
             severity_text: self.severity_text.value(row).into(),
             service_name: (!self.service.is_null(row)).then(|| self.service.value(row).into()),
+            http_method: self
+                .http
+                .as_ref()
+                .filter(|http| !http.method.is_null(row))
+                .map(|http| http.method.value(row).into()),
+            http_status_code: self
+                .http
+                .as_ref()
+                .filter(|http| !http.status.is_null(row))
+                .map(|http| http.status.value(row)),
             body_text: (!self.body.is_null(row)).then(|| self.body.value(row).into()),
             trace_id: self.trace.value(row).to_vec(),
             span_id: self.span.value(row).to_vec(),
@@ -637,7 +770,8 @@ impl<'a> LogBatch<'a> {
 
 mod summary;
 pub use summary::{
-    LogFacetCounts, LogSeverityCounts, LogSummary, MAX_SUMMARY_BUCKETS, SummarizeLogsRequest,
+    LogFacetCounts, LogHttpStatusCounts, LogSeverityCounts, LogSummary, MAX_SUMMARY_BUCKETS,
+    SummarizeLogsRequest,
 };
 
 #[cfg(test)]

@@ -1,15 +1,13 @@
 //! Log counts for the explorer's volume chart and value facets. Each grouped scan applies
 //! native search predicates to the same authorized Table version. In the explorer, a field's
 //! own selection is omitted from its counts so alternative values remain visible.
+use crate::expression::to_wire;
 use arrow_array::{BooleanArray, StringViewArray, UInt8Array};
 use spiral::Table;
 use spiral::emit::{Aggregate, Emit, OTHER_COLUMN, ROWS_COLUMN};
-use vortex_array::expr::{
-    Expression as VortexExpression, binary, lt_eq, nested_case_when as case_when,
-};
+use vortex_array::expr::nested_case_when;
+use vortex_array::expr::{Expression as VortexExpression, binary, lt_eq};
 use vortex_array::scalar_fn::fns::operators::Operator;
-
-use crate::expression::to_wire;
 
 use super::*;
 
@@ -31,6 +29,8 @@ pub struct SummarizeLogsRequest {
     pub start_time_unix_nanos: u64,
     pub end_time_unix_nanos: u64,
     pub service_name: Option<String>,
+    pub http_method: Option<String>,
+    pub http_status_code: Option<i64>,
     pub trace_id: Option<[u8; 16]>,
     pub span_id: Option<[u8; 8]>,
     pub resource_filters: Vec<ResourceStringFilter>,
@@ -50,6 +50,8 @@ impl SummarizeLogsRequest {
             start_time_unix_nanos: self.start_time_unix_nanos,
             end_time_unix_nanos: self.end_time_unix_nanos,
             service_name: self.service_name.clone(),
+            http_method: self.http_method.clone(),
+            http_status_code: self.http_status_code,
             trace_id: self.trace_id,
             span_id: self.span_id,
             resource_filters: self.resource_filters.clone(),
@@ -121,6 +123,14 @@ pub struct LogFacetCounts {
     pub complete: bool,
 }
 
+/// Bounded counts grouped by the nullable native HTTP integer status.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LogHttpStatusCounts {
+    pub values: Vec<(Option<i64>, u64)>,
+    pub other: u64,
+    pub complete: bool,
+}
+
 /// Exact counts over one Table version.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LogSummary {
@@ -131,6 +141,8 @@ pub struct LogSummary {
     pub buckets: Vec<LogSeverityCounts>,
     pub severities: LogSeverityCounts,
     pub services: LogFacetCounts,
+    /// None means these fields are not declared, rather than null data values.
+    pub http_status_codes: Option<LogHttpStatusCounts>,
     /// Configured resource columns, in configuration order.
     pub resources: Vec<(String, LogFacetCounts)>,
     pub matched_rows: u64,
@@ -178,6 +190,17 @@ impl SpiralLogsSearcher {
         }
         // Membership is checked only after the delegated read and exact Table identity check.
         validate_filter_membership(&request.resource_filters, &self.resource_promotions)?;
+        let description = table.schema_definition().await.map_err(query_error)?;
+        validate_query_schema(&description, &self.resource_promotions)?;
+        let http_columns_available = http_columns_available(&description)?;
+        validate_http_filters(&request.filter(), http_columns_available)?;
+        let http_status = async {
+            if http_columns_available {
+                http_status_facet(&table, &request, &sink).await.map(Some)
+            } else {
+                Ok(None)
+            }
+        };
         let resources = async {
             let mut facets = Vec::with_capacity(self.resource_promotions.len());
             for promotion in &self.resource_promotions {
@@ -187,10 +210,11 @@ impl SpiralLogsSearcher {
             }
             Ok::<_, DomainError>(facets)
         };
-        let ((buckets, severities, matched_rows), services, resources) = tokio::try_join!(
+        let ((buckets, severities, matched_rows), services, resources, http_status_codes) = tokio::try_join!(
             volume(&table, &request, &sink),
             facet(&table, &request, &sink, "service_name", false),
             resources,
+            http_status,
         )?;
         Ok(LogSummary {
             table_id: self.table_id.clone(),
@@ -200,6 +224,7 @@ impl SpiralLogsSearcher {
             buckets,
             severities,
             services,
+            http_status_codes,
             resources,
             matched_rows,
         })
@@ -263,7 +288,7 @@ fn volume_scan_options(
 /// observed time, then ingestion time), as whole bucket widths from the window start.
 fn bucket_index(request: &SummarizeLogsRequest) -> Result<VortexExpression, DomainError> {
     let start = request.start_time_unix_nanos;
-    let time = case_when(
+    let time = nested_case_when(
         vec![
             (gt(col("time_unix_nano"), lit(0_u64)), col("time_unix_nano")),
             (
@@ -275,7 +300,7 @@ fn bucket_index(request: &SummarizeLogsRequest) -> Result<VortexExpression, Doma
     );
     // The filter admits only records in the window. Clamping keeps the subtraction defined
     // for any row the projection might see before the filter applies.
-    let from_start = case_when(vec![(lt(time.clone(), lit(start)), lit(start))], Some(time));
+    let from_start = nested_case_when(vec![(lt(time.clone(), lit(start)), lit(start))], Some(time));
     Ok(binary(
         Operator::Div,
         binary(Operator::Sub, from_start, lit(start)),
@@ -295,7 +320,7 @@ fn severity_band() -> Result<VortexExpression, DomainError> {
             )
         })
         .collect();
-    Ok(case_when(branches, Some(lit(0_u8))))
+    Ok(nested_case_when(branches, Some(lit(0_u8))))
 }
 
 fn volume_counts(
@@ -399,6 +424,55 @@ fn facet_counts(result: &RecordBatch, column_name: &str) -> Result<LogFacetCount
                 .ok_or(DomainError::Unavailable)?;
         } else {
             listed.push((value, n));
+        }
+    }
+    listed.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    for (_, n) in listed.iter().skip(LISTED_VALUES) {
+        counts.other = counts
+            .other
+            .checked_add(*n)
+            .ok_or(DomainError::Unavailable)?;
+    }
+    listed.truncate(LISTED_VALUES);
+    counts.values = listed;
+    Ok(counts)
+}
+
+async fn http_status_facet(
+    table: &Table,
+    request: &SummarizeLogsRequest,
+    sink: &SinkId,
+) -> Result<LogHttpStatusCounts, DomainError> {
+    let result = aggregate(
+        table,
+        facet_scan_options(request, sink, HTTP_STATUS_COLUMN)?,
+    )
+    .await?;
+    http_status_counts(&result)
+}
+
+fn http_status_counts(result: &RecordBatch) -> Result<LogHttpStatusCounts, DomainError> {
+    let values: &Int64Array = column(result, HTTP_STATUS_COLUMN)?;
+    let rows: &UInt64Array = column(result, ROWS_COLUMN)?;
+    let other: &BooleanArray = column(result, OTHER_COLUMN)?;
+    let mut counts = LogHttpStatusCounts {
+        complete: true,
+        ..Default::default()
+    };
+    let mut listed = Vec::new();
+    for row in 0..result.num_rows() {
+        if rows.is_null(row) || other.is_null(row) {
+            return Err(DomainError::Unavailable);
+        }
+        let n = rows.value(row);
+        if other.value(row) {
+            counts.complete = false;
+            counts.other = counts
+                .other
+                .checked_add(n)
+                .ok_or(DomainError::Unavailable)?;
+        } else {
+            listed.push(((!values.is_null(row)).then(|| values.value(row)), n));
         }
     }
     listed.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));

@@ -4,8 +4,15 @@
 //! success means Catalog publication or durable segment acceptance on a fold-enabled Table. Ambiguous failures
 //! may produce duplicate logs when the caller retries. The host owns admission and retries.
 
-mod append_schema;
 mod expression;
+pub use expression::to_wire;
+
+mod http_columns;
+pub use http_columns::{
+    HTTP_METHOD_COLUMN, HTTP_STATUS_COLUMN, ensure_http_log_columns, http_log_column_definitions,
+};
+
+mod append_schema;
 use append_schema::align_append;
 use tracing::Instrument as _;
 
@@ -290,11 +297,13 @@ impl SpiralLogsWriter {
         }
         let (head, table) = self.resolve().await?;
         let target_schema = table
-            .schema()
+            .schema_definition()
             .instrument(tracing::info_span!(target: "o11y::self_trace", "o11y.logs.schema"))
             .await
             .map_err(storage_error)?;
+        let target_schema = target_schema.input_schema().map_err(storage_error)?;
         let batch = self.project_resources(writes, batch, &target_schema)?;
+        let table = ensure_http_log_columns(&table).await?;
         let next = table.append(batch).await.map_err(storage_error)?;
         let mut commit = head.commit();
         commit
@@ -323,9 +332,11 @@ impl SpiralLogsWriter {
             None => {
                 let (_, table) = self.resolve().await?;
                 let schema = table
-                    .schema()
+                    .schema_definition()
                     .instrument(tracing::info_span!(target: "o11y::self_trace", "o11y.logs.schema"))
                     .await
+                    .map_err(storage_error)?
+                    .input_schema()
                     .map_err(storage_error)?;
                 let table =
                     ingest.hold(binding.clone(), table, Arc::clone(&schema), Instant::now())?;
@@ -422,6 +433,9 @@ fn storage_error(error: SdkError) -> StorageError {
         _ => StorageError::Unavailable,
     }
 }
+
+#[cfg(test)]
+mod schema_fixture;
 
 /// Store `batches`, which share one schema, as the next segment of `table`'s ingest writer.
 fn ingest_segment(table: Table, batches: Vec<RecordBatch>) -> SegmentWrite {

@@ -1,4 +1,5 @@
 //! Generated app clients, committed PostgreSQL migrations and public SDK service fixtures.
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -7,8 +8,8 @@ use spiral::api::catalog::objects::{
     CatalogError, OperationReceipt, Publication, PublishOperationRequest, PublishOperationResponse,
 };
 use spiral::api::scandal::objects::{
-    ArrowSchema, FinalizeWriteRequest, PlanScanRequest, PreparedWriteReceipt, ScanInfo, ScanPlan,
-    SchemaChange as WireSchemaChange, WriteBase,
+    ArrowSchema, DescribeTableRequest, FinalizeWriteRequest, PlanScanRequest, PreparedWriteReceipt,
+    ScanInfo, ScanPlan, SchemaChange as WireSchemaChange, WriteBase,
 };
 use spiral::api::tables::objects::{
     CreateVersionResponse, SecretToken, SignedAccess, StorageAccess, StorageBinding, StorageMode,
@@ -34,7 +35,11 @@ fn column_schema() -> SchemaRef {
     )));
     Arc::new(Schema::new(fields))
 }
-async fn schemas(fixture: &Fixture, original: SchemaRef, next: Option<(Uuid, SchemaRef)>) {
+pub(super) async fn schemas(
+    fixture: &Fixture,
+    original: SchemaRef,
+    next: Option<(Uuid, SchemaRef)>,
+) {
     // The public SDK narrows the same caller into a ScanDAL capability. This is not an
     // installation credential and the control-plane requests retain the original bearer.
     Mock::given(method("POST"))
@@ -64,6 +69,27 @@ async fn schemas(fixture: &Fixture, original: SchemaRef, next: Option<(Uuid, Sch
         }))
         .mount(&fixture.platform)
         .await;
+    let original_description = original.clone();
+    let next_description = next.clone();
+    Mock::given(method("POST"))
+        .and(path("/tables/describe"))
+        .respond_with(move |request: &MockRequest| {
+            let request: DescribeTableRequest = serde_json::from_slice(&request.body).unwrap();
+            let schema = if request.table.version_id == base {
+                &original_description
+            } else {
+                let (version, schema) = next_description
+                    .as_ref()
+                    .expect("unexpected version description");
+                assert_eq!(request.table.version_id, *version);
+                schema
+            };
+            ResponseTemplate::new(200)
+                .set_body_json(crate::schema_fixture::table_description(schema, &[]))
+        })
+        .with_priority(2)
+        .mount(&fixture.platform)
+        .await;
     Mock::given(method("POST"))
         .and(path("/scans/plan"))
         .respond_with(move |request: &MockRequest| {
@@ -89,7 +115,7 @@ async fn schemas(fixture: &Fixture, original: SchemaRef, next: Option<(Uuid, Sch
                 splits: vec![],
             })
         })
-        .with_priority(1)
+        .with_priority(2)
         .mount(&fixture.platform)
         .await;
 }
@@ -112,6 +138,7 @@ async fn schema_publication(fixture: &Fixture, next: Uuid, publish_ok: bool) {
         .and(path(format!("/api/tables/{table}/versions/{next}")))
         .respond_with(
             ResponseTemplate::new(200).set_body_json(ReadVersionResponse {
+                state: None,
                 parent_version_id: Some(base),
                 project_id: PROJECT.into(),
                 root_uri: "s3://fixture/root".into(),
@@ -132,7 +159,7 @@ async fn schema_publication(fixture: &Fixture, next: Uuid, publish_ok: bool) {
             let [WireSchemaChange::AddColumn(add)] = changes.as_slice() else {
                 panic!("expected one nullable column addition")
             };
-            let field: Field = serde_json::from_value(add.field.0.clone()).unwrap();
+            let field = add.field.to_field().unwrap();
             assert_eq!(field, Field::new("attr_environment", DataType::Utf8, true));
             assert!(
                 request.receipts.is_empty(),
@@ -356,6 +383,43 @@ async fn compatible_column_adoption_and_exact_retry_do_not_publish_or_redefine_h
 }
 
 #[tokio::test]
+async fn derived_column_name_cannot_be_adopted_or_redeclared_as_stored() {
+    let fixture = Fixture::new_with_remote_scandal().await;
+    schemas(&fixture, column_schema(), None).await;
+    Mock::given(method("POST"))
+        .and(path("/tables/describe"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(
+            crate::schema_fixture::table_description(&column_schema(), &["attr_environment"]),
+        ))
+        .with_priority(1)
+        .mount(&fixture.platform)
+        .await;
+    let id = fixture.named[1].sink.snapshot.reference.id.clone();
+    assert_eq!(
+        error_status(
+            fixture
+                .client
+                .configure_log_resource_column(
+                    auth("delegate-a"),
+                    id.clone(),
+                    "attr_environment".into(),
+                    request(1),
+                )
+                .await
+        ),
+        409
+    );
+    assert_eq!(
+        writes(&fixture.platform.received_requests().await.unwrap()),
+        0
+    );
+    assert_eq!(
+        fixture.db.installation(scope()).named(id).await.unwrap(),
+        fixture.named[1]
+    );
+}
+
+#[tokio::test]
 async fn column_requests_conceal_missing_foreign_readable_but_not_writable_resources() {
     let fixture = Fixture::new_with_remote_scandal().await;
     let visible = fixture.named[2].sink.snapshot.reference.id.clone();
@@ -453,34 +517,41 @@ async fn publication_failure_or_schema_conflict_never_advances_the_app_revision(
         .unwrap();
     assert_eq!(unchanged, fixture.named[1]);
     drop(fixture);
-    let fixture = Fixture::new_with_remote_scandal().await;
-    let id = fixture.named[1].sink.snapshot.reference.id.clone();
-    let unchanged = fixture.named[1].clone();
-    let mut fields = logs_schema().fields().to_vec();
-    fields.push(Arc::new(Field::new(
-        "attr_environment",
-        DataType::UInt64,
-        true,
-    )));
-    schemas(&fixture, Arc::new(Schema::new(fields)), None).await;
-    assert_eq!(
-        error_status(
-            fixture
-                .client
-                .configure_log_resource_column(
-                    auth("delegate-a"),
-                    id.clone(),
-                    "attr_environment".into(),
-                    request(1)
-                )
-                .await
+    for (field, status) in [
+        (Field::new("attr_environment", DataType::UInt64, true), 409),
+        (
+            Field::new("attr_environment", DataType::Utf8, true).with_metadata(HashMap::from([(
+                "ARROW:extension:name".into(),
+                "foreign.resource-string".into(),
+            )])),
+            503,
         ),
-        409
-    );
-    assert_eq!(
-        fixture.db.installation(scope()).named(id).await.unwrap(),
-        unchanged
-    );
+    ] {
+        let fixture = Fixture::new_with_remote_scandal().await;
+        let id = fixture.named[1].sink.snapshot.reference.id.clone();
+        let unchanged = fixture.named[1].clone();
+        let mut fields = logs_schema().fields().to_vec();
+        fields.push(Arc::new(field));
+        schemas(&fixture, Arc::new(Schema::new(fields)), None).await;
+        assert_eq!(
+            error_status(
+                fixture
+                    .client
+                    .configure_log_resource_column(
+                        auth("delegate-a"),
+                        id.clone(),
+                        "attr_environment".into(),
+                        request(1)
+                    )
+                    .await
+            ),
+            status
+        );
+        assert_eq!(
+            fixture.db.installation(scope()).named(id).await.unwrap(),
+            unchanged
+        );
+    }
 }
 
 #[tokio::test]
@@ -734,7 +805,7 @@ async fn same_sink_search_reaches_scandal_with_eight_searches_in_flight() {
 }
 
 #[tokio::test]
-async fn log_search_returns_retained_mapping_and_validates_selected_schema_without_an_extra_scan() {
+async fn log_search_returns_retained_mapping_with_one_metadata_request_and_one_data_scan() {
     let fixture = Fixture::new_with_remote_scandal().await;
     schemas(&fixture, column_schema(), None).await;
     let id = fixture.named[1].sink.snapshot.reference.id.clone();
@@ -769,11 +840,14 @@ async fn log_search_returns_retained_mapping_and_validates_selected_schema_witho
         .iter()
         .filter(|r| r.url.path() == "/scans/plan")
         .collect();
-    assert_eq!(
-        plans.len(),
-        1,
-        "search uses its projected schema, not another schema scan"
-    );
+    assert_eq!(plans.len(), 1, "one data scan after a schema description");
+    let descriptions: Vec<_> = requests[before..]
+        .iter()
+        .filter(|r| r.url.path() == "/tables/describe")
+        .collect();
+    assert_eq!(descriptions.len(), 1);
+    let metadata: DescribeTableRequest = serde_json::from_slice(&descriptions[0].body).unwrap();
+    assert_eq!(metadata.table.version_id, fixture.versions[1]);
     let plan: PlanScanRequest = serde_json::from_slice(&plans[0].body).unwrap();
     assert_eq!(plan.scan.limit.map(u64::from), Some(2));
     assert!(
@@ -782,19 +856,35 @@ async fn log_search_returns_retained_mapping_and_validates_selected_schema_witho
             .unwrap()
             .contains(&"attr_environment".into())
     );
+    assert!(!result.http_columns_available);
 }
 
 #[tokio::test]
 async fn log_search_refuses_missing_or_incompatible_configured_fields_even_without_rows() {
-    for schema in [logs_schema(), {
-        let mut fields = logs_schema().fields().to_vec();
-        fields.push(Arc::new(Field::new(
-            "attr_environment",
-            DataType::UInt64,
-            true,
-        )));
-        Arc::new(Schema::new(fields))
-    }] {
+    for schema in [
+        logs_schema(),
+        {
+            let mut fields = logs_schema().fields().to_vec();
+            fields.push(Arc::new(Field::new(
+                "attr_environment",
+                DataType::UInt64,
+                true,
+            )));
+            Arc::new(Schema::new(fields))
+        },
+        {
+            let mut fields = logs_schema().fields().to_vec();
+            fields.push(Arc::new(
+                Field::new("attr_environment", DataType::Utf8, true).with_metadata(HashMap::from(
+                    [(
+                        "ARROW:extension:name".into(),
+                        "foreign.resource-string".into(),
+                    )],
+                )),
+            ));
+            Arc::new(Schema::new(fields))
+        },
+    ] {
         let fixture = Fixture::new_with_remote_scandal().await;
         let mut named = fixture.named[1].clone();
         let id = named.sink.snapshot.reference.id.clone();
@@ -830,6 +920,59 @@ async fn log_search_refuses_missing_or_incompatible_configured_fields_even_witho
             requests
                 .iter()
                 .filter(|r| r.url.path() == "/scans/plan")
+                .count(),
+            0
+        );
+        assert_eq!(
+            requests
+                .iter()
+                .filter(|r| r.url.path() == "/tables/describe")
+                .count(),
+            1
+        );
+        assert_eq!(writes(&requests), 0);
+        let before_summary = requests.len();
+        assert_eq!(
+            error_status(
+                fixture
+                    .client
+                    .summarize_logs(
+                        auth("delegate-a"),
+                        fixture.named[1].sink.snapshot.reference.id.clone(),
+                        SummarizeLogsRequest {
+                            start_time_unix_nano: 1_u64.into(),
+                            end_time_unix_nano: 10_u64.into(),
+                            service_name: None,
+                            http_method: None,
+                            http_status_code: None,
+                            minimum_severity: None,
+                            body_contains: None,
+                            resource_filters: None,
+                            attribute_filters: None,
+                            trace_id: None,
+                            span_id: None,
+                            bucket_count: None,
+                            exclude_own_facet_filter: None,
+                        }
+                    )
+                    .await
+            ),
+            503
+        );
+        let requests = fixture.platform.received_requests().await.unwrap();
+        let plans = requests[before_summary..]
+            .iter()
+            .filter(|request| request.url.path() == "/scans/plan")
+            .collect::<Vec<_>>();
+        assert_eq!(
+            plans.len(),
+            0,
+            "invalid configuration must not plan summary data scans"
+        );
+        assert_eq!(
+            requests[before_summary..]
+                .iter()
+                .filter(|r| r.url.path() == "/tables/describe")
                 .count(),
             1
         );

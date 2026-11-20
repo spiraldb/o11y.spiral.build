@@ -271,6 +271,10 @@ fn malformed_configuration_and_incompatible_schema_fail_without_coercion() {
     for field in [
         Field::new("attr_env", DataType::Int64, true),
         Field::new("attr_env", DataType::Utf8, false),
+        Field::new("attr_env", DataType::Utf8, true).with_metadata(HashMap::from([(
+            "ARROW:extension:name".into(),
+            "foreign.resource-string".into(),
+        )])),
     ] {
         let mut fields = logs_schema().fields().to_vec();
         fields.push(Arc::new(field));

@@ -1,9 +1,8 @@
 //! OTLP attribute columns and filters, read from the stored protobuf payloads with the
 //! server-side `spql.proto.decode` / `spql.proto.get` functions. Only the projected attributes
 //! are decoded, and filters run inside the scan before its row limit.
-use std::collections::HashSet;
-
 use crate::expression::to_wire;
+use std::collections::HashSet;
 
 use arrow_array::{
     Array, BinaryArray, BooleanArray, Float64Array, Int64Array, RecordBatch, StringArray,

@@ -6,20 +6,23 @@ use std::time::Duration;
 use o11y_api::objects::{
     ConfigureLogResourceColumnRequest, LogResourceColumn, LogResourceColumnsResponse, SinkId,
 };
+use o11y_auth::DelegatedContext;
 use o11y_model::{
     ResourceStringPromotion, Signal, TableId, VersionId, logs_processor_revision,
     validate_resource_string_promotions,
 };
 use o11y_state::NamedSink;
-use o11y_storage::{resource_string_column, validate_log_resource_columns};
+use o11y_storage::{
+    ensure_http_log_columns, resource_string_column, validate_log_resource_columns,
+};
 use spiral::arrow_schema::DataType;
 use spiral::{SchemaChange, Table};
 use spiral_contract::auth::AuthHeader;
 use tokio::time::timeout;
 
 use super::{
-    ControlPlane, ControlResult, O11yError, auth_error, configuration, invalid, not_found,
-    publication_error, sdk_error, state_error, unavailable,
+    ControlPlane, ControlResult, O11yError, auth_error, configuration, http_columns_error, invalid,
+    not_found, publication_error, sdk_error, state_error, unavailable,
 };
 
 const DEADLINE: Duration = Duration::from_secs(20);
@@ -41,6 +44,42 @@ fn response(named: &NamedSink, table: &Table) -> LogResourceColumnsResponse {
 }
 
 impl ControlPlane {
+    pub(super) async fn reconcile_http_columns(
+        &self,
+        context: &DelegatedContext,
+        named: &NamedSink,
+    ) -> ControlResult<Table> {
+        let (binding, destination) = configuration(named, Signal::Logs)?;
+        let project = context
+            .client()
+            .map_err(auth_error)?
+            .project(&binding.project_id)
+            .map_err(|_| unavailable())?;
+        let head = project.branch(&binding.branch).await.map_err(sdk_error)?;
+        let table = head.table(&binding.path).await.map_err(sdk_error)?;
+        if table.identity().resource_id != destination.table_id.0 {
+            return Err(not_found());
+        }
+        let permit = context
+            .authorize_configuration_write(
+                TableId(destination.table_id.0),
+                VersionId(table.identity().version_id),
+            )
+            .await
+            .map_err(auth_error)?;
+        if permit.project_id().as_str() != binding.project_id {
+            return Err(not_found());
+        }
+        let next = ensure_http_log_columns(&table)
+            .await
+            .map_err(http_columns_error)?;
+        if next.identity().version_id != table.identity().version_id {
+            let mut commit = head.commit();
+            commit.update_table(&next).map_err(|_| unavailable())?;
+            commit.publish().await.map_err(publication_error)?;
+        }
+        Ok(next)
+    }
     pub(super) async fn list_log_resource_columns_inner(
         &self,
         auth: AuthHeader,
@@ -54,7 +93,12 @@ impl ControlPlane {
                 .into_iter()
                 .find(|table| table.identity().resource_id == destination.table_id.0)
                 .ok_or_else(not_found)?;
-            let schema = table.schema().await.map_err(sdk_error)?;
+            let schema = table
+                .schema_definition()
+                .await
+                .map_err(sdk_error)?
+                .input_schema()
+                .map_err(sdk_error)?;
             validate_log_resource_columns(&schema, &named.log_resource_columns)
                 .map_err(|_| unavailable())?;
             Ok(response(&named, &table))
@@ -103,7 +147,8 @@ impl ControlPlane {
                 return Err(not_found());
             }
             // Even matching retries require current write authority before exposing state.
-            let schema = table.schema().await.map_err(sdk_error)?;
+            let description = table.schema_definition().await.map_err(sdk_error)?;
+            let schema = description.input_schema().map_err(sdk_error)?;
             validate_log_resource_columns(&schema, &named.log_resource_columns)
                 .map_err(|_| unavailable())?;
             if let Some(existing) = named
@@ -132,12 +177,23 @@ impl ControlPlane {
             let table = if let Ok(field) = schema.field_with_name(&promotion.column_name) {
                 // Explicitly adopt compatible columns for future writes. Historical values
                 // are not asserted to have been produced by this newly retained definition.
-                if field.data_type() != &DataType::Utf8 || !field.is_nullable() {
+                if field.data_type() != &DataType::Utf8
+                    || !field.is_nullable()
+                    || field.metadata().contains_key("ARROW:extension:name")
+                {
                     return Err(O11yError::Conflict {});
                 }
                 validate_log_resource_columns(&schema, &columns).map_err(|_| unavailable())?;
                 table
             } else {
+                if description
+                    .schema()
+                    .map_err(sdk_error)?
+                    .field_with_name(&promotion.column_name)
+                    .is_ok()
+                {
+                    return Err(O11yError::Conflict {});
+                }
                 let field = resource_string_column(&promotion).map_err(|_| invalid())?;
                 let next = table
                     .alter_schema([SchemaChange::AddColumn {
@@ -146,7 +202,12 @@ impl ControlPlane {
                     }])
                     .await
                     .map_err(sdk_error)?;
-                let schema = next.schema().await.map_err(sdk_error)?;
+                let schema = next
+                    .schema_definition()
+                    .await
+                    .map_err(sdk_error)?
+                    .input_schema()
+                    .map_err(sdk_error)?;
                 validate_log_resource_columns(&schema, &columns).map_err(|_| unavailable())?;
                 let mut commit = head.commit();
                 commit.update_table(&next).map_err(|_| unavailable())?;

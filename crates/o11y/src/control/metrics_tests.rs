@@ -169,7 +169,7 @@ async fn metrics_enable_retries_and_mutations_recheck_all_destinations() {
 }
 #[tokio::test]
 async fn metrics_configuration_cas_uses_real_pg_and_generated_clients() {
-    let fixture = Fixture::new().await;
+    let fixture = Fixture::with_http_columns().await;
     let enabled = completed_metrics(&fixture).await;
     let id = enabled.sink.snapshot.reference.id.clone();
     let request = UpdateSinkRequest {
@@ -249,6 +249,7 @@ async fn adding_another_signal_does_not_make_a_prior_enable_retry_exact() {
         .and(header("authorization", "Bearer delegate-a"))
         .respond_with(
             ResponseTemplate::new(200).set_body_json(ReadVersionResponse {
+                state: None,
                 parent_version_id: None,
                 project_id: PROJECT.into(),
                 root_uri: "s3://fixture/root".into(),

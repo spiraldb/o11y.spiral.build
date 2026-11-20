@@ -42,6 +42,7 @@ fn request(commit_id: Uuid, version_id: Uuid) -> GetLogOtlpRequest {
 
 fn version_metadata() -> ReadVersionResponse {
     ReadVersionResponse {
+        state: None,
         parent_version_id: None,
         project_id: PROJECT.into(),
         root_uri: "s3://fixture/root".into(),

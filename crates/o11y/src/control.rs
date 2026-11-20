@@ -32,15 +32,16 @@ use o11y_model::{
 use o11y_query::QueryHost;
 use o11y_state::{LogsBinding, NamedSink, PostgresSinkDatabase};
 use o11y_storage::{
-    LogDetailError, LogSearchLimit, MetricPointRow, MetricSearchLimit, MetricSelection,
-    ResourceStringFilter, SearchLogsRequest as DomainSearchRequest,
-    SearchMetricsRequest as DomainMetricRequest, SearchMetricsResult,
-    SearchTracesRequest as DomainTraceRequest, SpiralLogsSearcher, SpiralMetricsSearcher,
-    SpiralTracesSearcher, SummarizeLogsRequest as DomainSummaryRequest, TraceSearchLimit,
-    TraceSelection, logs_schema, metrics_schema, read_log_detail, traces_schema,
+    HTTP_METHOD_COLUMN, HTTP_STATUS_COLUMN, LogDetailError, LogSearchLimit, MetricPointRow,
+    MetricSearchLimit, MetricSelection, ResourceStringFilter,
+    SearchLogsRequest as DomainSearchRequest, SearchMetricsRequest as DomainMetricRequest,
+    SearchMetricsResult, SearchTracesRequest as DomainTraceRequest, SpiralLogsSearcher,
+    SpiralMetricsSearcher, SpiralTracesSearcher, StorageError,
+    SummarizeLogsRequest as DomainSummaryRequest, TraceSearchLimit, TraceSelection,
+    ensure_http_log_columns, logs_schema, metrics_schema, read_log_detail, traces_schema,
 };
 use spiral::api::scandal::objects::ScandalError;
-use spiral::{Error as SdkError, PublishError, ScanOptions, Table};
+use spiral::{Error as SdkError, PublishError, Table};
 use spiral_contract::auth::AuthHeader;
 use spiral_contract::call::CallError;
 use tokio::time::{timeout, timeout_at};
@@ -160,22 +161,41 @@ impl ControlPlane {
             .project(&binding.project_id)
             .map_err(|_| invalid())?;
         let head = project.branch(&binding.branch).await.map_err(sdk_error)?;
+        let is_logs = empty.schema().field_with_name("log_record_proto").is_ok();
         let table = match head.table(&binding.path).await {
             Ok(table) => {
-                let scan = table
-                    .scan(ScanOptions {
-                        limit: Some(1),
-                        ..Default::default()
-                    })
+                let existing = table
+                    .schema_definition()
                     .await
+                    .map_err(sdk_error)?
+                    .input_schema()
                     .map_err(sdk_error)?;
-                if scan.schema().fields() != empty.schema().fields() {
+                let fields = existing
+                    .fields()
+                    .iter()
+                    .filter(|field| {
+                        !is_logs
+                            || !matches!(
+                                field.name().as_str(),
+                                HTTP_METHOD_COLUMN | HTTP_STATUS_COLUMN
+                            )
+                    })
+                    .cloned()
+                    .collect::<Vec<_>>();
+                if fields.as_slice() != empty.schema().fields().as_ref() {
                     return Err(O11yError::Conflict {});
                 }
                 table
             }
             Err(SdkError::NotFound(_)) => {
                 let table = project.write_table(empty).await.map_err(sdk_error)?;
+                let table = if is_logs {
+                    ensure_http_log_columns(&table)
+                        .await
+                        .map_err(http_columns_error)?
+                } else {
+                    table
+                };
                 let mut commit = head.commit();
                 commit
                     .create_table(&binding.path, &table)
@@ -194,6 +214,17 @@ impl ControlPlane {
             .map_err(auth_error)?;
         if permit.project_id().as_str() != binding.project_id {
             return Err(not_found());
+        }
+        if is_logs {
+            let next = ensure_http_log_columns(&table)
+                .await
+                .map_err(http_columns_error)?;
+            if next.identity().version_id != table.identity().version_id {
+                let mut commit = head.commit();
+                commit.update_table(&next).map_err(|_| unavailable())?;
+                commit.publish().await.map_err(publication_error)?;
+            }
+            return Ok(next);
         }
         Ok(table)
     }
@@ -329,6 +360,20 @@ impl ControlPlane {
         self.authorize_write(&context, &table).await?;
         if named.sink.snapshot.reference.revision != request.expected_revision {
             return Err(O11yError::Conflict {});
+        }
+        let old_producers = &named.sink.snapshot.allowed_producer_ids;
+        let has_no_producer_additions = request
+            .allowed_producer_ids
+            .iter()
+            .all(|producer| old_producers.iter().any(|old| old.as_ref() == producer));
+        let restricts_admission = has_no_producer_additions
+            && (lifecycle == SinkLifecycle::Suspended
+                || (named.sink.lifecycle == SinkLifecycle::Active
+                    && request.allowed_producer_ids.len() < old_producers.len()));
+        // A suspension or producer removal must remain available during a storage outage.
+        // Reactivation and any producer addition still require ordinary schema reconciliation.
+        if !restricts_admission {
+            self.reconcile_http_columns(&context, &named).await?;
         }
         named.name = request.name;
         named.sink.snapshot.allowed_producer_ids = request
@@ -729,6 +774,7 @@ impl ControlPlane {
                 version_id: result.version_id.0,
                 commit_id: result.catalog_commit_id.as_uuid(),
                 order: LogOrder::Stored,
+                http_columns_available: result.http_columns_available,
                 rows: Vec::new(),
                 truncation: result.truncation.map(|value| match value {
                     LogSearchLimit::Rows => LogTruncation::Rows,
@@ -742,6 +788,8 @@ impl ControlPlane {
                 let row = LogRow {
                     row_id: row.row_id.into(),
                     sink_revision: SinkRevision(row.sink_revision.into()),
+                    http_method: row.http_method,
+                    http_status_code: row.http_status_code.map(Into::into),
                     resource_values: row.resource_values,
                     attribute_values: row
                         .attribute_values
@@ -1269,6 +1317,9 @@ fn log_request(request: SearchLogsRequest) -> ControlResult<DomainSearchRequest>
         start_time_unix_nanos: request.start_time_unix_nano.0,
         end_time_unix_nanos: request.end_time_unix_nano.0,
         service_name: request.service_name,
+        http_method: request.http_method,
+        http_status_code: request.http_status_code.map(|value| value.0),
+
         minimum_severity: request.minimum_severity,
         body_contains: request.body_contains,
         resource_filters: request
@@ -1405,6 +1456,12 @@ fn state_error(error: DomainError) -> O11yError {
         unavailable()
     } else {
         domain_error(error)
+    }
+}
+fn http_columns_error(error: StorageError) -> O11yError {
+    match error {
+        StorageError::NotFound => not_found(),
+        _ => unavailable(),
     }
 }
 fn domain_error(error: DomainError) -> O11yError {

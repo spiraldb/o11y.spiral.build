@@ -153,11 +153,13 @@ types:
       bytes: string
       gap: LogAttributeGap
   SearchLogsRequest:
-    docs: Search an inclusive start and exclusive end window using event time when nonzero, otherwise observed time, otherwise app ingestion time. Records with all three times zero are outside time-window searches; original timestamp fields are preserved. Text matching is literal and case sensitive. Optional traceId and spanId are exact nonzero hexadecimal IDs of 16 and 8 bytes; spanId requires traceId. An omitted serviceName is unconstrained, while an explicit empty string matches the present empty service name. The optional resourceFilters list accepts at most sixteen distinct configured column names and exact values of at most 1024 UTF8 bytes each. attributeFilters (at most eight) are typed comparisons on OTLP attributes read from the stored record. attributeColumns (at most sixteen distinct references) are returned in each row's attributeValues, in request order. All filters precede result limits. Rows use stored order.
+    docs: Search an inclusive start and exclusive end window using event time when nonzero, otherwise observed time, otherwise app ingestion time. Records with all three times zero are outside time-window searches; original timestamp fields are preserved. Text matching is literal and case sensitive. Optional traceId and spanId are exact nonzero hexadecimal IDs of 16 and 8 bytes; spanId requires traceId. An omitted serviceName is unconstrained, while an explicit empty string matches the present empty service name. The optional resourceFilters list accepts at most sixteen distinct configured column names and exact values of at most 1024 UTF8 bytes each. attributeFilters (at most eight) are typed comparisons on OTLP attributes read from the stored record. attributeColumns (at most sixteen distinct references) are returned in each row's attributeValues, in request order. httpMethod and httpStatusCode compare the current http_request_method UTF8 and http_response_status_code Int64 columns exactly. Compatible columns are available without an extra configuration step, and replacement expressions change the values read. The default declarations extract typed OTLP attributes with first-duplicate-key semantics. Ordinary searches remain available when both HTTP columns are absent. All filters precede result limits. Rows use stored order.
     fields:
       startTimeUnixNano: uint64
       endTimeUnixNano: uint64
       serviceName: optional<string>
+      httpMethod: optional<string>
+      httpStatusCode: optional<int64>
       minimumSeverity: optional<int32>
       bodyContains: optional<string>
       resourceFilters: optional<list<LogResourceFilter>>
@@ -171,6 +173,8 @@ types:
     fields:
       rowId: uint64
       sinkRevision: SinkRevision
+      httpMethod: optional<string>
+      httpStatusCode: optional<int64>
       resourceValues: map<optional<string>>
       attributeValues: list<LogAttributeValue>
       timeUnixNano: uint64
@@ -197,6 +201,7 @@ types:
       versionId: uuid
       commitId: uuid
       order: LogOrder
+      httpColumnsAvailable: boolean
       rows: list<LogRow>
       truncation: optional<LogTruncation>
   GetLogOtlpRequest:
@@ -219,6 +224,8 @@ types:
       startTimeUnixNano: uint64
       endTimeUnixNano: uint64
       serviceName: optional<string>
+      httpMethod: optional<string>
+      httpStatusCode: optional<int64>
       minimumSeverity: optional<int32>
       bodyContains: optional<string>
       resourceFilters: optional<list<LogResourceFilter>>
@@ -257,6 +264,17 @@ types:
     fields:
       columnName: string
       facet: LogFacet
+  LogHttpStatusValue:
+    docs: A current HTTP status column value and its count. The default declaration yields null for absent or wrong-type OTLP values.
+    fields:
+      statusCode: optional<int64>
+      count: uint64
+  LogHttpStatusCounts:
+    docs: Counts over the complete filtered scan, bounded to 1024 distinct statuses with the same completeness semantics as LogFacet.
+    fields:
+      values: list<LogHttpStatusValue>
+      otherCount: uint64
+      complete: boolean
   SummarizeLogsResponse:
     docs: Counts over one immutable Table version. matchedRows is the total in the volume buckets. With excludeOwnFacetFilter each value facet has its own total, given by its listed counts plus otherCount.
     fields:
@@ -268,6 +286,7 @@ types:
       severities: LogSeverityCounts
       services: LogFacet
       resourceFacets: list<LogResourceFacet>
+      httpStatusCodes: optional<LogHttpStatusCounts>
       matchedRows: uint64
   LookupTraceRequest:
     docs: Exact nonzero 16-byte trace ID in hexadecimal. Results are committed spans, not a completeness assertion.

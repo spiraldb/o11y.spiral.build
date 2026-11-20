@@ -6,7 +6,8 @@ use spiral::Expression;
 use vortex_array::expr::Expression as VortexExpression;
 use vortex_array::expr::proto::ExprSerializeProtoExt;
 
-pub(crate) fn to_wire(expression: VortexExpression) -> Result<Expression, DomainError> {
+/// Encode a public Vortex expression with the SDK structural bounds.
+pub fn to_wire(expression: VortexExpression) -> Result<Expression, DomainError> {
     let mut pending = vec![(&expression, 1usize)];
     let mut nodes = 0;
     while let Some((node, depth)) = pending.pop() {

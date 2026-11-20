@@ -22,6 +22,8 @@ fn request() -> SummarizeLogsRequest {
         start_time_unix_nanos: 100,
         end_time_unix_nanos: 200,
         service_name: None,
+        http_method: None,
+        http_status_code: None,
         trace_id: None,
         span_id: None,
         resource_filters: vec![],
@@ -102,7 +104,7 @@ fn result(groups: Vec<(&str, ArrayRef)>, rows: &[u64], other: &[bool]) -> Record
 fn summaries_count_exactly_the_records_search_selects_inside_the_scan() {
     let mut summary = request();
     summary.service_name = Some("checkout".into());
-    let search = scan_options(&summary.filter(), &sink(), &[]).unwrap();
+    let search = scan_options(&summary.filter(), &sink(), &[], true).unwrap();
     let volume = volume_scan_options(&summary, &sink()).unwrap();
     let facet = facet_scan_options(&summary, &sink(), "service_name").unwrap();
     for options in [&volume, &facet] {
@@ -345,4 +347,23 @@ fn validation_bounds_buckets_and_filters() {
         change(&mut request);
         assert_eq!(request.validate(), Err(DomainError::Invalid));
     }
+}
+
+#[test]
+fn http_status_facets_keep_integer_null_and_overflow_groups_distinct() {
+    let batch = result(
+        vec![(
+            HTTP_STATUS_COLUMN,
+            Arc::new(Int64Array::from(vec![Some(200), None, Some(503), None])),
+        )],
+        &[3, 2, 5, 7],
+        &[false, false, false, true],
+    );
+    let counts = http_status_counts(&batch).unwrap();
+    assert_eq!(
+        counts.values,
+        vec![(Some(503), 5), (Some(200), 3), (None, 2)]
+    );
+    assert_eq!(counts.other, 7);
+    assert!(!counts.complete);
 }

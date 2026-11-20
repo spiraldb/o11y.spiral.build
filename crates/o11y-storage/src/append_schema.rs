@@ -19,7 +19,12 @@ pub(crate) async fn align_append(
     table: &Table,
     batch: RecordBatch,
 ) -> Result<RecordBatch, StorageError> {
-    let target = table.schema().await.map_err(storage_error)?;
+    let target = table
+        .schema_definition()
+        .await
+        .map_err(storage_error)?
+        .input_schema()
+        .map_err(storage_error)?;
     align_batch(batch, target)
 }
 

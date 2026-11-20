@@ -90,13 +90,22 @@ cargo clippy -p o11y-storage --all-targets -- -D warnings
 RUSTDOCFLAGS="-D warnings" cargo doc -p o11y-storage --no-deps
 ```
 
-Development uses public SDK source pinned to
-`60ab1a75bc127431fae15b66634251327e83536c`. Its schema read requests zero rows;
-a supporting execution host skips split enumeration and stored-statistics merging.
-Older hosts still perform that planning, and cold exact-version metadata loading still
-grows with fragmentation. [Platform PR #9834](https://github.com/spiraldb/spiraldb/pull/9834)
-contains the reviewed source fix. No runtime rollout, cloud deployment or released-package
-qualification is established here. Earlier service proofs retain their exact older source pins.
+Development uses the public SDK source selected by `toolchains/spiral-source.json`. Schema reads use
+the exact immutable Table's description, without planning a scan. The description supplies
+the Arrow schema and column roles so writers omit computed fields.
+
+Update every ScanDAL host before deploying this app version: it requires the additive Table
+description API and Derived Columns. Existing SDK clients retain the
+established schema wire shapes; the new description's Arrow schema uses explicit IPC.
+Logical fields carry stable IDs in `spiral:field_id` metadata, and the generated contract
+keys stored/derived roles and recipes by those IDs. Setup and Save add only missing HTTP
+column names through ordinary schema changes.
+Existing columns are used regardless of their role or expression; duplicate additions and
+concurrent schema or publication conflicts fail without retry. Ingest cache misses read the
+writable schema without creating schema successors.
+The app's public column routes continue to use ordinary names and types. The app does not infer writable roles from a legacy response.
+No runtime rollout, cloud deployment or released-package qualification is established here.
+Service proofs retain their exact source pins.
 
 ## Opt-in real service qualification
 
@@ -189,7 +198,7 @@ attribute absence or historical backfill coverage, and adopting a compatible exi
 does not establish how its older values were produced.
 
 The adapter serializes public Vortex `col`, `lit`, `gt_eq`, `lt`, `eq` and `and`
-expressions with SDK `Expression::new`. Body filtering uses the public
+expressions through SDK `Expression::from_bytes`. Body filtering uses the public
 `Expression::call("spql.str.contains", [field, literal])`, whose documented default is
 literal substring matching (`regex=false`). The optional third argument is omitted
 for compatibility with deployed services exposing the established two-argument

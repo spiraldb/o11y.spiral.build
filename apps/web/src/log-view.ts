@@ -11,11 +11,13 @@ type ViewTime =
   | { kind: "relative"; minutes: 15 | 60 | 360 | 1440 }
   | ({ kind: "fixed" } & LogTimeWindow);
 export interface LogView {
-  /** Version 3 adds OTLP attribute columns and filters; plain views still export as 2. */
-  schemaVersion: 1 | 2 | 3;
+  /** Version 4 adds HTTP filters; earlier views retain their original schema. */
+  schemaVersion: 1 | 2 | 3 | 4;
   sinkId: string;
   filters: {
     serviceName?: string;
+    httpMethod?: string;
+    httpStatusCode?: string;
     traceId?: string;
     spanId?: string;
     minimumSeverity: number;
@@ -62,7 +64,7 @@ function nano(value: unknown): string {
 function validate(value: unknown, selectedSinkId: string): LogView {
   const view = object(value, ["schemaVersion", "sinkId", "filters", "time"]);
   if (
-    (view.schemaVersion !== 1 && view.schemaVersion !== 2 && view.schemaVersion !== 3) ||
+    (view.schemaVersion !== 1 && view.schemaVersion !== 2 && view.schemaVersion !== 3 && view.schemaVersion !== 4) ||
     typeof view.sinkId !== "string" ||
     !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(
       view.sinkId,
@@ -82,7 +84,8 @@ function validate(value: unknown, selectedSinkId: string): LogView {
     "bodyContains",
     "limit",
     ...(view.schemaVersion !== 1 ? ["resourceFilters"] : []),
-    ...(view.schemaVersion === 3 ? ["attributeFilters", "attributeColumns"] : []),
+    ...(Number(view.schemaVersion) >= 3 ? ["attributeFilters", "attributeColumns"] : []),
+    ...(view.schemaVersion === 4 ? ["httpMethod", "httpStatusCode"] : []),
   ]);
   let attributes: ReturnType<typeof parseAttributes>;
   try {
@@ -109,6 +112,9 @@ function validate(value: unknown, selectedSinkId: string): LogView {
     });
     validateResourceFilters(resourceFilters);
   }
+  const httpMethod = text(filters.httpMethod, true);
+  const httpStatusCode = text(filters.httpStatusCode);
+  if (httpStatusCode && (!/^-?(0|[1-9][0-9]*)$/.test(httpStatusCode) || BigInt(httpStatusCode) < -(1n << 63n) || BigInt(httpStatusCode) >= (1n << 63n))) invalid();
   const serviceName = text(filters.serviceName, true),
     bodyContains = text(filters.bodyContains);
   const rawTrace = text(filters.traceId),
@@ -165,6 +171,8 @@ function validate(value: unknown, selectedSinkId: string): LogView {
     sinkId: view.sinkId,
     filters: {
       ...(serviceName !== undefined ? { serviceName } : {}),
+      ...(httpMethod !== undefined ? { httpMethod } : {}),
+      ...(httpStatusCode ? { httpStatusCode } : {}),
       ...(ids.traceId ? { traceId: ids.traceId } : {}),
       ...(ids.spanId ? { spanId: ids.spanId } : {}),
       minimumSeverity: filters.minimumSeverity,
@@ -205,7 +213,7 @@ export function exportLogView(
   );
   const view = validate(
     {
-      schemaVersion: usesAttributes ? 3 : 2,
+      schemaVersion: filters.httpMethod !== undefined || filters.httpStatusCode ? 4 : usesAttributes ? 3 : 2,
       sinkId,
       filters: {
         ...(filters.service !== undefined
@@ -213,6 +221,8 @@ export function exportLogView(
           : {}),
         ...(ids.traceId ? { traceId: ids.traceId } : {}),
         ...(ids.spanId ? { spanId: ids.spanId } : {}),
+        ...(filters.httpMethod !== undefined ? { httpMethod: filters.httpMethod } : {}),
+        ...(filters.httpStatusCode ? { httpStatusCode: filters.httpStatusCode } : {}),
         minimumSeverity: Number(filters.severity),
         ...(filters.body ? { bodyContains: filters.body } : {}),
         limit: Number(filters.limit),
@@ -245,6 +255,8 @@ export function logViewDraft(view: LogView): {
     filters: {
       minutes: view.time.kind === "relative" ? String(view.time.minutes) : "60",
       service: view.filters.serviceName,
+      httpMethod: view.filters.httpMethod,
+      httpStatusCode: view.filters.httpStatusCode,
       traceId: view.filters.traceId ?? "",
       spanId: view.filters.spanId ?? "",
       severity: String(view.filters.minimumSeverity),

@@ -1,4 +1,5 @@
 //! Public generated service fixtures exercise the real SDK writer orchestration.
+use std::io::Cursor;
 use std::sync::Arc;
 
 use arrow_schema::{DataType, Field, Schema, SchemaRef};
@@ -15,13 +16,14 @@ use spiral::api::catalog::objects::{
     ResourceServiceId, ResourceState, VersionId,
 };
 use spiral::api::scandal::objects::{
-    AppendedFragments, ArrowSchema, FragmentReceipt, PlanScanRequest, PreparedWriteReceipt,
-    ScanInfo, ScanPlan, ScandalError,
+    AppendedFragments, DescribeTableRequest, FinalizeWriteRequest, FragmentReceipt,
+    PreparedWriteReceipt, ScandalError, SchemaChange as WireSchemaChange, WriteBase,
 };
 use spiral::api::tables::objects::{
     CreateVersionResponse, ReadVersionResponse, SecretToken, SignedAccess, StorageAccess,
     StorageBinding, StorageMode,
 };
+use spiral::arrow_ipc::reader::StreamReader;
 use spiral::{Client, RemoteScandal};
 use uuid::Uuid;
 use wiremock::{
@@ -30,8 +32,9 @@ use wiremock::{
 };
 
 use crate::{
-    LogWrite, SpiralLogsWriter, SpiralMetricsWriter, SpiralTracesWriter, StorageError, logs_schema,
-    metrics_schema, resource_string_column, traces_schema,
+    HTTP_METHOD_COLUMN, HTTP_STATUS_COLUMN, LogWrite, SpiralLogsWriter, SpiralMetricsWriter,
+    SpiralTracesWriter, StorageError, logs_schema, metrics_schema, resource_string_column,
+    traces_schema,
 };
 
 const PROJECT: &str = "project_append_fixture";
@@ -105,6 +108,7 @@ impl Fixture {
             .and(path(format!("/api/tables/{table}/versions/{version}")))
             .respond_with(
                 ResponseTemplate::new(200).set_body_json(ReadVersionResponse {
+                    state: None,
                     parent_version_id: None,
                     project_id: PROJECT.into(),
                     root_uri: "spfsu://fixture/".into(),
@@ -127,21 +131,34 @@ impl Fixture {
             }))
             .mount(&server)
             .await;
+        let derived_columns: &[&str] = if signal == Signal::Logs {
+            &[HTTP_METHOD_COLUMN, HTTP_STATUS_COLUMN, "customer_computed"]
+        } else {
+            &["customer_computed"]
+        };
+        let target = if signal == Signal::Logs {
+            let mut fields = target.fields().to_vec();
+            fields.extend([
+                Arc::new(Field::new(HTTP_METHOD_COLUMN, DataType::Utf8, true)),
+                Arc::new(Field::new(HTTP_STATUS_COLUMN, DataType::Int64, true)),
+                Arc::new(Field::new("customer_computed", DataType::Utf8, true)),
+            ]);
+            Arc::new(Schema::new(fields))
+        } else {
+            let mut fields = target.fields().to_vec();
+            fields.push(Arc::new(Field::new(
+                "customer_computed",
+                DataType::Utf8,
+                true,
+            )));
+            Arc::new(Schema::new(fields))
+        };
         let plan = ResponseTemplate::new(schema_status);
         let plan = if schema_status == 200 {
-            plan.set_body_json(ScanPlan {
-                scan_id: None,
-                info: ScanInfo {
-                    filter_clauses: vec![],
-                    final_schema: None,
-                    schema: ArrowSchema::from_schema(&target).unwrap(),
-                    source_fields: None,
-                    statistics: None,
-                    write_layout: None,
-                },
-                metrics: None,
-                splits: vec![],
-            })
+            plan.set_body_json(crate::schema_fixture::table_description(
+                &target,
+                derived_columns,
+            ))
         } else {
             let error = match schema_status {
                 401 => ScandalError::Unauthenticated {
@@ -164,7 +181,7 @@ impl Fixture {
             plan.set_body_json(error.envelope(Uuid::new_v4().to_string()))
         };
         Mock::given(method("POST"))
-            .and(path("/scans/plan"))
+            .and(path("/tables/describe"))
             .respond_with(plan)
             .mount(&server)
             .await;
@@ -322,6 +339,115 @@ fn schemas() -> [(Signal, SchemaRef); 3] {
     ]
 }
 #[tokio::test]
+async fn http_setup_adds_only_missing_names_and_accepts_existing_stored_columns() {
+    for existing in [0, 1, 2] {
+        let fixture = Fixture::new(Signal::Logs, logs_schema(), 200).await;
+        let mut fields = logs_schema().fields().to_vec();
+        // Setup uses names only; ordinary reads and writes enforce the column's actual type.
+        for name in [HTTP_METHOD_COLUMN, HTTP_STATUS_COLUMN]
+            .into_iter()
+            .take(existing)
+        {
+            fields.push(Arc::new(Field::new(name, DataType::Boolean, true)));
+        }
+        Mock::given(method("POST"))
+            .and(path("/tables/describe"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(
+                crate::schema_fixture::table_description(&Schema::new(fields), &[]),
+            ))
+            .with_priority(1)
+            .mount(&fixture.server)
+            .await;
+        let table = fixture
+            .client
+            .project(PROJECT)
+            .unwrap()
+            .table("main", "telemetry")
+            .await
+            .unwrap();
+        let next = crate::ensure_http_log_columns(&table).await.unwrap();
+        let requests = fixture.server.received_requests().await.unwrap();
+        let edits = requests
+            .iter()
+            .filter(|request| request.url.path() == "/writes/finalize")
+            .map(|request| serde_json::from_slice::<FinalizeWriteRequest>(&request.body).unwrap())
+            .collect::<Vec<_>>();
+        if existing == 2 {
+            assert_eq!(next.identity(), table.identity());
+            assert!(edits.is_empty());
+        } else {
+            assert_eq!(edits.len(), 1);
+            let WriteBase::Edit(edit) = &edits[0].base else {
+                panic!("expected schema edit")
+            };
+            let changes = edit.schema_changes.as_ref().unwrap();
+            let names = changes
+                .iter()
+                .map(|change| {
+                    let WireSchemaChange::AddDerivedColumn(add) = change else {
+                        panic!("expected derived addition")
+                    };
+                    add.name.as_str()
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(names, [HTTP_METHOD_COLUMN, HTTP_STATUS_COLUMN][existing..]);
+        }
+        assert!(
+            !requests
+                .iter()
+                .any(|request| request.url.path().ends_with("/operations/publish"))
+        );
+    }
+}
+
+#[tokio::test]
+async fn http_setup_schema_conflict_fails_without_retry_or_publication() {
+    let fixture = Fixture::new(Signal::Logs, logs_schema(), 200).await;
+    Mock::given(method("POST"))
+        .and(path("/tables/describe"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(
+            crate::schema_fixture::table_description(&logs_schema(), &[]),
+        ))
+        .with_priority(1)
+        .mount(&fixture.server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/writes/finalize"))
+        .respond_with(
+            ResponseTemplate::new(400).set_body_json(
+                ScandalError::InvalidArgument {
+                    message: "column already exists".into(),
+                }
+                .envelope(Uuid::new_v4().to_string()),
+            ),
+        )
+        .with_priority(1)
+        .mount(&fixture.server)
+        .await;
+    let table = fixture
+        .client
+        .project(PROJECT)
+        .unwrap()
+        .table("main", "telemetry")
+        .await
+        .unwrap();
+    assert!(crate::ensure_http_log_columns(&table).await.is_err());
+    let requests = fixture.server.received_requests().await.unwrap();
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|request| request.url.path() == "/writes/finalize")
+            .count(),
+        1
+    );
+    assert!(
+        !requests
+            .iter()
+            .any(|request| request.url.path().ends_with("/operations/publish"))
+    );
+}
+
+#[tokio::test]
 async fn each_writer_fetches_exact_schema_before_one_append_and_commit() {
     for (signal, schema) in schemas() {
         let mut fields = schema.fields().to_vec();
@@ -349,10 +475,10 @@ async fn each_writer_fetches_exact_schema_before_one_append_and_commit() {
         let requests = fixture.server.received_requests().await.unwrap();
         let schema = requests
             .iter()
-            .position(|r| r.url.path() == "/scans/plan")
+            .position(|r| r.url.path() == "/tables/describe")
             .unwrap();
-        let planned: PlanScanRequest = serde_json::from_slice(&requests[schema].body).unwrap();
-        assert_eq!(planned.scan.table.version_id, fixture.version);
+        let planned: DescribeTableRequest = serde_json::from_slice(&requests[schema].body).unwrap();
+        assert_eq!(planned.table.version_id, fixture.version);
         let append = requests
             .iter()
             .position(|r| r.url.path() == "/writes/append")
@@ -362,12 +488,39 @@ async fn each_writer_fetches_exact_schema_before_one_append_and_commit() {
             .position(|r| r.url.path().ends_with("/operations/publish"))
             .unwrap();
         assert!(schema < append && append < publish);
+        let input = StreamReader::try_new(Cursor::new(&requests[append].body), None).unwrap();
+        assert!(
+            input.schema().field_with_name("customer_computed").is_err(),
+            "computed columns are never writer input for {signal:?}"
+        );
+        if signal == Signal::Logs {
+            assert!(
+                requests
+                    .iter()
+                    .filter(|r| r.url.path() == "/writes/finalize")
+                    .all(|request| {
+                        let request: FinalizeWriteRequest =
+                            serde_json::from_slice(&request.body).unwrap();
+                        matches!(request.base, WriteBase::Append(_))
+                    }),
+                "existing HTTP column names must not finalize a schema edit"
+            );
+            let input = StreamReader::try_new(Cursor::new(&requests[append].body), None).unwrap();
+            let schema = input.schema();
+            for name in [HTTP_METHOD_COLUMN, HTTP_STATUS_COLUMN, "customer_computed"] {
+                assert!(
+                    schema.field_with_name(name).is_err(),
+                    "computed input {name}"
+                );
+            }
+            assert!(schema.field_with_name("customer_promoted").is_ok());
+        }
         assert_eq!(
             requests
                 .iter()
-                .filter(|r| r.url.path() == "/scans/plan")
+                .filter(|r| r.url.path() == "/tables/describe")
                 .count(),
-            1
+            if signal == Signal::Logs { 2 } else { 1 }
         );
         assert_eq!(
             requests
@@ -401,7 +554,7 @@ async fn schema_fetch_denial_or_failure_and_incompatible_schema_never_append_or_
             );
             let requests = fixture.server.received_requests().await.unwrap();
             assert!(
-                requests.iter().any(|r| r.url.path() == "/scans/plan"),
+                requests.iter().any(|r| r.url.path() == "/tables/describe"),
                 "paths: {:?}",
                 requests.iter().map(|r| r.url.path()).collect::<Vec<_>>()
             );
@@ -435,7 +588,7 @@ async fn temporary_schema_failure_exhausts_public_sdk_retry_without_writing() {
         Err(StorageError::Unavailable)
     );
     let requests = fixture.server.received_requests().await.unwrap();
-    assert!(requests.iter().any(|r| r.url.path() == "/scans/plan"));
+    assert!(requests.iter().any(|r| r.url.path() == "/tables/describe"));
     assert!(
         !requests.iter().any(|r| r.url.path().starts_with("/writes/")
             || r.url.path().ends_with("/operations/publish"))
@@ -484,9 +637,9 @@ async fn grouped_logs_with_configured_promotion_use_one_append_and_catalog_publi
     assert_eq!(
         requests
             .iter()
-            .filter(|r| r.url.path() == "/scans/plan")
+            .filter(|r| r.url.path() == "/tables/describe")
             .count(),
-        1
+        2
     );
     assert_eq!(
         requests
@@ -618,7 +771,7 @@ async fn main_table_ingest_holds_table_and_schema_and_resolves_again_after_a_fai
     let requests = fixture.server.received_requests().await.unwrap();
     // The Table and its schema are resolved on the first write and again after the failure.
     // Branch reads are not counted: the SDK's background fold request also reads `main`.
-    for resolution in ["/namespace/resolve", "/scans/plan"] {
+    for resolution in ["/namespace/resolve", "/tables/describe"] {
         assert_eq!(
             requests
                 .iter()

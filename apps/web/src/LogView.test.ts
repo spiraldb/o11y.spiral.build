@@ -73,7 +73,7 @@ it("rejects wrong versions, unknown/redundant fields, other sinks and authority-
   for (const value of [
     null,
     [],
-    { ...base, schemaVersion: 4 },
+    { ...base, schemaVersion: 5 },
     { ...base, token: "x" },
     { ...base, account: "x" },
     { ...base, apiUrl: "https://example.invalid" },
@@ -182,4 +182,12 @@ it("round-trips attribute columns and filters as version 3 and checks them on im
     },
   ])
     expect(() => importLogView(JSON.stringify(value), sink)).toThrow();
+});
+
+it("round-trips HTTP filters without losing int64 precision", () => {
+  const filters = { ...initialFilters, httpMethod: "GET", httpStatusCode: "9223372036854775807" };
+  const view = importLogView(exportLogView(sink, filters), sink);
+  expect(view.schemaVersion).toBe(4);
+  expect(logViewDraft(view).filters).toMatchObject(filters);
+  expect(() => exportLogView(sink, { ...filters, httpStatusCode: "9223372036854775808" })).toThrow();
 });
