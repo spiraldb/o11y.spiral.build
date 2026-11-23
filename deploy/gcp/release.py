@@ -13,12 +13,24 @@ import sys
 import tempfile
 import time
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from pathlib import Path
 from urllib.error import URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 RELEASE_SHA_LABEL = "o11y-release-sha"
+# The self-traces Collector's configuration ships with each release. It names no secret; the
+# Collector's private key stays in Secret Manager.
+COLLECTOR_CONFIG_PATH = Path(__file__).with_name("self-traces-collector.yaml")
+COLLECTOR_CONFIG_ENV = "O11Y_TRACE_COLLECTOR_CONFIG"
+COLLECTOR_ARGS = [f"--config=env:{COLLECTOR_CONFIG_ENV}"]
+# Releases before the configuration shipped with them mounted it from Secret Manager. A serving
+# revision in that form is replaced by the next release.
+LEGACY_COLLECTOR_ARGS = ["--config=/etc/o11y-traces/config.yaml"]
+LEGACY_COLLECTOR_CONFIG_MOUNT = "/etc/o11y-traces"
+COLLECTOR_KEY_MOUNT = "/etc/o11y-traces-key"
+TRACE_SECRET_REF = r"o11y-self-traces-[a-z0-9-]+:[1-9][0-9]*"
 IMAGE_REVISION_LABEL = "org.opencontainers.image.revision"
 # The files that decide how the backend image is built from the Rust and Go sources. The recipe
 # copies no web inputs, so a web-only release may reuse the serving backend. Any change to these
@@ -114,9 +126,10 @@ class Config:
             backend_image=os.environ["O11Y_BACKEND_IMAGE"] if require_images else "",
             web_image=os.environ["O11Y_WEB_IMAGE"] if require_images else "",
             collector_image=os.environ.get("O11Y_TRACE_COLLECTOR_IMAGE", ""),
-            collector_config=os.environ.get("O11Y_TRACE_CONFIG_SECRET", ""),
             collector_key=os.environ.get("O11Y_TRACE_KEY_SECRET", ""),
         )
+        if config.collector_image:
+            config = replace(config, collector_config=COLLECTOR_CONFIG_PATH.read_text())
         if not all(
             re.fullmatch(pattern, value)
             for pattern, value in (
@@ -130,14 +143,11 @@ class Config:
             raise ReleaseError("invalid release target or commit")
         registry = re.escape(f"{config.region}-docker.pkg.dev/{config.project}/")
         image_ref = registry + r"[a-z0-9][a-z0-9._-]*/[a-z0-9][a-z0-9._/-]*@sha256:[a-f0-9]{64}"
-        if any((config.collector_image, config.collector_config, config.collector_key)) and not (
+        if any((config.collector_image, config.collector_key)) and not (
             re.fullmatch(image_ref, config.collector_image)
-            and all(
-                re.fullmatch(r"o11y-self-traces-[a-z0-9-]+:[1-9][0-9]*", ref)
-                for ref in (config.collector_config, config.collector_key)
-            )
+            and re.fullmatch(TRACE_SECRET_REF, config.collector_key)
         ):
-            raise ReleaseError("expected a pinned Collector image and two pinned trace secrets")
+            raise ReleaseError("expected a pinned Collector image and a pinned trace key secret")
         if not require_images:
             return config
         if config.backend_image == config.web_image or not all(
@@ -242,10 +252,23 @@ def normalize_tracing(config: Config, template: dict, containers: dict, desired:
             image,
         ) or (desired and image != config.collector_image):
             raise ReleaseError("Collector image must match a pinned release reference")
+        args = collector.get("args")
+        is_legacy = args == LEGACY_COLLECTOR_ARGS
+        if is_legacy and desired:
+            raise ReleaseError("Collector configuration must ship with the release")
+        env = collector.get("env", [])
+        if not is_legacy and not (
+            len(env) == 1
+            and env[0].get("name") == COLLECTOR_CONFIG_ENV
+            and set(env[0]) == {"name", "value"}
+            and isinstance(env[0]["value"], str)
+            and (not desired or env[0]["value"] == config.collector_config)
+        ):
+            raise ReleaseError("Collector configuration must match the release")
         expected = {
             "name": "trace-collector",
             "image": image,
-            "args": ["--config=/etc/o11y-traces/config.yaml"],
+            "args": LEGACY_COLLECTOR_ARGS if is_legacy else COLLECTOR_ARGS,
             "resources": {
                 "limits": {"cpu": "1", "memory": "256Mi"},
                 "cpuIdle": False,
@@ -258,21 +281,19 @@ def normalize_tracing(config: Config, template: dict, containers: dict, desired:
                 "timeoutSeconds": 1,
             },
         }
-        if set(collector) != set(expected) | {"volumeMounts"} or any(
+        allowed = set(expected) | {"volumeMounts"} | (set() if is_legacy else {"env"})
+        if set(collector) != allowed or any(
             collector.get(key) != value for key, value in expected.items()
         ):
             raise ReleaseError("Collector image, resources or startup configuration changed")
+        secret_files = {COLLECTOR_KEY_MOUNT: ("collector.pem", config.collector_key)}
+        if is_legacy:
+            secret_files[LEGACY_COLLECTOR_CONFIG_MOUNT] = ("config.yaml", None)
         mounts = {entry["mountPath"]: entry["name"] for entry in collector["volumeMounts"]}
-        if len(collector["volumeMounts"]) != 2 or set(mounts) != {
-            "/etc/o11y-traces",
-            "/etc/o11y-traces-key",
-        }:
+        if len(collector["volumeMounts"]) != len(secret_files) or set(mounts) != set(secret_files):
             raise ReleaseError("unexpected Collector secret mounts")
         volumes = {entry["name"]: entry for entry in template.get("volumes", [])}
-        for path, filename, ref in (
-            ("/etc/o11y-traces", "config.yaml", config.collector_config),
-            ("/etc/o11y-traces-key", "collector.pem", config.collector_key),
-        ):
+        for path, (filename, ref) in secret_files.items():
             volume = volumes.pop(mounts[path])
             source = volume.get("secret", {})
             items = source.get("items", [])
@@ -283,7 +304,7 @@ def normalize_tracing(config: Config, template: dict, containers: dict, desired:
             )
             if (
                 set(volume) != {"name", "secret"}
-                or not re.fullmatch(r"o11y-self-traces-[a-z0-9-]+:[1-9][0-9]*", actual_ref)
+                or not re.fullmatch(TRACE_SECRET_REF, actual_ref)
                 or (desired and actual_ref != ref)
                 or set(source) - {"secret", "items", "defaultMode"}
                 or source.get("defaultMode", 292) not in (0, 292)
@@ -474,45 +495,65 @@ class CloudRun:
             collector_flags = [
                 "--container=trace-collector",
                 f"--image={config.collector_image}",
-                "--args=--config=/etc/o11y-traces/config.yaml",
+                f"--args={COLLECTOR_ARGS[0]}",
                 "--cpu=1",
                 "--memory=256Mi",
                 "--startup-probe=httpGet.path=/,httpGet.port=13133,failureThreshold=30,periodSeconds=2,timeoutSeconds=1",
-                f"--update-secrets=/etc/o11y-traces/config.yaml={config.collector_config},/etc/o11y-traces-key/collector.pem={config.collector_key}",
+                f"--update-secrets={COLLECTOR_KEY_MOUNT}/collector.pem={config.collector_key}",
             ]
-        command(
-            [
-                "gcloud",
-                "run",
-                "deploy",
-                config.service,
-                f"--project={config.project}",
-                f"--region={config.region}",
-                "--quiet",
-                "--no-traffic",
-                f"--tag={tag}",
-                f"--revision-suffix={tag}",
-                f"--update-labels={RELEASE_SHA_LABEL}={config.sha}",
-                *(["--no-cpu-throttling"] if config.collector_image else []),
-                *(
-                    [
-                        "--remove-containers=trace-collector",
-                        "--remove-volume=" + ",".join(m["name"] for m in collector["volumeMounts"]),
-                    ]
-                    if collector and not config.collector_image
-                    else []
-                ),
-                "--container=backend",
-                f"--image={config.backend_image}",
-                *backend_flags,
-                "--container=web",
-                f"--image={config.web_image}",
-                "--port=8080",
-                *collector_flags,
-            ],
-            360,
-            "no-traffic deployment",
-        )
+        # The configuration mount of a release before it shipped with the release.
+        legacy_config_volumes = [
+            mount["name"]
+            for mount in (collector or {}).get("volumeMounts", [])
+            if mount["mountPath"] == LEGACY_COLLECTOR_CONFIG_MOUNT
+        ]
+        if config.collector_image and legacy_config_volumes:
+            collector_flags.append(f"--remove-volume-mount={LEGACY_COLLECTOR_CONFIG_MOUNT}")
+        with tempfile.NamedTemporaryFile("w", suffix=".yaml") as collector_env:
+            # gcloud splits `--update-env-vars` on commas, which the YAML contains.
+            json.dump({COLLECTOR_CONFIG_ENV: config.collector_config}, collector_env)
+            collector_env.flush()
+            if config.collector_image:
+                collector_flags.append(f"--env-vars-file={collector_env.name}")
+            command(
+                [
+                    "gcloud",
+                    "run",
+                    "deploy",
+                    config.service,
+                    f"--project={config.project}",
+                    f"--region={config.region}",
+                    "--quiet",
+                    "--no-traffic",
+                    f"--tag={tag}",
+                    f"--revision-suffix={tag}",
+                    f"--update-labels={RELEASE_SHA_LABEL}={config.sha}",
+                    *(["--no-cpu-throttling"] if config.collector_image else []),
+                    *(
+                        [
+                            "--remove-containers=trace-collector",
+                            "--remove-volume="
+                            + ",".join(m["name"] for m in collector["volumeMounts"]),
+                        ]
+                        if collector and not config.collector_image
+                        else []
+                    ),
+                    *(
+                        ["--remove-volume=" + ",".join(legacy_config_volumes)]
+                        if config.collector_image and legacy_config_volumes
+                        else []
+                    ),
+                    "--container=backend",
+                    f"--image={config.backend_image}",
+                    *backend_flags,
+                    "--container=web",
+                    f"--image={config.web_image}",
+                    "--port=8080",
+                    *collector_flags,
+                ],
+                360,
+                "no-traffic deployment",
+            )
 
     def set_traffic(self, snapshot: dict, traffic: tuple[Route, ...]) -> dict:
         # The v1 update keeps the existing template and uses resourceVersion for concurrency.

@@ -3,6 +3,7 @@
 import copy
 import hashlib
 import json
+import os
 import subprocess
 import unittest
 from unittest.mock import patch
@@ -734,7 +735,7 @@ class TraceCollectorTest(unittest.TestCase):
         return replace(
             CONFIG,
             collector_image=f"{REGISTRY}/o11y-trace-collector@sha256:{'4' * 64}",
-            collector_config="o11y-self-traces-collector-fixture:1",
+            collector_config="receivers: {otlp: {}}\n",
             collector_key="o11y-self-traces-key-fixture:2",
         )
 
@@ -752,22 +753,19 @@ class TraceCollectorTest(unittest.TestCase):
             container.setdefault("resources", {})["cpuIdle"] = False
         template["volumes"] = [
             {
-                "name": name,
+                "name": "key",
                 "secret": {
-                    "secret": ref.split(":")[0],
-                    "items": [{"path": file, "version": ref.split(":")[1]}],
+                    "secret": "o11y-self-traces-key-fixture",
+                    "items": [{"path": "collector.pem", "version": "2"}],
                 },
             }
-            for name, file, ref in (
-                ("config", "config.yaml", config.collector_config),
-                ("key", "collector.pem", config.collector_key),
-            )
         ]
         template["containers"].append(
             {
                 "name": "trace-collector",
                 "image": config.collector_image,
-                "args": ["--config=/etc/o11y-traces/config.yaml"],
+                "args": ["--config=env:O11Y_TRACE_COLLECTOR_CONFIG"],
+                "env": [{"name": "O11Y_TRACE_COLLECTOR_CONFIG", "value": config.collector_config}],
                 "resources": {
                     "limits": {"cpu": "1", "memory": "256Mi"},
                     "cpuIdle": False,
@@ -779,13 +777,27 @@ class TraceCollectorTest(unittest.TestCase):
                     "periodSeconds": 2,
                     "timeoutSeconds": 1,
                 },
-                "volumeMounts": [
-                    {"name": "config", "mountPath": "/etc/o11y-traces"},
-                    {"name": "key", "mountPath": "/etc/o11y-traces-key"},
-                ],
+                "volumeMounts": [{"name": "key", "mountPath": "/etc/o11y-traces-key"}],
             }
         )
         return config, cloud, before
+
+    def legacy(self, cloud):
+        """Mount the configuration from Secret Manager, as releases before it shipped did."""
+        template = cloud.data["template"]
+        template["volumes"].append(
+            {
+                "name": "config",
+                "secret": {
+                    "secret": "o11y-self-traces-collector-fixture",
+                    "items": [{"path": "config.yaml", "version": "1"}],
+                },
+            }
+        )
+        collector = template["containers"][-1]
+        collector["args"] = ["--config=/etc/o11y-traces/config.yaml"]
+        collector.pop("env")
+        collector["volumeMounts"].insert(0, {"name": "config", "mountPath": "/etc/o11y-traces"})
 
     def test_only_reviewed_trace_delta_is_removed_from_runtime_comparison(self):
         config, cloud, before = self.prepared()
@@ -794,13 +806,15 @@ class TraceCollectorTest(unittest.TestCase):
         for container in omitted["template"]["containers"]:
             container["resources"].pop("cpuIdle")
         self.assertEqual(release.runtime_config(config, omitted), before)
-        for change in ("image", "secret", "cpu"):
+        for change in ("image", "secret", "env", "cpu"):
             with self.subTest(change=change):
                 altered = copy.deepcopy(cloud.data)
                 if change == "image":
                     altered["template"]["containers"][-1]["image"] = "unexpected:latest"
                 elif change == "secret":
                     altered["template"]["volumes"][0]["secret"]["items"][0]["version"] = "latest"
+                elif change == "env":
+                    altered["template"]["containers"][-1]["env"].append({"name": "X", "value": "1"})
                 else:
                     altered["template"]["containers"][0]["resources"]["cpuIdle"] = True
                 with self.assertRaises(release.ReleaseError):
@@ -816,14 +830,14 @@ class TraceCollectorTest(unittest.TestCase):
             old,
             collector_image=old.collector_image.replace("4" * 64, "5" * 64),
             collector_key="o11y-self-traces-key-fixture:3",
-            collector_config="o11y-self-traces-collector-fixture:2",
+            collector_config="receivers: {otlp: {protocols: {http: {}}}}\n",
         )
         self.assertEqual(release.runtime_config(new, cloud.data), baseline)
         self.assertFalse(release.tracing_matches(new, cloud.data["template"]))
         rotated = copy.deepcopy(cloud.data)
         rotated["template"]["containers"][-1]["image"] = new.collector_image
-        rotated["template"]["volumes"][0]["secret"]["items"][0]["version"] = "2"
-        rotated["template"]["volumes"][1]["secret"]["items"][0]["version"] = "3"
+        rotated["template"]["containers"][-1]["env"][0]["value"] = new.collector_config
+        rotated["template"]["volumes"][0]["secret"]["items"][0]["version"] = "3"
         self.assertEqual(release.runtime_config(new, rotated, desired=True), baseline)
         # A desired latest template must not hide an old serving revision on retry.
         self.assertTrue(release.tracing_matches(new, rotated["template"]))
@@ -849,7 +863,7 @@ class TraceCollectorTest(unittest.TestCase):
             api.stage("candidate")
         flags = run.call_args.args[0]
         self.assertIn("--remove-containers=trace-collector", flags)
-        self.assertIn("--remove-volume=config,key", flags)
+        self.assertIn("--remove-volume=key", flags)
         self.assertIn("--depends-on=cloud-sql", flags)
         rotated["template"]["containers"].pop()
         rotated["template"].pop("volumes")
@@ -879,6 +893,52 @@ class TraceCollectorTest(unittest.TestCase):
         self.assertIn("--depends-on=cloud-sql,trace-collector", args)
         self.assertIn("--no-cpu-throttling", args)
         self.assertIn("--container=trace-collector", args)
+        self.assertIn("--args=--config=env:O11Y_TRACE_COLLECTOR_CONFIG", args)
+        self.assertFalse(any(arg.startswith("--remove-volume") for arg in args))
+
+    def test_next_release_replaces_a_secret_mounted_configuration(self):
+        config, cloud, baseline = self.prepared()
+        self.legacy(cloud)
+        self.assertEqual(release.runtime_config(config, cloud.data), baseline)
+        self.assertFalse(release.tracing_matches(config, cloud.data["template"]))
+        with self.assertRaises(release.ReleaseError):
+            release.runtime_config(config, cloud.data, desired=True)
+        api = release.CloudRun(config)
+        written = {}
+
+        def deploy(args, *_):
+            env_file = next(a for a in args if a.startswith("--env-vars-file="))
+            with open(env_file.split("=", 1)[1]) as file:
+                written.update(json.load(file))
+
+        with (
+            patch.object(api, "service", return_value=cloud.data),
+            patch("release.command", side_effect=deploy) as command,
+        ):
+            api.stage("candidate")
+        args = command.call_args.args[0]
+        self.assertIn("--remove-volume=config", args)
+        self.assertIn("--remove-volume-mount=/etc/o11y-traces", args)
+        self.assertIn(
+            "--update-secrets=/etc/o11y-traces-key/collector.pem=o11y-self-traces-key-fixture:2",
+            args,
+        )
+        self.assertEqual(written, {"O11Y_TRACE_COLLECTOR_CONFIG": config.collector_config})
+
+    def test_release_reads_the_collector_configuration_from_the_repository(self):
+        environment = {
+            "GCP_PROJECT": "spiral-o11y",
+            "GCP_REGION": "us-east4",
+            "GCP_CLOUD_RUN_SERVICE": "o11y",
+            "O11Y_RELEASE_SHA": SHA,
+            "O11Y_PUBLIC_ORIGIN": ORIGIN,
+            "O11Y_APP_CLIENT_ID": "client_fixture",
+            "O11Y_TRACE_COLLECTOR_IMAGE": f"{REGISTRY}/o11y-trace-collector@sha256:{'4' * 64}",
+            "O11Y_TRACE_KEY_SECRET": "o11y-self-traces-key-fixture:2",
+        }
+        with patch.dict(os.environ, environment):
+            config = release.Config.read(require_images=False)
+        self.assertEqual(config.collector_config, release.COLLECTOR_CONFIG_PATH.read_text())
 
 
 if __name__ == "__main__":
