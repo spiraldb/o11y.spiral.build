@@ -335,3 +335,13 @@ request latency, Collector retries, queue rejections and visibility delay. A
 successful acceptance response does not promise immediate query visibility.
 Metric duplicates remain raw duplicates; downstream delta evaluation must not
 silently add retried points twice.
+
+### Targeted ingest diagnostics
+
+For a bounded investigation, set `O11Y_INGEST_DIAGNOSTIC_TABLE_ID` to one Table UUID.
+The storage adapter writes credential-free JSON events to stderr for that Table only:
+`o11y.ingest.resolve` reports metadata/schema resolution time, and `o11y.ingest.group`
+reports the oldest request's queue wait, the physical SDK call duration, request/row
+counts and success. These events bypass self-trace export to avoid feedback during
+trace-intake diagnosis. Remove the setting after collecting evidence. The setting
+is read once per process; malformed or absent values disable diagnostics.

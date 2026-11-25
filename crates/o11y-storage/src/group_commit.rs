@@ -6,6 +6,7 @@ use std::collections::VecDeque;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Instant;
 
 use arrow_array::RecordBatch;
 use spiral::Table;
@@ -36,6 +37,7 @@ struct Queue {
 }
 
 struct Waiting {
+    queued_at: Instant,
     binding: IngestBinding,
     table: Table,
     batch: RecordBatch,
@@ -51,6 +53,7 @@ struct Group {
     table: Table,
     batches: Vec<RecordBatch>,
     done: Vec<Done>,
+    queued_at: Instant,
 }
 
 impl GroupCommit {
@@ -75,6 +78,7 @@ impl GroupCommit {
         let start_writing = {
             let mut queue = self.lock();
             queue.waiting.push_back(Waiting {
+                queued_at: Instant::now(),
                 binding,
                 table,
                 batch,
@@ -99,11 +103,23 @@ impl GroupCommit {
             is_done: false,
         };
         while let Some(mut group) = self.next_group() {
+            let started = Instant::now();
+            let queue_ms = started.duration_since(group.queued_at).as_millis();
+            let table_id = group.table.identity().resource_id;
+            let requests = group.done.len();
+            let rows: usize = group.batches.iter().map(RecordBatch::num_rows).sum();
             let write = (self.write)(group.table, group.batches);
             let outcome = tokio::select! {
                 outcome = write => outcome,
                 () = abandoned(&mut group.done) => continue,
             };
+            if crate::ingest_diagnostics(&crate::TableId(table_id)) {
+                eprintln!(
+                    "{{\"event\":\"o11y.ingest.group\",\"table_id\":\"{table_id}\",\"queue_ms\":{queue_ms},\"sdk_ms\":{},\"requests\":{requests},\"rows\":{rows},\"success\":{}}}",
+                    started.elapsed().as_millis(),
+                    outcome.is_ok()
+                );
+            }
             for done in group.done {
                 let _ = done.send(outcome);
             }
@@ -122,6 +138,7 @@ impl GroupCommit {
         };
         let mut size = first.size;
         let mut group = Group {
+            queued_at: first.queued_at,
             binding: first.binding,
             table: first.table,
             batches: vec![first.batch],
