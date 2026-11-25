@@ -109,6 +109,19 @@ struct HeldTable {
     is_stale: bool,
 }
 
+/// Targeted stderr diagnostics avoid feeding trace-intake timings into their own exporter.
+fn ingest_diagnostics(table: &TableId) -> bool {
+    static TARGET: std::sync::OnceLock<Option<TableId>> = std::sync::OnceLock::new();
+    TARGET
+        .get_or_init(|| {
+            std::env::var("O11Y_INGEST_DIAGNOSTIC_TABLE_ID")
+                .ok()
+                .and_then(|value| serde_json::from_value(serde_json::Value::String(value)).ok())
+        })
+        .as_ref()
+        .is_some_and(|target| target == table)
+}
+
 impl IngestTable {
     pub fn new(id: TableId) -> Self {
         Self {
@@ -135,6 +148,7 @@ impl IngestTable {
         size: WriteSize,
         project_batch: impl FnOnce(RecordBatch, &SchemaRef) -> Result<RecordBatch, StorageError>,
     ) -> Result<(), StorageError> {
+        let resolved_started = Instant::now();
         let (table, schema) = match self.fresh(&binding, Instant::now())? {
             Some(held) => held,
             None => {
@@ -160,6 +174,13 @@ impl IngestTable {
                 (table, schema)
             }
         };
+        if ingest_diagnostics(&self.id) {
+            eprintln!(
+                "{{\"event\":\"o11y.ingest.resolve\",\"table_id\":\"{}\",\"resolve_ms\":{}}}",
+                self.id.0,
+                resolved_started.elapsed().as_millis()
+            );
+        }
         let written = async {
             let batch = project_batch(batch, &schema)?;
             self.segments
