@@ -167,10 +167,40 @@ fn segment_ingest_selects_only_the_configured_table_on_main() {
     }
     let id = TableId(Uuid::new_v4());
     values.insert("O11Y_LOGS_INGEST_TABLE_ID", id.to_string().into());
-    let ingest = LogsIngestTable::new(config(&values).unwrap().unwrap().logs_ingest_table.unwrap());
+    let ingest = IngestTable::new(config(&values).unwrap().unwrap().ingest_tables.remove(0));
     assert!(ingest.matches(&id, "main"));
     assert!(!ingest.matches(&id, "staging"));
     assert!(!ingest.matches(&TableId(Uuid::new_v4()), "main"));
+}
+
+#[test]
+fn ingest_table_list_preserves_legacy_selection_and_rejects_invalid_or_unbounded_lists() {
+    let mut values = configured();
+    let logs = Uuid::new_v4();
+    let traces = Uuid::new_v4();
+    let metrics = Uuid::new_v4();
+    values.insert("O11Y_LOGS_INGEST_TABLE_ID", logs.to_string().into());
+    values.insert(
+        "O11Y_INGEST_TABLE_IDS",
+        format!("{traces}, {metrics},{logs}").into(),
+    );
+    assert_eq!(
+        config(&values).unwrap().unwrap().ingest_tables,
+        vec![TableId(logs), TableId(traces), TableId(metrics)]
+    );
+    for invalid in [
+        String::new(),
+        format!("{traces},"),
+        "not-a-table".into(),
+        Uuid::nil().to_string(),
+        (0..=CACHE_CAPACITY)
+            .map(|_| Uuid::new_v4().to_string())
+            .collect::<Vec<_>>()
+            .join(","),
+    ] {
+        values.insert("O11Y_INGEST_TABLE_IDS", invalid.into());
+        assert!(matches!(config(&values), Err(RuntimeError::Configuration)));
+    }
 }
 
 #[test]
@@ -349,7 +379,7 @@ async fn retained_resource_mapping_projects_old_snapshot_against_new_additive_sc
     let platform = MockServer::start().await;
     let observed = Arc::new(AtomicUsize::new(0));
     let publisher = DynamicPublisher {
-        logs_ingest_table: None,
+        ingest_tables: HashMap::new(),
         directory: database.directory(),
         clients: Arc::new(InstallationClients {
             admission: SpiralInstallationAdmission::new(
@@ -534,24 +564,24 @@ fn segment_ingest_requires_the_destination_and_table_write_scopes() {
             .map(String::from)
             .to_vec(),
     };
-    assert!(check_ingest_logs_grant(Some(&grant), "logs-project").is_ok());
+    assert!(check_ingest_grant(Some(&grant), "logs-project").is_ok());
     assert!(matches!(
-        check_ingest_logs_grant(Some(&grant), "different-project"),
+        check_ingest_grant(Some(&grant), "different-project"),
         Err(PublishError::NotFound)
     ));
     assert!(matches!(
-        check_ingest_logs_grant(None, "logs-project"),
+        check_ingest_grant(None, "logs-project"),
         Err(PublishError::NotFound)
     ));
 
     grant.projects.all = true;
     grant.projects.project_ids.clear();
-    assert!(check_ingest_logs_grant(Some(&grant), "different-project").is_ok());
+    assert!(check_ingest_grant(Some(&grant), "different-project").is_ok());
     for removed_scope in grant.scopes.clone() {
         let mut narrowed = grant.clone();
         narrowed.scopes.retain(|scope| *scope != removed_scope);
         assert!(matches!(
-            check_ingest_logs_grant(Some(&narrowed), "logs-project"),
+            check_ingest_grant(Some(&narrowed), "logs-project"),
             Err(PublishError::NotFound)
         ));
     }

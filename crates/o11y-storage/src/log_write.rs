@@ -16,9 +16,13 @@ pub struct LogWrite<'a> {
     pub accepted_at_unix_nanos: u64,
 }
 
-/// Size of a request or group, before allocating any Arrow buffers.
+/// Compatibility name for existing logs publication callers.
+pub type LogWriteSize = WriteSize;
+
+/// Size of a telemetry request or group. Logs charge repeated protobuf context before
+/// projection; traces and metrics conservatively charge the projected Arrow allocation.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct LogWriteSize {
+pub struct WriteSize {
     pub raw_bytes: usize,
     pub rows: usize,
     /// Repeated per-row protobuf payloads and schema URLs. Native copies of payload fields and
@@ -26,7 +30,7 @@ pub struct LogWriteSize {
     pub projected_bytes: usize,
 }
 
-impl LogWriteSize {
+impl WriteSize {
     /// Combine sizes while enforcing the same byte and row ceilings as a single synchronous write.
     pub fn checked_add(self, next: Self) -> Result<Self, StorageError> {
         Ok(Self {

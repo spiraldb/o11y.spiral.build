@@ -39,7 +39,7 @@ use o11y_model::{ClientId, DomainError, ResourceStringPromotion, Signal, SinkSna
 use o11y_query::QueryHost;
 use o11y_state::{LogsBinding, NamedSink, PostgresSinkDatabase, PostgresSinkDirectory};
 use o11y_storage::{
-    LogsIngestTable, SpiralLogsWriter, SpiralMetricsWriter, SpiralTracesWriter, StorageError,
+    IngestTable, SpiralLogsWriter, SpiralMetricsWriter, SpiralTracesWriter, StorageError,
 };
 use o11y_telemetry::{Logs, Metrics, Traces};
 use parking_lot::Mutex;
@@ -65,7 +65,7 @@ const API_BODY_LIMIT: usize = 1024 * 1024;
 const MAX_PRIVATE_KEY_BYTES: usize = 64 * 1024;
 const DEFAULT_DATABASE_POOL_SIZE: NonZeroUsize = NonZeroUsize::new(4).unwrap();
 const MAX_DATABASE_POOL_SIZE: usize = 16;
-const RUNTIME_KEYS: [&str; 17] = [
+const RUNTIME_KEYS: [&str; 18] = [
     "O11Y_APP_CLIENT_ID",
     "O11Y_PUBLIC_ORIGIN",
     "O11Y_APP_AUDIENCE",
@@ -83,6 +83,7 @@ const RUNTIME_KEYS: [&str; 17] = [
     "O11Y_PROMETHEUS_WORKER",
     "O11Y_INTAKE_BYTE_RATE_LIMITS",
     "O11Y_LOGS_INGEST_TABLE_ID",
+    "O11Y_INGEST_TABLE_IDS",
 ];
 
 /// Startup failures deliberately contain no DSN, private key or upstream response body.
@@ -136,8 +137,35 @@ struct RuntimeConfig {
     scandal: Url,
     prometheus_worker: Option<PathBuf>,
     intake_limits: IntakeLimits,
-    logs_ingest_table: Option<TableId>,
+    ingest_tables: Vec<TableId>,
 }
+/// Explicit operator-owned fold destinations; never infer support from a signal or a name.
+fn ingest_table_ids(values: &HashMap<&str, OsString>) -> Result<Vec<TableId>, RuntimeError> {
+    let mut ids = Vec::new();
+    for name in ["O11Y_LOGS_INGEST_TABLE_ID", "O11Y_INGEST_TABLE_IDS"] {
+        if let Some(value) = values.get(name) {
+            let text = value.to_str().ok_or(RuntimeError::Configuration)?;
+            if text.len() > CACHE_CAPACITY * 37 {
+                return Err(RuntimeError::Configuration);
+            }
+            for id in text.split(',') {
+                let id = uuid::Uuid::parse_str(id.trim())
+                    .ok()
+                    .filter(|id| !id.is_nil())
+                    .map(TableId)
+                    .ok_or(RuntimeError::Configuration)?;
+                if !ids.contains(&id) {
+                    ids.push(id);
+                }
+                if ids.len() > CACHE_CAPACITY {
+                    return Err(RuntimeError::Configuration);
+                }
+            }
+        }
+    }
+    Ok(ids)
+}
+
 impl RuntimeConfig {
     fn read(
         mut lookup: impl FnMut(&str) -> Option<OsString>,
@@ -289,17 +317,7 @@ impl RuntimeConfig {
             application_id: ClientId::from(application_id),
             prometheus_worker,
             intake_limits: byte_rates::intake_limits(values.get("O11Y_INTAKE_BYTE_RATE_LIMITS"))?,
-            logs_ingest_table: values
-                .get("O11Y_LOGS_INGEST_TABLE_ID")
-                .map(|value| {
-                    value
-                        .to_str()
-                        .and_then(|id| uuid::Uuid::parse_str(id).ok())
-                        .filter(|id| !id.is_nil())
-                        .map(TableId)
-                        .ok_or(RuntimeError::Configuration)
-                })
-                .transpose()?,
+            ingest_tables: ingest_table_ids(&values)?,
             origin,
             app_audience,
             cookie,
@@ -430,7 +448,7 @@ impl InstallationClients {
 }
 #[derive(Clone)]
 struct DynamicPublisher {
-    logs_ingest_table: Option<Arc<LogsIngestTable>>,
+    ingest_tables: HashMap<uuid::Uuid, Arc<IngestTable>>,
     directory: PostgresSinkDirectory,
     clients: Arc<InstallationClients>,
 }
@@ -466,6 +484,21 @@ fn checked_target(
     })
 }
 impl DynamicPublisher {
+    fn ingest_table(
+        &self,
+        sink: &AuthenticatedSink,
+        target: &SignalTarget,
+    ) -> Result<Option<&Arc<IngestTable>>, PublishError> {
+        let ingest = self
+            .ingest_tables
+            .get(&target.table_id.0)
+            .filter(|table| table.matches(&target.table_id, &target.binding.branch));
+        if ingest.is_some() {
+            check_ingest_grant(sink.approved_grant(), &target.binding.project_id)?;
+        }
+        Ok(ingest)
+    }
+
     async fn target(
         &self,
         snapshot: &SinkSnapshot,
@@ -519,9 +552,9 @@ fn logs_writer(
 }
 
 // The installation resolves the Catalog path and writes a segment to the Table.
-const INGEST_LOGS_SCOPES: [&str; 3] = ["catalog:read", "tables:read", "tables:write"];
+const INGEST_SCOPES: [&str; 3] = ["catalog:read", "tables:read", "tables:write"];
 
-fn check_ingest_logs_grant(
+fn check_ingest_grant(
     approved: Option<&InstallationGrant>,
     project_id: &str,
 ) -> Result<(), PublishError> {
@@ -530,7 +563,7 @@ fn check_ingest_logs_grant(
     };
     let allows_project =
         grant.projects.all || grant.projects.project_ids.iter().any(|id| id == project_id);
-    let allows_publication = INGEST_LOGS_SCOPES
+    let allows_publication = INGEST_SCOPES
         .iter()
         .all(|&required| grant.scopes.iter().any(|scope| scope == required));
     if !allows_project || !allows_publication {
@@ -553,13 +586,7 @@ impl LogsPublisher for DynamicPublisher {
                     tracing::info_span!(target: "o11y::self_trace", "o11y.logs.destination"),
                 )
                 .await?;
-            let ingest = self
-                .logs_ingest_table
-                .as_ref()
-                .filter(|table| table.matches(&target.table_id, &target.binding.branch));
-            if ingest.is_some() {
-                check_ingest_logs_grant(sink.approved_grant(), &target.binding.project_id)?;
-            }
+            let ingest = self.ingest_table(&sink, &target)?;
             let mut writer = logs_writer(snapshot, project, target)?;
             if let Some(table) = ingest {
                 writer = writer
@@ -579,7 +606,8 @@ impl TracesPublisher for DynamicPublisher {
         Box::pin(async move {
             let snapshot = sink.snapshot();
             let (project, target) = self.target(snapshot, Signal::Traces).await?;
-            let writer = SpiralTracesWriter::new(
+            let ingest = self.ingest_table(&sink, &target)?;
+            let mut writer = SpiralTracesWriter::new(
                 project,
                 target.binding.branch,
                 target.binding.path,
@@ -587,6 +615,11 @@ impl TracesPublisher for DynamicPublisher {
                 target.table_id,
             )
             .map_err(publish_error)?;
+            if let Some(table) = ingest {
+                writer = writer
+                    .with_ingest_table(Arc::clone(table))
+                    .map_err(publish_error)?;
+            }
             writer
                 .publish(snapshot, &traces)
                 .await
@@ -603,7 +636,8 @@ impl MetricsPublisher for DynamicPublisher {
         Box::pin(async move {
             let snapshot = sink.snapshot();
             let (project, target) = self.target(snapshot, Signal::Metrics).await?;
-            let writer = SpiralMetricsWriter::new(
+            let ingest = self.ingest_table(&sink, &target)?;
+            let mut writer = SpiralMetricsWriter::new(
                 project,
                 target.binding.branch,
                 target.binding.path,
@@ -611,6 +645,11 @@ impl MetricsPublisher for DynamicPublisher {
                 target.table_id,
             )
             .map_err(publish_error)?;
+            if let Some(table) = ingest {
+                writer = writer
+                    .with_ingest_table(Arc::clone(table))
+                    .map_err(publish_error)?;
+            }
             writer
                 .publish(snapshot, &metrics)
                 .await
@@ -787,9 +826,11 @@ async fn build_with_http(
     let publisher = DynamicPublisher {
         directory,
         clients,
-        logs_ingest_table: config
-            .logs_ingest_table
-            .map(|id| Arc::new(LogsIngestTable::new(id))),
+        ingest_tables: config
+            .ingest_tables
+            .into_iter()
+            .map(|id| (id.0, Arc::new(IngestTable::new(id))))
+            .collect(),
     };
     let intake = intake_router(
         producer,

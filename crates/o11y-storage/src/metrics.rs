@@ -1,15 +1,20 @@
-//! Conventional synchronous metrics points publication. No metric aggregation, index or deduplication.
+//! Durable segment acceptance or synchronous metrics points publication. No metric aggregation, index or deduplication.
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use o11y_model::{InstallationScope, Signal, SinkSnapshot, TableId};
 use o11y_telemetry::Metrics;
 use spiral::{Project, PublishError};
 
-use crate::{StorageError, align_append, project_metrics, storage_error};
+use crate::{
+    IngestBinding, IngestTable, StorageError, WriteSize, align_append, project_metrics,
+    storage_error,
+};
 
 /// Host-resolved authorized metrics points target. The host supplies current installation credentials
 /// and a freshly authenticated sink snapshot; this type does not confer authorization.
 pub struct SpiralMetricsWriter {
+    ingest: Option<Arc<IngestTable>>,
     project: Project,
     branch: String,
     path: String,
@@ -28,6 +33,7 @@ impl SpiralMetricsWriter {
             return Err(StorageError::Invalid);
         }
         Ok(Self {
+            ingest: None,
             project,
             branch,
             path,
@@ -35,6 +41,15 @@ impl SpiralMetricsWriter {
             table_id,
         })
     }
+    /// Accept durable segments only for the exact main-branch destination with a fold.
+    pub fn with_ingest_table(mut self, table: Arc<IngestTable>) -> Result<Self, StorageError> {
+        if !table.matches(&self.table_id, &self.branch) {
+            return Err(StorageError::Invalid);
+        }
+        self.ingest = Some(table);
+        Ok(self)
+    }
+
     pub fn validate_snapshot(&self, snapshot: &SinkSnapshot) -> Result<(), StorageError> {
         snapshot.validate().map_err(|_| StorageError::Invalid)?;
         let destination = snapshot
@@ -47,7 +62,7 @@ impl SpiralMetricsWriter {
         }
         Ok(())
     }
-    /// Append immutable rows, then await Catalog publication before reporting success. The
+    /// Await durable segment acceptance or Catalog publication before reporting success. The
     /// host bounds concurrency/deadline; an ambiguous response and retry can duplicate metrics points.
     pub async fn publish(
         &self,
@@ -65,6 +80,27 @@ impl SpiralMetricsWriter {
         let batch = project_metrics(metrics, snapshot, ingested_at)?;
         if batch.num_rows() == 0 {
             return Ok(());
+        }
+        if let Some(ingest) = &self.ingest {
+            let size = WriteSize {
+                raw_bytes: metrics.raw().len(),
+                rows: batch.num_rows(),
+                projected_bytes: batch.get_array_memory_size(),
+            };
+            return ingest
+                .write(
+                    &self.project,
+                    IngestBinding {
+                        installation: self.installation.clone(),
+                        project_id: self.project.id().as_str().to_owned(),
+                        branch: self.branch.clone(),
+                        path: self.path.clone(),
+                    },
+                    batch,
+                    size,
+                    |batch, schema| crate::append_schema::align_batch(batch, Arc::clone(schema)),
+                )
+                .await;
         }
         let head = self
             .project
