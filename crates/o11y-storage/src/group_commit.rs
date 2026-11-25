@@ -1,4 +1,4 @@
-//! Group commit of log segments. The SDK writes one segment of an ingest writer at a time, so
+//! Group commit of telemetry segments. The SDK writes one segment of an ingest writer at a time, so
 //! requests that arrive while a segment is being written wait and are written together as the
 //! next segment, and a write's cost is shared by every request in it.
 
@@ -11,7 +11,7 @@ use arrow_array::RecordBatch;
 use spiral::Table;
 use tokio::sync::oneshot;
 
-use crate::{IngestBinding, LogWriteSize, MAX_LOG_WRITES, StorageError};
+use crate::{IngestBinding, MAX_LOG_WRITES, StorageError, WriteSize};
 
 /// A segment write: its outcome, which every request in the segment shares.
 pub(crate) type SegmentWrite = Pin<Box<dyn Future<Output = Result<(), StorageError>> + Send>>;
@@ -39,7 +39,7 @@ struct Waiting {
     binding: IngestBinding,
     table: Table,
     batch: RecordBatch,
-    size: LogWriteSize,
+    size: WriteSize,
     done: Done,
 }
 
@@ -69,7 +69,7 @@ impl GroupCommit {
         binding: IngestBinding,
         table: Table,
         batch: RecordBatch,
-        size: LogWriteSize,
+        size: WriteSize,
     ) -> Result<(), StorageError> {
         let (done, outcome) = oneshot::channel();
         let start_writing = {
@@ -271,9 +271,9 @@ mod tests {
         let groups = Arc::clone(groups);
         let column: ArrayRef = Arc::new(Int32Array::from(vec![0; rows]));
         let batch = RecordBatch::try_from_iter([("value", column)]).unwrap();
-        let size = LogWriteSize {
+        let size = WriteSize {
             rows,
-            ..LogWriteSize::default()
+            ..WriteSize::default()
         };
         let (binding, table) = (binding.clone(), table(version));
         let request = tokio::spawn(async move { groups.write(binding, table, batch, size).await });

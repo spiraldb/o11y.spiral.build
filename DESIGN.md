@@ -65,8 +65,8 @@ Customer Tables are not deleted merely because the app is uninstalled.
 ## Ingestion and publication
 
 OTLP intake validates authority, protocol and budgets, then writes through the
-public Spiral SDK. Resolve one sink snapshot for the request. For a logs Table
-with a configured fold, persist the projected rows with `Table::ingest` before
+public Spiral SDK. Resolve one sink snapshot for the request. For any signal Table
+configured for buffered ingestion with an operator-owned fold, persist the projected rows with `Table::ingest` before
 acknowledging. Each segment belongs to the resolved Table and carries the admitted
 revision in its rows. A platform Automation folds accepted segments into `main`.
 Other destinations acknowledge after synchronous Catalog publication.

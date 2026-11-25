@@ -1,15 +1,20 @@
-//! Conventional synchronous spans publication. No trace assembly, index or deduplication.
+//! Durable segment acceptance or synchronous spans publication. No trace assembly, index or deduplication.
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use o11y_model::{InstallationScope, Signal, SinkSnapshot, TableId};
 use o11y_telemetry::Traces;
 use spiral::{Project, PublishError};
 
-use crate::{StorageError, align_append, project_traces, storage_error};
+use crate::{
+    IngestBinding, IngestTable, StorageError, WriteSize, align_append, project_traces,
+    storage_error,
+};
 
 /// Host-resolved authorized spans target. The host supplies current installation credentials
 /// and a freshly authenticated sink snapshot; this type does not confer authorization.
 pub struct SpiralTracesWriter {
+    ingest: Option<Arc<IngestTable>>,
     project: Project,
     branch: String,
     path: String,
@@ -28,6 +33,7 @@ impl SpiralTracesWriter {
             return Err(StorageError::Invalid);
         }
         Ok(Self {
+            ingest: None,
             project,
             branch,
             path,
@@ -35,6 +41,15 @@ impl SpiralTracesWriter {
             table_id,
         })
     }
+    /// Accept durable segments only for the exact main-branch destination with a fold.
+    pub fn with_ingest_table(mut self, table: Arc<IngestTable>) -> Result<Self, StorageError> {
+        if !table.matches(&self.table_id, &self.branch) {
+            return Err(StorageError::Invalid);
+        }
+        self.ingest = Some(table);
+        Ok(self)
+    }
+
     pub fn validate_snapshot(&self, snapshot: &SinkSnapshot) -> Result<(), StorageError> {
         snapshot.validate().map_err(|_| StorageError::Invalid)?;
         let destination = snapshot
@@ -47,7 +62,7 @@ impl SpiralTracesWriter {
         }
         Ok(())
     }
-    /// Append immutable rows, then await Catalog publication before reporting success. The
+    /// Await durable segment acceptance or Catalog publication before reporting success. The
     /// host bounds concurrency/deadline; an ambiguous response and retry can duplicate spans.
     pub async fn publish(
         &self,
@@ -65,6 +80,27 @@ impl SpiralTracesWriter {
         let batch = project_traces(traces, snapshot, ingested_at)?;
         if batch.num_rows() == 0 {
             return Ok(());
+        }
+        if let Some(ingest) = &self.ingest {
+            let size = WriteSize {
+                raw_bytes: traces.raw().len(),
+                rows: batch.num_rows(),
+                projected_bytes: batch.get_array_memory_size(),
+            };
+            return ingest
+                .write(
+                    &self.project,
+                    IngestBinding {
+                        installation: self.installation.clone(),
+                        project_id: self.project.id().as_str().to_owned(),
+                        branch: self.branch.clone(),
+                        path: self.path.clone(),
+                    },
+                    batch,
+                    size,
+                    |batch, schema| crate::append_schema::align_batch(batch, Arc::clone(schema)),
+                )
+                .await;
         }
         let head = self
             .project

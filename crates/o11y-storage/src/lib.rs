@@ -1,8 +1,8 @@
-//! Bounded, conventional at-least-once logs storage through public Spiral APIs.
+//! Bounded, conventional at-least-once telemetry storage through public Spiral APIs.
 //!
 //! A host supplies an authorized target and an immutable sink snapshot. For nonempty writes,
 //! success means Catalog publication or durable segment acceptance on a fold-enabled Table. Ambiguous failures
-//! may produce duplicate logs when the caller retries. The host owns admission and retries.
+//! may produce duplicate telemetry when the caller retries. The host owns admission and retries.
 
 mod append_schema;
 mod expression;
@@ -36,7 +36,7 @@ mod traces;
 mod traces_projection;
 mod traces_query;
 use log_write::log_writes_size;
-pub use log_write::{LogWrite, LogWriteSize, MAX_LOG_WRITES, log_write_size};
+pub use log_write::{LogWrite, LogWriteSize, MAX_LOG_WRITES, WriteSize, log_write_size};
 use projection::project_log_writes;
 pub use projection::{logs_schema, project_logs};
 pub use query::*;
@@ -75,11 +75,14 @@ pub enum StorageError {
 /// so a schema change or a re-pointed path reaches the writer within this window.
 const HELD_TABLE_REUSE: Duration = Duration::from_secs(60);
 
+/// Compatibility name for callers that previously configured logs only.
+pub type LogsIngestTable = IngestTable;
+
 /// One main-branch Table with an operator-configured fold. It holds the Table one sink binding
 /// resolved and that Table's schema for [`HELD_TABLE_REUSE`], so a segment write in between
 /// costs only the SDK's storage binding and the write itself. Requests that arrive while a
 /// segment is being written are written together as the next segment.
-pub struct LogsIngestTable {
+pub struct IngestTable {
     id: TableId,
     held: std::sync::Mutex<Option<HeldTable>>,
     segments: Arc<GroupCommit>,
@@ -106,7 +109,7 @@ struct HeldTable {
     is_stale: bool,
 }
 
-impl LogsIngestTable {
+impl IngestTable {
     pub fn new(id: TableId) -> Self {
         Self {
             id,
@@ -121,6 +124,56 @@ impl LogsIngestTable {
 
     fn lock(&self) -> Result<std::sync::MutexGuard<'_, Option<HeldTable>>, StorageError> {
         self.held.lock().map_err(|_| StorageError::Unavailable)
+    }
+
+    /// Resolve a binding, align its batch and await durable grouped segment acceptance.
+    async fn write(
+        &self,
+        project: &Project,
+        binding: IngestBinding,
+        batch: RecordBatch,
+        size: WriteSize,
+        project_batch: impl FnOnce(RecordBatch, &SchemaRef) -> Result<RecordBatch, StorageError>,
+    ) -> Result<(), StorageError> {
+        let (table, schema) = match self.fresh(&binding, Instant::now())? {
+            Some(held) => held,
+            None => {
+                let table = async {
+                    let head = project
+                        .branch(&binding.branch)
+                        .await
+                        .map_err(storage_error)?;
+                    head.table(&binding.path).await.map_err(storage_error)
+                }
+                .instrument(tracing::info_span!(target: "o11y::self_trace", "o11y.logs.metadata"))
+                .await?;
+                if table.identity().resource_id != self.id.0 {
+                    return Err(StorageError::NotFound);
+                }
+                let schema = table
+                    .schema()
+                    .instrument(tracing::info_span!(target: "o11y::self_trace", "o11y.logs.schema"))
+                    .await
+                    .map_err(storage_error)?;
+                let table =
+                    self.hold(binding.clone(), table, Arc::clone(&schema), Instant::now())?;
+                (table, schema)
+            }
+        };
+        let written = async {
+            let batch = project_batch(batch, &schema)?;
+            self.segments
+                .write(binding, table, batch, size)
+                .instrument(
+                    tracing::info_span!(target: "o11y::self_trace", "o11y.logs.sdk_acceptance"),
+                )
+                .await
+        }
+        .await;
+        if written.is_err() {
+            self.mark_stale()?;
+        }
+        written
     }
 
     /// The Table and schema held for `binding`, unless stale or resolved too long before `now`.
@@ -185,7 +238,7 @@ impl LogsIngestTable {
 /// Configure the Project's client with remote ScanDAL and renewable installation credentials;
 /// this adapter never initializes an embedded runtime or desktop disk cache.
 pub struct SpiralLogsWriter {
-    ingest: Option<Arc<LogsIngestTable>>,
+    ingest: Option<Arc<IngestTable>>,
     resource_promotions: Vec<ResourceStringPromotion>,
     project: Project,
     branch: String,
@@ -217,7 +270,7 @@ impl SpiralLogsWriter {
     }
 
     /// Accept durable segments only for the exact main-branch destination with a fold.
-    pub fn with_ingest_table(mut self, table: Arc<LogsIngestTable>) -> Result<Self, StorageError> {
+    pub fn with_ingest_table(mut self, table: Arc<IngestTable>) -> Result<Self, StorageError> {
         if !table.matches(&self.table_id, &self.branch) {
             return Err(StorageError::Invalid);
         }
@@ -313,41 +366,19 @@ impl SpiralLogsWriter {
     /// write may come from a stale Table or schema, so the next write resolves them again.
     async fn ingest_batch(
         &self,
-        ingest: &LogsIngestTable,
+        ingest: &IngestTable,
         writes: &[LogWrite<'_>],
         batch: RecordBatch,
     ) -> Result<(), StorageError> {
-        let binding = self.ingest_binding();
-        let (table, schema) = match ingest.fresh(&binding, Instant::now())? {
-            Some(held) => held,
-            None => {
-                let (_, table) = self.resolve().await?;
-                let schema = table
-                    .schema()
-                    .instrument(tracing::info_span!(target: "o11y::self_trace", "o11y.logs.schema"))
-                    .await
-                    .map_err(storage_error)?;
-                let table =
-                    ingest.hold(binding.clone(), table, Arc::clone(&schema), Instant::now())?;
-                (table, schema)
-            }
-        };
-        let written = async {
-            let batch = self.project_resources(writes, batch, &schema)?;
-            let size = log_writes_size(writes)?;
-            ingest
-                .segments
-                .write(binding, table, batch, size)
-                .instrument(
-                    tracing::info_span!(target: "o11y::self_trace", "o11y.logs.sdk_acceptance"),
-                )
-                .await
-        }
-        .await;
-        if written.is_err() {
-            ingest.mark_stale()?;
-        }
-        written
+        ingest
+            .write(
+                &self.project,
+                self.ingest_binding(),
+                batch,
+                log_writes_size(writes)?,
+                |batch, schema| self.project_resources(writes, batch, schema),
+            )
+            .await
     }
 
     fn ingest_binding(&self) -> IngestBinding {

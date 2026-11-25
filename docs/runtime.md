@@ -64,14 +64,22 @@ no schema changes at startup. See the [Cloud Run deployment guide](../deploy/gcp
 
 ## Buffered logs canary
 
-For a logs Table on `main`, set `O11Y_LOGS_INGEST_TABLE_ID` to its stable Table UUID
-on the intake service. The authenticated sink snapshot still selects the destination
-and its resource columns. The UUID selects the write mode only. Other Tables,
-other branches, traces and metrics use synchronous Catalog publication.
+All three signals support buffered ingestion. Set `O11Y_INGEST_TABLE_IDS` to a
+comma-separated list of stable Table UUIDs with operator-configured folds on `main`.
+The list is bounded to 128 distinct Tables. `O11Y_LOGS_INGEST_TABLE_ID` remains a
+compatible additive setting for existing deployments; duplicates are ignored.
+The authenticated sink snapshot still selects the destination and its resource
+columns. These UUIDs select the write mode only, never authority or routing.
+Unlisted Tables and other branches retain synchronous Catalog publication until
+an operator has qualified their folds and switches them too.
 
-For this Table, a successful nonempty OTLP response means Spiral stored the projected
+Logs, traces and metric points share the same Table handle reuse, schema refresh,
+bounded request grouping and segment acceptance implementation. Every signal checks
+the current installation grant for `catalog:read`, `tables:read` and `tables:write`
+in the destination Project before using the held Table.
+For each selected Table, a successful nonempty OTLP response means Spiral stored the projected
 rows in a durable segment. Search sees them after a fold publishes to `main`.
-An instance writes one segment at a time. Requests of one installation that arrive
+An instance writes one segment at a time per Table. Requests of one installation that arrive
 during a write are stored together as the next segment, up to the row, byte and request
 limits of one write, so a failed segment write fails every request in it. A write is
 cancelled once every request in it has timed out.
@@ -104,7 +112,7 @@ queue and retry limits apply.
    committed rows, remove the old Pub/Sub intake settings and enable the fold and UUID
    for the mirror. Retire the drained worker. The new backend image has no
    `logs-worker` command.
-5. To return to synchronous publication, unset the UUID on the updated intake.
+5. To return a Table to synchronous publication, remove its UUID from both settings on the intake.
    Keep the Automation running until already accepted segments are folded.
    Continue using a feature-3-compatible reader and writer after rollback.
 
@@ -295,3 +303,35 @@ fall back to a default client or a broader identity. No fault switch or extra en
 setting is introduced into the product runtime.
 
 [Opt-in self tracing](self-tracing.md) exports bounded diagnostics through a stock Collector.
+
+## Qualify all signals before switching
+
+Configure the fold Automation and compatible Worker capacity for each stable logs,
+spans and metric-points Table, then add all their IDs to `O11Y_INGEST_TABLE_IDS`.
+Do not switch a Table merely because its signal supports ingestion. Keep the old
+logs ID during rollout or include it in the new list. The app never creates fold
+schedules or grants itself Task permissions.
+
+The bounded operator qualification exercises the real writers against uniquely
+named temporary Tables in an explicitly selected test Project, checks two deliveries
+of each OTLP fixture after folding, compares all projected values except the generated
+ingestion clock, and drops only the Tables it created, checking their identities.
+It requires explicit operator credentials and compatible Worker capacity, either
+remote or a local `spiral-worker start --project <test-project>`. It does not prove
+delegated-user or installation authorization.
+
+```sh
+O11Y_QUALIFY_ORGANIZATION=org_example \
+O11Y_QUALIFY_PROJECT=o11y-ingest-proof-example \
+O11Y_QUALIFY_SCANDAL_URL=https://scandal.example \
+cargo run -p o11y-storage --example qualify_all_signals_ingest
+```
+
+Supply `SPIRAL_TOKEN` through a process-local operator credential context, without
+recording it in shell history. Do not switch the global CLI organization: other
+sessions may be using it. After deployment, send unique logs, traces and metric points
+through a stock Collector and verify them independently after the fold. Compare
+request latency, Collector retries, queue rejections and visibility delay. A
+successful acceptance response does not promise immediate query visibility.
+Metric duplicates remain raw duplicates; downstream delta evaluation must not
+silently add retried points twice.
