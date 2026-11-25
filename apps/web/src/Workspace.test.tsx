@@ -551,7 +551,7 @@ describe("Collector producer origin", () => {
       expect(screen.queryByRole("button", { name: "Copy audience" })).toBeNull();
       expect(screen.queryByText(/add this application's audience/)).toBeNull();
       expect(config).toContain(`token_url: "${tokenUrl}"`);
-      expect(config).toContain(`audience: "${tokenUrl}"`);
+      expect(config).toContain('audience: "https://auth.example/spiral"');
       expect(config).toContain("authenticator: oauth2client/spiral");
       expect(config).toContain("extensions: [oauth2client/spiral]");
       expect(config).toContain("exporters: [otlp_http/o11y]");

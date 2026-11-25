@@ -428,19 +428,19 @@ function GeneralSettings({
 export function collectorConfig(
   sink: Sink,
   sinkUrl: string,
-  tokenUrl: string,
+  authUrl: string,
   appAudience: string,
 ) {
   const producer =
     sink.allowedProducerIds.length === 1 ? sink.allowedProducerIds[0] : undefined;
   return `extensions:
   oauth2client/spiral:
-    token_url: ${JSON.stringify(tokenUrl)}
+    token_url: ${JSON.stringify(`${authUrl}/oauth/token`)}
     grant_type: urn:ietf:params:oauth:grant-type:jwt-bearer
     client_id: ${JSON.stringify(producer ?? "${env:SPIRAL_WORKLOAD_ID}")}
     client_certificate_key_file: /etc/otelcol/collector.pem
     client_certificate_key_id: "\${env:SPIRAL_WORKLOAD_KEY_ID}"
-    audience: ${JSON.stringify(tokenUrl)}
+    audience: ${JSON.stringify(authUrl)}
     expiry_buffer: 10s
     endpoint_params:
       resource: [${JSON.stringify(appAudience)}]
@@ -512,7 +512,6 @@ function CollectorSetup({
     );
   }
   const sinkUrl = `${origin}/sinks/${sink.id}`;
-  const tokenUrl = `${authUrl}/oauth/token`;
   const producer =
     sink.allowedProducerIds.length === 1 ? sink.allowedProducerIds[0] : undefined;
   const signals = [
@@ -520,7 +519,7 @@ function CollectorSetup({
     ...(sink.traces ? ["traces"] : []),
     ...(sink.metrics ? ["metrics"] : []),
   ];
-  const config = collectorConfig(sink, sinkUrl, tokenUrl, appAudience);
+  const config = collectorConfig(sink, sinkUrl, authUrl, appAudience);
   const keygen = `openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out collector.pem
 openssl pkey -in collector.pem -pubout -out collector.pub`;
   const workloadEnv = producer ? "" : "\n  -e SPIRAL_WORKLOAD_ID=<allowed Workload ID> \\";

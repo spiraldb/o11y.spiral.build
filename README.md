@@ -75,7 +75,7 @@ Project. Trace-ID and service/time searches return bounded committed spans, incl
 limits and missing-parent relationships. Native predicates precede result limits; no indexed
 lookup latency or physical scan-cost guarantee is claimed. The app's Collector setup uses
 stock Contrib 0.165.0 and its JWT bearer grant to obtain and renew a Workload token for
-the application origin, with independent per-sink Workload grants. The [historical trace publication proof](docs/traces-runtime-qualification.md)
+the Spiral-assigned app audience, with independent per-sink Workload grants. The [historical trace publication proof](docs/traces-runtime-qualification.md)
 records renewal with the earlier token-file fixture and independent SDK reads of new exports
 after the original credential expired.
 
