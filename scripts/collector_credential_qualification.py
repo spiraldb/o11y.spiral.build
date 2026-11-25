@@ -74,8 +74,8 @@ def prepare_keys(state: Path) -> None:
 def start(state: Path, token: str) -> None:
     labels = {OWNER: token}
     environment = {
-        "SPIRAL_AUTH_TOKEN_URL": "https://127.0.0.1:4319/oauth/token",
-        "O11Y_APP_AUDIENCE": "https://127.0.0.1:4319",
+        "SPIRAL_AUTH_URL": "https://127.0.0.1:4319/issuer",
+        "O11Y_APP_AUDIENCE": "https://api.example/apps/client_SYNTHETIC",
         "O11Y_SINK_ENDPOINT": "https://127.0.0.1:4319/sinks/00000000-0000-4000-8000-000000000001",
         "SPIRAL_WORKLOAD_ID": "work_SYNTHETIC",
         "SPIRAL_WORKLOAD_KEY_ID": "synthetic",

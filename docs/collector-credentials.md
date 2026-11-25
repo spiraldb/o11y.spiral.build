@@ -29,8 +29,9 @@ for key creation and public key registration.
    to use. Copy the configuration again after enabling another signal.
 
 The generated exporter uses `oauth2client/spiral`. The assertion names the Workload ID
-as issuer and subject and names Spiral's authorization server token endpoint as its audience
-(`https://auth.spiraldb.com/oauth/token` for the hosted service). The extension sends a
+as issuer and subject and names Spiral's authorization server issuer as its audience
+(`https://auth.spiraldb.com` for the hosted service). The token request still goes to
+`https://auth.spiraldb.com/oauth/token`. The extension sends a
 fresh assertion ID on each exchange. The separate `endpoint_params.resource` names the
 app's assigned audience. The resulting Spiral access token has that URL as its sole audience.
 The exporter endpoint still names the sink, and the app checks its allowed Workloads.
@@ -52,11 +53,18 @@ port only on the intended host interface. Use the [persistent queue reference](.
 when you need an exporter queue and restart tolerance.
 
 For a logs-only deployment outside the UI, use the [stock Collector example](../deploy/collector/workload-token.yaml).
-Set `SPIRAL_AUTH_TOKEN_URL` to your authorization server's token endpoint, `O11Y_SINK_ENDPOINT`
+Set `SPIRAL_AUTH_URL` to your authorization server's issuer identifier without a trailing slash
+(`https://auth.spiraldb.com` for the hosted service), `O11Y_SINK_ENDPOINT`
 to the exact HTTPS sink URL, `O11Y_APP_AUDIENCE` to the app's assigned audience,
 and `SPIRAL_WORKLOAD_ID` and `SPIRAL_WORKLOAD_KEY_ID` to the
 registered producer and key. The Collector reads the private PEM from the same path as the
 generated configuration.
+
+To update an existing Collector, keep its Workload ID, registered key and sink endpoint.
+Set `audience` to the issuer identifier and `endpoint_params.resource` to the assigned app
+audience; `token_url` still ends in `/oauth/token`. When using the example file, replace
+`SPIRAL_AUTH_TOKEN_URL` with `SPIRAL_AUTH_URL` set to the issuer. Verify an exported record
+and a token renewal before retiring the previous configuration. No new Workload is required.
 
 ## Qualification
 

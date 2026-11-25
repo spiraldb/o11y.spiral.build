@@ -17,7 +17,8 @@ from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
 STATE = Path("/state")
-TOKEN_URL = os.environ["SPIRAL_AUTH_TOKEN_URL"]
+AUTH_URL = os.environ["SPIRAL_AUTH_URL"]
+TOKEN_URL = f"{AUTH_URL}/oauth/token"
 SINK_URL = os.environ["O11Y_SINK_ENDPOINT"]
 APP_AUDIENCE = os.environ["O11Y_APP_AUDIENCE"]
 WORKLOAD = os.environ["SPIRAL_WORKLOAD_ID"]
@@ -43,7 +44,7 @@ def verify_grant(payload: bytes) -> str:
     attributes = json.loads(decode_segment(claims))
     assert (protected["alg"], protected["kid"]) == ("RS256", KEY_ID)
     assert attributes["iss"] == attributes["sub"] == WORKLOAD
-    assert attributes["aud"] == TOKEN_URL
+    assert attributes["aud"] == AUTH_URL
     assert attributes["iat"] <= time.time() < attributes["exp"]
     assert isinstance(attributes["jti"], str) and attributes["jti"]
 
