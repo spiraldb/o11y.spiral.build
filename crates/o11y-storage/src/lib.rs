@@ -7,6 +7,7 @@
 mod append_schema;
 mod expression;
 use append_schema::align_append;
+pub use append_schema::input_schema;
 use tracing::Instrument as _;
 
 mod metrics;
@@ -164,8 +165,7 @@ impl IngestTable {
                 if table.identity().resource_id != self.id.0 {
                     return Err(StorageError::NotFound);
                 }
-                let schema = table
-                    .schema()
+                let schema = input_schema(&table)
                     .instrument(tracing::info_span!(target: "o11y::self_trace", "o11y.logs.schema"))
                     .await
                     .map_err(storage_error)?;
@@ -363,8 +363,7 @@ impl SpiralLogsWriter {
             return self.ingest_batch(ingest, writes, batch).await;
         }
         let (head, table) = self.resolve().await?;
-        let target_schema = table
-            .schema()
+        let target_schema = input_schema(&table)
             .instrument(tracing::info_span!(target: "o11y::self_trace", "o11y.logs.schema"))
             .await
             .map_err(storage_error)?;

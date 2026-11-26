@@ -253,6 +253,7 @@ async fn adding_another_signal_does_not_make_a_prior_enable_retry_exact() {
                 project_id: PROJECT.into(),
                 root_uri: "s3://fixture/root".into(),
                 seq_no: 1_u64.into(),
+                state: None,
             }),
         )
         .with_priority(1)

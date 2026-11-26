@@ -11,7 +11,7 @@ use o11y_model::{
     validate_resource_string_promotions,
 };
 use o11y_state::NamedSink;
-use o11y_storage::{resource_string_column, validate_log_resource_columns};
+use o11y_storage::{input_schema, resource_string_column, validate_log_resource_columns};
 use spiral::arrow_schema::DataType;
 use spiral::{SchemaChange, Table};
 use spiral_contract::auth::AuthHeader;
@@ -54,7 +54,7 @@ impl ControlPlane {
                 .into_iter()
                 .find(|table| table.identity().resource_id == destination.table_id.0)
                 .ok_or_else(not_found)?;
-            let schema = table.schema().await.map_err(sdk_error)?;
+            let schema = input_schema(&table).await.map_err(sdk_error)?;
             validate_log_resource_columns(&schema, &named.log_resource_columns)
                 .map_err(|_| unavailable())?;
             Ok(response(&named, &table))
@@ -103,7 +103,7 @@ impl ControlPlane {
                 return Err(not_found());
             }
             // Even matching retries require current write authority before exposing state.
-            let schema = table.schema().await.map_err(sdk_error)?;
+            let schema = input_schema(&table).await.map_err(sdk_error)?;
             validate_log_resource_columns(&schema, &named.log_resource_columns)
                 .map_err(|_| unavailable())?;
             if let Some(existing) = named
@@ -146,7 +146,7 @@ impl ControlPlane {
                     }])
                     .await
                     .map_err(sdk_error)?;
-                let schema = next.schema().await.map_err(sdk_error)?;
+                let schema = input_schema(&next).await.map_err(sdk_error)?;
                 validate_log_resource_columns(&schema, &columns).map_err(|_| unavailable())?;
                 let mut commit = head.commit();
                 commit.update_table(&next).map_err(|_| unavailable())?;

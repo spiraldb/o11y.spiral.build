@@ -245,7 +245,7 @@ impl DelegatedAuthenticator {
         }
         let discovered = client
             .applications()
-            .get_user_installation()
+            .get_delegated_installation()
             .await
             .map_err(call_error)?;
         let configuration_url = discovered

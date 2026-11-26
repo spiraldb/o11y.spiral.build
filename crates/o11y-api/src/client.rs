@@ -5,13 +5,12 @@ use crate::http::default_http_client;
 use crate::objects::*;
 use reqwest::Url;
 use reqwest_middleware::ClientWithMiddleware;
-use spiral_contract::error::ErrorEnvelope;
 
 use crate::service::O11yApi;
 use async_trait::async_trait;
 use futures::{Stream, TryStreamExt, stream};
 use spiral_contract::auth::AuthHeader;
-use spiral_contract::call::{CallError, ServiceFailure};
+use spiral_contract::call::{CallError, decode_error_response};
 /// HTTP client for the o11y service.
 #[derive(Clone)]
 pub struct O11yClient {
@@ -1068,27 +1067,7 @@ impl O11yClient {
             .map_err(CallError::transport)?;
         let status = response.status();
         if !status.is_success() {
-            let status = status.as_u16();
-            let content_type = response
-                .headers()
-                .get("content-type")
-                .and_then(|value| value.to_str().ok())
-                .map(str::to_owned);
-            let (bytes, truncated) =
-                bounded_error_body::<O11yError>(response, 64 * 1024, status, content_type.clone())
-                    .await?;
-            if truncated {
-                return Err(CallError::unknown_remote(status, content_type, bytes, true));
-            }
-            return match serde_json::from_slice::<ErrorEnvelope>(&bytes) {
-                Ok(envelope) => Err(CallError::Service(ServiceFailure::remote(status, envelope))),
-                Err(_) => Err(CallError::unknown_remote(
-                    status,
-                    content_type,
-                    bytes,
-                    false,
-                )),
-            };
+            return Err(decode_error_response(response).await);
         }
         if !media_matches(&response, expected_media) {
             return Err(CallError::protocol_response(
@@ -1131,28 +1110,6 @@ async fn bounded_body(
     Ok(result)
 }
 
-async fn bounded_error_body<E>(
-    mut response: reqwest::Response,
-    limit: usize,
-    status: u16,
-    content_type: Option<String>,
-) -> Result<(Vec<u8>, bool), CallError<E>> {
-    let mut result = Vec::new();
-    loop {
-        let chunk = response.chunk().await.map_err(|error| {
-            CallError::unreadable_remote(status, content_type.clone(), result.clone(), error)
-        })?;
-        let Some(chunk) = chunk else {
-            return Ok((result, false));
-        };
-        let remaining = limit.saturating_sub(result.len());
-        if chunk.len() > remaining {
-            result.extend_from_slice(&chunk[..remaining]);
-            return Ok((result, true));
-        }
-        result.extend_from_slice(&chunk);
-    }
-}
 #[async_trait]
 impl O11yApi for O11yClient {
     async fn configure_log_resource_column(
