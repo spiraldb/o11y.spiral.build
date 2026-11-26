@@ -3,12 +3,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use o11y_model::{ResourceStringPromotion, logs_processor_revision};
+use spiral::TableSchema;
 use spiral::api::catalog::objects::{
     CatalogError, OperationReceipt, Publication, PublishOperationRequest, PublishOperationResponse,
 };
 use spiral::api::scandal::objects::{
-    ArrowSchema, FinalizeWriteRequest, PlanScanRequest, PreparedWriteReceipt, ScanInfo, ScanPlan,
-    SchemaChange as WireSchemaChange, WriteBase,
+    ArrowIpcSchema, ArrowSchema, DescribeTableRequest, FinalizeWriteRequest, PlanScanRequest,
+    PreparedWriteReceipt, ScanInfo, ScanPlan, SchemaChange as WireSchemaChange, StoredColumn,
+    TableColumn, TableDescription, WriteBase,
 };
 use spiral::api::tables::objects::{
     CreateVersionResponse, SecretToken, SignedAccess, StorageAccess, StorageBinding, StorageMode,
@@ -33,6 +35,31 @@ fn column_schema() -> SchemaRef {
         true,
     )));
     Arc::new(Schema::new(fields))
+}
+/// ScanDAL's description of a Table with `schema`: every stored field carries a host field ID.
+/// IDs follow field position, so a version that appends a column keeps its earlier IDs.
+fn description(schema: &Schema) -> TableDescription {
+    let ids: Vec<String> = (1..=schema.fields().len())
+        .map(|id| Uuid::from_u128(id as u128).to_string())
+        .collect();
+    let fields: Vec<Field> = schema
+        .fields()
+        .iter()
+        .zip(&ids)
+        .map(|(field, id)| {
+            let mut metadata = field.metadata().clone();
+            metadata.insert(TableSchema::FIELD_ID_METADATA_KEY.into(), id.clone());
+            field.as_ref().clone().with_metadata(metadata)
+        })
+        .collect();
+    let described = Schema::new_with_metadata(fields, schema.metadata().clone());
+    TableDescription {
+        schema: ArrowIpcSchema::from_schema(&described).unwrap(),
+        columns: ids
+            .into_iter()
+            .map(|id| (id, TableColumn::Stored(StoredColumn {})))
+            .collect(),
+    }
 }
 async fn schemas(fixture: &Fixture, original: SchemaRef, next: Option<(Uuid, SchemaRef)>) {
     // The public SDK narrows the same caller into a ScanDAL capability. This is not an
@@ -62,6 +89,23 @@ async fn schemas(fixture: &Fixture, original: SchemaRef, next: Option<(Uuid, Sch
                 direct_read: None,
             }),
         }))
+        .mount(&fixture.platform)
+        .await;
+    let described = (Arc::clone(&original), next.clone());
+    Mock::given(method("POST"))
+        .and(path("/tables/describe"))
+        .respond_with(move |request: &MockRequest| {
+            let request: DescribeTableRequest = serde_json::from_slice(&request.body).unwrap();
+            let (original, next) = &described;
+            let schema = if request.table.version_id == base {
+                original
+            } else {
+                let (version, schema) = next.as_ref().expect("unexpected version description");
+                assert_eq!(request.table.version_id, *version);
+                schema
+            };
+            ResponseTemplate::new(200).set_body_json(description(schema))
+        })
         .mount(&fixture.platform)
         .await;
     Mock::given(method("POST"))
@@ -116,6 +160,7 @@ async fn schema_publication(fixture: &Fixture, next: Uuid, publish_ok: bool) {
                 project_id: PROJECT.into(),
                 root_uri: "s3://fixture/root".into(),
                 seq_no: 2_u64.into(),
+                state: None,
             }),
         )
         .mount(&fixture.platform)
@@ -420,7 +465,7 @@ async fn column_requests_conceal_missing_foreign_readable_but_not_writable_resou
             .await
             .unwrap()
             .iter()
-            .all(|r| r.url.path() != "/scans/plan")
+            .all(|r| !matches!(r.url.path(), "/scans/plan" | "/tables/describe"))
     );
 }
 

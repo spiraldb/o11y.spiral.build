@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use arrow_array::{RecordBatch, new_null_array};
 use arrow_schema::{DataType, Field, SchemaRef};
-use spiral::Table;
+use spiral::{Error as SdkError, Table};
 
 use crate::{StorageError, storage_error};
 
@@ -14,12 +14,22 @@ const MAX_DEPTH: usize = 8;
 const MAX_SCHEMA_BYTES: usize = 64 * 1024;
 const MAX_NULL_BYTES: usize = 16 * 1024 * 1024;
 
+/// The stored columns this exact immutable handle accepts as write input. Unlike
+/// [`Table::schema`], it carries no host field identities, which input batches never have.
+#[expect(
+    clippy::result_large_err,
+    reason = "returns the SDK error unchanged so each caller keeps its own status mapping"
+)]
+pub async fn input_schema(table: &Table) -> Result<SchemaRef, SdkError> {
+    table.schema_definition().await?.input_schema()
+}
+
 /// Resolve the schema of this exact immutable handle, without reopening its branch.
 pub(crate) async fn align_append(
     table: &Table,
     batch: RecordBatch,
 ) -> Result<RecordBatch, StorageError> {
-    let target = table.schema().await.map_err(storage_error)?;
+    let target = input_schema(table).await.map_err(storage_error)?;
     align_batch(batch, target)
 }
 

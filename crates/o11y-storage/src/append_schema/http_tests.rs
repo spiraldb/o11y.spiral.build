@@ -15,14 +15,14 @@ use spiral::api::catalog::objects::{
     ResourceServiceId, ResourceState, VersionId,
 };
 use spiral::api::scandal::objects::{
-    AppendedFragments, ArrowSchema, FragmentReceipt, PlanScanRequest, PreparedWriteReceipt,
-    ScanInfo, ScanPlan, ScandalError,
+    AppendedFragments, ArrowIpcSchema, DescribeTableRequest, FragmentReceipt, PreparedWriteReceipt,
+    ScandalError, StoredColumn, TableColumn, TableDescription,
 };
 use spiral::api::tables::objects::{
     CreateVersionResponse, ReadVersionResponse, SecretToken, SignedAccess, StorageAccess,
     StorageBinding, StorageMode,
 };
-use spiral::{Client, RemoteScandal};
+use spiral::{Client, RemoteScandal, TableSchema};
 use uuid::Uuid;
 use wiremock::{
     Mock, MockServer, ResponseTemplate,
@@ -35,6 +35,32 @@ use crate::{
 };
 
 const PROJECT: &str = "project_append_fixture";
+
+/// ScanDAL's description of a Table with `schema`: every stored field carries a host field ID.
+fn description(schema: &Schema) -> TableDescription {
+    let ids: Vec<String> = (1..=schema.fields().len())
+        .map(|id| Uuid::from_u128(id as u128).to_string())
+        .collect();
+    let fields: Vec<Field> = schema
+        .fields()
+        .iter()
+        .zip(&ids)
+        .map(|(field, id)| {
+            let mut metadata = field.metadata().clone();
+            metadata.insert(TableSchema::FIELD_ID_METADATA_KEY.into(), id.clone());
+            field.as_ref().clone().with_metadata(metadata)
+        })
+        .collect();
+    let described = Schema::new_with_metadata(fields, schema.metadata().clone());
+    TableDescription {
+        schema: ArrowIpcSchema::from_schema(&described).unwrap(),
+        columns: ids
+            .into_iter()
+            .map(|id| (id, TableColumn::Stored(StoredColumn {})))
+            .collect(),
+    }
+}
+
 struct Fixture {
     server: MockServer,
     client: Client,
@@ -109,6 +135,7 @@ impl Fixture {
                     project_id: PROJECT.into(),
                     root_uri: "spfsu://fixture/".into(),
                     seq_no: 1_u64.into(),
+                    state: None,
                 }),
             )
             .mount(&server)
@@ -127,21 +154,9 @@ impl Fixture {
             }))
             .mount(&server)
             .await;
-        let plan = ResponseTemplate::new(schema_status);
-        let plan = if schema_status == 200 {
-            plan.set_body_json(ScanPlan {
-                scan_id: None,
-                info: ScanInfo {
-                    filter_clauses: vec![],
-                    final_schema: None,
-                    schema: ArrowSchema::from_schema(&target).unwrap(),
-                    source_fields: None,
-                    statistics: None,
-                    write_layout: None,
-                },
-                metrics: None,
-                splits: vec![],
-            })
+        let describe = ResponseTemplate::new(schema_status);
+        let describe = if schema_status == 200 {
+            describe.set_body_json(description(&target))
         } else {
             let error = match schema_status {
                 401 => ScandalError::Unauthenticated {
@@ -161,11 +176,11 @@ impl Fixture {
                     message: "fixture".into(),
                 },
             };
-            plan.set_body_json(error.envelope(Uuid::new_v4().to_string()))
+            describe.set_body_json(error.envelope(Uuid::new_v4().to_string()))
         };
         Mock::given(method("POST"))
-            .and(path("/scans/plan"))
-            .respond_with(plan)
+            .and(path("/tables/describe"))
+            .respond_with(describe)
             .mount(&server)
             .await;
         Mock::given(method("POST"))
@@ -374,10 +389,11 @@ async fn each_writer_fetches_exact_schema_before_one_append_and_commit() {
         let requests = fixture.server.received_requests().await.unwrap();
         let schema = requests
             .iter()
-            .position(|r| r.url.path() == "/scans/plan")
+            .position(|r| r.url.path() == "/tables/describe")
             .unwrap();
-        let planned: PlanScanRequest = serde_json::from_slice(&requests[schema].body).unwrap();
-        assert_eq!(planned.scan.table.version_id, fixture.version);
+        let described: DescribeTableRequest =
+            serde_json::from_slice(&requests[schema].body).unwrap();
+        assert_eq!(described.table.version_id, fixture.version);
         let append = requests
             .iter()
             .position(|r| r.url.path() == "/writes/append")
@@ -390,7 +406,7 @@ async fn each_writer_fetches_exact_schema_before_one_append_and_commit() {
         assert_eq!(
             requests
                 .iter()
-                .filter(|r| r.url.path() == "/scans/plan")
+                .filter(|r| r.url.path() == "/tables/describe")
                 .count(),
             1
         );
@@ -437,7 +453,7 @@ async fn schema_fetch_denial_or_failure_and_incompatible_schema_never_append_or_
             );
             let requests = fixture.server.received_requests().await.unwrap();
             assert!(
-                requests.iter().any(|r| r.url.path() == "/scans/plan"),
+                requests.iter().any(|r| r.url.path() == "/tables/describe"),
                 "paths: {:?}",
                 requests.iter().map(|r| r.url.path()).collect::<Vec<_>>()
             );
@@ -478,7 +494,7 @@ async fn temporary_schema_failure_exhausts_public_sdk_retry_without_writing() {
         Err(StorageError::Unavailable)
     );
     let requests = fixture.server.received_requests().await.unwrap();
-    assert!(requests.iter().any(|r| r.url.path() == "/scans/plan"));
+    assert!(requests.iter().any(|r| r.url.path() == "/tables/describe"));
     assert!(
         !requests.iter().any(|r| r.url.path().starts_with("/writes/")
             || r.url.path().ends_with("/operations/publish"))
@@ -527,7 +543,7 @@ async fn grouped_logs_with_configured_promotion_use_one_append_and_catalog_publi
     assert_eq!(
         requests
             .iter()
-            .filter(|r| r.url.path() == "/scans/plan")
+            .filter(|r| r.url.path() == "/tables/describe")
             .count(),
         1
     );
@@ -648,7 +664,7 @@ async fn main_table_ingest_holds_table_and_schema_and_resolves_again_after_a_fai
         let requests = fixture.server.received_requests().await.unwrap();
         // The Table and its schema are resolved on the first write and again after the failure.
         // Branch reads are not counted: the SDK's background fold request also reads `main`.
-        for resolution in ["/namespace/resolve", "/scans/plan"] {
+        for resolution in ["/namespace/resolve", "/tables/describe"] {
             assert_eq!(
                 requests
                     .iter()
@@ -708,7 +724,7 @@ async fn all_signals_accept_segments_without_catalog_publication() {
             );
         }
         let requests = fixture.server.received_requests().await.unwrap();
-        for resolution in ["/namespace/resolve", "/scans/plan"] {
+        for resolution in ["/namespace/resolve", "/tables/describe"] {
             assert_eq!(
                 requests
                     .iter()

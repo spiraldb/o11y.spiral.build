@@ -46,6 +46,7 @@ fn version_metadata() -> ReadVersionResponse {
         project_id: PROJECT.into(),
         root_uri: "s3://fixture/root".into(),
         seq_no: 1_u64.into(),
+        state: None,
     }
 }
 
@@ -199,6 +200,7 @@ async fn log_otlp_reads_only_the_requested_row_in_a_retained_catalog_snapshot() 
         },
         metrics: None,
         splits: vec![PlannedSplit {
+            column_bounds: None,
             estimated_bytes: None,
             estimated_rows: Some(1_u64.into()),
             fragment_id: None,
