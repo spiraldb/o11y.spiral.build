@@ -15,7 +15,7 @@ RUN python3 -c 'import json,pathlib; expected=json.load(open("toolchains/spiral-
 ENV CARGO_UNSTABLE_BINDEPS=true
 RUN cargo build --locked --release -p o11y --bin o11y
 
-FROM golang:1.27.4-trixie@sha256:b54b2639de8c1bfe538ec5ffc45f29b1932235ac5f6d63c059853646677112d9 AS prometheus-build
+FROM golang:1.27.4-trixie@sha256:430985542100b871e108ccc00e8dcc5eef08ca14ee5825e98ebf563d8ffec4ee AS prometheus-build
 WORKDIR /build
 ENV CGO_ENABLED=0 GOTOOLCHAIN=local
 COPY adapters/prometheus/go.mod adapters/prometheus/go.sum ./
@@ -31,7 +31,7 @@ FROM scratch AS binaries
 COPY --from=build /build/target/release/o11y /o11y
 COPY --from=prometheus-build /o11y-prometheus /o11y-prometheus
 
-FROM debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2 AS runtime
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS runtime
 RUN apt-get update && apt-get install --no-install-recommends -y ca-certificates libgcc-s1 libstdc++6 \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=binaries /o11y /usr/local/bin/o11y
