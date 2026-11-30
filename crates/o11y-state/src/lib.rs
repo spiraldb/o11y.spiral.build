@@ -3,6 +3,7 @@
 //! Callers must check current delegated user ∩ installation authority for human reads and
 //! writes, and resolve Table ownership/grants through the public SDK before writing.
 //! All immutable revisions are retained indefinitely; lifecycle changes never delete Tables.
+mod browser_sessions;
 mod codec;
 mod directory;
 mod rules;
@@ -12,6 +13,7 @@ mod session;
 #[path = "../tests/support/database.rs"]
 mod test_database;
 
+pub use browser_sessions::{BrowserSessionHandle, BrowserSessionStore, RefreshClaim};
 pub use directory::PostgresSinkDirectory;
 pub use rules::{PostgresRuleDirectory, PostgresRuleStore, RuleClaim, RuleStatus};
 
@@ -125,6 +127,7 @@ const MIGRATIONS: &[(i32, &str)] = &[
         include_str!("../migrations/003_log_resource_columns_codec.sql"),
     ),
     (4, include_str!("../migrations/004_alert_rules.sql")),
+    (5, include_str!("../migrations/005_browser_sessions.sql")),
 ];
 
 fn database_error(error: tokio_postgres::Error) -> DomainError {

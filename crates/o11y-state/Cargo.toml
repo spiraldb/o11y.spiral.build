@@ -13,6 +13,8 @@ deadpool-postgres.workspace = true
 o11y-rules = { path = "../o11y-rules" }
 futures.workspace = true
 o11y-model = { path = "../o11y-model" }
+ring = "0.17"
+secrecy = "0.10"
 serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.10"
