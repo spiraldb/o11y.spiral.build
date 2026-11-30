@@ -31,6 +31,14 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+it("does not discover an issuer when the host owns the cookie session", async () => {
+  const transport = vi.fn<typeof fetch>();
+  const auth = new CookieAuth("client_test", transport, origin);
+  opened.push(auth);
+  await Promise.resolve();
+  expect(transport).not.toHaveBeenCalled();
+});
+
 it("restores the sealed session and sends only the tab binding through both generated clients", async () => {
   const calls = vi.fn<typeof fetch>(async (input, init) => {
     const path = new URL(String(input)).pathname;

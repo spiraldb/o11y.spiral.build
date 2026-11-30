@@ -41,6 +41,9 @@ export class CookieAuth extends BrowserAuth {
     // its persistence and redirect flow. All application auth operations are overridden.
     super({
       clientId,
+      // OAuth belongs to the same-origin host; the base class must not discover
+      // an issuer or start a second browser authentication flow.
+      authUrl: origin,
       storage: "memory",
       redirectUri: `${origin}/oauth/callback`,
       scopes: ["openid"],
