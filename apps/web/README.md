@@ -79,10 +79,12 @@ Vite listens on `http://127.0.0.1:5183` and forwards backend requests to `O11Y_A
 The Rust backend handles the OAuth callback and returns the user to the requested workspace.
 The browser sends same-origin session cookies for generated app and platform requests. `SpiralProvider`
 and its public hooks supply auth, profile, installation and authorized Project choices.
-Organization membership enumeration is first-party only, so Change Organization
-returns to Spiral's supported consent/sign-in flow rather than inventing a membership
-API. Installation setup links come from the verified API response. Returning from
-Studio does not approve access locally: Recheck access fetches the actual grant again.
+**Change Organization** opens Spiral's hosted Organization chooser and returns to the
+workspace home after selection. Spiral checks the selected Organization's access and
+reuses consent when the saved grant covers the requested resource and scopes. When
+review is required, Spiral shows the applicable consent or installation flow.
+Installation setup links come from the verified API response. **Recheck access**
+fetches the current grant after you return from Studio.
 
 Account/Organization changes retire the public SDK query scope, abort old reads and
 clear their cache; private screens remount for the new scope. A completed old request

@@ -135,7 +135,7 @@ function ConnectedApp({
   const changeOrganization = () => {
     setActionError(undefined);
     void auth
-      .signIn({ prompt: "consent", returnTo: "/" })
+      .signIn({ selectOrganization: true, returnTo: "/" })
       .catch(() => setActionError("Could not open Spiral sign-in. Try again."));
   };
   const signOut = () => {

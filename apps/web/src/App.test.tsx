@@ -23,6 +23,7 @@ import {
   openSinkView,
   platformResponse,
   resetRuntimeFixtures,
+  row,
   sink,
   show,
   signedIn,
@@ -141,6 +142,53 @@ describe("browser-authenticated application", () => {
     });
     expect(screen.queryByRole("link", { name: "Configure access" })).toBeNull();
     expect(screen.getByRole("button", { name: /Sign in with Spiral/ })).toBeTruthy();
+  });
+
+  it("discards a previous Organization's in-flight logs after switching", async () => {
+    let resolveLogs!: (response: Response) => void;
+    const pendingLogs = new Promise<Response>((resolve) => {
+      resolveLogs = resolve;
+    });
+    let logsSignal: AbortSignal | null | undefined;
+    let switched = false;
+    const f = fixture(signedIn, async (input, init) => {
+      const path = new URL(String(input)).pathname;
+      if (path === "/api/apps/user/installation" && switched) {
+        return Response.json({ installation: null });
+      }
+      if (path === "/api/sinks/list") return Response.json({ sinks: [sink] });
+      if (path === `/api/sinks/${sink.id}`) return Response.json(sink);
+      if (path.endsWith("/logs/search")) {
+        logsSignal = init?.signal;
+        return pendingLogs;
+      }
+      return platformResponse(input);
+    });
+    show(f.runtime);
+    await screen.findByRole("heading", { name: "Explore logs" });
+    await waitFor(() => expect(logsSignal?.aborted).toBe(false));
+
+    switched = true;
+    act(() => {
+      f.emit({
+        status: "signed-in",
+        userId: "user_one",
+        organizationId: "org_two",
+        expiresAt: Date.now() + 300_000,
+      });
+    });
+    await screen.findByRole("heading", { name: "Install Observability" });
+    expect(logsSignal?.aborted).toBe(true);
+
+    await act(async () => {
+      resolveLogs(Response.json(logResponse([row("Previous Organization log")])));
+      await pendingLogs;
+    });
+    expect(screen.queryByText("Previous Organization log")).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Explore logs" })).toBeNull();
+    expect(
+      screen.getByRole("heading", { name: "Install Observability" }),
+    ).toBeTruthy();
   });
 
   it("shows installation failures without inventing setup or tenant data", async () => {
