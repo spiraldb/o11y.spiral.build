@@ -4,7 +4,7 @@ import { BrowserRouter } from "react-router";
 import { afterEach, expect, it } from "vitest";
 
 import { App } from "./App.tsx";
-import { AppearanceTheme } from "./appearance.tsx";
+import { AppTheme } from "@spiraldb/appkit";
 import {
   fixture,
   logResponse,
@@ -31,11 +31,11 @@ async function withSink(input: RequestInfo | URL) {
 function showConsole() {
   const f = fixture(signedIn, withSink);
   return render(
-    <AppearanceTheme density="compact">
+    <AppTheme storageKey="o11y.appearance" appearance="dark" density="compact">
       <BrowserRouter>
         <App runtime={f.runtime} />
       </BrowserRouter>
-    </AppearanceTheme>,
+    </AppTheme>,
   );
 }
 
@@ -43,7 +43,7 @@ it("keeps the viewer's theme choice for the next visit", async () => {
   const { container, unmount } = showConsole();
   await screen.findByRole("heading", { name: "Explore logs" });
   const theme = () =>
-    container.querySelector(".app-theme")?.getAttribute("data-appearance");
+    container.querySelector(".sp-app-theme")?.getAttribute("data-appearance");
   expect(theme()).toBe("dark");
   fireEvent.click(
     within(await openAccountMenu()).getByRole("menuitemradio", { name: "Light" }),
@@ -54,23 +54,23 @@ it("keeps the viewer's theme choice for the next visit", async () => {
 
   showConsole();
   await screen.findByRole("heading", { name: "Explore logs" });
-  expect(document.querySelector(".app-theme")?.getAttribute("data-appearance"))
+  expect(document.querySelector(".sp-app-theme")?.getAttribute("data-appearance"))
     .toBe("light");
 });
 
 it("lets a signed-out visitor pick the theme the console will open with", () => {
   render(
-    <AppearanceTheme>
+    <AppTheme storageKey="o11y.appearance" appearance="dark">
       <BrowserRouter>
         <App configurationError="Sign-in is not configured for this deployment." />
       </BrowserRouter>
-    </AppearanceTheme>,
+    </AppTheme>,
   );
-  const themes = within(screen.getByRole("radiogroup", { name: "Theme" }));
-  fireEvent.click(themes.getByRole("radio", { name: "Light" }));
-  expect(themes.getByRole("radio", { name: "Light" }).getAttribute("aria-checked"))
+  const themes = within(screen.getByRole("group", { name: "Theme" }));
+  fireEvent.click(themes.getByRole("button", { name: "Light" }));
+  expect(themes.getByRole("button", { name: "Light" }).getAttribute("aria-pressed"))
     .toBe("true");
-  expect(document.querySelector(".app-theme")?.getAttribute("data-appearance"))
+  expect(document.querySelector(".sp-app-theme")?.getAttribute("data-appearance"))
     .toBe("light");
   expect(localStorage.getItem("o11y.appearance")).toBe("light");
 });
@@ -79,13 +79,13 @@ it("collapses the sidebar with [ except while typing, and remembers it", async (
   const { container, unmount } = showConsole();
   await screen.findByRole("heading", { name: "Explore logs" });
   const mode = () =>
-    container.querySelector(".console")?.getAttribute("data-sidebar");
-  expect(mode()).toBe("open");
+    container.querySelector(".sp-app-shell")?.getAttribute("data-layout");
+  expect(mode()).toBe("full");
 
   fireEvent.keyDown(screen.getByRole("textbox", { name: "Body contains" }), {
     key: "[",
   });
-  expect(mode()).toBe("open");
+  expect(mode()).toBe("full");
 
   fireEvent.keyDown(document.body, { key: "[" });
   expect(mode()).toBe("rail");
@@ -96,8 +96,8 @@ it("collapses the sidebar with [ except while typing, and remembers it", async (
 
   const again = showConsole();
   await screen.findByRole("heading", { name: "Explore logs" });
-  expect(again.container.querySelector(".console")?.getAttribute("data-sidebar"))
+  expect(again.container.querySelector(".sp-app-shell")?.getAttribute("data-layout"))
     .toBe("rail");
   fireEvent.click(screen.getByRole("button", { name: "Expand sidebar" }));
-  expect(localStorage.getItem("o11y.sidebar")).toBe("open");
+  expect(localStorage.getItem("o11y.sidebar")).toBe("full");
 });

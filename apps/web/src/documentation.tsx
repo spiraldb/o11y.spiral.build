@@ -1,23 +1,32 @@
-import type { ReactNode } from "react";
+import { AppShell, Page, ThemeSwitch } from "@spiraldb/appkit";
 
 const source = "https://github.com/spiraldb/o11y.spiral.build";
 const branch = `${source}/blob/feat/installed-observability`;
 
-export function Documentation({ brand }: { brand: ReactNode }) {
+/** The public user guide: appkit's top bar with the way back to the app, and one document page. */
+export function Documentation() {
   return (
-    <div className="application documentation-page">
-      <header className="masthead documentation-header">
-        {brand}
-        <a href="/">Back to app</a>
-      </header>
-      <main className="documentation-content">
-        <h1>Collect and explore your telemetry</h1>
-        <p>
-          Send logs, traces and metrics through a stock OpenTelemetry Collector
-          into your Spiral Organization. A named sink keeps the destinations and
-          allowed producers together, so you can return to the same telemetry
-          without configuring each search from scratch.
-        </p>
+    <AppShell
+      product="Observability"
+      actions={
+        <>
+          <a className="documentation-back" href="/">Back to app</a>
+          <ThemeSwitch />
+        </>
+      }
+    >
+      <Page
+        className="documentation-content"
+        title="Collect and explore your telemetry"
+        description={
+          <p>
+            Send logs, traces and metrics through a stock OpenTelemetry Collector
+            into your Spiral Organization. A named sink keeps the destinations and
+            allowed producers together, so you can return to the same telemetry
+            without configuring each search from scratch.
+          </p>
+        }
+      >
         <nav className="documentation-nav" aria-label="User guide">
           <a href="#connect">Connect your Organization</a>
           <a href="#sink">Create a sink</a>
@@ -292,11 +301,11 @@ export function Documentation({ brand }: { brand: ReactNode }) {
             configuration</a>.
           </p>
         </section>
-      </main>
-      <footer className="documentation-footer">
-        <a href="/">Back to app</a>
-        <a href="https://opentelemetry.io/docs/collector/">OpenTelemetry Collector documentation</a>
-      </footer>
-    </div>
+        <footer className="documentation-footer">
+          <a href="/">Back to app</a>
+          <a href="https://opentelemetry.io/docs/collector/">OpenTelemetry Collector documentation</a>
+        </footer>
+      </Page>
+    </AppShell>
   );
 }

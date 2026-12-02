@@ -1,12 +1,3 @@
-:root {
-  font-synthesis: none;
-  text-rendering: optimizeLegibility;
-  -webkit-font-smoothing: antialiased;
-}
-
-* {
-  box-sizing: border-box;
-}
 /* Severity colours readable as text and as marks in either theme. */
 .sp-theme {
   --log-error: #c42b2e;
@@ -23,99 +14,72 @@
   --log-ok: #17b65a;
 }
 body {
-  margin: 0;
   min-width: 320px;
 }
-a {
-  color: inherit;
-  text-decoration: none;
-}
-.application {
-  min-height: 100vh;
-  display: flex;
-  flex-direction: column;
-}
-.masthead {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 20px;
-  padding: 26px 44px;
-  border-bottom: 1px solid var(--sp-line);
-}
-.brand {
-  display: inline-flex;
-  border-radius: var(--sp-radius);
-}
-main {
-  width: min(100%, 1020px);
-  padding: 104px 44px 80px;
-  margin: 0 auto;
-  flex: 1;
-}
-h1 {
-  color: var(--sp-ink);
-  font-family: var(--sp-font-display);
-  font-size: clamp(42px, 6vw, 66px);
-  line-height: 1.08;
-  font-weight: 500;
-  letter-spacing: -0.045em;
-  margin: 26px 0;
-}
-h2 {
-  color: var(--sp-ink);
-  margin: 0 0 10px;
-  font-size: var(--sp-text-heading);
-  font-weight: 600;
-}
-footer {
-  padding: 22px 44px;
-  border-top: 1px solid var(--sp-line);
-  font-size: var(--sp-text-caption);
-  color: var(--sp-ink-muted);
-}
 
-@media (max-width: 640px) {
-  .masthead {
-    padding: 16px;
-    flex-wrap: wrap;
+/*
+ * The app's element defaults sit in appkit's element layer, beneath the toolkit and the frame,
+ * so a toolkit control or an appkit part is never restyled by a bare element rule.
+ */
+@layer sp-app-base {
+  a {
+    color: inherit;
+    text-decoration: none;
   }
-  main {
-    padding: 64px 20px;
+  h2 {
+    color: var(--sp-ink);
+    margin: 0 0 10px;
+    font-size: var(--sp-text-heading);
+    font-weight: 600;
   }
-  footer {
-    padding: 22px 16px;
+  summary {
+    cursor: pointer;
+    color: var(--sp-ink-muted);
+    font-size: var(--sp-text-small);
+  }
+  summary:hover {
+    color: var(--sp-ink);
+  }
+  pre {
+    overflow: auto;
+    background: var(--sp-surface);
+    border: 1px solid var(--sp-line);
+    padding: 18px;
+    font-size: 12px;
+    line-height: 1.6;
+    border-radius: var(--sp-radius);
+  }
+  dl {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 8px 16px;
+    font-size: 11px;
+  }
+  dt {
+    color: var(--sp-ink-muted);
+  }
+  dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+    font-family: var(--sp-font-mono);
   }
 }
 
-.account-actions,
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 .inline-actions {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 10px;
-}
-.account-name {
-  color: var(--sp-ink-muted);
-  font-size: var(--sp-text-small);
-  margin-right: 10px;
-}
-.workspace {
-  width: min(100%, 1440px);
-  padding-top: 36px;
-}
-.workspace h1 {
-  font-size: 26px;
-  letter-spacing: -0.025em;
-  overflow-wrap: anywhere;
-  margin: 8px 0;
-}
-.workspace-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 20px;
-  margin-bottom: 24px;
 }
 .installation-card {
   border: 1px solid var(--sp-line);
@@ -147,13 +111,9 @@ footer {
   font-size: 19px;
 }
 @media (max-width: 760px) {
-  .installation-card,
-  .workspace-heading {
+  .installation-card {
     align-items: flex-start;
     flex-direction: column;
-  }
-  .workspace {
-    padding: 28px 20px;
   }
 }
 
@@ -182,23 +142,6 @@ footer {
   font-family: var(--sp-font-mono);
   font-size: 12px;
   overflow-wrap: anywhere;
-}
-summary {
-  cursor: pointer;
-  color: var(--sp-ink-muted);
-  font-size: var(--sp-text-small);
-}
-summary:hover {
-  color: var(--sp-ink);
-}
-pre {
-  overflow: auto;
-  background: var(--sp-surface);
-  border: 1px solid var(--sp-line);
-  padding: 18px;
-  font-size: 12px;
-  line-height: 1.6;
-  border-radius: var(--sp-radius);
 }
 .log-filters {
   display: grid;
@@ -280,25 +223,7 @@ pre {
   font-size: 17px;
   font-weight: 500;
 }
-dl {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: 8px 16px;
-  font-size: 11px;
-}
-dt {
-  color: var(--sp-ink-muted);
-}
-dd {
-  margin: 0;
-  overflow-wrap: anywhere;
-  font-family: var(--sp-font-mono);
-}
 @media (max-width: 1100px) {
-  .workspace {
-    padding-left: 24px;
-    padding-right: 24px;
-  }
   .log-filters {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -306,9 +231,6 @@ dd {
 @media (max-width: 760px) {
   .log-filters {
     grid-template-columns: minmax(0, 1fr);
-  }
-  .account-name {
-    display: none;
   }
   .panel {
     padding: 18px;
@@ -357,24 +279,17 @@ dd {
 }
 
 /* The public guide uses the same theme without an authenticated app provider. */
-.documentation-link,
-.documentation-page a:not(.brand) {
+.documentation-content a,
+.documentation-back {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
-.documentation-link:focus-visible,
-.documentation-page a:focus-visible {
-  outline: 2px solid var(--sp-accent-ink);
-  outline-offset: 4px;
+.documentation-back {
+  font-size: var(--sp-text-small);
 }
-.documentation-content {
-  max-width: 1000px;
-  padding-top: 48px;
+.documentation-content .sp-app-page-body {
   line-height: 1.7;
   overflow-wrap: anywhere;
-}
-.documentation-content h1 {
-  font-size: clamp(2rem, 5vw, 3rem);
 }
 .documentation-content h2 {
   margin-top: 2.5rem;
@@ -419,12 +334,28 @@ dd {
   border: 1px solid var(--sp-line);
   text-align: left;
 }
-@media (max-width: 600px) {
-  .documentation-header {
-    padding: 20px;
-    flex-wrap: wrap;
-  }
-  .documentation-content {
-    padding: 32px 20px 48px;
-  }
+
+/* The signed-out splash: the way in with its note, and the brand, guide and theme at the foot. */
+.splash-action {
+  display: grid;
+  justify-items: center;
+  gap: var(--sp-space-4);
+}
+.splash-note {
+  max-width: 30rem;
+  margin: 0;
+  color: var(--sp-ink-muted);
+  font-size: var(--sp-text-small);
+}
+.splash-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-space-3) var(--sp-space-5);
+  font-size: var(--sp-text-small);
+}
+.splash-footer .documentation-link {
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }

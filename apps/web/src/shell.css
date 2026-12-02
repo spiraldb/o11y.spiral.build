@@ -1,531 +1,142 @@
-/*
- * Console shell: a sidebar (240px, or a 56px icon rail) beside a page with a 56px header.
- * The sidebar's brand row and the page header share one line, and the page header's left
- * edge matches the explorers' 12px gutter.
- */
-.app-theme {
-  min-height: 100dvh;
-}
-.console {
-  --sidebar-width: 240px;
-  /* Ink tints rather than lighter surfaces, so the same rule reads in both themes. */
-  --sidebar-current: color-mix(in srgb, var(--sp-ink) 8%, transparent);
-  --sidebar-hover: color-mix(in srgb, var(--sp-ink) 4%, transparent);
-  --page-gutter: 12px;
-  display: grid;
-  grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
-  height: 100dvh;
-  min-height: 0;
-  background: var(--sp-surface);
-}
-.console-main {
-  display: grid;
-  grid-template-rows: 56px minmax(0, 1fr);
-  min-width: 0;
-  min-height: 0;
-}
-.console-content {
-  display: flex;
-  flex-direction: column;
-  width: auto;
-  min-width: 0;
-  min-height: 0;
-  margin: 0;
-  padding: 0;
-  overflow: hidden;
-}
+/* The console's own parts inside appkit's frame: the sink switcher, the account menu and the
+   page header's facts and actions. Sizes and colours come from appkit and toolkit tokens. */
 
-/* Sidebar */
-.sidebar {
+/* The current sink, in the top bar. */
+.sink-switch,
+.account-trigger {
   display: flex;
-  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-space-2);
   min-width: 0;
-  min-height: 0;
-  background: var(--sp-surface);
-  border-right: 1px solid var(--sp-line);
-  overflow: hidden;
-}
-.sidebar .icon {
-  flex: none;
-  width: 18px;
-  height: 18px;
-}
-.icon-sm {
-  flex: none;
-  width: 16px;
-  height: 16px;
-}
-.sidebar-brand {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  height: 56px;
-  flex: none;
-  padding: 0 16px;
-}
-.sidebar-home {
-  display: inline-flex;
-  align-items: center;
-  color: var(--sp-ink);
-  border-radius: var(--sp-radius);
-}
-/* Centering the 16px lockup in the 56px row puts its baseline 1px below the page title's,
-   which shares this line across the column edge. */
-.sidebar-home .lockup {
-  translate: 0 -1px;
-}
-.sidebar-close {
-  display: none;
-}
-.sidebar-body {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: 2px;
-  min-height: 0;
-  padding: 4px 8px 8px;
-  overflow-y: auto;
-}
-.sidebar-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
   height: 32px;
-  flex: none;
-  padding: 0 8px;
+  padding: 0 var(--sp-space-2);
   border: 0;
   border-radius: var(--sp-radius);
   background: none;
-  color: var(--sp-ink-body);
-  font: inherit;
-  font-size: 13px;
-  text-align: left;
-  white-space: nowrap;
-  cursor: pointer;
-}
-.sidebar-row .icon {
-  color: var(--sp-ink-muted);
-}
-a.sidebar-row:hover,
-button.sidebar-row:hover {
-  background: var(--sidebar-hover);
-  color: var(--sp-ink);
-}
-.sidebar-row[aria-current="page"] {
-  background: var(--sidebar-current);
-  color: var(--sp-ink);
-  font-weight: 500;
-}
-.sidebar-row[aria-current="page"] .icon {
-  color: var(--sp-ink);
-}
-.sidebar-row[aria-disabled="true"] {
-  color: var(--sp-ink-faint);
-  cursor: not-allowed;
-}
-.sidebar-row[aria-disabled="true"] .icon {
-  color: var(--sp-ink-faint);
-}
-/* Separates the signal explorers from the sink's Settings. */
-.sidebar-gap {
-  height: 1px;
-  flex: none;
-  margin: 7px 8px;
-  background: var(--sp-line);
-}
-/* The sink switcher scopes everything below it. */
-.sidebar-scope {
-  flex: none;
-  padding: 0 8px 8px;
-}
-.sidebar-grow,
-.page-grow,
-.topbar-grow {
-  flex: 1;
-}
-.sidebar-foot {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  flex: none;
-  padding: 8px;
-  border-top: 1px solid var(--sp-line);
-}
-.sidebar-home:focus-visible,
-.sidebar-row:focus-visible,
-.sidebar-account:focus-visible,
-.sink-switch:focus-visible,
-.page-menu:focus-visible,
-.page-sidebar-toggle:focus-visible,
-.sidebar-close:focus-visible {
-  outline: 2px solid var(--sp-accent-ink);
-  outline-offset: -2px;
-}
-
-/* The sink switcher: the current sink as a two-line button that opens the sink menu. */
-.sink-switch {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  height: 44px;
-  padding: 0 8px;
-  border: 1px solid var(--sp-edge);
-  border-radius: var(--sp-radius);
-  background: var(--sp-surface-raised);
   color: var(--sp-ink);
   font: inherit;
+  font-size: var(--sp-text-small);
   text-align: left;
   cursor: pointer;
 }
 .sink-switch:hover,
-.sink-switch[data-state="open"] {
-  border-color: var(--sp-control-border);
+.sink-switch[data-state="open"],
+.account-trigger:hover,
+.account-trigger[data-state="open"] {
+  background: var(--sp-surface-shade);
+}
+.sink-switch:focus-visible,
+.account-trigger:focus-visible {
+  outline: 2px solid var(--sp-focus-ring);
+  outline-offset: -2px;
+}
+.sink-switch {
+  max-width: min(36rem, 100%);
+}
+.sink-switch .spiral-icon {
+  flex: none;
+  color: var(--sp-ink-muted);
 }
 .sink-menu {
   min-width: 232px;
 }
 .sink-switch-mark,
-.sidebar-avatar {
+.account-avatar {
   display: grid;
   flex: none;
   place-items: center;
-  width: 24px;
-  height: 24px;
+  width: 22px;
+  height: 22px;
   border-radius: var(--sp-radius);
   background: var(--sp-ink);
   color: var(--sp-surface);
   font-size: 12px;
   font-weight: 500;
 }
-.sidebar-avatar {
+.account-avatar {
   border-radius: 50%;
   background: var(--sp-surface-raised);
   color: var(--sp-ink-body);
   box-shadow: inset 0 0 0 1px var(--sp-edge);
 }
-.sink-switch-text {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: 3px;
+.sink-switch-name,
+.sink-switch-detail,
+.account-name {
   min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .sink-switch-name {
-  overflow: hidden;
-  font-size: 13px;
   font-weight: 500;
-  line-height: 1.1;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .sink-switch-detail {
-  overflow: hidden;
   color: var(--sp-ink-muted);
   font-family: var(--sp-font-mono);
-  font-size: 11px;
-  line-height: 1.1;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font-size: var(--sp-text-caption);
 }
-.sink-switch-chevron {
-  display: flex;
+.account-trigger {
+  max-width: 16rem;
   color: var(--sp-ink-muted);
-}
-.sidebar-account {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  height: 36px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: var(--sp-radius);
-  background: none;
-  color: var(--sp-ink-muted);
-  font: inherit;
-  font-size: 13px;
-  text-align: left;
-  cursor: pointer;
-}
-.sidebar-account:hover,
-.sidebar-account[data-state="open"] {
-  background: var(--sidebar-hover);
-  color: var(--sp-ink);
-}
-.sidebar-account-name {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .account-menu {
   min-width: 220px;
 }
 
-/* Page header */
-.page-head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-  padding: 0 var(--page-gutter);
-  border-bottom: 1px solid var(--sp-line);
-  white-space: nowrap;
+/* A view unavailable until a sink is chosen. */
+.nav-unavailable:disabled {
+  color: var(--sp-ink-faint);
+  cursor: not-allowed;
 }
-.page-title {
-  margin: 0;
-  color: var(--sp-ink);
-  font-family: var(--sp-font-sans);
-  font-size: 15px;
-  font-weight: 500;
-  letter-spacing: 0;
-  line-height: 1;
+.nav-unavailable:disabled:hover {
+  background: none;
 }
-.page-actions {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 8px;
-  /* The header keeps its own text on one line; menus opened from here wrap normally. */
-  white-space: normal;
+.nav-unavailable:disabled > .spiral-icon {
+  color: var(--sp-ink-faint);
 }
-.page-actions:empty {
-  display: none;
-}
+
+/* The page header's facts about the sink, and the explorers' portalled controls. */
 .page-meta {
   display: flex;
   align-items: center;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: var(--sp-space-1) var(--sp-space-3);
   min-width: 0;
-  overflow: hidden;
-  color: var(--sp-ink-muted);
   font-size: var(--sp-text-caption);
 }
 .page-meta code {
   overflow: hidden;
   text-overflow: ellipsis;
-  font-family: var(--sp-font-mono);
+  white-space: nowrap;
 }
-/* Collapses the sidebar to icons. It leads the page header, where it stays put in both states. */
-.page-sidebar-toggle {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  margin-left: -6px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--sp-radius);
-  background: none;
-  color: var(--sp-ink-muted);
-  cursor: pointer;
-}
-.page-sidebar-toggle:hover {
-  background: var(--sidebar-hover);
-  color: var(--sp-ink);
-}
-.page-sidebar-toggle svg {
-  width: 16px;
-  height: 16px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.25;
-}
-.page-menu,
-.sidebar-close {
-  display: none;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  margin-left: -6px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--sp-radius);
-  background: none;
-  color: var(--sp-ink-body);
-  cursor: pointer;
-}
-.page-menu:hover,
-.sidebar-close:hover {
-  background: var(--sp-row-hover);
-  color: var(--sp-ink);
-}
-.page-menu .icon {
-  width: 20px;
-  height: 20px;
+.page-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-space-2);
 }
 .console-notices {
   display: grid;
-  gap: 8px;
-  padding: 8px var(--page-gutter) 0;
+  gap: var(--sp-space-2);
+}
+.sp-app-page[data-layout="data"] .console-notices {
+  padding: 0 var(--sp-space-6) var(--sp-space-2);
 }
 
-/* A page of settings or setup: readable width, scrolls inside the console. */
-.console-page {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  padding: 20px var(--page-gutter) 40px;
-}
-.console-page > * {
-  max-width: 980px;
-}
-
-.sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-.sidebar-scrim {
-  display: none;
-}
-
-/*
- * Icon rail: on request at any width from 768px, and always from 768px to 1199px.
- * Labels stay in the accessibility tree; the visible hint is each row's title.
- */
-@media (min-width: 768px) {
-  .console[data-sidebar="rail"] {
-    --sidebar-width: 56px;
-  }
-  .console[data-sidebar="rail"] .sidebar-text,
-  .console[data-sidebar="rail"] .sink-switch-text,
-  .console[data-sidebar="rail"] .sink-switch-chevron,
-  .console[data-sidebar="rail"] .sidebar-account > .icon-sm {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
-  .console[data-sidebar="rail"] .sidebar-brand {
-    justify-content: center;
-    padding: 0;
-  }
-  .console[data-sidebar="rail"] .sidebar-home .wordmark,
-  .console[data-sidebar="rail"] .sidebar-home .lockup-rule,
-  .console[data-sidebar="rail"] .sidebar-home .lockup-product {
-    display: none;
-  }
-  .console[data-sidebar="rail"] .sidebar-home .wordmark-glyph {
-    display: block;
-  }
-  .console[data-sidebar="rail"] .sidebar-row,
-  .console[data-sidebar="rail"] .sink-switch,
-  .console[data-sidebar="rail"] .sidebar-account {
-    justify-content: center;
-    padding: 0;
-  }
-  .console[data-sidebar="rail"] .sink-switch {
-    border-color: transparent;
-    background: none;
-  }
-}
-@media (min-width: 768px) and (max-width: 1199px) {
-  .console {
-    --sidebar-width: 56px;
-  }
-  .page-sidebar-toggle {
-    display: none;
-  }
-  .sidebar-text,
-  .sink-switch-text,
-  .sink-switch-chevron,
-  .sidebar-account > .icon-sm {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
-  .sidebar-brand {
-    justify-content: center;
-    padding: 0;
-  }
-  .sidebar-home .wordmark,
-  .sidebar-home .lockup-rule,
-  .sidebar-home .lockup-product {
-    display: none;
-  }
-  .sidebar-home .wordmark-glyph {
-    display: block;
-  }
-  .sidebar-row,
-  .sink-switch,
-  .sidebar-account {
-    justify-content: center;
-    padding: 0;
-  }
-  .sink-switch {
-    border-color: transparent;
-    background: none;
-  }
-}
-
-/* Below 768px the sidebar is a drawer opened from the page header. */
 @media (max-width: 767px) {
-  .console {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .sidebar {
-    position: fixed;
-    inset: 0 auto 0 0;
-    z-index: 30;
-    width: min(280px, 86vw);
-    box-shadow: var(--sp-shadow-float);
-    transform: translateX(-100%);
-    visibility: hidden;
-    transition:
-      transform var(--sp-duration, 160ms) var(--sp-ease, ease),
-      visibility 0s linear var(--sp-duration, 160ms);
-  }
-  .console[data-drawer="open"] .sidebar {
-    transform: none;
-    visibility: visible;
-    transition: transform var(--sp-duration, 160ms) var(--sp-ease, ease);
-  }
-  .console[data-drawer="open"] .sidebar-scrim {
-    display: block;
-    position: fixed;
-    inset: 0;
-    z-index: 29;
-    border: 0;
-    background: var(--sp-overlay);
-  }
-  .page-sidebar-toggle {
+  .sink-switch-detail,
+  .account-name {
     display: none;
   }
-  .sidebar-close,
-  .page-menu {
-    display: grid;
-  }
-  .sidebar-close {
-    margin: 0 -6px 0 auto;
-  }
-  .page-meta {
+}
+
+/* Appkit keeps the full lockup in the top bar at every width, which pushes the bar's controls
+   off a phone screen; below 480px show the glyph it already renders for the rail. */
+@media (max-width: 479px) {
+  .sp-app-topbar-brand .sp-app-lockup {
     display: none;
   }
-  /* A page's actions do not fit beside the title on a phone: give them their own wrapping row. */
-  .console-main {
-    grid-template-rows: auto minmax(0, 1fr);
-  }
-  .page-head {
-    flex-wrap: wrap;
-    min-height: 56px;
-    padding-block: 8px;
-  }
-  .page-actions:not(:empty) {
-    flex: 1 1 100%;
-    flex-wrap: wrap;
-    min-width: 0;
+  .sp-app-topbar-brand .sp-app-topbar-glyph {
+    display: inline-block;
   }
 }

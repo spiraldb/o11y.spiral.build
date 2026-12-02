@@ -1,40 +1,7 @@
-.console-brand-group,
-.console-organization {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px 14px;
-  min-width: 0;
-}
-.console-organization {
-  color: var(--sp-ink-muted);
-  font-size: var(--sp-text-caption);
-}
-.console-organization > span:first-child {
-  max-width: min(26vw, 25rem);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 .installation-card .installation-client-id {
   margin-top: 8px;
   overflow-wrap: anywhere;
 }
-.console-application {
-  height: 100dvh;
-  min-height: 0;
-}
-.console-application .masthead {
-  flex: none;
-  padding: 10px clamp(16px, 2.6vw, 40px);
-  gap: 8px 12px;
-}
-.console-application .workspace {
-  width: 100%;
-  max-width: none;
-  padding: 12px clamp(12px, 2.6vw, 40px);
-}
-.console-application .workspace,
 .sink-console,
 .sink-content,
 .sink-exploration:not([hidden]),
@@ -53,7 +20,6 @@
   flex: 1;
   min-height: 0;
 }
-.console-application .workspace,
 .sink-content,
 .sink-exploration,
 .sink-management {
@@ -136,15 +102,7 @@
   gap: 8px 12px;
   margin-top: 8px;
 }
-.console-application .workspace-heading {
-  gap: 12px;
-  margin-bottom: 12px;
-}
-.console-application .workspace-heading h1 {
-  font-size: 20px;
-  margin: 2px 0;
-}
-.console-application .installation-active {
+.installation-active {
   background: transparent;
   border-width: 0 0 1px;
   border-radius: 0;
@@ -152,10 +110,10 @@
   margin-bottom: 20px;
   padding: 0 0 12px;
 }
-.console-application .installation-active h2 {
+.installation-active h2 {
   margin: 0;
 }
-.console-application .installation-active p {
+.installation-active p {
   font-size: var(--sp-text-small);
 }
 .sink-context {
@@ -250,10 +208,6 @@
   }
 }
 @media (max-height: 30rem) {
-  .console-application .masthead,
-  .console-application .workspace {
-    padding-block: 8px;
-  }
   .sink-content {
     flex-basis: 12rem;
   }
@@ -263,15 +217,6 @@
     flex-basis: 12rem;
   }
 }
-@media (max-width: 640px) {
-  .console-application .account-actions {
-    gap: 6px;
-  }
-  .console-application .account-actions .sp-button {
-    padding-inline: 8px;
-  }
-}
-
 /* Dense data tables shared by the signal explorers. */
 .data-table {
   width: 100%;

@@ -36,11 +36,11 @@
   text-decoration: none;
 }
 .settings-nav a:hover {
-  background: var(--sidebar-hover);
+  background: color-mix(in srgb, var(--sp-ink) 4%, transparent);
   color: var(--sp-ink);
 }
 .settings-nav a[aria-current="page"] {
-  background: var(--sidebar-current);
+  background: color-mix(in srgb, var(--sp-ink) 8%, transparent);
   color: var(--sp-ink);
   font-weight: 500;
 }

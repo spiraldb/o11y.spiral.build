@@ -27,13 +27,12 @@ function expectDocumentationLink(link: HTMLElement) {
 }
 
 function expectDocumentationLinks() {
-  const links = screen.getAllByRole("link", {
+  // The signed-out splash keeps the guide at its foot, beside the theme switch.
+  const link = screen.getByRole("link", {
     name: "Documentation (opens in a new tab)",
   });
-  expect(links).toHaveLength(2);
-  links.forEach(expectDocumentationLink);
-  expect(screen.getByRole("banner").contains(links[0])).toBe(true);
-  expect(screen.getByRole("contentinfo").contains(links[1])).toBe(true);
+  expectDocumentationLink(link);
+  expect(link.closest("footer")).not.toBeNull();
 }
 
 const auth = vi.hoisted(() => ({
@@ -86,10 +85,11 @@ describe("public documentation", () => {
       });
       expect(screen.getByRole("main")).toBeTruthy();
       expect(screen.getByRole("navigation")).toBeTruthy();
-      expect(
-        screen.getByRole("link", { name: "Spiral Observability home" })
-          .getAttribute("href"),
-      ).toBe("/");
+      const topbar = element.querySelector<HTMLElement>(".sp-app-topbar")!;
+      const home = within(topbar).getByRole("link", {
+        name: "Back to app",
+      });
+      expect(home.getAttribute("href")).toBe("/");
       expect(element.querySelector(".sp-theme[data-appearance=dark]")).not.toBeNull();
       expect(auth.configuration).not.toHaveBeenCalled();
       expect(auth.createRuntime).not.toHaveBeenCalled();
@@ -115,7 +115,7 @@ describe("public documentation", () => {
       return;
     }
     await screen.findByRole("heading", { name: "Create a logs sink" });
-    // The signed-in console keeps documentation in the sidebar's account menu.
+    // The signed-in console keeps documentation in the top bar's account menu.
     const open = vi.spyOn(window, "open").mockReturnValue(null);
     const menu = await openAccountMenu();
     fireEvent.click(

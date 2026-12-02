@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { BrowserRouter } from "react-router";
-import { Theme } from "@spiraldb/react/theme";
+import { AppTheme } from "@spiraldb/appkit";
 import { type AuthState } from "@spiraldb/sdk";
 import { vi } from "vitest";
 import type { Objects } from "@o11y/api";
@@ -198,11 +198,11 @@ export function fixture(
 }
 export function show(runtime?: BrowserRuntime) {
   return render(
-    <Theme appearance="dark">
+    <AppTheme appearance="dark">
       <BrowserRouter>
         <App runtime={runtime} />
       </BrowserRouter>
-    </Theme>,
+    </AppTheme>,
   );
 }
 export function deferred<T>() {
@@ -231,7 +231,7 @@ export async function openSettingsSection(
   if (link.getAttribute("aria-current") !== "page") fireEvent.click(link);
 }
 
-/** Open the account menu at the foot of the sidebar. */
+/** Open the account menu at the end of the top bar. */
 export async function openAccountMenu() {
   const trigger = await screen.findByRole("button", {
     name: "Account, theme and help",
@@ -240,7 +240,7 @@ export async function openAccountMenu() {
   return screen.findByRole("menu");
 }
 
-/** Open the sink menu at the top of the sidebar. */
+/** Open the sink menu in the top bar. */
 export async function openSinkMenu() {
   const trigger = await screen.findByRole("button", { name: /^Sink: / });
   fireEvent.keyDown(trigger, { key: "Enter" });

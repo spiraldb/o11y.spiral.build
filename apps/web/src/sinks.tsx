@@ -141,7 +141,7 @@ export function SinkWorkspace({
   // Settings carries its own sink heading and intake status.
   const meta =
     route.kind === "sink" && route.view !== "Manage" && currentSink ? (
-      <>
+      <span className="page-meta">
         {signalBinding ? (
           <code title="Spiral Project / branch / Table">
             {signalBinding.projectId} / {signalBinding.branch} / {signalBinding.path}
@@ -150,7 +150,7 @@ export function SinkWorkspace({
         <Status tone={currentSink.lifecycle === "active" ? "ok" : "warn"}>
           {currentSink.lifecycle === "active" ? "Intake active" : "Intake suspended"}
         </Status>
-      </>
+      </span>
     ) : null;
   const newSink = () =>
     navigate("/setup", {
@@ -188,9 +188,8 @@ export function SinkWorkspace({
         loadingMore={list.isFetchingNextPage}
       />
     ) : null;
-  const page = (children: ReactNode) => (
-    <div className="console-page">{children}</div>
-  );
+  const isExplorer =
+    route.kind === "sink" && route.view !== "Manage" && Boolean(currentSink);
   return (
     <ConsoleShell
       sinkId={route.kind === "sink" && currentSink ? currentSink.id : undefined}
@@ -203,6 +202,7 @@ export function SinkWorkspace({
       }
       title={title}
       meta={meta}
+      layout={isExplorer ? "data" : "document"}
       sinkSwitcher={sinkSwitcher}
       account={account}
     >
@@ -222,9 +222,8 @@ export function SinkWorkspace({
           onReload={() => void selected.refetch()}
         />
       ) : (
-        page(
-          <>
-            {showInstallationAccess ? installationAccess : null}
+        <>
+          {showInstallationAccess ? installationAccess : null}
             {route.kind !== "unknown" && list.isError ? (
               <Callout tone="error" title="Could not load sinks">
                 <p>{errorMessage(list.error)}</p>
@@ -271,8 +270,7 @@ export function SinkWorkspace({
                 </Button>
               </Callout>
             ) : null}
-          </>,
-        )
+        </>
       )}
     </ConsoleShell>
   );
@@ -379,7 +377,7 @@ function SelectedSink({
         </ExplorationPanel>
       ) : null}
       {view === "Manage" ? (
-        <div className="console-page sink-management">
+        <div className="sink-management">
           <SinkSettings
             sink={sink}
             runtime={runtime}
