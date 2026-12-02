@@ -217,7 +217,7 @@ export function MetricRangeExplorer({
       className="signal-explorer metrics-pane"
       aria-labelledby="evaluated-metrics-heading"
     >
-      <h2 id="evaluated-metrics-heading" className="sr-only">
+      <h2 id="evaluated-metrics-heading" className="sp-sr-only">
         Evaluate a metric range
       </h2>
       <form className="query-row" onSubmit={load} noValidate>
@@ -416,7 +416,7 @@ function RangeQuery({
             : JSON.stringify(serviceName)}
           . This selection applies before PromQL evaluation.
         </span>
-        <span className="topbar-grow" />
+        <span className="spacer" />
         <details className="log-menu log-menu-end">
           <summary>Definition snapshot and mapping</summary>
           <div className="log-menu-panel metrics-snapshot">

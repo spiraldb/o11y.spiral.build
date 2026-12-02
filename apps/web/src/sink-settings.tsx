@@ -6,6 +6,7 @@ import {
   Callout,
   Field,
   NativeSelect,
+  SegmentedControl,
   Status,
   TextField,
 } from "@spiraldb/react/controls";
@@ -626,24 +627,18 @@ kubectl create configmap spiral-collector-config \\
             <dt>Protocol</dt>
             <dd>OTLP/HTTP protobuf · {signals.join(", ")}</dd>
           </dl>
-          <div className="setup-tabs" role="group" aria-label="Configuration format">
-            {(
-              [
-                ["yaml", "collector.yaml"],
-                ["docker", "Docker"],
-                ["kubernetes", "Kubernetes"],
-              ] as const
-            ).map(([value, label]) => (
-              <button
-                key={value}
-                type="button"
-                aria-pressed={tab === value}
-                onClick={() => setTab(value)}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
+          <SegmentedControl
+            className="setup-format"
+            label="Configuration format"
+            size="sm"
+            value={tab}
+            onValueChange={setTab}
+            options={[
+              { value: "yaml", label: "collector.yaml" },
+              { value: "docker", label: "Docker" },
+              { value: "kubernetes", label: "Kubernetes" },
+            ]}
+          />
           <pre className="setup-code collector-config" tabIndex={0}>
             <code>{shown}</code>
           </pre>

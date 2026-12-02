@@ -23,17 +23,16 @@ function expectDocumentationLink(link: HTMLElement) {
   expect(link.getAttribute("target")).toBe("_blank");
   expect(link.getAttribute("rel")?.split(" ")).toContain("noopener");
   expect(link.getAttribute("title")).toBe("Opens in a new tab");
-  expect(link.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
+  expect(link.querySelector('.spiral-icon[aria-hidden="true"]')).not.toBeNull();
 }
 
 function expectDocumentationLinks() {
-  const links = screen.getAllByRole("link", {
+  // The signed-out splash keeps the guide at its foot, beside the theme switch.
+  const link = screen.getByRole("link", {
     name: "Documentation (opens in a new tab)",
   });
-  expect(links).toHaveLength(2);
-  links.forEach(expectDocumentationLink);
-  expect(screen.getByRole("banner").contains(links[0])).toBe(true);
-  expect(screen.getByRole("contentinfo").contains(links[1])).toBe(true);
+  expectDocumentationLink(link);
+  expect(link.closest("footer")).not.toBeNull();
 }
 
 const auth = vi.hoisted(() => ({
@@ -86,11 +85,13 @@ describe("public documentation", () => {
       });
       expect(screen.getByRole("main")).toBeTruthy();
       expect(screen.getByRole("navigation")).toBeTruthy();
-      expect(
-        screen.getByRole("link", { name: "Spiral Observability home" })
-          .getAttribute("href"),
-      ).toBe("/");
-      expect(element.querySelector(".sp-theme[data-appearance=dark]")).not.toBeNull();
+      const topbar = screen.getByRole("banner", { name: "Observability" });
+      const home = within(topbar).getByRole("link", {
+        name: "Spiral Observability home",
+      });
+      expect(home.getAttribute("href")).toBe("/");
+      // The guide follows the system appearance, which is light where there is no matchMedia.
+      expect(element.querySelector(".sp-theme[data-appearance=light]")).not.toBeNull();
       expect(auth.configuration).not.toHaveBeenCalled();
       expect(auth.createRuntime).not.toHaveBeenCalled();
       expect(requests).not.toHaveBeenCalled();
@@ -115,7 +116,7 @@ describe("public documentation", () => {
       return;
     }
     await screen.findByRole("heading", { name: "Create a logs sink" });
-    // The signed-in console keeps documentation in the sidebar's account menu.
+    // The signed-in console keeps documentation in the top bar's account menu.
     const open = vi.spyOn(window, "open").mockReturnValue(null);
     const menu = await openAccountMenu();
     fireEvent.click(

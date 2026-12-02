@@ -1,8 +1,15 @@
 import { useId, useRef, useState, type FormEvent } from "react";
 import type { Objects } from "@o11y/api";
-import { Button, Callout, Field, TextField } from "@spiraldb/react/controls";
+import {
+  Button,
+  Callout,
+  Field,
+  TextField,
+  Toolbar,
+  ToolbarSpacer,
+} from "@spiraldb/react/controls";
 import { QueryField, TimeRange, type QueryToken } from "./query-bar.tsx";
-import { PageActions } from "./shell.tsx";
+import { ExplorerActions } from "./shell.tsx";
 import type { BrowserRuntime } from "./auth.ts";
 import { errorMessage } from "./errors.ts";
 import { timestamp } from "./logs.tsx";
@@ -164,7 +171,7 @@ export function TracesExplorer({
       className="signal-explorer trace-explorer"
       aria-labelledby="traces-heading"
     >
-      <h2 id="traces-heading" className="sr-only">
+      <h2 id="traces-heading" className="sp-sr-only">
         Explore traces
       </h2>
       <form id={formId} className="query-row" onSubmit={submit} noValidate>
@@ -212,7 +219,7 @@ export function TracesExplorer({
             </div>
           </div>
         </details>
-        <PageActions>
+        <ExplorerActions>
           <TimeRange>
             <select
               aria-label="Trace time window"
@@ -228,7 +235,7 @@ export function TracesExplorer({
           <Button type="submit" form={formId} variant="primary">
             {findingTrace ? "Find trace" : "Search spans"}
           </Button>
-        </PageActions>
+        </ExplorerActions>
       </form>
       {validation ? (
         <div className="log-notices">
@@ -375,7 +382,7 @@ function SearchResults({
           {query.isFetching ? " · Refreshing…" : ""}
         </strong>
         <Truncation truncation={data.truncation} />
-        <span className="topbar-grow" />
+        <span className="spacer" />
         <span>Stored order</span>
       </div>
       {data.spans.length ? (
@@ -407,7 +414,7 @@ function SearchResults({
           {compactTime(request.endTimeUnixNano)} UTC
         </span>
         <span>Table version {data.versionId.slice(0, 8)}</span>
-        <span className="topbar-grow" />
+        <span className="spacer" />
         <Snapshot data={data} />
       </footer>
     </>
@@ -450,7 +457,7 @@ function DurationScatter({
   const label = (value: number) => duration("0", String(Math.round(value)));
   return (
     <div className="trace-scatter">
-      <p className="sr-only">
+      <p className="sp-sr-only">
         Duration scatter of {points.length} positioned spans. Use the table to
         open traces.
       </p>
@@ -514,7 +521,7 @@ function SearchTable({
   const max = Math.max(0, ...spans.map((span) => nanos(span) ?? 0));
   return (
     <table className="data-table">
-      <caption className="sr-only">
+      <caption className="sp-sr-only">
         Matching spans in stored order; this view does not establish trace
         completeness.
       </caption>
@@ -592,7 +599,7 @@ function LookupResults({
 }) {
   const data = query.data;
   const header = (
-    <div className="log-toolbar trace-lookup-head">
+    <Toolbar className="log-toolbar trace-lookup-head" aria-label="Trace">
       <strong>Trace</strong>
       <code title={request.traceId}>{request.traceId}</code>
       {data ? (
@@ -602,7 +609,7 @@ function LookupResults({
         </span>
       ) : null}
       <Truncation truncation={data?.truncation} />
-      <span className="topbar-grow" />
+      <ToolbarSpacer />
       {data && onLogsSelected ? (
         <CorrelationLink
           candidate={logsForTrace(data.spans, request.traceId, data.truncation)}
@@ -615,7 +622,7 @@ function LookupResults({
           Close trace
         </Button>
       ) : null}
-    </div>
+    </Toolbar>
   );
   if (!data)
     return (
@@ -657,7 +664,7 @@ function LookupResults({
       <footer className="log-statusbar">
         <span>Late spans may arrive after this snapshot.</span>
         <span>Table version {data.versionId.slice(0, 8)}</span>
-        <span className="topbar-grow" />
+        <span className="spacer" />
         <Snapshot data={data} />
       </footer>
     </>

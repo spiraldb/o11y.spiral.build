@@ -115,7 +115,7 @@
 }
 
 .query-row .log-menu > summary,
-.page-actions .log-menu > summary {
+.sp-app-page-actions .log-menu > summary {
   height: var(--sp-control-height);
 }
 

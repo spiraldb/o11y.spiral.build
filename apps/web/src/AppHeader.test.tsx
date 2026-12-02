@@ -13,15 +13,15 @@ import {
 
 afterEach(resetRuntimeFixtures);
 
-it("keeps Organization switching available without exposing the Organization ID in the sidebar", async () => {
+it("keeps Organization switching available without exposing the Organization ID in the top bar", async () => {
   const f = fixture(signedIn);
   show(f.runtime);
   // With no sinks yet, the console opens sink setup.
   await screen.findByRole("heading", { name: "Create a logs sink" });
-  const sidebar = within(screen.getByRole("navigation", { name: "Workspace" }));
-  await sidebar.findByText("Alex");
-  expect(sidebar.queryByText(/org_one/)).toBeNull();
-  expect(sidebar.queryByTitle("org_one")).toBeNull();
+  const topbar = within(screen.getByRole("banner", { name: "Observability" }));
+  await topbar.findByText("Alex");
+  expect(topbar.queryByText(/org_one/)).toBeNull();
+  expect(topbar.queryByTitle("org_one")).toBeNull();
   const menu = within(await openAccountMenu());
   expect(menu.getByText("Alex")).toBeTruthy();
   expect(menu.queryByText(/org_one/)).toBeNull();

@@ -13,6 +13,7 @@ import { continuationToken, type Objects } from "@o11y/api";
 import {
   Button,
   Callout,
+  Card,
   Field,
   Select,
   Status,
@@ -141,7 +142,7 @@ export function SinkWorkspace({
   // Settings carries its own sink heading and intake status.
   const meta =
     route.kind === "sink" && route.view !== "Manage" && currentSink ? (
-      <>
+      <span className="page-meta">
         {signalBinding ? (
           <code title="Spiral Project / branch / Table">
             {signalBinding.projectId} / {signalBinding.branch} / {signalBinding.path}
@@ -150,7 +151,7 @@ export function SinkWorkspace({
         <Status tone={currentSink.lifecycle === "active" ? "ok" : "warn"}>
           {currentSink.lifecycle === "active" ? "Intake active" : "Intake suspended"}
         </Status>
-      </>
+      </span>
     ) : null;
   const newSink = () =>
     navigate("/setup", {
@@ -188,9 +189,8 @@ export function SinkWorkspace({
         loadingMore={list.isFetchingNextPage}
       />
     ) : null;
-  const page = (children: ReactNode) => (
-    <div className="console-page">{children}</div>
-  );
+  const isExplorer =
+    route.kind === "sink" && route.view !== "Manage" && Boolean(currentSink);
   return (
     <ConsoleShell
       sinkId={route.kind === "sink" && currentSink ? currentSink.id : undefined}
@@ -203,6 +203,7 @@ export function SinkWorkspace({
       }
       title={title}
       meta={meta}
+      layout={isExplorer ? "data" : "document"}
       sinkSwitcher={sinkSwitcher}
       account={account}
     >
@@ -222,9 +223,8 @@ export function SinkWorkspace({
           onReload={() => void selected.refetch()}
         />
       ) : (
-        page(
-          <>
-            {showInstallationAccess ? installationAccess : null}
+        <>
+          {showInstallationAccess ? installationAccess : null}
             {route.kind !== "unknown" && list.isError ? (
               <Callout tone="error" title="Could not load sinks">
                 <p>{errorMessage(list.error)}</p>
@@ -271,8 +271,7 @@ export function SinkWorkspace({
                 </Button>
               </Callout>
             ) : null}
-          </>,
-        )
+        </>
       )}
     </ConsoleShell>
   );
@@ -379,7 +378,7 @@ function SelectedSink({
         </ExplorationPanel>
       ) : null}
       {view === "Manage" ? (
-        <div className="console-page sink-management">
+        <div className="sink-management">
           <SinkSettings
             sink={sink}
             runtime={runtime}
@@ -534,107 +533,108 @@ function CreateSink({
           </li>
         ))}
       </ol>
-      <form className="setup-card" onSubmit={submit}>
-        <h3>Name the sink and choose where data lives</h3>
-        <Field label="Sink name">
-          <TextField
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-            placeholder="Production"
-            required
-          />
-        </Field>
-        {projectsLoading ? (
-          <Field label="Project">
-            <Select.Root disabled>
-              <Select.Trigger aria-busy="true" placeholder="Loading projects…" />
-            </Select.Root>
+      <Card title="Name the sink and choose where data lives">
+        <form className="setup-form" onSubmit={submit}>
+          <Field label="Sink name">
+            <TextField
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              placeholder="Production"
+              required
+            />
           </Field>
-        ) : null}
-        {/* Keep the picker mounted so its shared query does not refetch after loading. */}
-        <div hidden={projectsLoading}>
-          <ProjectPicker
-            value={selectedProjectId}
-            onValueChange={setProjectId}
-            appName="Observability"
-            openLinksInNewTab
-          />
-        </div>
-        <fieldset className="setup-signals">
-          <legend>Signals</legend>
-          <label>
-            <input type="checkbox" checked disabled />
-            <span>
-              <strong>Logs</strong> Always enabled.
-            </span>
-          </label>
-          <label>
-            <input
-              type="checkbox"
-              checked={signals.Traces}
-              onChange={(event) =>
-                setSignals((previous) => ({
-                  ...previous,
-                  Traces: event.target.checked,
-                }))
-              }
+          {projectsLoading ? (
+            <Field label="Project">
+              <Select.Root disabled>
+                <Select.Trigger aria-busy="true" placeholder="Loading projects…" />
+              </Select.Root>
+            </Field>
+          ) : null}
+          {/* Keep the picker mounted so its shared query does not refetch after loading. */}
+          <div hidden={projectsLoading}>
+            <ProjectPicker
+              value={selectedProjectId}
+              onValueChange={setProjectId}
+              appName="Observability"
+              openLinksInNewTab
             />
-            <span>
-              <strong>Traces</strong> Spans, linked to logs by trace ID.
-            </span>
-          </label>
-          <label>
-            <input
-              type="checkbox"
-              checked={signals.Metrics}
-              onChange={(event) =>
-                setSignals((previous) => ({
-                  ...previous,
-                  Metrics: event.target.checked,
-                }))
-              }
-            />
-            <span>
-              <strong>Metrics</strong> Raw points, queried with PromQL.
-            </span>
-          </label>
-          <p className="hint">
-            Each enabled signal adds one stable Table in the Project. You can
-            enable more later.
-          </p>
-        </fieldset>
-        <Field
-          label="Producer Workload ID"
-          hint="The Spiral Workload that runs your Collector. Separate multiple IDs with commas or spaces. You can add producers later."
-        >
-          <TextField
-            mono
-            value={producers}
-            onChange={(event) => setProducers(event.target.value)}
-            placeholder="work_…"
-          />
-        </Field>
-        {validation || save.error ? (
-          <Callout tone="error" title="Could not create sink">
-            {validation ?? save.error}
-          </Callout>
-        ) : null}
-        <div className="inline-actions">
-          <Button
-            type="submit"
-            variant="primary"
-            loading={save.busy}
-            disabled={!selectedProjectId || !name.trim()}
+          </div>
+          <fieldset className="setup-signals">
+            <legend>Signals</legend>
+            <label>
+              <input type="checkbox" checked disabled />
+              <span>
+                <strong>Logs</strong> Always enabled.
+              </span>
+            </label>
+            <label>
+              <input
+                type="checkbox"
+                checked={signals.Traces}
+                onChange={(event) =>
+                  setSignals((previous) => ({
+                    ...previous,
+                    Traces: event.target.checked,
+                  }))
+                }
+              />
+              <span>
+                <strong>Traces</strong> Spans, linked to logs by trace ID.
+              </span>
+            </label>
+            <label>
+              <input
+                type="checkbox"
+                checked={signals.Metrics}
+                onChange={(event) =>
+                  setSignals((previous) => ({
+                    ...previous,
+                    Metrics: event.target.checked,
+                  }))
+                }
+              />
+              <span>
+                <strong>Metrics</strong> Raw points, queried with PromQL.
+              </span>
+            </label>
+            <p className="hint">
+              Each enabled signal adds one stable Table in the Project. You can
+              enable more later.
+            </p>
+          </fieldset>
+          <Field
+            label="Producer Workload ID"
+            hint="The Spiral Workload that runs your Collector. Separate multiple IDs with commas or spaces. You can add producers later."
           >
-            Create sink
-          </Button>
-          {onCancel ? <Button onClick={onCancel}>Cancel</Button> : null}
-        </div>
-        <p className="hint">
-          Next, this guide shows the key commands and a Collector configuration filled in for this sink, then checks that
-          data arrives.
-        </p>
-      </form>
+            <TextField
+              mono
+              value={producers}
+              onChange={(event) => setProducers(event.target.value)}
+              placeholder="work_…"
+            />
+          </Field>
+          {validation || save.error ? (
+            <Callout tone="error" title="Could not create sink">
+              {validation ?? save.error}
+            </Callout>
+          ) : null}
+          <div className="inline-actions">
+            <Button
+              type="submit"
+              variant="primary"
+              loading={save.busy}
+              disabled={!selectedProjectId || !name.trim()}
+            >
+              Create sink
+            </Button>
+            {onCancel ? <Button onClick={onCancel}>Cancel</Button> : null}
+          </div>
+          <p className="hint">
+            Next, this guide shows the key commands and a Collector configuration filled in for this sink, then checks that
+            data arrives.
+          </p>
+        </form>
+      </Card>
     </section>
   );
 }

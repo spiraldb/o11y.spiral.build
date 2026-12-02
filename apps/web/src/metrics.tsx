@@ -14,7 +14,7 @@ import { timestamp } from "./logs.tsx";
 import { compactTime } from "./log-table.tsx";
 import "./metrics.css";
 import { QueryField, TimeRange, type QueryToken } from "./query-bar.tsx";
-import { PageActions } from "./shell.tsx";
+import { ExplorerActions } from "./shell.tsx";
 import { explicitQueryPolicy, useScopedQuery } from "./queries.ts";
 
 import { doubleText, plotValue } from "./metric-values.ts";
@@ -228,7 +228,7 @@ function RawMetricsExplorer({
       className="signal-explorer metrics-pane"
       aria-labelledby="metrics-heading"
     >
-      <h2 id="metrics-heading" className="sr-only">
+      <h2 id="metrics-heading" className="sp-sr-only">
         Explore metric points
       </h2>
       <form id={formId} className="query-row" onSubmit={submit} noValidate>
@@ -303,7 +303,7 @@ function RawMetricsExplorer({
             </div>
           </div>
         </details>
-        <PageActions>
+        <ExplorerActions>
           <TimeRange>
             <select
               aria-label="Metric time window"
@@ -320,7 +320,7 @@ function RawMetricsExplorer({
           <Button type="submit" form={formId} variant="primary">
             Search points
           </Button>
-        </PageActions>
+        </ExplorerActions>
       </form>
       {validation ? (
         <div className="log-notices">
@@ -372,7 +372,7 @@ function RawMetricsExplorer({
                   Narrow the time window or filters.
                 </span>
               ) : null}
-              <span className="topbar-grow" />
+              <span className="spacer" />
               {data.order === "stored" ? <span>Stored order</span> : null}
             </div>
             {data.order !== "stored" ? (
@@ -413,7 +413,7 @@ function RawMetricsExplorer({
                       {seriesKeys.length.toLocaleString()} series
                       returned
                     </span>
-                    <span className="topbar-grow" />
+                    <span className="spacer" />
                     <details className="log-menu log-menu-end">
                       <summary>About this plot</summary>
                       <div className="log-menu-panel">
@@ -486,7 +486,7 @@ function RawMetricsExplorer({
           </span>
           <span>Exact, case-sensitive name and service</span>
           <span>Table version {data.versionId.slice(0, 8)}</span>
-          <span className="topbar-grow" />
+          <span className="spacer" />
           <details className="snapshot">
             <summary>Snapshot details</summary>
             <div className="log-menu-panel log-menu-up log-menu-end">

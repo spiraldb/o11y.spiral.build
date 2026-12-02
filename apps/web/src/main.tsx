@@ -1,10 +1,13 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter } from "react-router";
+// Appkit's stylesheet first: it fixes the cascade layer order for both.
+import "@spiraldb/appkit/styles.css";
 import "@spiraldb/react/styles.css";
+import { AppTheme } from "@spiraldb/appkit";
 
-import { App, Brand } from "./App.tsx";
-import { AppearanceTheme } from "./appearance.tsx";
+import { App } from "./App.tsx";
+import { APPEARANCE_STORAGE_KEY } from "./appearance-storage.ts";
 import { configuration, createRuntime } from "./auth.ts";
 import { Documentation } from "./documentation.tsx";
 import "./styles.css";
@@ -21,9 +24,9 @@ function start() {
   ) {
     root.render(
       <StrictMode>
-        <AppearanceTheme>
-          <Documentation brand={<Brand />} />
-        </AppearanceTheme>
+        <AppTheme storageKey={APPEARANCE_STORAGE_KEY}>
+          <Documentation />
+        </AppTheme>
       </StrictMode>,
     );
     return;
@@ -39,11 +42,11 @@ function start() {
   }
   root.render(
     <StrictMode>
-      <AppearanceTheme density="compact">
+      <AppTheme storageKey={APPEARANCE_STORAGE_KEY} density="compact">
         <BrowserRouter>
           <App runtime={runtime} configurationError={configurationError} />
         </BrowserRouter>
-      </AppearanceTheme>
+      </AppTheme>
     </StrictMode>,
   );
 }

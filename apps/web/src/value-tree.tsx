@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { Badge } from "@spiraldb/react/controls";
 
 import {
   bytesHex,
@@ -56,12 +57,12 @@ function ValueRow({
     <span className="value-tree-key" title={key}>
       {dottedKey(key)}
       {duplicate ? (
-        <span
-          className="value-tree-badge"
+        <Badge
+          className="value-tree-duplicate"
           title="Repeated key. Columns and filters use the first occurrence."
         >
           duplicate
-        </span>
+        </Badge>
       ) : null}
     </span>
   );

@@ -50,7 +50,7 @@ describe("browser-authenticated application", () => {
     const f = fixture({ status: "restoring" });
     show(f.runtime);
     // A restoring session waits on a loading screen, not the signed-out splash.
-    expect(screen.getByText("Loading Spiral Observability…")).toBeTruthy();
+    expect(await screen.findByText("Loading Spiral Observability…")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Sign in with Spiral/ })).toBeNull();
     act(() => f.emit({ status: "signed-out" }));
     fireEvent.click(

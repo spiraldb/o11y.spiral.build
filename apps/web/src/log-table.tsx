@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { tableFromArrays } from "apache-arrow";
 import type { Objects } from "@o11y/api";
+import { VisuallyHidden } from "@spiraldb/react/controls";
 import { TableView, type TableColumn } from "@spiraldb/react/table";
 
 import { attributeLabel, attributeNode, valueKinds } from "./log-attributes.ts";
@@ -217,7 +218,7 @@ export function LogTable({
                 );
               }}
             >
-              <span className="sr-only">Inspect log row {index + 1}: </span>
+              <VisuallyHidden>Inspect log row {index + 1}: </VisuallyHidden>
               <span className="log-body-text">
                 <LogMessage text={rows[index]!.bodyText} />
               </span>

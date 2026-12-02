@@ -36,11 +36,11 @@
   text-decoration: none;
 }
 .settings-nav a:hover {
-  background: var(--sidebar-hover);
+  background: color-mix(in srgb, var(--sp-ink) 4%, transparent);
   color: var(--sp-ink);
 }
 .settings-nav a[aria-current="page"] {
-  background: var(--sidebar-current);
+  background: color-mix(in srgb, var(--sp-ink) 8%, transparent);
   color: var(--sp-ink);
   font-weight: 500;
 }
@@ -268,30 +268,8 @@
 .setup-facts dd {
   margin: 0;
 }
-.setup-tabs {
-  display: inline-flex;
-  margin-bottom: -1px;
-  overflow: hidden;
-  border: 1px solid var(--sp-line);
-  border-bottom: 0;
-  border-radius: var(--sp-radius) var(--sp-radius) 0 0;
-}
-.setup-tabs button {
-  height: 26px;
-  padding: 0 12px;
-  border: 0;
-  background: none;
-  color: var(--sp-ink-muted);
-  font: inherit;
-  font-size: 11px;
-  cursor: pointer;
-}
-.setup-tabs button[aria-pressed="true"] {
-  background: var(--sp-surface-raised);
-  color: var(--sp-ink);
-}
-.setup-tabs + .setup-code {
-  border-top-left-radius: 0;
+.setup-format {
+  margin-bottom: var(--sp-space-2);
 }
 .data-arrival ul {
   display: grid;
@@ -381,21 +359,11 @@
   border-color: var(--sp-accent);
   background: var(--sp-accent-soft);
 }
-.setup-card {
+.setup-form {
   display: grid;
   gap: 14px;
-  padding: 18px;
-  border: 1px solid var(--sp-line);
-  border-radius: var(--sp-radius);
-  background: var(--sp-surface-shade);
 }
-.setup-card h3 {
-  margin: 0;
-  color: var(--sp-ink);
-  font-size: 14px;
-  font-weight: 500;
-}
-.setup-card .hint {
+.setup-form .hint {
   margin: 0;
 }
 .setup-signals {

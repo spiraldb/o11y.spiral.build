@@ -1,6 +1,14 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { BrowserRouter } from "react-router";
-import { Theme } from "@spiraldb/react/theme";
+import { AppTheme } from "@spiraldb/appkit";
 import { type AuthState } from "@spiraldb/sdk";
 import { vi } from "vitest";
 import type { Objects } from "@o11y/api";
@@ -12,12 +20,6 @@ import {
   type BrowserRuntime,
   type WebEnvironment,
 } from "./auth.ts";
-
-// JSDOM has no layout scrolling; the public Radix picker focuses its selected item.
-Object.defineProperty(Element.prototype, "scrollIntoView", {
-  configurable: true,
-  value: () => {},
-});
 
 const created: BrowserRuntime[] = [];
 export function resetRuntimeFixtures() {
@@ -157,13 +159,19 @@ export function fixture(
         return new Response(null, { status: 401 });
       const expiry = String(Math.floor(initial.expiresAt / 1000));
       return Response.json(
-        { userId: initial.userId, organizationId: initial.organizationId, expiresAt: expiry },
-        { headers: {
-          "x-o11y-server-time": String(Math.floor(Date.now() / 1000)),
-          "x-o11y-session": "test-binding",
-          "x-o11y-access-expiry": expiry,
-          "x-o11y-session-expiry": expiry,
-        } },
+        {
+          userId: initial.userId,
+          organizationId: initial.organizationId,
+          expiresAt: expiry,
+        },
+        {
+          headers: {
+            "x-o11y-server-time": String(Math.floor(Date.now() / 1000)),
+            "x-o11y-session": "test-binding",
+            "x-o11y-access-expiry": expiry,
+            "x-o11y-session-expiry": expiry,
+          },
+        },
       );
     }
     return request(input, init);
@@ -198,11 +206,11 @@ export function fixture(
 }
 export function show(runtime?: BrowserRuntime) {
   return render(
-    <Theme appearance="dark">
+    <AppTheme appearance="dark">
       <BrowserRouter>
         <App runtime={runtime} />
       </BrowserRouter>
-    </Theme>,
+    </AppTheme>,
   );
 }
 export function deferred<T>() {
@@ -214,7 +222,9 @@ export function deferred<T>() {
 }
 
 /** Navigate through the same accessible controls used by the workspace. */
-export async function openSinkView(view: "Logs" | "Traces" | "Metrics" | "Manage") {
+export async function openSinkView(
+  view: "Logs" | "Traces" | "Metrics" | "Manage",
+) {
   const link = await screen.findByRole("link", {
     name: view === "Manage" ? "Settings" : view,
   });
@@ -226,24 +236,48 @@ export async function openSettingsSection(
   label: "General" | "Collector" | "Resource columns" | "Alerts",
 ) {
   await openSinkView("Manage");
-  const nav = await screen.findByRole("navigation", { name: "Settings sections" });
+  const nav = await screen.findByRole("navigation", {
+    name: "Settings sections",
+  });
   const link = within(nav).getByRole("link", { name: label });
   if (link.getAttribute("aria-current") !== "page") fireEvent.click(link);
 }
 
-/** Open the account menu at the foot of the sidebar. */
+/** Open the account menu at the end of the top bar. */
+/** Presses an element the way a mouse does: UI SDK menus open on the pointer sequence, not on a key event alone. */
+export async function press(element: Element) {
+  const init = {
+    bubbles: true,
+    cancelable: true,
+    button: 0,
+    buttons: 1,
+    pointerType: "mouse",
+    pointerId: 1,
+    isPrimary: true,
+  };
+  await act(async () => {
+    element.dispatchEvent(new PointerEvent("pointerdown", init));
+    element.dispatchEvent(new MouseEvent("mousedown", init));
+    element.dispatchEvent(
+      new PointerEvent("pointerup", { ...init, buttons: 0 }),
+    );
+    element.dispatchEvent(new MouseEvent("mouseup", { ...init, buttons: 0 }));
+    element.dispatchEvent(new MouseEvent("click", { ...init, buttons: 0 }));
+  });
+}
+
 export async function openAccountMenu() {
   const trigger = await screen.findByRole("button", {
     name: "Account, theme and help",
   });
-  fireEvent.keyDown(trigger, { key: "Enter" });
+  await press(trigger);
   return screen.findByRole("menu");
 }
 
-/** Open the sink menu at the top of the sidebar. */
+/** Open the sink menu in the top bar. */
 export async function openSinkMenu() {
   const trigger = await screen.findByRole("button", { name: /^Sink: / });
-  fireEvent.keyDown(trigger, { key: "Enter" });
+  await press(trigger);
   return screen.findByRole("menu");
 }
 

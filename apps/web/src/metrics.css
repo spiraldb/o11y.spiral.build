@@ -235,7 +235,7 @@
   color: var(--sp-ink-muted);
   font-size: 11px;
 }
-.metrics-definition > span:not(.topbar-grow) {
+.metrics-definition > span:not(.spacer) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
