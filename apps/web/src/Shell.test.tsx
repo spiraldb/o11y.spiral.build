@@ -10,6 +10,7 @@ import {
   logResponse,
   openAccountMenu,
   platformResponse,
+  press,
   resetRuntimeFixtures,
   signedIn,
   sink,
@@ -46,7 +47,9 @@ it("keeps the viewer's theme choice for the next visit", async () => {
     container.querySelector(".sp-app-theme")?.getAttribute("data-appearance");
   expect(theme()).toBe("dark");
   fireEvent.click(
-    within(await openAccountMenu()).getByRole("menuitemradio", { name: "Light" }),
+    within(await openAccountMenu()).getByRole("menuitemradio", {
+      name: "Light",
+    }),
   );
   expect(theme()).toBe("light");
   expect(localStorage.getItem("o11y.appearance")).toBe("light");
@@ -54,11 +57,12 @@ it("keeps the viewer's theme choice for the next visit", async () => {
 
   showConsole();
   await screen.findByRole("heading", { name: "Explore logs" });
-  expect(document.querySelector(".sp-app-theme")?.getAttribute("data-appearance"))
-    .toBe("light");
+  expect(
+    document.querySelector(".sp-app-theme")?.getAttribute("data-appearance"),
+  ).toBe("light");
 });
 
-it("lets a signed-out visitor pick the theme the console will open with", () => {
+it("lets a signed-out visitor pick the theme the console will open with", async () => {
   render(
     <AppTheme storageKey="o11y.appearance" appearance="dark">
       <BrowserRouter>
@@ -66,13 +70,15 @@ it("lets a signed-out visitor pick the theme the console will open with", () => 
       </BrowserRouter>
     </AppTheme>,
   );
-  const themes = within(screen.getByRole("group", { name: "Theme" }));
-  expect(themes.getByRole("button", { name: "System" })).toBeTruthy();
-  fireEvent.click(themes.getByRole("button", { name: "Light" }));
-  expect(themes.getByRole("button", { name: "Light" }).getAttribute("aria-pressed"))
-    .toBe("true");
-  expect(document.querySelector(".sp-app-theme")?.getAttribute("data-appearance"))
-    .toBe("light");
+  const themes = within(screen.getByRole("radiogroup", { name: "Theme" }));
+  expect(themes.getByRole("radio", { name: "System" })).toBeTruthy();
+  await press(themes.getByRole("radio", { name: "Light" }));
+  expect(
+    themes.getByRole("radio", { name: "Light" }).getAttribute("aria-checked"),
+  ).toBe("true");
+  expect(
+    document.querySelector(".sp-app-theme")?.getAttribute("data-appearance"),
+  ).toBe("light");
   expect(localStorage.getItem("o11y.appearance")).toBe("light");
 });
 
@@ -97,8 +103,9 @@ it("collapses the sidebar with [ except while typing, and remembers it", async (
 
   const again = showConsole();
   await screen.findByRole("heading", { name: "Explore logs" });
-  expect(again.container.querySelector(".sp-app-shell")?.getAttribute("data-layout"))
-    .toBe("rail");
+  expect(
+    again.container.querySelector(".sp-app-shell")?.getAttribute("data-layout"),
+  ).toBe("rail");
   fireEvent.click(screen.getByRole("button", { name: "Expand sidebar" }));
   expect(localStorage.getItem("o11y.sidebar")).toBe("full");
 });
