@@ -19,3 +19,6 @@ infra/**/grafana_data/
 target/
 node_modules/
 *.tsbuildinfo
+
+# Locally packed @spiraldb packages for the appkit proof branch.
+vendor/

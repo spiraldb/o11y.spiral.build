@@ -74,7 +74,7 @@ it("restores the sealed session and sends only the tab binding through both gene
   expect(sessionStorage.getItem(legacy)).toBeNull();
   expect(await runtime.auth.getAccessToken()).toBeUndefined();
   await runtime.api.listSinks({});
-  await runtime.sdk.apps.getUserInstallation();
+  await runtime.sdk.apps.getDelegatedInstallation();
   await runtime.auth.user();
   await runtime.auth.signOut();
   expect(runtime.auth.getState().status).toBe("signed-out");
