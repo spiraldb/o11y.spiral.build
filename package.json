@@ -27,8 +27,5 @@
     "vite": "8.4.0",
     "vitest": "5.1.2",
     "jsdom": "29.1.1"
-  },
-  "overrides": {
-    "@spiraldb/react": "file:vendor/spiraldb-react-0.1.0.tgz"
   }
 }
