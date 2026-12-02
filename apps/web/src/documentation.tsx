@@ -78,8 +78,8 @@ export function Documentation() {
           <ol>
             <li>
               With no sinks, the app opens <strong>Create a logs sink</strong>.
-              To add another sink, open the sink menu at the top of the
-              sidebar and select <strong>New sink</strong>.
+              To add another sink, open the sink menu in the top bar and
+              select <strong>New sink</strong>.
             </li>
             <li>
               In <strong>Create a logs sink</strong>, enter a
