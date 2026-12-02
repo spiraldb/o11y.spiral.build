@@ -372,7 +372,7 @@ function RawMetricsExplorer({
                   Narrow the time window or filters.
                 </span>
               ) : null}
-              <span className="topbar-grow" />
+              <span className="spacer" />
               {data.order === "stored" ? <span>Stored order</span> : null}
             </div>
             {data.order !== "stored" ? (
@@ -413,7 +413,7 @@ function RawMetricsExplorer({
                       {seriesKeys.length.toLocaleString()} series
                       returned
                     </span>
-                    <span className="topbar-grow" />
+                    <span className="spacer" />
                     <details className="log-menu log-menu-end">
                       <summary>About this plot</summary>
                       <div className="log-menu-panel">
@@ -486,7 +486,7 @@ function RawMetricsExplorer({
           </span>
           <span>Exact, case-sensitive name and service</span>
           <span>Table version {data.versionId.slice(0, 8)}</span>
-          <span className="topbar-grow" />
+          <span className="spacer" />
           <details className="snapshot">
             <summary>Snapshot details</summary>
             <div className="log-menu-panel log-menu-up log-menu-end">

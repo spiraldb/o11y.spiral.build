@@ -450,26 +450,6 @@
 .log-result-limit {
   color: var(--log-warn);
 }
-.log-lines {
-  display: inline-flex;
-  overflow: hidden;
-  border: 1px solid var(--sp-control-border);
-  border-radius: var(--sp-radius);
-}
-.log-lines button {
-  height: 22px;
-  padding: 0 8px;
-  border: 0;
-  background: transparent;
-  color: var(--sp-ink-muted);
-  font: inherit;
-  font-size: 11px;
-  cursor: pointer;
-}
-.log-lines button[aria-pressed="true"] {
-  background: var(--sp-surface-raised);
-  color: var(--sp-ink);
-}
 
 /* The TableView grid. */
 .log-table-frame {
@@ -817,15 +797,16 @@
 .value-tree-note::before {
   content: " · ";
 }
-.value-tree-type,
-.value-tree-badge {
+.value-tree-type {
   margin-left: 6px;
   padding: 0 4px;
   border: 1px solid var(--sp-line);
   border-radius: var(--sp-radius);
   font-size: 10px;
 }
-.value-tree-badge {
+.value-tree-duplicate {
+  display: inline-flex;
+  margin-left: 6px;
   color: var(--sp-status-warn);
 }
 .value-text {

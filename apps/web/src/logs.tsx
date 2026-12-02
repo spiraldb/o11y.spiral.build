@@ -11,9 +11,13 @@ import {
   Button,
   Callout,
   Field,
+  FileInput,
   NativeSelect,
+  SegmentedControl,
   Skeleton,
   TextField,
+  Toolbar,
+  ToolbarSpacer,
   VisuallyHidden,
 } from "@spiraldb/react/controls";
 
@@ -209,6 +213,7 @@ export function LogsExplorer({
   const importGeneration = useRef(0);
   const advancedFilters = useRef<HTMLDetailsElement>(null);
   const formId = useId();
+  const importViewId = useId();
   const recordTrigger = useRef<HTMLButtonElement>(null);
   const recordHeading = useRef<HTMLHeadingElement>(null);
   const [selectedRecord, setSelectedRecord] = useState<
@@ -858,11 +863,12 @@ export function LogsExplorer({
                 Export view
               </Button>
               <Field
+                id={importViewId}
                 label="Import view"
                 hint="JSON, up to 128 KiB. Select the matching sink first. Import replaces the current search."
               >
-                <TextField
-                  type="file"
+                <FileInput
+                  id={importViewId}
                   accept="application/json,.json"
                   onChange={(event) => {
                     const file = event.target.files?.[0];
@@ -1020,7 +1026,7 @@ export function LogsExplorer({
             </Callout>
           ) : data ? (
             <>
-              <div className="log-toolbar" role="status">
+              <Toolbar className="log-toolbar" role="status">
                 <strong>
                   {data.rows.length.toLocaleString()}{" "}
                   {data.rows.length === 1 ? "row" : "rows"} returned
@@ -1038,24 +1044,18 @@ export function LogsExplorer({
                     Narrow the window or filters.
                   </span>
                 ) : null}
-                <span className="topbar-grow" />
-                <span className="log-lines" role="group" aria-label="Message lines">
-                  <button
-                    type="button"
-                    aria-pressed={lines === "one"}
-                    onClick={() => setLines("one")}
-                  >
-                    1 line
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={lines === "three"}
-                    onClick={() => setLines("three")}
-                  >
-                    3 lines
-                  </button>
-                </span>
-              </div>
+                <ToolbarSpacer />
+                <SegmentedControl
+                  label="Message lines"
+                  size="sm"
+                  value={lines}
+                  onValueChange={setLines}
+                  options={[
+                    { value: "one", label: "1 line" },
+                    { value: "three", label: "3 lines" },
+                  ]}
+                />
+              </Toolbar>
               {data.order !== "stored" ? (
                 <Callout title="Result ordering">
                   The server reported an unrecognized ordering. No newest-first
@@ -1124,7 +1124,7 @@ export function LogsExplorer({
               <span className="hint">
                 Row {inspectedIndex + 1} of {data.rows.length} returned
               </span>
-              <span className="topbar-grow" />
+              <span className="spacer" />
               <Button
                 size="sm"
                 variant="ghost"
@@ -1254,7 +1254,7 @@ export function LogsExplorer({
               </dl>
             </div>
           </details>
-          <span className="topbar-grow" />
+          <span className="spacer" />
           <span className="log-keys">
             <kbd>j</kbd>/<kbd>k</kbd> next/previous · <kbd>Esc</kbd> close
           </span>
@@ -1282,9 +1282,9 @@ function LogResultsSkeleton() {
   return (
     <div className="log-skeleton" role="status">
       <VisuallyHidden>Searching committed logs…</VisuallyHidden>
-      <div className="log-toolbar" aria-hidden="true">
+      <Toolbar className="log-toolbar" aria-hidden="true">
         <Skeleton width="9rem" />
-      </div>
+      </Toolbar>
       {skeletonWidths.map((width, index) => (
         <div key={index} className="log-skeleton-row" aria-hidden="true">
           <Skeleton width="11rem" />

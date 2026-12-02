@@ -416,7 +416,7 @@ function RangeQuery({
             : JSON.stringify(serviceName)}
           . This selection applies before PromQL evaluation.
         </span>
-        <span className="topbar-grow" />
+        <span className="spacer" />
         <details className="log-menu log-menu-end">
           <summary>Definition snapshot and mapping</summary>
           <div className="log-menu-panel metrics-snapshot">

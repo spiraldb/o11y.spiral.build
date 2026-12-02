@@ -65,6 +65,11 @@ body {
   }
 }
 
+/* Fills the free space in a row of facts or controls, pushing what follows to its end. */
+.spacer {
+  flex: 1;
+}
+
 .inline-actions {
   display: flex;
   align-items: center;

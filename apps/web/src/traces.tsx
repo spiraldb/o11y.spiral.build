@@ -1,6 +1,13 @@
 import { useId, useRef, useState, type FormEvent } from "react";
 import type { Objects } from "@o11y/api";
-import { Button, Callout, Field, TextField } from "@spiraldb/react/controls";
+import {
+  Button,
+  Callout,
+  Field,
+  TextField,
+  Toolbar,
+  ToolbarSpacer,
+} from "@spiraldb/react/controls";
 import { QueryField, TimeRange, type QueryToken } from "./query-bar.tsx";
 import { ExplorerActions } from "./shell.tsx";
 import type { BrowserRuntime } from "./auth.ts";
@@ -375,7 +382,7 @@ function SearchResults({
           {query.isFetching ? " · Refreshing…" : ""}
         </strong>
         <Truncation truncation={data.truncation} />
-        <span className="topbar-grow" />
+        <span className="spacer" />
         <span>Stored order</span>
       </div>
       {data.spans.length ? (
@@ -407,7 +414,7 @@ function SearchResults({
           {compactTime(request.endTimeUnixNano)} UTC
         </span>
         <span>Table version {data.versionId.slice(0, 8)}</span>
-        <span className="topbar-grow" />
+        <span className="spacer" />
         <Snapshot data={data} />
       </footer>
     </>
@@ -592,7 +599,7 @@ function LookupResults({
 }) {
   const data = query.data;
   const header = (
-    <div className="log-toolbar trace-lookup-head">
+    <Toolbar className="log-toolbar trace-lookup-head" aria-label="Trace">
       <strong>Trace</strong>
       <code title={request.traceId}>{request.traceId}</code>
       {data ? (
@@ -602,7 +609,7 @@ function LookupResults({
         </span>
       ) : null}
       <Truncation truncation={data?.truncation} />
-      <span className="topbar-grow" />
+      <ToolbarSpacer />
       {data && onLogsSelected ? (
         <CorrelationLink
           candidate={logsForTrace(data.spans, request.traceId, data.truncation)}
@@ -615,7 +622,7 @@ function LookupResults({
           Close trace
         </Button>
       ) : null}
-    </div>
+    </Toolbar>
   );
   if (!data)
     return (
@@ -657,7 +664,7 @@ function LookupResults({
       <footer className="log-statusbar">
         <span>Late spans may arrive after this snapshot.</span>
         <span>Table version {data.versionId.slice(0, 8)}</span>
-        <span className="topbar-grow" />
+        <span className="spacer" />
         <Snapshot data={data} />
       </footer>
     </>
