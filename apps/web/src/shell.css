@@ -83,19 +83,7 @@
   min-width: 220px;
 }
 
-/* A view unavailable until a sink is chosen. */
-.nav-unavailable:disabled {
-  color: var(--sp-ink-faint);
-  cursor: not-allowed;
-}
-.nav-unavailable:disabled:hover {
-  background: none;
-}
-.nav-unavailable:disabled > .spiral-icon {
-  color: var(--sp-ink-faint);
-}
-
-/* The page header's facts about the sink, and the explorers' portalled controls. */
+/* The page header's facts about the sink. */
 .page-meta {
   display: flex;
   align-items: center;
@@ -109,12 +97,6 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.page-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--sp-space-2);
-}
 .console-notices {
   display: grid;
   gap: var(--sp-space-2);
@@ -127,16 +109,5 @@
   .sink-switch-detail,
   .account-name {
     display: none;
-  }
-}
-
-/* Appkit keeps the full lockup in the top bar at every width, which pushes the bar's controls
-   off a phone screen; below 480px show the glyph it already renders for the rail. */
-@media (max-width: 479px) {
-  .sp-app-topbar-brand .sp-app-lockup {
-    display: none;
-  }
-  .sp-app-topbar-brand .sp-app-topbar-glyph {
-    display: inline-block;
   }
 }

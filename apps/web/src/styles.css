@@ -65,16 +65,6 @@ body {
   }
 }
 
-.sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-
 .inline-actions {
   display: flex;
   align-items: center;
@@ -279,13 +269,9 @@ body {
 }
 
 /* The public guide uses the same theme without an authenticated app provider. */
-.documentation-content a,
-.documentation-back {
+.documentation-content a {
   text-decoration: underline;
   text-underline-offset: 3px;
-}
-.documentation-back {
-  font-size: var(--sp-text-small);
 }
 .documentation-content .sp-app-page-body {
   line-height: 1.7;
@@ -335,18 +321,7 @@ body {
   text-align: left;
 }
 
-/* The signed-out splash: the way in with its note, and the brand, guide and theme at the foot. */
-.splash-action {
-  display: grid;
-  justify-items: center;
-  gap: var(--sp-space-4);
-}
-.splash-note {
-  max-width: 30rem;
-  margin: 0;
-  color: var(--sp-ink-muted);
-  font-size: var(--sp-text-small);
-}
+/* The signed-out splash: the guide and theme at the foot. */
 .splash-footer {
   display: flex;
   flex-wrap: wrap;

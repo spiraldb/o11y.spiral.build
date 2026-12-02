@@ -1,10 +1,4 @@
-import {
-  createContext,
-  useContext,
-  useState,
-  type ReactNode,
-} from "react";
-import { createPortal } from "react-dom";
+import { useContext, type ReactNode } from "react";
 import { Link } from "react-router";
 import { Menu } from "@spiraldb/react/controls";
 import {
@@ -14,6 +8,7 @@ import {
   NavLabel,
   NavList,
   Page,
+  PageActions,
   useAppearancePreference,
   type AppearancePreference,
   type IconName,
@@ -29,17 +24,13 @@ export type ConsolePage = SinkView | "Setup";
 const PRODUCT = "Observability";
 const SIDEBAR_STORAGE_KEY = "o11y.sidebar";
 
-const PageActionsSlot = createContext<HTMLElement | null>(null);
-
 /**
- * Puts a page's own actions, such as an explorer's time range and Run button, in the page
- * header. Outside the console, and in an explorer kept mounted while another is shown, they
- * render where they are written.
+ * An explorer's controls, such as its time range and Search button, in the page header. The
+ * explorers stay mounted while another is shown, so only the visible one renders them.
  */
-export function PageActions({ children }: { children: ReactNode }) {
-  const slot = useContext(PageActionsSlot);
-  const visible = useContext(ExplorationVisibility);
-  return slot && visible ? createPortal(children, slot) : <>{children}</>;
+export function ExplorerActions({ children }: { children: ReactNode }) {
+  const isVisible = useContext(ExplorationVisibility);
+  return isVisible ? <PageActions>{children}</PageActions> : null;
 }
 
 /** Who is signed in and the account actions the top bar's menu offers. */
@@ -79,25 +70,20 @@ export function ConsoleShell({
   account?: ConsoleAccount;
   children: ReactNode;
 }) {
-  const [actionsSlot, setActionsSlot] = useState<HTMLElement | null>(null);
   const view = (name: SinkView, label: string = name) =>
     sinkId ? (
       <NavItem icon={viewIcons[name]} current={current === name} asChild>
         <Link to={sinkPath(sinkId, name)}>{label}</Link>
       </NavItem>
     ) : (
-      <NavItem
-        icon={viewIcons[name]}
-        disabled
-        className="nav-unavailable"
-        title={`${label}: choose a sink first`}
-      >
+      <NavItem icon={viewIcons[name]} disabled title={`${label}: choose a sink first`}>
         {label}
       </NavItem>
     );
   return (
     <AppShell
       product={PRODUCT}
+      homeHref="/"
       storageKey={SIDEBAR_STORAGE_KEY}
       topbar={sinkSwitcher}
       actions={account ? <AccountMenu account={account} /> : undefined}
@@ -116,12 +102,9 @@ export function ConsoleShell({
         layout={layout}
         title={title}
         description={meta}
-        // The explorers portal their controls here; see PageActions.
-        actions={<div className="page-actions" ref={setActionsSlot} />}
+        density={layout === "data" ? "compact" : "default"}
       >
-        <PageActionsSlot.Provider value={actionsSlot}>
-          {children}
-        </PageActionsSlot.Provider>
+        {children}
       </Page>
     </AppShell>
   );
@@ -140,7 +123,7 @@ export function AccountPage({
   children: ReactNode;
 }) {
   return (
-    <AppShell product={PRODUCT} actions={<AccountMenu account={account} />}>
+    <AppShell product={PRODUCT} homeHref="/" actions={<AccountMenu account={account} />}>
       <Page title={title} description={meta}>
         {children}
       </Page>

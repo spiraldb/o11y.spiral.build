@@ -217,7 +217,7 @@ export function MetricRangeExplorer({
       className="signal-explorer metrics-pane"
       aria-labelledby="evaluated-metrics-heading"
     >
-      <h2 id="evaluated-metrics-heading" className="sr-only">
+      <h2 id="evaluated-metrics-heading" className="sp-sr-only">
         Evaluate a metric range
       </h2>
       <form className="query-row" onSubmit={load} noValidate>

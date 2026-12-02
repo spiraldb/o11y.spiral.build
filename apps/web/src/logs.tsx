@@ -14,6 +14,7 @@ import {
   NativeSelect,
   Skeleton,
   TextField,
+  VisuallyHidden,
 } from "@spiraldb/react/controls";
 
 import {
@@ -24,7 +25,7 @@ import {
 } from "./log-table.tsx";
 import { LogFacets, LogVolume } from "./log-summary.tsx";
 import { QueryField, TimeRange, type QueryDraft, type QueryToken } from "./query-bar.tsx";
-import { PageActions } from "./shell.tsx";
+import { ExplorerActions } from "./shell.tsx";
 
 import type { BrowserRuntime } from "./auth.ts";
 import { errorMessage, isAccessDenied } from "./errors.ts";
@@ -651,7 +652,7 @@ export function LogsExplorer({
       className="signal-explorer log-explorer"
       aria-labelledby="logs-heading"
     >
-      <h2 id="logs-heading" ref={heading} tabIndex={-1} className="sr-only">
+      <h2 id="logs-heading" ref={heading} tabIndex={-1} className="sp-sr-only">
         Explore logs
       </h2>
       <form id={formId} className="query-row" onSubmit={submit} noValidate>
@@ -844,7 +845,7 @@ export function LogsExplorer({
             </fieldset>
           </div>
         </details>
-        <PageActions>
+        <ExplorerActions>
           <details className="log-menu log-menu-end">
             <summary>Save or load view</summary>
             <div className="log-menu-panel">
@@ -903,7 +904,7 @@ export function LogsExplorer({
           <Button type="submit" form={formId} variant="primary">
             Search logs
           </Button>
-        </PageActions>
+        </ExplorerActions>
       </form>
       {validation || (timeWindow && windowContext === "correlation") ? (
         <div className="log-notices">
@@ -1280,7 +1281,7 @@ function windowBound(unixNano: string): string {
 function LogResultsSkeleton() {
   return (
     <div className="log-skeleton" role="status">
-      <span className="sr-only">Searching committed logs…</span>
+      <VisuallyHidden>Searching committed logs…</VisuallyHidden>
       <div className="log-toolbar" aria-hidden="true">
         <Skeleton width="9rem" />
       </div>

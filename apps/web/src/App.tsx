@@ -12,6 +12,7 @@ import {
 } from "@spiraldb/react/spiral";
 
 import {
+  Icon,
   LoadingScreen,
   Lockup,
   SplashScreen,
@@ -38,20 +39,16 @@ function SignedOut({
 }) {
   return (
     <SplashScreen
+      brand={<Lockup product="Observability" />}
       title="Telemetry in Tables you own."
       lede="Send OpenTelemetry from a stock Collector to your own Spiral Project, and explore it here."
       notices={notices}
-      action={
-        <div className="splash-action">
-          {action}
-          <p className="splash-note">{note}</p>
-        </div>
-      }
+      action={action}
+      note={note}
       footer={
         <div className="splash-footer">
-          <Lockup product="Observability" size={14} />
           <DocumentationLink />
-          <ThemeSwitch />
+          <ThemeSwitch includeSystem />
         </div>
       }
     />
@@ -104,21 +101,7 @@ export function DocumentationLink() {
       aria-label="Documentation (opens in a new tab)"
       title="Opens in a new tab"
     >
-      Documentation{" "}
-      <svg
-        aria-hidden="true"
-        focusable="false"
-        viewBox="0 0 16 16"
-        width="0.9em"
-        height="0.9em"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.5"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      >
-        <path d="M9.5 2.5h4v4m0-4L7.75 8.25M6.5 3.5h-4v10h10v-4" />
-      </svg>
+      Documentation <Icon name="external-link" size={12} />
     </a>
   );
 }

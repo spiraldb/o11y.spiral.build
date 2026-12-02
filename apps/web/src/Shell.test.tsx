@@ -67,6 +67,7 @@ it("lets a signed-out visitor pick the theme the console will open with", () => 
     </AppTheme>,
   );
   const themes = within(screen.getByRole("group", { name: "Theme" }));
+  expect(themes.getByRole("button", { name: "System" })).toBeTruthy();
   fireEvent.click(themes.getByRole("button", { name: "Light" }));
   expect(themes.getByRole("button", { name: "Light" }).getAttribute("aria-pressed"))
     .toBe("true");

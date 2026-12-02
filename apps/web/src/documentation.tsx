@@ -3,17 +3,13 @@ import { AppShell, Page, ThemeSwitch } from "@spiraldb/appkit";
 const source = "https://github.com/spiraldb/o11y.spiral.build";
 const branch = `${source}/blob/feat/installed-observability`;
 
-/** The public user guide: appkit's top bar with the way back to the app, and one document page. */
+/** The public user guide: appkit's top bar, whose brand links back to the app, and one document page. */
 export function Documentation() {
   return (
     <AppShell
       product="Observability"
-      actions={
-        <>
-          <a className="documentation-back" href="/">Back to app</a>
-          <ThemeSwitch />
-        </>
-      }
+      homeHref="/"
+      actions={<ThemeSwitch includeSystem />}
     >
       <Page
         className="documentation-content"
@@ -302,7 +298,6 @@ export function Documentation() {
           </p>
         </section>
         <footer className="documentation-footer">
-          <a href="/">Back to app</a>
           <a href="https://opentelemetry.io/docs/collector/">OpenTelemetry Collector documentation</a>
         </footer>
       </Page>

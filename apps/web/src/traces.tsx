@@ -2,7 +2,7 @@ import { useId, useRef, useState, type FormEvent } from "react";
 import type { Objects } from "@o11y/api";
 import { Button, Callout, Field, TextField } from "@spiraldb/react/controls";
 import { QueryField, TimeRange, type QueryToken } from "./query-bar.tsx";
-import { PageActions } from "./shell.tsx";
+import { ExplorerActions } from "./shell.tsx";
 import type { BrowserRuntime } from "./auth.ts";
 import { errorMessage } from "./errors.ts";
 import { timestamp } from "./logs.tsx";
@@ -164,7 +164,7 @@ export function TracesExplorer({
       className="signal-explorer trace-explorer"
       aria-labelledby="traces-heading"
     >
-      <h2 id="traces-heading" className="sr-only">
+      <h2 id="traces-heading" className="sp-sr-only">
         Explore traces
       </h2>
       <form id={formId} className="query-row" onSubmit={submit} noValidate>
@@ -212,7 +212,7 @@ export function TracesExplorer({
             </div>
           </div>
         </details>
-        <PageActions>
+        <ExplorerActions>
           <TimeRange>
             <select
               aria-label="Trace time window"
@@ -228,7 +228,7 @@ export function TracesExplorer({
           <Button type="submit" form={formId} variant="primary">
             {findingTrace ? "Find trace" : "Search spans"}
           </Button>
-        </PageActions>
+        </ExplorerActions>
       </form>
       {validation ? (
         <div className="log-notices">
@@ -450,7 +450,7 @@ function DurationScatter({
   const label = (value: number) => duration("0", String(Math.round(value)));
   return (
     <div className="trace-scatter">
-      <p className="sr-only">
+      <p className="sp-sr-only">
         Duration scatter of {points.length} positioned spans. Use the table to
         open traces.
       </p>
@@ -514,7 +514,7 @@ function SearchTable({
   const max = Math.max(0, ...spans.map((span) => nanos(span) ?? 0));
   return (
     <table className="data-table">
-      <caption className="sr-only">
+      <caption className="sp-sr-only">
         Matching spans in stored order; this view does not establish trace
         completeness.
       </caption>

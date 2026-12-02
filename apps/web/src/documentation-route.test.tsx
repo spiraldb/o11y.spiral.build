@@ -23,7 +23,7 @@ function expectDocumentationLink(link: HTMLElement) {
   expect(link.getAttribute("target")).toBe("_blank");
   expect(link.getAttribute("rel")?.split(" ")).toContain("noopener");
   expect(link.getAttribute("title")).toBe("Opens in a new tab");
-  expect(link.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
+  expect(link.querySelector('.spiral-icon[aria-hidden="true"]')).not.toBeNull();
 }
 
 function expectDocumentationLinks() {
@@ -85,12 +85,13 @@ describe("public documentation", () => {
       });
       expect(screen.getByRole("main")).toBeTruthy();
       expect(screen.getByRole("navigation")).toBeTruthy();
-      const topbar = element.querySelector<HTMLElement>(".sp-app-topbar")!;
+      const topbar = screen.getByRole("banner", { name: "Observability" });
       const home = within(topbar).getByRole("link", {
-        name: "Back to app",
+        name: "Spiral Observability home",
       });
       expect(home.getAttribute("href")).toBe("/");
-      expect(element.querySelector(".sp-theme[data-appearance=dark]")).not.toBeNull();
+      // The guide follows the system appearance, which is light where there is no matchMedia.
+      expect(element.querySelector(".sp-theme[data-appearance=light]")).not.toBeNull();
       expect(auth.configuration).not.toHaveBeenCalled();
       expect(auth.createRuntime).not.toHaveBeenCalled();
       expect(requests).not.toHaveBeenCalled();

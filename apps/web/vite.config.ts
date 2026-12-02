@@ -1,6 +1,23 @@
+import { appearanceBootstrapScript } from "@spiraldb/appkit";
 import { defineConfig } from "vite";
 
+import { APPEARANCE_STORAGE_KEY } from "./src/appearance-storage.ts";
+
 export default defineConfig({
+  plugins: [
+    {
+      // Set the stored colour scheme in the page's head, before the bundle loads, so a dark
+      // page does not flash light.
+      name: "o11y-appearance-bootstrap",
+      transformIndexHtml: () => [
+        {
+          tag: "script",
+          children: appearanceBootstrapScript(APPEARANCE_STORAGE_KEY),
+          injectTo: "head-prepend",
+        },
+      ],
+    },
+  ],
   build: {
     rolldownOptions: {
       // @spiraldb/react/table reaches the SPQL renderer catalog, whose lazy
