@@ -29,6 +29,7 @@ import {
 } from "./log-table.tsx";
 import { LogFacets, LogVolume } from "./log-summary.tsx";
 import { QueryField, TimeRange, type QueryDraft, type QueryToken } from "./query-bar.tsx";
+import { Icon } from "@spiraldb/appkit";
 import { ExplorerActions } from "./shell.tsx";
 
 import type { BrowserRuntime } from "./auth.ts";
@@ -851,8 +852,11 @@ export function LogsExplorer({
           </div>
         </details>
         <ExplorerActions>
-          <details className="log-menu log-menu-end">
-            <summary>Save or load view</summary>
+          <details className="log-menu log-menu-end log-view-menu">
+            <summary>
+              <Icon name="folder" size={14} />
+              <span className="log-view-label">Save or load view</span>
+            </summary>
             <div className="log-menu-panel">
               <p>
                 Save this sink and its search settings, without records or

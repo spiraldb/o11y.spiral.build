@@ -195,3 +195,49 @@
   color: var(--sp-ink);
   background: var(--sp-surface-hover);
 }
+
+/* An explorer's header actions on a narrow page: one toolbar, with Save or load view as an
+   icon, the time range taking the remaining width and the search button at the end. */
+.log-view-menu > summary .spiral-icon {
+  display: none;
+}
+@container sp-app-page (max-width: 640px) {
+  .sp-app-page-actions:has(.query-time) {
+    width: 100%;
+    flex-wrap: nowrap;
+  }
+  .sp-app-page-actions-slot > :not(.query-time) {
+    flex: none;
+  }
+  .sp-app-page-actions .query-time {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  .sp-app-page-actions .query-time select {
+    width: 100%;
+    min-width: 0;
+    text-overflow: ellipsis;
+  }
+  .log-view-menu > summary {
+    width: var(--sp-control-height);
+    height: var(--sp-control-height);
+    padding: 0;
+    justify-content: center;
+  }
+  .log-view-menu > summary .spiral-icon {
+    display: inline-block;
+    color: var(--sp-ink-muted);
+  }
+  .log-view-menu > summary .log-view-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .log-view-menu.log-menu-end .log-menu-panel {
+    right: auto;
+    left: 0;
+  }
+}
