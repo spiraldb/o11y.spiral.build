@@ -85,8 +85,7 @@
 }
 
 /* Toolbar menus built on details/summary. */
-.log-menu,
-.log-statusbar .snapshot {
+.log-menu {
   position: relative;
 }
 .log-menu > summary,
@@ -136,7 +135,8 @@
   background: var(--sp-surface);
   box-shadow: var(--sp-shadow-float);
 }
-.log-menu-end .log-menu-panel {
+.log-menu-end .log-menu-panel,
+.log-menu-panel.log-menu-end {
   right: 0;
   left: auto;
 }
@@ -900,11 +900,13 @@
   color: var(--sp-ink-body);
 }
 
-/* Status bar. */
+/* Status bar. Its facts truncate, so the bar never widens the explorer's column. */
 .log-statusbar {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 14px;
+  min-width: 0;
   min-height: 26px;
   padding: 0 12px;
   border-top: 1px solid var(--sp-line);
@@ -913,15 +915,31 @@
   font-size: 11px;
   white-space: nowrap;
 }
+.log-statusbar > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.log-statusbar > .snapshot {
+  flex: none;
+}
 .log-statusbar .snapshot > summary {
   height: 20px;
   padding: 0 6px;
   font-family: var(--sp-font-sans);
   font-size: 11px;
 }
+/* Snapshot details opens above the bar, anchored to the bar rather than its trigger, so the
+   panel stays inside the column wherever the trigger sits. */
 .log-statusbar .log-menu-panel {
+  left: 12px;
+  width: min(36rem, calc(100% - 24px));
   white-space: normal;
   font-family: var(--sp-font-sans);
+}
+.log-statusbar .log-menu-panel.log-menu-end {
+  right: 12px;
+  left: auto;
 }
 .log-statusbar dl {
   display: grid;

@@ -2,6 +2,7 @@ import { useContext, type ReactNode } from "react";
 import { Link } from "react-router";
 import { Menu } from "@spiraldb/react/controls";
 import {
+  AccountMenu,
   AppShell,
   Icon,
   NavItem,
@@ -9,8 +10,6 @@ import {
   NavList,
   Page,
   PageActions,
-  useAppearancePreference,
-  type AppearancePreference,
   type IconName,
   type PageProps,
 } from "@spiraldb/appkit";
@@ -86,7 +85,7 @@ export function ConsoleShell({
       homeHref="/"
       storageKey={SIDEBAR_STORAGE_KEY}
       topbar={sinkSwitcher}
-      actions={account ? <AccountMenu account={account} /> : undefined}
+      actions={account ? <ConsoleAccountMenu account={account} /> : undefined}
       navigation={
         <NavList aria-label="Workspace">
           <NavLabel>Signals</NavLabel>
@@ -102,7 +101,6 @@ export function ConsoleShell({
         layout={layout}
         title={title}
         description={meta}
-        density={layout === "data" ? "compact" : "default"}
       >
         {children}
       </Page>
@@ -123,7 +121,7 @@ export function AccountPage({
   children: ReactNode;
 }) {
   return (
-    <AppShell product={PRODUCT} homeHref="/" actions={<AccountMenu account={account} />}>
+    <AppShell product={PRODUCT} homeHref="/" actions={<ConsoleAccountMenu account={account} />}>
       <Page title={title} description={meta}>
         {children}
       </Page>
@@ -219,68 +217,28 @@ export function SinkSwitcher({
   );
 }
 
-const themeLabels: Record<AppearancePreference, string> = {
-  system: "System",
-  light: "Light",
-  dark: "Dark",
-};
-
-function AccountMenu({ account }: { account: ConsoleAccount }) {
-  const appearance = useAppearancePreference();
-  const identity = account.identity ?? "Signed in with Spiral";
+/**
+ * Appkit's account menu with the console's actions: who is signed in, the theme choice,
+ * documentation, switching Organization and signing out.
+ */
+function ConsoleAccountMenu({ account }: { account: ConsoleAccount }) {
   return (
-    <Menu.Root>
-      <Menu.Trigger asChild>
-        <button
-          type="button"
-          className="account-trigger"
-          aria-label="Account, theme and help"
-          title={identity}
-        >
-          <span className="account-avatar" aria-hidden="true">
-            {identity.trim().charAt(0).toUpperCase()}
-          </span>
-          <span className="account-name">{identity}</span>
-        </button>
-      </Menu.Trigger>
-      <Menu.Content side="bottom" align="end" className="account-menu">
-        <Menu.Label>{identity}</Menu.Label>
-        {appearance ? (
-          <>
-            <Menu.Separator />
-            <Menu.Label>Theme</Menu.Label>
-            <Menu.RadioGroup
-              value={appearance.preference}
-              onValueChange={(value) =>
-                appearance.setPreference(value as AppearancePreference)
-              }
-            >
-              {(Object.keys(themeLabels) as AppearancePreference[]).map(
-                (choice) => (
-                  <Menu.RadioItem key={choice} value={choice}>
-                    {themeLabels[choice]}
-                  </Menu.RadioItem>
-                ),
-              )}
-            </Menu.RadioGroup>
-          </>
-        ) : null}
-        <Menu.Separator />
-        <Menu.Item
-          aria-label="Documentation (opens in a new tab)"
-          hint={<Icon name="external-link" size={12} />}
-          onSelect={() => {
-            window.open("/docs", "_blank", "noopener,noreferrer");
-          }}
-        >
-          Documentation
-        </Menu.Item>
-        <Menu.Separator />
-        <Menu.Item onSelect={account.onChangeOrganization}>
-          Change Organization
-        </Menu.Item>
-        <Menu.Item onSelect={account.onSignOut}>Sign out</Menu.Item>
-      </Menu.Content>
-    </Menu.Root>
+    <AccountMenu
+      name={account.identity ?? "Signed in with Spiral"}
+      onSignOut={account.onSignOut}
+    >
+      <Menu.Item
+        aria-label="Documentation (opens in a new tab)"
+        hint={<Icon name="external-link" size={12} />}
+        onSelect={() => {
+          window.open("/docs", "_blank", "noopener,noreferrer");
+        }}
+      >
+        Documentation
+      </Menu.Item>
+      <Menu.Item onSelect={account.onChangeOrganization}>
+        Change Organization
+      </Menu.Item>
+    </AccountMenu>
   );
 }

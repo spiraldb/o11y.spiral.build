@@ -266,9 +266,10 @@ export async function press(element: Element) {
   });
 }
 
+/** Open the account menu in the top bar. */
 export async function openAccountMenu() {
   const trigger = await screen.findByRole("button", {
-    name: "Account, theme and help",
+    name: /^Account menu for /,
   });
   await press(trigger);
   return screen.findByRole("menu");

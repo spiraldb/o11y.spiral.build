@@ -1,9 +1,8 @@
-/* The console's own parts inside appkit's frame: the sink switcher, the account menu and the
-   page header's facts and actions. Sizes and colours come from appkit and toolkit tokens. */
+/* The console's own parts inside appkit's frame: the sink switcher and the page header's facts
+   and actions. Sizes and colours come from appkit and toolkit tokens. */
 
 /* The current sink, in the top bar. */
-.sink-switch,
-.account-trigger {
+.sink-switch {
   display: flex;
   align-items: center;
   gap: var(--sp-space-2);
@@ -18,20 +17,15 @@
   font-size: var(--sp-text-small);
   text-align: left;
   cursor: pointer;
+  max-width: min(36rem, 100%);
 }
 .sink-switch:hover,
-.sink-switch[data-state="open"],
-.account-trigger:hover,
-.account-trigger[data-state="open"] {
+.sink-switch[data-state="open"] {
   background: var(--sp-surface-shade);
 }
-.sink-switch:focus-visible,
-.account-trigger:focus-visible {
+.sink-switch:focus-visible {
   outline: 2px solid var(--sp-focus-ring);
   outline-offset: -2px;
-}
-.sink-switch {
-  max-width: min(36rem, 100%);
 }
 .sink-switch .spiral-icon {
   flex: none;
@@ -40,8 +34,7 @@
 .sink-menu {
   min-width: 232px;
 }
-.sink-switch-mark,
-.account-avatar {
+.sink-switch-mark {
   display: grid;
   flex: none;
   place-items: center;
@@ -53,15 +46,8 @@
   font-size: 12px;
   font-weight: 500;
 }
-.account-avatar {
-  border-radius: 50%;
-  background: var(--sp-surface-raised);
-  color: var(--sp-ink-body);
-  box-shadow: inset 0 0 0 1px var(--sp-edge);
-}
 .sink-switch-name,
-.sink-switch-detail,
-.account-name {
+.sink-switch-detail {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -74,13 +60,6 @@
   color: var(--sp-ink-muted);
   font-family: var(--sp-font-mono);
   font-size: var(--sp-text-caption);
-}
-.account-trigger {
-  max-width: 16rem;
-  color: var(--sp-ink-muted);
-}
-.account-menu {
-  min-width: 220px;
 }
 
 /* The page header's facts about the sink. */
@@ -106,8 +85,7 @@
 }
 
 @media (max-width: 767px) {
-  .sink-switch-detail,
-  .account-name {
+  .sink-switch-detail {
     display: none;
   }
 }

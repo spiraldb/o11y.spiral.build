@@ -19,7 +19,7 @@ it("keeps Organization switching available without exposing the Organization ID 
   // With no sinks yet, the console opens sink setup.
   await screen.findByRole("heading", { name: "Create a logs sink" });
   const topbar = within(screen.getByRole("banner", { name: "Observability" }));
-  await topbar.findByText("Alex");
+  await topbar.findByRole("button", { name: "Account menu for Alex" });
   expect(topbar.queryByText(/org_one/)).toBeNull();
   expect(topbar.queryByTitle("org_one")).toBeNull();
   const menu = within(await openAccountMenu());
