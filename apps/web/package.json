@@ -11,9 +11,9 @@
   "dependencies": {
     "@o11y/api": "0.1.0-dev",
     "@spiraldb/appkit": "0.0.2",
-    "@spiraldb/react": "0.1.11",
+    "@spiraldb/react": "0.1.12",
     "@spiraldb/sdk": "0.1.22",
-    "@tanstack/react-query": "5.108.4",
+    "@tanstack/react-query": "5.108.6",
     "apache-arrow": "21.2.0",
     "echarts": "6.1.0",
     "react": "19.3.1",
