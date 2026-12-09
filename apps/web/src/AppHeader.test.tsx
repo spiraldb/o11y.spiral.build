@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { fireEvent, screen, within } from "@testing-library/react";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 
 import {
   fixture,
@@ -24,9 +24,21 @@ it("keeps Organization switching available without exposing the Organization ID 
   expect(topbar.queryByTitle("org_one")).toBeNull();
   const menu = within(await openAccountMenu());
   expect(menu.getByText("Alex")).toBeTruthy();
+  expect(await menu.findByText("Analytical Engines")).toBeTruthy();
   expect(menu.queryByText(/org_one/)).toBeNull();
-  fireEvent.click(menu.getByRole("menuitem", { name: "Change Organization" }));
-  expect(f.signIn).toHaveBeenCalledWith({ prompt: "consent", returnTo: "/" });
+  // appkit signs in again through the backend, asking Spiral for its Organization chooser.
+  let posted: Record<string, string> | undefined;
+  const submit = vi
+    .spyOn(HTMLFormElement.prototype, "submit")
+    .mockImplementation(function (this: HTMLFormElement) {
+      posted = {
+        action: new URL(this.action).pathname,
+        ...Object.fromEntries(new FormData(this) as unknown as Iterable<[string, string]>),
+      };
+    });
+  fireEvent.click(menu.getByRole("menuitem", { name: "Switch organization" }));
+  expect(posted).toMatchObject({ action: "/oauth/cookie/login", prompt: "select_account" });
+  submit.mockRestore();
 });
 
 it("uses a descriptive heading while the Organization still needs installation", async () => {

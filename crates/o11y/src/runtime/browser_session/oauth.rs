@@ -15,6 +15,34 @@ use super::Sessions;
 const SCOPES: &str =
     "openid profile email projects:read catalog:read catalog:write tables:read tables:write";
 
+/// What Spiral asks while signing in, as the sign-in form's `prompt` names it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Prompt {
+    /// Approve the app's access again.
+    Consent,
+    /// Choose the Organization again, even when Spiral could pick alone: appkit's Switch
+    /// organization.
+    SelectAccount,
+}
+
+impl Prompt {
+    /// The prompt a sign-in form names, if Spiral should ask anything. Other values ask nothing.
+    pub(super) fn from_form(prompt: Option<&str>) -> Option<Self> {
+        match prompt? {
+            "consent" => Some(Self::Consent),
+            "select_account" => Some(Self::SelectAccount),
+            _ => None,
+        }
+    }
+
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Consent => "consent",
+            Self::SelectAccount => "select_account",
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 pub(super) struct Pending {
     pub state: String,
@@ -33,7 +61,7 @@ impl Sessions {
     pub(super) fn authorization(
         &self,
         return_to: String,
-        consent: bool,
+        prompt: Option<Prompt>,
         previous: Option<Uuid>,
     ) -> Option<(Pending, Url)> {
         let pending = Pending {
@@ -59,8 +87,8 @@ impl Sessions {
             ("code_challenge", &challenge),
             ("code_challenge_method", "S256"),
         ]);
-        if consent {
-            url.query_pairs_mut().append_pair("prompt", "consent");
+        if let Some(prompt) = prompt {
+            url.query_pairs_mut().append_pair("prompt", prompt.as_str());
         }
         Some((pending, url))
     }

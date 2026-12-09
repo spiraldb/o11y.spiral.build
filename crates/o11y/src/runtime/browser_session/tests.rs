@@ -75,6 +75,15 @@ async fn cookie_login_api_and_logout_use_the_delegated_identity() {
         )
         .mount(&server)
         .await;
+    Mock::given(method("GET"))
+        .and(path("/api/organizations/org_one"))
+        .and(matches_header("authorization", format!("Bearer {TOKEN}")))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"id":"org_one","name":"Analytical Engines"})),
+        )
+        .mount(&server)
+        .await;
     Mock::given(method("POST"))
         .and(path("/oauth/revoke"))
         .respond_with(ResponseTemplate::new(200))
@@ -103,6 +112,23 @@ async fn cookie_login_api_and_logout_use_the_delegated_identity() {
     let params: HashMap<_, _> = location.query_pairs().into_owned().collect();
     assert_eq!(params["code_challenge_method"], "S256");
     assert_eq!(params["resource"], RESOURCE);
+    assert!(!params.contains_key("prompt"));
+    for prompt in ["consent", "select_account"] {
+        let asked = app
+            .clone()
+            .oneshot(
+                request(Method::POST, "/oauth/cookie/login")
+                    .header(header::ORIGIN, ORIGIN)
+                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .body(Body::from(format!("returnTo=%2F&prompt={prompt}")))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let location = Url::parse(asked.headers()[header::LOCATION].to_str().unwrap()).unwrap();
+        let asked: HashMap<_, _> = location.query_pairs().into_owned().collect();
+        assert_eq!(asked["prompt"], prompt);
+    }
     let mut callback = Url::parse(&format!("{ORIGIN}/oauth/callback")).unwrap();
     callback
         .query_pairs_mut()
@@ -230,6 +256,18 @@ async fn cookie_login_api_and_logout_use_the_delegated_identity() {
         .await
         .unwrap();
     assert_eq!(platform.status(), StatusCode::OK);
+    let organization = app
+        .clone()
+        .oneshot(
+            request(Method::GET, "/api/organizations/org_one")
+                .header(header::COOKIE, &cookie)
+                .header(MARKER, marker)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(organization.status(), StatusCode::OK);
     // An expired access cookie is absent. Only an explicit same-origin restore may spend the grant.
     let stale = format!("{anchor}; {grant}");
     let denied = app

@@ -3,6 +3,7 @@ import { Link } from "react-router";
 import { Menu } from "@spiraldb/react/controls";
 import {
   AccountMenu,
+  type AccountOrganization,
   AppShell,
   Icon,
   NavItem,
@@ -32,10 +33,14 @@ export function ExplorerActions({ children }: { children: ReactNode }) {
   return isVisible ? <PageActions>{children}</PageActions> : null;
 }
 
-/** Who is signed in and the account actions the top bar's menu offers. */
+/** Who is signed in, and to which Organization, for the top bar's account menu. */
 export interface ConsoleAccount {
-  identity?: string;
-  onChangeOrganization: () => void;
+  userId?: string;
+  name?: string;
+  email?: string;
+  picture?: string;
+  /** With it, appkit's menu shows the Organization and offers Switch organization. */
+  organization?: AccountOrganization;
   onSignOut: () => void;
 }
 
@@ -224,7 +229,11 @@ export function SinkSwitcher({
 function ConsoleAccountMenu({ account }: { account: ConsoleAccount }) {
   return (
     <AccountMenu
-      name={account.identity ?? "Signed in with Spiral"}
+      name={account.name ?? account.email ?? "Signed in with Spiral"}
+      details={account.name && account.email ? <span>{account.email}</span> : undefined}
+      userId={account.userId}
+      picture={account.picture}
+      organization={account.organization}
       onSignOut={account.onSignOut}
     >
       <Menu.Item
@@ -235,9 +244,6 @@ function ConsoleAccountMenu({ account }: { account: ConsoleAccount }) {
         }}
       >
         Documentation
-      </Menu.Item>
-      <Menu.Item onSelect={account.onChangeOrganization}>
-        Change Organization
       </Menu.Item>
     </AccountMenu>
   );

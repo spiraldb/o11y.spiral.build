@@ -1,6 +1,6 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { useLocation } from "react-router";
-import { QueryClient } from "@tanstack/react-query";
+import { QueryClient, useQuery } from "@tanstack/react-query";
 import { Button, Callout, Status } from "@spiraldb/react/controls";
 import { SignInButton } from "@spiraldb/react/sign-in-button";
 import {
@@ -118,20 +118,20 @@ function ConnectedApp({
   const user = useUser();
   const installation = useInstallation();
   const [actionError, setActionError] = useState<string>();
-  const identity = useMemo(
-    () => user.data?.name ?? user.data?.email,
-    [user.data],
-  );
+  const organizationId =
+    auth.status === "signed-in" ? auth.organizationId : undefined;
+  // The Organization's name and avatar for the account menu; without them it shows the
+  // Organization's derived default.
+  const organization = useQuery({
+    queryKey: ["organization", organizationId],
+    queryFn: () => runtime.sdk.organization.readOrganization(organizationId!),
+    enabled: organizationId !== undefined,
+    staleTime: 5 * 60_000,
+  });
   const signedIn = auth.status === "signed-in";
   const hasActiveInstallation =
     signedIn && !installation.isError &&
     installation.data?.installation?.status === "active";
-  const changeOrganization = () => {
-    setActionError(undefined);
-    void auth
-      .signIn({ prompt: "consent", returnTo: "/" })
-      .catch(() => setActionError("Could not open Spiral sign-in. Try again."));
-  };
   const signOut = () => {
     setActionError(undefined);
     void auth
@@ -142,8 +142,17 @@ function ConnectedApp({
     <Callout tone="error" title="Account action failed">{actionError}</Callout>
   ) : undefined;
   const account: ConsoleAccount = {
-    identity,
-    onChangeOrganization: changeOrganization,
+    userId: user.data?.sub,
+    name: user.data?.name,
+    email: user.data?.email,
+    picture: user.data?.picture,
+    organization: organizationId
+      ? {
+          id: organizationId,
+          name: organization.data?.name ?? undefined,
+          avatarUrl: organization.data?.avatarUrl ?? undefined,
+        }
+      : undefined,
     onSignOut: signOut,
   };
   // A saved session restores quietly: no splash or access page until its state is known.

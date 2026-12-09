@@ -43,8 +43,8 @@ export function Documentation() {
             <li>Open the app and select <strong>Sign in with Spiral</strong>.</li>
             <li>
               To use a different Organization, select
-              {" "}<strong>Change Organization</strong> and complete Spiral's
-              sign-in and consent flow.
+              {" "}<strong>Switch organization</strong> in the account menu and
+              choose it in Spiral.
             </li>
             <li>
               If you see <strong>Install Observability</strong>, select

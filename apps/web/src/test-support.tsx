@@ -125,6 +125,8 @@ export async function platformResponse(
     return Response.json({ sub: "user_one", name: "Alex" });
   if (new URL(String(input)).pathname === "/api/apps/user/installation")
     return Response.json(installation);
+  if (new URL(String(input)).pathname === "/api/organizations/org_one")
+    return Response.json({ id: "org_one", name: "Analytical Engines" });
   if (String(input).includes("/projects/list"))
     return Response.json({
       projects: [
