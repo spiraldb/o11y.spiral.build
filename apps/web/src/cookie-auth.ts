@@ -78,7 +78,7 @@ export class CookieAuth extends BrowserAuth {
     throw new Error("The server handles this OAuth callback.");
   }
   override async switchOrganization() {
-    await this.signIn({ prompt: "consent", returnTo: "/" });
+    await this.signIn({ selectOrganization: true, returnTo: "/" });
   }
 
   private update(state: AuthState) {
@@ -278,7 +278,8 @@ export class CookieAuth extends BrowserAuth {
     for (const [name, value] of Object.entries({
       returnTo:
         options.returnTo ?? location.pathname + location.search + location.hash,
-      prompt: options.prompt,
+      // The backend passes one prompt on; choosing an Organization leads to consent anyway.
+      prompt: options.selectOrganization ? "select_account" : options.prompt,
     })) {
       if (!value) continue;
       const field = document.createElement("input");

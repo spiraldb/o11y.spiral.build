@@ -103,6 +103,23 @@ async fn cookie_login_api_and_logout_use_the_delegated_identity() {
     let params: HashMap<_, _> = location.query_pairs().into_owned().collect();
     assert_eq!(params["code_challenge_method"], "S256");
     assert_eq!(params["resource"], RESOURCE);
+    assert!(!params.contains_key("prompt"));
+    for prompt in ["consent", "select_account"] {
+        let asked = app
+            .clone()
+            .oneshot(
+                request(Method::POST, "/oauth/cookie/login")
+                    .header(header::ORIGIN, ORIGIN)
+                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .body(Body::from(format!("returnTo=%2F&prompt={prompt}")))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let location = Url::parse(asked.headers()[header::LOCATION].to_str().unwrap()).unwrap();
+        let asked: HashMap<_, _> = location.query_pairs().into_owned().collect();
+        assert_eq!(asked["prompt"], prompt);
+    }
     let mut callback = Url::parse(&format!("{ORIGIN}/oauth/callback")).unwrap();
     callback
         .query_pairs_mut()

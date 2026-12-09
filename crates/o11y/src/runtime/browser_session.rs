@@ -17,7 +17,7 @@ use cookies::{Cookies, LOGIN, SESSION, WEEK, clear, now};
 use o11y_api::objects::BrowserSession;
 use o11y_api::objects::O11yError;
 use o11y_auth::DelegatedAuthenticator;
-use oauth::Pending;
+use oauth::{Pending, Prompt};
 use serde::{Deserialize, Serialize};
 use spiral::AuthHeader;
 use spiral::auth::{OAuth2Grant, OAuth2TokenResponse};
@@ -184,7 +184,7 @@ async fn login(
     let return_to = return_path(&app.origin, input.return_to.as_deref().unwrap_or("/"));
     let Some((pending, location)) = app.authorization(
         return_to,
-        input.prompt.as_deref() == Some("consent"),
+        Prompt::from_form(input.prompt.as_deref()),
         app.cookies
             .open::<Session>(&headers, SESSION)
             .map(|s| s.marker),
