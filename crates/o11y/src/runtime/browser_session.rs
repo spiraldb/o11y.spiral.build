@@ -113,6 +113,7 @@ impl Sessions {
         // Preserve the platform routes and wire formats used by the public SDK components.
         let platform = Router::new()
             .route("/api/apps/user/installation", get(installation))
+            .route("/api/organizations/{organization_id}", get(organization))
             .route(
                 "/api/apps/user/installations/{installation_id}/projects/list",
                 post(projects),
@@ -433,7 +434,9 @@ async fn renew(
 
 async fn credential(State(app): State<Arc<Sessions>>, mut req: Request, next: Next) -> Response {
     let path = req.uri().path();
-    let platform = path.starts_with("/api/apps/") || path == "/oauth/cookie/userinfo";
+    let platform = path.starts_with("/api/apps/")
+        || path.starts_with("/api/organizations/")
+        || path == "/oauth/cookie/userinfo";
     let identity = path == SESSION_PATH;
     let restoring = identity && req.method() == Method::POST;
     let ending = identity && req.method() == Method::DELETE;
@@ -563,17 +566,37 @@ async fn installation(State(app): State<Arc<Sessions>>, headers: HeaderMap) -> R
     )
     .await
 }
+/// The signed-in Organization's name and avatar, for appkit's account menu.
+async fn organization(
+    State(app): State<Arc<Sessions>>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    if !is_platform_id(&id) {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    forward(
+        &app,
+        &headers,
+        format!("{}/api/organizations/{id}", app.api),
+        None,
+    )
+    .await
+}
+/// A platform resource ID that is safe to place in a forwarded path.
+fn is_platform_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 256
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
 async fn projects(
     State(app): State<Arc<Sessions>>,
     Path(id): Path<String>,
     req: Request,
 ) -> Response {
-    if id.is_empty()
-        || id.len() > 256
-        || !id
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-    {
+    if !is_platform_id(&id) {
         return StatusCode::BAD_REQUEST.into_response();
     }
     let (parts, body) = req.into_parts();
