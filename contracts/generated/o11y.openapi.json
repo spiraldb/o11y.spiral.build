@@ -2289,6 +2289,188 @@
         "type": "object",
         "x-spiral-kind": "object"
       },
+      "o11y.MetricSpaceAggregation": {
+        "description": "How series that share group-by tag values combine within a bucket.",
+        "enum": [
+          "avg",
+          "min",
+          "max",
+          "sum"
+        ],
+        "type": "string",
+        "x-spiral-kind": "enum"
+      },
+      "o11y.MetricTag": {
+        "additionalProperties": false,
+        "description": "One tag of a series. The value is the attribute's display text; non-string OTLP values use their canonical text form.",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/components/schemas/o11y.MetricTagSource"
+          },
+          "value": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "source",
+          "value"
+        ],
+        "type": "object",
+        "x-spiral-kind": "object"
+      },
+      "o11y.MetricTagFilter": {
+        "additionalProperties": false,
+        "description": "Keeps series whose tag value is one of values, or none of them when negate is true. A series without the tag matches only a negated filter.",
+        "properties": {
+          "negate": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tag": {
+            "$ref": "#/components/schemas/o11y.MetricTagRef"
+          },
+          "values": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "tag",
+          "values"
+        ],
+        "type": "object",
+        "x-spiral-kind": "object"
+      },
+      "o11y.MetricTagRef": {
+        "additionalProperties": false,
+        "description": "One tag key. Keys are unique within their source; the same key may appear on both sources.",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/components/schemas/o11y.MetricTagSource"
+          }
+        },
+        "required": [
+          "key",
+          "source"
+        ],
+        "type": "object",
+        "x-spiral-kind": "object"
+      },
+      "o11y.MetricTagSource": {
+        "description": "Where an OTLP attribute is set. Resource attributes describe the producer; point attributes describe one series of a metric.",
+        "enum": [
+          "resource",
+          "point"
+        ],
+        "type": "string",
+        "x-spiral-kind": "enum"
+      },
+      "o11y.MetricTagValues": {
+        "additionalProperties": false,
+        "description": "The distinct values one tag key takes across the selected series, sorted. valuesTruncated means more values exist than are listed.",
+        "properties": {
+          "tag": {
+            "$ref": "#/components/schemas/o11y.MetricTagRef"
+          },
+          "values": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "valuesTruncated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "tag",
+          "values",
+          "valuesTruncated"
+        ],
+        "type": "object",
+        "x-spiral-kind": "object"
+      },
+      "o11y.MetricTimeAggregation": {
+        "description": "How one series' points combine within a bucket. avg, min, max, sum and count read point values. rate is the per-second increase of a cumulative or delta counter and increase is its total over the bucket; both treat a drop in a cumulative counter as a reset. For histograms they apply to the observation count, and avg is the mean observation (sum over count).",
+        "enum": [
+          "avg",
+          "min",
+          "max",
+          "sum",
+          "count",
+          "rate",
+          "increase"
+        ],
+        "type": "string",
+        "x-spiral-kind": "enum"
+      },
+      "o11y.MetricTimeseries": {
+        "additionalProperties": false,
+        "description": "One line on the chart. group holds the group-by tag values, empty without groupBy; a series without a group-by tag groups under an empty value. seriesCount is how many series it combines.",
+        "properties": {
+          "group": {
+            "items": {
+              "$ref": "#/components/schemas/o11y.MetricTag"
+            },
+            "type": "array"
+          },
+          "points": {
+            "items": {
+              "$ref": "#/components/schemas/o11y.MetricTimeseriesPoint"
+            },
+            "type": "array"
+          },
+          "seriesCount": {
+            "format": "uint32",
+            "maximum": 4294967295,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "group",
+          "points",
+          "seriesCount"
+        ],
+        "type": "object",
+        "x-spiral-kind": "object"
+      },
+      "o11y.MetricTimeseriesPoint": {
+        "additionalProperties": false,
+        "description": "One bucket's finite value. Buckets without points, and non-finite results, are absent.",
+        "properties": {
+          "bucket": {
+            "format": "uint32",
+            "maximum": 4294967295,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "value": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "bucket",
+          "value"
+        ],
+        "type": "object",
+        "x-spiral-kind": "object"
+      },
       "o11y.MetricTruncation": {
         "enum": [
           "points",
@@ -2592,6 +2774,226 @@
           "tableId",
           "versionId",
           "warnings"
+        ],
+        "type": "object",
+        "x-spiral-kind": "object"
+      },
+      "o11y.QueryMetricTimeseriesRequest": {
+        "additionalProperties": false,
+        "description": "Aggregate one exact metric name into time buckets server-side. ScanDAL groups points by series and bucket; the app then applies the time aggregation per series and the space aggregation across series with equal group-by tags. Without intervalNanos the server picks a round interval giving at most 300 buckets. Omitted aggregations default by metric family.",
+        "properties": {
+          "endTimeUnixNano": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9]+$",
+                "type": "string"
+              },
+              {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            ],
+            "x-spiral-safelong": "uint64",
+            "x-spiral-safelong-output": "string",
+            "x-spiral-wire-type": "uint64"
+          },
+          "filters": {
+            "items": {
+              "$ref": "#/components/schemas/o11y.MetricTagFilter"
+            },
+            "type": "array"
+          },
+          "groupBy": {
+            "items": {
+              "$ref": "#/components/schemas/o11y.MetricTagRef"
+            },
+            "type": "array"
+          },
+          "intervalNanos": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "pattern": "^[0-9]+$",
+                    "type": "string"
+                  },
+                  {
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                ],
+                "x-spiral-safelong": "uint64",
+                "x-spiral-safelong-output": "string",
+                "x-spiral-wire-type": "uint64"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "metricName": {
+            "type": "string"
+          },
+          "serviceName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "spaceAggregation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/o11y.MetricSpaceAggregation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "startTimeUnixNano": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9]+$",
+                "type": "string"
+              },
+              {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            ],
+            "x-spiral-safelong": "uint64",
+            "x-spiral-safelong-output": "string",
+            "x-spiral-wire-type": "uint64"
+          },
+          "timeAggregation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/o11y.MetricTimeAggregation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "endTimeUnixNano",
+          "filters",
+          "groupBy",
+          "metricName",
+          "startTimeUnixNano"
+        ],
+        "type": "object",
+        "x-spiral-kind": "object"
+      },
+      "o11y.QueryMetricTimeseriesResponse": {
+        "additionalProperties": false,
+        "description": "Bucket i covers [startTimeUnixNano + i * intervalNanos, + intervalNanos). The resolved aggregations are the ones applied, after family defaults. definition and both aggregations are absent when the metric has no series in the window, which is a successful empty result. unit is the metric's OTLP unit; a rate is that unit per second.",
+        "properties": {
+          "bucketCount": {
+            "format": "uint32",
+            "maximum": 4294967295,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "definition": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/o11y.MetricNameDescriptor"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "intervalNanos": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9]+$",
+                "type": "string"
+              },
+              {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            ],
+            "x-spiral-safelong": "uint64",
+            "x-spiral-safelong-output": "string",
+            "x-spiral-wire-type": "uint64"
+          },
+          "matchedSeries": {
+            "format": "uint32",
+            "maximum": 4294967295,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "series": {
+            "items": {
+              "$ref": "#/components/schemas/o11y.MetricTimeseries"
+            },
+            "type": "array"
+          },
+          "spaceAggregation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/o11y.MetricSpaceAggregation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "startTimeUnixNano": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9]+$",
+                "type": "string"
+              },
+              {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            ],
+            "x-spiral-safelong": "uint64",
+            "x-spiral-safelong-output": "string",
+            "x-spiral-wire-type": "uint64"
+          },
+          "tableId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "timeAggregation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/o11y.MetricTimeAggregation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "versionId": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "bucketCount",
+          "intervalNanos",
+          "matchedSeries",
+          "series",
+          "startTimeUnixNano",
+          "tableId",
+          "versionId"
         ],
         "type": "object",
         "x-spiral-kind": "object"
@@ -2925,6 +3327,119 @@
           "order",
           "points",
           "tableId",
+          "versionId"
+        ],
+        "type": "object",
+        "x-spiral-kind": "object"
+      },
+      "o11y.SearchMetricSeriesRequest": {
+        "additionalProperties": false,
+        "description": "List the series of one exact metric name in a nonempty inclusive-start exclusive-end window of at most seven days, after an optional exact native service.name and tag filters. Feeds tag filter and group-by choices.",
+        "properties": {
+          "endTimeUnixNano": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9]+$",
+                "type": "string"
+              },
+              {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            ],
+            "x-spiral-safelong": "uint64",
+            "x-spiral-safelong-output": "string",
+            "x-spiral-wire-type": "uint64"
+          },
+          "filters": {
+            "items": {
+              "$ref": "#/components/schemas/o11y.MetricTagFilter"
+            },
+            "type": "array"
+          },
+          "metricName": {
+            "type": "string"
+          },
+          "serviceName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "startTimeUnixNano": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9]+$",
+                "type": "string"
+              },
+              {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            ],
+            "x-spiral-safelong": "uint64",
+            "x-spiral-safelong-output": "string",
+            "x-spiral-wire-type": "uint64"
+          }
+        },
+        "required": [
+          "endTimeUnixNano",
+          "filters",
+          "metricName",
+          "startTimeUnixNano"
+        ],
+        "type": "object",
+        "x-spiral-kind": "object"
+      },
+      "o11y.SearchMetricSeriesResponse": {
+        "additionalProperties": false,
+        "description": "Series of one exact immutable Table version. totalSeries counts series before tag filters, matchedSeries after them; tags lists every tag key of the matched series with its values.",
+        "properties": {
+          "definitions": {
+            "items": {
+              "$ref": "#/components/schemas/o11y.MetricNameDescriptor"
+            },
+            "type": "array"
+          },
+          "matchedSeries": {
+            "format": "uint32",
+            "maximum": 4294967295,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "tableId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "tags": {
+            "items": {
+              "$ref": "#/components/schemas/o11y.MetricTagValues"
+            },
+            "type": "array"
+          },
+          "totalSeries": {
+            "format": "uint32",
+            "maximum": 4294967295,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "versionId": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "definitions",
+          "matchedSeries",
+          "tableId",
+          "tags",
+          "totalSeries",
           "versionId"
         ],
         "type": "object",
@@ -6022,6 +6537,222 @@
         "x-spiral-request-type": "QueryMetricRangeRequest",
         "x-spiral-response-body": "json",
         "x-spiral-response-type": "QueryMetricRangeResponse"
+      }
+    },
+    "/api/sinks/{sink_id}/metrics/series/search": {
+      "post": {
+        "description": "List one metric's series and tag values in a bounded window, grouping points by series in ScanDAL with the current delegated user credential.",
+        "operationId": "o11y.search_metric_series",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sink_id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/o11y.SinkId"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/o11y.SearchMetricSeriesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/o11y.SearchMetricSeriesResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:InvalidArgument"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:Unauthenticated"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:NotFound"
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:QueryBudgetExceeded, O11Y:UnsupportedQuery"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:Unavailable"
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:DeadlineExceeded"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-spiral-pagination-exemption": "Series are bounded by the aggregate group cap; exceeding it fails rather than truncating.",
+        "x-spiral-request-body": "json",
+        "x-spiral-request-type": "SearchMetricSeriesRequest",
+        "x-spiral-response-body": "json",
+        "x-spiral-response-type": "SearchMetricSeriesResponse"
+      }
+    },
+    "/api/sinks/{sink_id}/metrics/timeseries": {
+      "post": {
+        "description": "Aggregate one metric into time buckets with ScanDAL aggregate pushdown, using the current delegated user credential and one immutable Table version.",
+        "operationId": "o11y.query_metric_timeseries",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sink_id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/o11y.SinkId"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/o11y.QueryMetricTimeseriesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/o11y.QueryMetricTimeseriesResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:InvalidArgument"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:Unauthenticated"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:NotFound"
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:QueryBudgetExceeded, O11Y:UnsupportedQuery"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:Unavailable"
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:DeadlineExceeded"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-spiral-pagination-exemption": "Results are bounded by bucket and group caps; exceeding them fails rather than truncating.",
+        "x-spiral-request-body": "json",
+        "x-spiral-request-type": "QueryMetricTimeseriesRequest",
+        "x-spiral-response-body": "json",
+        "x-spiral-response-type": "QueryMetricTimeseriesResponse"
       }
     },
     "/api/sinks/{sink_id}/traces": {

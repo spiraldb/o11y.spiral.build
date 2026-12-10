@@ -152,6 +152,8 @@ The hosted service uses the [Cloud Run release workflow](deploy/gcp/README.md).
 - [Metrics storage](docs/storage-adapter.md#raw-metrics-points) and
   [runtime qualification](docs/metrics-runtime-qualification.md): canonical points, native
   distribution arrays, exact numeric wire types and bounded raw observation selection.
+- [Metric series and time buckets](docs/metrics-timeseries.md): series tags decoded from
+  canonical keys, ScanDAL-aggregated buckets, time and space aggregation, and their bounds.
 - [Sink state](docs/state-adapter.md) and [producer authentication](docs/auth-adapter.md):
   immutable PostgreSQL revisions, public SDK credential verification, and admission based on the
   Workload allowlist, matching Organization, and current installation grant. Spiral enforces

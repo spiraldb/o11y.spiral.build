@@ -134,7 +134,28 @@ Span rows show exact timing, duration, status and whether each parent appears in
 returned results. Late spans, sampling and result limits can leave gaps; duplicates
 are retained. No complete-trace or indexed lookup performance claim is made.
 
-Enable metrics to provision one stable raw-points Table in the sink's Project. Search an exact
+Enable metrics to provision one stable raw-points Table in the sink's Project. Metrics open in
+the **Explorer**, which reads as a sentence: graph a metric from tag filters, aggregated across
+series and grouped by tag keys, with a time aggregation and an interval. The metric picker lists
+names discovered in the window with their type and unit. Filter chips take `key:value`, several
+values and negation (`!key:value`); resource attributes have dashed chips. Tag keys and values
+come from the series search for the current metric, window and the other filters, and a value
+can also be typed. The server buckets points (Auto picks at most 300 buckets) and applies the
+aggregations; omitted aggregations default by metric family, and the resolved ones are shown.
+The time aggregation offers only what the server accepts for the metric: rate and increase for
+monotonic sums and distributions, which count observations, and no min or max for histograms or
+summaries, whose avg is the mean observation. A query takes at most 20 filters of 100 values and
+10 group-by tags. A window without series is an empty result, shown as no data, not an error.
+The chart draws every returned line over real time with gaps for empty buckets, a crosshair
+tooltip and y-axis ticks in the metric's OTLP unit, from the response's bucket-aligned start (`/s` for rates; histogram rates count
+observations). It draws the top 50 lines by average and says when more exist; the legend
+table lists each group's tags with average, minimum, maximum and last values, and selecting a
+row highlights its line. Budget and unsupported-aggregation errors say what to change. The
+query and time range live in the URL search, so a view can be shared and survives reload; the
+Live toggle refetches every 30 seconds while the tab is visible and is off by default. Times are
+UTC.
+
+**Raw points** and **Evaluated range** remain under **Metric view**. Raw points search an exact
 metric name or canonical series key, a point observation/end-time window, and an optional exact
 service name. Results show the committed version, stored order and point/response-size limits.
 Series keys are variable-length canonical bytes beginning `o11y/otel-series/v1\0`, displayed
@@ -161,7 +182,10 @@ requests, installation failures, stale-request cancellation, creation retry iden
 bounded log/trace results, trace enablement, correlation and missing-parent display. They do not establish a live browser sign-in or deployed end-to-end
 journey. Full browser/real-service qualification is a separate check.
 
-Metric DOM tests additionally cover opt-in enablement, generated delegated name/key requests,
+Metric DOM tests additionally cover explorer request building from a shared URL, superseded
+request cancellation, relative ranges, legend highlighting, URL restoration after leaving the
+view, budget/unsupported guidance and an empty window; the explorer's model tests cover URL round
+trips, request building, aggregations per metric shape, unit formatting and line caps. They also cover opt-in enablement, generated delegated name/key requests,
 exact integers and exceptional float bits, stale markers, duplicate/limited results, one-series
 plot selection, and retired query/session cancellation. The actual public chart mounts in
 JSDOM with explicit observer/media shims; zero layout prevents canvas initialization. Canvas

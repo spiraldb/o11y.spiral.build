@@ -1,0 +1,283 @@
+// @vitest-environment jsdom
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { Objects } from "@o11y/api";
+import { sinkPath } from "./routes.ts";
+import {
+  deferred,
+  fixture,
+  logResponse,
+  platformResponse,
+  resetRuntimeFixtures,
+  show,
+  openSinkView,
+  signedIn,
+  sink,
+} from "./test-support.tsx";
+
+// Real public components and generated clients; JSDOM has no layout, so canvas pixels are not drawn.
+beforeEach(() => {
+  vi.stubGlobal("matchMedia", () => ({
+    matches: false,
+    addEventListener() {},
+    removeEventListener() {},
+  }));
+});
+afterEach(() => {
+  resetRuntimeFixtures();
+  vi.unstubAllGlobals();
+});
+
+const metricsSink: Objects.O11ySink = {
+  ...sink,
+  metrics: {
+    tableId: "00000000-0000-4000-8000-000000000004",
+    binding: { ...sink.logsBinding, path: "metrics" },
+  },
+};
+const START = 1_700_000_000_000;
+const END = START + 4 * 60_000;
+const definition: Objects.O11yMetricNameDescriptor = {
+  metricName: "http.server.request.duration",
+  unit: "ms",
+  family: "histogram",
+  aggregationTemporality: 2,
+};
+const seriesResponse: Objects.O11ySearchMetricSeriesResponse = {
+  tableId: metricsSink.metrics!.tableId,
+  versionId: "00000000-0000-4000-8000-000000000005",
+  definitions: [definition],
+  totalSeries: 3,
+  matchedSeries: 2,
+  tags: [
+    {
+      tag: { source: "resource", key: "service.name" },
+      values: ["cart", "checkout"],
+      valuesTruncated: false,
+    },
+    { tag: { source: "point", key: "http.route" }, values: ["/a", "/b"], valuesTruncated: false },
+  ],
+};
+const timeseriesResponse: Objects.O11yQueryMetricTimeseriesResponse = {
+  tableId: metricsSink.metrics!.tableId,
+  versionId: "00000000-0000-4000-8000-000000000005",
+  startTimeUnixNano: (BigInt(START) * 1_000_000n).toString(),
+  intervalNanos: "60000000000",
+  bucketCount: 4,
+  definition,
+  timeAggregation: "avg",
+  spaceAggregation: "max",
+  matchedSeries: 2,
+  series: [
+    {
+      group: [{ source: "point", key: "http.route", value: "/a" }],
+      seriesCount: 1,
+      points: [
+        { bucket: 0, value: 250 },
+        { bucket: 2, value: 1500 },
+      ],
+    },
+    {
+      group: [{ source: "point", key: "http.route", value: "/b" }],
+      seriesCount: 1,
+      points: [{ bucket: 1, value: 12 }],
+    },
+  ],
+};
+
+const isTimeseries = (input: RequestInfo | URL) =>
+  String(input).endsWith("/metrics/timeseries");
+const isSeries = (input: RequestInfo | URL) => String(input).endsWith("/metrics/series/search");
+
+function base(input: RequestInfo | URL) {
+  const path = new URL(String(input)).pathname;
+  if (path === "/api/sinks/list") return Response.json({ sinks: [metricsSink] });
+  if (path === `/api/sinks/${sink.id}`) return Response.json(metricsSink);
+  if (path.endsWith("/logs/search")) return Response.json(logResponse());
+  if (isSeries(input)) return Response.json(seriesResponse);
+  if (isTimeseries(input)) return Response.json(timeseriesResponse);
+  return platformResponse(input);
+}
+
+function failure(name: string) {
+  return Response.json(
+    {
+      errorCode: "FAILED_PRECONDITION",
+      errorName: `O11Y:${name}`,
+      errorInstanceId: "00000000-0000-4000-8000-000000000009",
+      parameters: {},
+    },
+    { status: 412 },
+  );
+}
+
+const sharedSearch =
+  `metric=http.server.request.duration&filter=r:service.name:checkout,cart` +
+  `&filter=!p:http.route:%252Fhealth&by=p:http.route&space=max&time=avg&interval=60` +
+  `&from=${START}&to=${END}`;
+
+function openShared(search = sharedSearch) {
+  window.history.replaceState(null, "", `${sinkPath(sink.id, "Metrics")}?${search}`);
+}
+
+function bodies(calls: unknown[][], match: (input: RequestInfo | URL) => boolean) {
+  return calls
+    .filter(([input]) => match(input as RequestInfo))
+    .map(([, init]) => JSON.parse(String((init as RequestInit).body)));
+}
+
+it("opens as the default view and waits for a metric before querying", async () => {
+  const f = fixture(signedIn, async (input) => base(input));
+  show(f.runtime);
+  await openSinkView("Metrics");
+  // The first test in a file also waits for the lazily loaded metrics module.
+  await screen.findByText("Choose a metric to graph", undefined, { timeout: 10_000 });
+  expect((screen.getByLabelText("Metric view") as HTMLSelectElement).value).toBe("explorer");
+  expect(f.request.mock.calls.some(([input]) => isTimeseries(input) || isSeries(input))).toBe(
+    false,
+  );
+});
+
+it("restores a shared view from the URL and sends its query", async () => {
+  openShared();
+  const f = fixture(signedIn, async (input) => base(input));
+  show(f.runtime);
+  await screen.findByText("2 lines from 2 series");
+  const expected = {
+    metricName: "http.server.request.duration",
+    startTimeUnixNano: `${START}000000`,
+    endTimeUnixNano: `${END}000000`,
+    filters: [
+      { tag: { source: "resource", key: "service.name" }, values: ["checkout", "cart"] },
+      { tag: { source: "point", key: "http.route" }, values: ["/health"], negate: true },
+    ],
+  };
+  expect(bodies(f.request.mock.calls, isTimeseries)).toEqual([
+    {
+      ...expected,
+      groupBy: [{ source: "point", key: "http.route" }],
+      intervalNanos: "60000000000",
+      timeAggregation: "avg",
+      spaceAggregation: "max",
+    },
+  ]);
+  expect(bodies(f.request.mock.calls, isSeries)).toEqual([expected]);
+  const call = f.request.mock.calls.find(([input]) => isTimeseries(input))!;
+  expect(new Headers(call[1]?.headers).get("x-o11y-session")).toBe("test-binding");
+
+  expect(screen.getByRole("button", { name: "Edit filter service.name:checkout, cart" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Edit filter !http.route:/health" })).toBeTruthy();
+  expect(screen.getByRole("img", { name: "http.server.request.duration over time" })).toBeTruthy();
+  const legend = screen.getByRole("table");
+  const rows = within(legend).getAllByRole("row").slice(1);
+  expect(rows.map((row) => within(row).getAllByRole("cell")[1].textContent)).toEqual([
+    "875 ms",
+    "12 ms",
+  ]);
+  expect(within(rows[0]).getAllByRole("cell")[3].textContent).toBe("1.5 s");
+  expect(window.location.search).toBe(`?${sharedSearch}`);
+});
+
+it("re-queries when a filter is removed, cancels the superseded request and updates the URL", async () => {
+  openShared();
+  const pending = deferred<Response>();
+  let first: AbortSignal | null | undefined;
+  const f = fixture(signedIn, async (input, init) => {
+    if (isTimeseries(input) && !first) {
+      first = init?.signal;
+      return pending.promise;
+    }
+    return base(input);
+  });
+  show(f.runtime);
+  await waitFor(() => expect(first).toBeDefined());
+  fireEvent.click(screen.getByRole("button", { name: "Remove filter !http.route:/health" }));
+  await screen.findByText("2 lines from 2 series");
+  expect(first!.aborted).toBe(true);
+  const last = bodies(f.request.mock.calls, isTimeseries).at(-1);
+  expect(last.filters).toEqual([
+    { tag: { source: "resource", key: "service.name" }, values: ["checkout", "cart"] },
+  ]);
+  expect(window.location.search).not.toContain("health");
+  await act(async () => {
+    pending.resolve(Response.json({ ...timeseriesResponse, series: [] }));
+    await pending.promise;
+  });
+  expect(screen.getByText("2 lines from 2 series")).toBeTruthy();
+});
+
+it("sends a relative range ending now and keeps it in the URL", async () => {
+  vi.spyOn(Date, "now").mockReturnValue(END);
+  openShared("metric=cpu");
+  const f = fixture(signedIn, async (input) => base(input));
+  show(f.runtime);
+  await screen.findByText("2 lines from 2 series");
+  fireEvent.change(screen.getByLabelText("Time range"), { target: { value: "15m" } });
+  await waitFor(() =>
+    expect(bodies(f.request.mock.calls, isTimeseries).at(-1)).toMatchObject({
+      startTimeUnixNano: `${END - 15 * 60_000}000000`,
+      endTimeUnixNano: `${END}000000`,
+    }),
+  );
+  expect(window.location.search).toBe("?metric=cpu&range=15m");
+});
+
+it.each([
+  ["QueryBudgetExceeded", "Too many series or buckets to graph", /group by fewer tags/],
+  ["UnsupportedQuery", "This aggregation does not apply to this metric", /monotonic counters/],
+])("explains %s and what to change", async (name, title, guidance) => {
+  openShared();
+  const f = fixture(signedIn, async (input) => (isTimeseries(input) ? failure(name) : base(input)));
+  show(f.runtime);
+  await screen.findByText(title);
+  expect(screen.getByText(guidance)).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+});
+
+it("shows an empty window as no data and keeps the query usable", async () => {
+  openShared("metric=http.server.request.duration");
+  const { definition: _, timeAggregation: __, spaceAggregation: ___, ...empty } =
+    timeseriesResponse;
+  const f = fixture(signedIn, async (input) =>
+    isTimeseries(input)
+      ? Response.json({ ...empty, matchedSeries: 0, series: [] })
+      : base(input),
+  );
+  show(f.runtime);
+  expect(await screen.findByText("No data in this range")).toBeTruthy();
+  expect(screen.getByText("No series in this range")).toBeTruthy();
+  expect(screen.queryByRole("alert")).toBeNull();
+  const query = screen.getByRole("group", { name: "Metric query" });
+  // The series search's definition still decides the time aggregation's default.
+  await waitFor(() =>
+    expect(
+      within(query).getByRole("combobox", { name: "Time aggregation" }).textContent,
+    ).toContain("observations per second"),
+  );
+  expect(
+    within(query).getByRole("button", { name: "Add tag filter" }).hasAttribute("disabled"),
+  ).toBe(false);
+});
+
+it("highlights a line from its legend row", async () => {
+  openShared();
+  const f = fixture(signedIn, async (input) => base(input));
+  show(f.runtime);
+  await screen.findByText("2 lines from 2 series");
+  const row = screen.getByRole("button", { name: "http.route:/b" });
+  fireEvent.click(row);
+  expect(row.getAttribute("aria-pressed")).toBe("true");
+  fireEvent.click(row);
+  expect(row.getAttribute("aria-pressed")).toBe("false");
+});
+
+it("keeps the explorer query when leaving Metrics and coming back", async () => {
+  openShared();
+  const f = fixture(signedIn, async (input) => base(input));
+  show(f.runtime);
+  await screen.findByText("2 lines from 2 series");
+  await openSinkView("Logs");
+  await waitFor(() => expect(window.location.search).toBe(""));
+  await openSinkView("Metrics");
+  await waitFor(() => expect(window.location.search).toBe(`?${sharedSearch}`));
+});

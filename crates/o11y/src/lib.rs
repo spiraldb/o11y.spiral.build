@@ -17,10 +17,11 @@ use o11y_api::objects::{
     GetLogOtlpResponse, HealthResponse, HealthStatus, ListSinksRequest, LogResourceColumnsResponse,
     LookupTraceRequest, MetricDefinitionResponse, O11yError, PreviewAlertRuleRequest,
     PreviewAlertRuleResponse, QueryMetricInstantRequest, QueryMetricInstantResponse,
-    QueryMetricRangeRequest, QueryMetricRangeResponse, SearchLogsRequest, SearchLogsResponse,
-    SearchMetricPointsRequest, SearchMetricPointsResponse, SearchTracesRequest,
-    SearchTracesResponse, Sink, SinkId, SinkPage, SummarizeLogsRequest, SummarizeLogsResponse,
-    UpdateAlertRuleRequest, UpdateSinkRequest,
+    QueryMetricRangeRequest, QueryMetricRangeResponse, QueryMetricTimeseriesRequest,
+    QueryMetricTimeseriesResponse, SearchLogsRequest, SearchLogsResponse,
+    SearchMetricPointsRequest, SearchMetricPointsResponse, SearchMetricSeriesRequest,
+    SearchMetricSeriesResponse, SearchTracesRequest, SearchTracesResponse, Sink, SinkId, SinkPage,
+    SummarizeLogsRequest, SummarizeLogsResponse, UpdateAlertRuleRequest, UpdateSinkRequest,
 };
 use o11y_api::server;
 use spiral_contract::auth::AuthHeader;
@@ -161,6 +162,22 @@ impl O11yApi for Application {
         _: SinkId,
         _: SearchMetricPointsRequest,
     ) -> Result<SearchMetricPointsResponse, CallError<O11yError>> {
+        Err(O11yError::Unavailable {}.into())
+    }
+    async fn search_metric_series(
+        &self,
+        _: AuthHeader,
+        _: SinkId,
+        _: SearchMetricSeriesRequest,
+    ) -> Result<SearchMetricSeriesResponse, CallError<O11yError>> {
+        Err(O11yError::Unavailable {}.into())
+    }
+    async fn query_metric_timeseries(
+        &self,
+        _: AuthHeader,
+        _: SinkId,
+        _: QueryMetricTimeseriesRequest,
+    ) -> Result<QueryMetricTimeseriesResponse, CallError<O11yError>> {
         Err(O11yError::Unavailable {}.into())
     }
     async fn enable_traces(

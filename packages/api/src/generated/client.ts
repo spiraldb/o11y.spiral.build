@@ -143,6 +143,11 @@ export class O11yClient extends RawClient {
     return this.request<Types.O11yQueryMetricRangeResponse>("POST", `/api/sinks/${encodePathSegment(String(sinkId))}/metrics/query/range`, request, { ...options, authenticated: true });
   }
 
+  /** POST /api/sinks/{sink_id}/metrics/timeseries. */
+  queryMetricTimeseries(sinkId: Types.O11ySinkId, request: Types.O11yQueryMetricTimeseriesRequest, options: CallOptions = {}): Promise<Types.O11yQueryMetricTimeseriesResponse> {
+    return this.request<Types.O11yQueryMetricTimeseriesResponse>("POST", `/api/sinks/${encodePathSegment(String(sinkId))}/metrics/timeseries`, request, { ...options, authenticated: true });
+  }
+
   /** POST /api/browser/session. */
   restoreBrowserSession(options: CallOptions = {}): Promise<Types.O11yBrowserSession> {
     return this.request<Types.O11yBrowserSession>("POST", `/api/browser/session`, undefined, { ...options, authenticated: true });
@@ -156,6 +161,11 @@ export class O11yClient extends RawClient {
   /** POST /api/sinks/{sink_id}/metrics/points/search. */
   searchMetricPoints(sinkId: Types.O11ySinkId, request: Types.O11ySearchMetricPointsRequest, options: CallOptions = {}): Promise<Types.O11ySearchMetricPointsResponse> {
     return this.request<Types.O11ySearchMetricPointsResponse>("POST", `/api/sinks/${encodePathSegment(String(sinkId))}/metrics/points/search`, request, { ...options, authenticated: true });
+  }
+
+  /** POST /api/sinks/{sink_id}/metrics/series/search. */
+  searchMetricSeries(sinkId: Types.O11ySinkId, request: Types.O11ySearchMetricSeriesRequest, options: CallOptions = {}): Promise<Types.O11ySearchMetricSeriesResponse> {
+    return this.request<Types.O11ySearchMetricSeriesResponse>("POST", `/api/sinks/${encodePathSegment(String(sinkId))}/metrics/series/search`, request, { ...options, authenticated: true });
   }
 
   /** POST /api/sinks/{sink_id}/traces/search. */

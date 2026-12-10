@@ -823,6 +823,41 @@ impl O11yClient {
         serde_json::from_slice(&bytes)
             .map_err(|_| CallError::protocol_response(status, "invalid JSON response"))
     }
+    /// Aggregate one metric into time buckets with ScanDAL aggregate pushdown, using the current
+    /// delegated user credential and one immutable Table version.
+    pub async fn query_metric_timeseries_http(
+        &self,
+        auth_header: AuthHeader,
+        sink_id: SinkId,
+        request: QueryMetricTimeseriesRequest,
+    ) -> Result<QueryMetricTimeseriesResponse, CallError<O11yError>> {
+        let mut url = self.base.clone();
+        {
+            let mut path = url.path_segments_mut().map_err(|_| {
+                CallError::<O11yError>::protocol("base URL cannot contain path segments")
+            })?;
+            path.pop_if_empty();
+            path.push("api");
+            path.push("sinks");
+            let segment = sink_id.to_string();
+            if matches!(segment.as_str(), "." | "..") {
+                return Err(CallError::<O11yError>::protocol("dot path segment"));
+            }
+            path.push(&segment);
+            path.push("metrics");
+            path.push("timeseries");
+        }
+        let builder = self.http.post(url).header("accept", "application/json");
+        let builder = builder.header("authorization", auth_header.as_str());
+        let builder = builder
+            .header("content-type", "application/json")
+            .json(&request);
+        let response = self.send(builder, "application/json").await?;
+        let status = response.status().as_u16();
+        let bytes = bounded_body(response, 8 * 1024 * 1024).await?;
+        serde_json::from_slice(&bytes)
+            .map_err(|_| CallError::protocol_response(status, "invalid JSON response"))
+    }
     /// Restore a same-origin browser session, rotating the delegated grant when its access
     /// credential expires. The original seven-day deadline is fixed at sign-in.
     pub async fn restore_browser_session_http(
@@ -905,6 +940,42 @@ impl O11yClient {
             path.push(&segment);
             path.push("metrics");
             path.push("points");
+            path.push("search");
+        }
+        let builder = self.http.post(url).header("accept", "application/json");
+        let builder = builder.header("authorization", auth_header.as_str());
+        let builder = builder
+            .header("content-type", "application/json")
+            .json(&request);
+        let response = self.send(builder, "application/json").await?;
+        let status = response.status().as_u16();
+        let bytes = bounded_body(response, 8 * 1024 * 1024).await?;
+        serde_json::from_slice(&bytes)
+            .map_err(|_| CallError::protocol_response(status, "invalid JSON response"))
+    }
+    /// List one metric's series and tag values in a bounded window, grouping points by series in
+    /// ScanDAL with the current delegated user credential.
+    pub async fn search_metric_series_http(
+        &self,
+        auth_header: AuthHeader,
+        sink_id: SinkId,
+        request: SearchMetricSeriesRequest,
+    ) -> Result<SearchMetricSeriesResponse, CallError<O11yError>> {
+        let mut url = self.base.clone();
+        {
+            let mut path = url.path_segments_mut().map_err(|_| {
+                CallError::<O11yError>::protocol("base URL cannot contain path segments")
+            })?;
+            path.pop_if_empty();
+            path.push("api");
+            path.push("sinks");
+            let segment = sink_id.to_string();
+            if matches!(segment.as_str(), "." | "..") {
+                return Err(CallError::<O11yError>::protocol("dot path segment"));
+            }
+            path.push(&segment);
+            path.push("metrics");
+            path.push("series");
             path.push("search");
         }
         let builder = self.http.post(url).header("accept", "application/json");
@@ -1305,6 +1376,16 @@ impl O11yApi for O11yClient {
         let response = Self::query_metric_range_http(self, auth_header, sink_id, request).await?;
         Ok(response)
     }
+    async fn query_metric_timeseries(
+        &self,
+        auth_header: AuthHeader,
+        sink_id: SinkId,
+        request: QueryMetricTimeseriesRequest,
+    ) -> Result<QueryMetricTimeseriesResponse, CallError<O11yError>> {
+        let response =
+            Self::query_metric_timeseries_http(self, auth_header, sink_id, request).await?;
+        Ok(response)
+    }
     async fn restore_browser_session(
         &self,
         auth_header: AuthHeader,
@@ -1328,6 +1409,15 @@ impl O11yApi for O11yClient {
         request: SearchMetricPointsRequest,
     ) -> Result<SearchMetricPointsResponse, CallError<O11yError>> {
         let response = Self::search_metric_points_http(self, auth_header, sink_id, request).await?;
+        Ok(response)
+    }
+    async fn search_metric_series(
+        &self,
+        auth_header: AuthHeader,
+        sink_id: SinkId,
+        request: SearchMetricSeriesRequest,
+    ) -> Result<SearchMetricSeriesResponse, CallError<O11yError>> {
+        let response = Self::search_metric_series_http(self, auth_header, sink_id, request).await?;
         Ok(response)
     }
     async fn search_traces(

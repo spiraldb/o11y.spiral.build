@@ -92,6 +92,10 @@ pub fn router<S: O11yApi + ?Sized>(service: Arc<S>) -> Router {
             post(handle_query_metric_range::<S>),
         )
         .route(
+            "/api/sinks/{sink_id}/metrics/timeseries",
+            post(handle_query_metric_timeseries::<S>),
+        )
+        .route(
             "/api/browser/session",
             post(handle_restore_browser_session::<S>),
         )
@@ -102,6 +106,10 @@ pub fn router<S: O11yApi + ?Sized>(service: Arc<S>) -> Router {
         .route(
             "/api/sinks/{sink_id}/metrics/points/search",
             post(handle_search_metric_points::<S>),
+        )
+        .route(
+            "/api/sinks/{sink_id}/metrics/series/search",
+            post(handle_search_metric_series::<S>),
         )
         .route(
             "/api/sinks/{sink_id}/traces/search",
@@ -359,6 +367,18 @@ async fn handle_query_metric_range<S: O11yApi + ?Sized>(
     Ok(json_response(result))
 }
 
+async fn handle_query_metric_timeseries<S: O11yApi + ?Sized>(
+    State(service): State<Arc<S>>,
+    Authorization(auth_header): Authorization,
+    ContractPath((sink_id,)): ContractPath<(SinkId,)>,
+    StrictJson(request): StrictJson<QueryMetricTimeseriesRequest>,
+) -> Result<Response, RequestError> {
+    let result = service
+        .query_metric_timeseries(auth_header, sink_id, request)
+        .await;
+    Ok(json_response(result))
+}
+
 async fn handle_restore_browser_session<S: O11yApi + ?Sized>(
     State(service): State<Arc<S>>,
     Authorization(auth_header): Authorization,
@@ -386,6 +406,18 @@ async fn handle_search_metric_points<S: O11yApi + ?Sized>(
 ) -> Result<Response, RequestError> {
     let result = service
         .search_metric_points(auth_header, sink_id, request)
+        .await;
+    Ok(json_response(result))
+}
+
+async fn handle_search_metric_series<S: O11yApi + ?Sized>(
+    State(service): State<Arc<S>>,
+    Authorization(auth_header): Authorization,
+    ContractPath((sink_id,)): ContractPath<(SinkId,)>,
+    StrictJson(request): StrictJson<SearchMetricSeriesRequest>,
+) -> Result<Response, RequestError> {
+    let result = service
+        .search_metric_series(auth_header, sink_id, request)
         .await;
     Ok(json_response(result))
 }

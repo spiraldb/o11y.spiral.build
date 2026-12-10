@@ -211,7 +211,17 @@ export function Documentation() {
           </p>
           <h3>Metrics</h3>
           <p>
-            In <strong>Metrics</strong>, select <strong>Find metric names</strong>
+            <strong>Metrics</strong> opens in the <strong>Explorer</strong>.
+            Choose a metric, add tag filters such as <code>service.name:checkout</code>
+            {" "}(choose <strong>Exclude these values</strong> to negate one), pick
+            how series combine and which tags to group by, and the chart updates.
+            Use the time range, <strong>Live</strong> and <strong>Refresh</strong>
+            {" "}controls in the header. The address bar keeps the whole view, so
+            you can share it.
+          </p>
+          <p>
+            For exact observations or PromQL, switch <strong>Metric view</strong>.
+            There, select <strong>Find metric names</strong>
             to discover observed names
             within the chosen time and optional resource-service filters. Choose
             a result to fill the explorer, or enter a known exact metric name.

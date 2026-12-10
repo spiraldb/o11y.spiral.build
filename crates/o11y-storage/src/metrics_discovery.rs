@@ -164,7 +164,7 @@ impl SpiralMetricsDiscovery {
         builder.finish(self.table_id.clone(), VersionId(identity.version_id))
     }
 }
-fn validate_binding(
+pub(crate) fn validate_binding(
     snapshot: &SinkSnapshot,
     installation: &InstallationScope,
     table: &TableId,
@@ -180,14 +180,14 @@ fn validate_binding(
     }
     Ok(())
 }
-fn check_deadline(deadline: Instant) -> Result<(), DomainError> {
+pub(crate) fn check_deadline(deadline: Instant) -> Result<(), DomainError> {
     if Instant::now() >= deadline {
         Err(DomainError::DeadlineExceeded)
     } else {
         Ok(())
     }
 }
-fn query_error(error: SdkError) -> DomainError {
+pub(crate) fn query_error(error: SdkError) -> DomainError {
     match storage_error(error) {
         StorageError::NotFound => DomainError::NotFound,
         _ => DomainError::Unavailable,

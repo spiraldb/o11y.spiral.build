@@ -17,9 +17,11 @@ mod metrics_input;
 pub use metrics_input::*;
 mod metrics_projection;
 mod metrics_query;
+mod metrics_timeseries;
 pub use metrics::SpiralMetricsWriter;
 pub use metrics_projection::{MetricFamily, metrics_schema, project_metrics};
 pub use metrics_query::*;
+pub use metrics_timeseries::*;
 
 mod resource_columns;
 pub use resource_columns::{

@@ -174,6 +174,14 @@ pub trait O11yApi: Send + Sync + 'static {
         sink_id: SinkId,
         request: QueryMetricRangeRequest,
     ) -> Result<QueryMetricRangeResponse, CallError<O11yError>>;
+    /// Aggregate one metric into time buckets with ScanDAL aggregate pushdown, using the current
+    /// delegated user credential and one immutable Table version.
+    async fn query_metric_timeseries(
+        &self,
+        auth_header: AuthHeader,
+        sink_id: SinkId,
+        request: QueryMetricTimeseriesRequest,
+    ) -> Result<QueryMetricTimeseriesResponse, CallError<O11yError>>;
     /// Restore a same-origin browser session, rotating the delegated grant when its access
     /// credential expires. The original seven-day deadline is fixed at sign-in.
     async fn restore_browser_session(
@@ -196,6 +204,14 @@ pub trait O11yApi: Send + Sync + 'static {
         sink_id: SinkId,
         request: SearchMetricPointsRequest,
     ) -> Result<SearchMetricPointsResponse, CallError<O11yError>>;
+    /// List one metric's series and tag values in a bounded window, grouping points by series in
+    /// ScanDAL with the current delegated user credential.
+    async fn search_metric_series(
+        &self,
+        auth_header: AuthHeader,
+        sink_id: SinkId,
+        request: SearchMetricSeriesRequest,
+    ) -> Result<SearchMetricSeriesResponse, CallError<O11yError>>;
     /// Read a bounded committed span window using delegated user authority and native predicates
     /// before result limits.
     async fn search_traces(

@@ -2959,6 +2959,389 @@ impl<'de> DeserializeStrict<'de> for MetricRangeSeries {
     }
 }
 
+/// How series that share group-by tag values combine within a bucket.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MetricSpaceAggregation {
+    /// A known contract value.
+    Avg,
+    /// A known contract value.
+    Min,
+    /// A known contract value.
+    Max,
+    /// A known contract value.
+    Sum,
+    /// A value introduced by a newer server.
+    Unknown(String),
+}
+impl Serialize for MetricSpaceAggregation {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(match self {
+            Self::Avg => "avg",
+            Self::Min => "min",
+            Self::Max => "max",
+            Self::Sum => "sum",
+            Self::Unknown(value) => value,
+        })
+    }
+}
+impl<'de> Deserialize<'de> for MetricSpaceAggregation {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(match String::deserialize(deserializer)?.as_str() {
+            "avg" => Self::Avg,
+            "min" => Self::Min,
+            "max" => Self::Max,
+            "sum" => Self::Sum,
+            value => Self::Unknown(value.to_owned()),
+        })
+    }
+}
+impl<'de> DeserializeStrict<'de> for MetricSpaceAggregation {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        enum __Known {
+            #[serde(rename = "avg")]
+            Avg,
+            #[serde(rename = "min")]
+            Min,
+            #[serde(rename = "max")]
+            Max,
+            #[serde(rename = "sum")]
+            Sum,
+        }
+        Ok(match __Known::deserialize(deserializer)? {
+            __Known::Avg => Self::Avg,
+            __Known::Min => Self::Min,
+            __Known::Max => Self::Max,
+            __Known::Sum => Self::Sum,
+        })
+    }
+}
+
+/// One tag of a series. The value is the attribute's display text; non-string OTLP values use their
+/// canonical text form.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MetricTag {
+    /// Contract field key.
+    #[serde(rename = "key")]
+    pub key: String,
+    /// Contract field source.
+    #[serde(rename = "source")]
+    pub source: MetricTagSource,
+    /// Contract field value.
+    #[serde(rename = "value")]
+    pub value: String,
+}
+impl<'de> DeserializeStrict<'de> for MetricTag {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "key")]
+            key: Strict<String>,
+            #[serde(rename = "source")]
+            source: Strict<MetricTagSource>,
+            #[serde(rename = "value")]
+            value: Strict<String>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            key: wire.key.0,
+            source: wire.source.0,
+            value: wire.value.0,
+        })
+    }
+}
+
+/// Keeps series whose tag value is one of values, or none of them when negate is true. A series
+/// without the tag matches only a negated filter.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MetricTagFilter {
+    /// Contract field negate.
+    #[serde(rename = "negate")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub negate: Option<bool>,
+    /// Contract field tag.
+    #[serde(rename = "tag")]
+    pub tag: MetricTagRef,
+    /// Contract field values.
+    #[serde(rename = "values")]
+    pub values: Vec<String>,
+}
+impl<'de> DeserializeStrict<'de> for MetricTagFilter {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "negate")]
+            #[serde(default)]
+            negate: Strict<Option<bool>>,
+            #[serde(rename = "tag")]
+            tag: Strict<MetricTagRef>,
+            #[serde(rename = "values")]
+            values: Strict<Vec<String>>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            negate: wire.negate.0,
+            tag: wire.tag.0,
+            values: wire.values.0,
+        })
+    }
+}
+
+/// One tag key. Keys are unique within their source; the same key may appear on both sources.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MetricTagRef {
+    /// Contract field key.
+    #[serde(rename = "key")]
+    pub key: String,
+    /// Contract field source.
+    #[serde(rename = "source")]
+    pub source: MetricTagSource,
+}
+impl<'de> DeserializeStrict<'de> for MetricTagRef {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "key")]
+            key: Strict<String>,
+            #[serde(rename = "source")]
+            source: Strict<MetricTagSource>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            key: wire.key.0,
+            source: wire.source.0,
+        })
+    }
+}
+
+/// Where an OTLP attribute is set. Resource attributes describe the producer; point attributes
+/// describe one series of a metric.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MetricTagSource {
+    /// A known contract value.
+    Resource,
+    /// A known contract value.
+    Point,
+    /// A value introduced by a newer server.
+    Unknown(String),
+}
+impl Serialize for MetricTagSource {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(match self {
+            Self::Resource => "resource",
+            Self::Point => "point",
+            Self::Unknown(value) => value,
+        })
+    }
+}
+impl<'de> Deserialize<'de> for MetricTagSource {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(match String::deserialize(deserializer)?.as_str() {
+            "resource" => Self::Resource,
+            "point" => Self::Point,
+            value => Self::Unknown(value.to_owned()),
+        })
+    }
+}
+impl<'de> DeserializeStrict<'de> for MetricTagSource {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        enum __Known {
+            #[serde(rename = "resource")]
+            Resource,
+            #[serde(rename = "point")]
+            Point,
+        }
+        Ok(match __Known::deserialize(deserializer)? {
+            __Known::Resource => Self::Resource,
+            __Known::Point => Self::Point,
+        })
+    }
+}
+
+/// The distinct values one tag key takes across the selected series, sorted. valuesTruncated means
+/// more values exist than are listed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MetricTagValues {
+    /// Contract field tag.
+    #[serde(rename = "tag")]
+    pub tag: MetricTagRef,
+    /// Contract field values.
+    #[serde(rename = "values")]
+    pub values: Vec<String>,
+    /// Contract field valuesTruncated.
+    #[serde(rename = "valuesTruncated")]
+    pub values_truncated: bool,
+}
+impl<'de> DeserializeStrict<'de> for MetricTagValues {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "tag")]
+            tag: Strict<MetricTagRef>,
+            #[serde(rename = "values")]
+            values: Strict<Vec<String>>,
+            #[serde(rename = "valuesTruncated")]
+            values_truncated: Strict<bool>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            tag: wire.tag.0,
+            values: wire.values.0,
+            values_truncated: wire.values_truncated.0,
+        })
+    }
+}
+
+/// How one series' points combine within a bucket. avg, min, max, sum and count read point values.
+/// rate is the per-second increase of a cumulative or delta counter and increase is its total over
+/// the bucket; both treat a drop in a cumulative counter as a reset. For histograms they apply to
+/// the observation count, and avg is the mean observation (sum over count).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MetricTimeAggregation {
+    /// A known contract value.
+    Avg,
+    /// A known contract value.
+    Min,
+    /// A known contract value.
+    Max,
+    /// A known contract value.
+    Sum,
+    /// A known contract value.
+    Count,
+    /// A known contract value.
+    Rate,
+    /// A known contract value.
+    Increase,
+    /// A value introduced by a newer server.
+    Unknown(String),
+}
+impl Serialize for MetricTimeAggregation {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(match self {
+            Self::Avg => "avg",
+            Self::Min => "min",
+            Self::Max => "max",
+            Self::Sum => "sum",
+            Self::Count => "count",
+            Self::Rate => "rate",
+            Self::Increase => "increase",
+            Self::Unknown(value) => value,
+        })
+    }
+}
+impl<'de> Deserialize<'de> for MetricTimeAggregation {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(match String::deserialize(deserializer)?.as_str() {
+            "avg" => Self::Avg,
+            "min" => Self::Min,
+            "max" => Self::Max,
+            "sum" => Self::Sum,
+            "count" => Self::Count,
+            "rate" => Self::Rate,
+            "increase" => Self::Increase,
+            value => Self::Unknown(value.to_owned()),
+        })
+    }
+}
+impl<'de> DeserializeStrict<'de> for MetricTimeAggregation {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        enum __Known {
+            #[serde(rename = "avg")]
+            Avg,
+            #[serde(rename = "min")]
+            Min,
+            #[serde(rename = "max")]
+            Max,
+            #[serde(rename = "sum")]
+            Sum,
+            #[serde(rename = "count")]
+            Count,
+            #[serde(rename = "rate")]
+            Rate,
+            #[serde(rename = "increase")]
+            Increase,
+        }
+        Ok(match __Known::deserialize(deserializer)? {
+            __Known::Avg => Self::Avg,
+            __Known::Min => Self::Min,
+            __Known::Max => Self::Max,
+            __Known::Sum => Self::Sum,
+            __Known::Count => Self::Count,
+            __Known::Rate => Self::Rate,
+            __Known::Increase => Self::Increase,
+        })
+    }
+}
+
+/// One line on the chart. group holds the group-by tag values, empty without groupBy; a series
+/// without a group-by tag groups under an empty value. seriesCount is how many series it combines.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MetricTimeseries {
+    /// Contract field group.
+    #[serde(rename = "group")]
+    pub group: Vec<MetricTag>,
+    /// Contract field points.
+    #[serde(rename = "points")]
+    pub points: Vec<MetricTimeseriesPoint>,
+    /// Contract field seriesCount.
+    #[serde(rename = "seriesCount")]
+    pub series_count: u32,
+}
+impl<'de> DeserializeStrict<'de> for MetricTimeseries {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "group")]
+            group: Strict<Vec<MetricTag>>,
+            #[serde(rename = "points")]
+            points: Strict<Vec<MetricTimeseriesPoint>>,
+            #[serde(rename = "seriesCount")]
+            series_count: Strict<u32>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            group: wire.group.0,
+            points: wire.points.0,
+            series_count: wire.series_count.0,
+        })
+    }
+}
+
+/// One bucket's finite value. Buckets without points, and non-finite results, are absent.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MetricTimeseriesPoint {
+    /// Contract field bucket.
+    #[serde(rename = "bucket")]
+    pub bucket: u32,
+    /// Contract field value.
+    #[serde(rename = "value")]
+    pub value: f64,
+}
+impl<'de> DeserializeStrict<'de> for MetricTimeseriesPoint {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "bucket")]
+            bucket: Strict<u32>,
+            #[serde(rename = "value")]
+            value: Strict<f64>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            bucket: wire.bucket.0,
+            value: wire.value.0,
+        })
+    }
+}
+
 /// MetricTruncation contract value.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MetricTruncation {
@@ -3317,6 +3700,172 @@ impl<'de> DeserializeStrict<'de> for QueryMetricRangeResponse {
     }
 }
 
+/// Aggregate one exact metric name into time buckets server-side. ScanDAL groups points by series
+/// and bucket; the app then applies the time aggregation per series and the space aggregation
+/// across series with equal group-by tags. Without intervalNanos the server picks a round interval
+/// giving at most 300 buckets. Omitted aggregations default by metric family.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QueryMetricTimeseriesRequest {
+    /// Contract field endTimeUnixNano.
+    #[serde(rename = "endTimeUnixNano")]
+    pub end_time_unix_nano: SafeUnsignedLong,
+    /// Contract field filters.
+    #[serde(rename = "filters")]
+    pub filters: Vec<MetricTagFilter>,
+    /// Contract field groupBy.
+    #[serde(rename = "groupBy")]
+    pub group_by: Vec<MetricTagRef>,
+    /// Contract field intervalNanos.
+    #[serde(rename = "intervalNanos")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interval_nanos: Option<SafeUnsignedLong>,
+    /// Contract field metricName.
+    #[serde(rename = "metricName")]
+    pub metric_name: String,
+    /// Contract field serviceName.
+    #[serde(rename = "serviceName")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service_name: Option<String>,
+    /// Contract field spaceAggregation.
+    #[serde(rename = "spaceAggregation")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub space_aggregation: Option<MetricSpaceAggregation>,
+    /// Contract field startTimeUnixNano.
+    #[serde(rename = "startTimeUnixNano")]
+    pub start_time_unix_nano: SafeUnsignedLong,
+    /// Contract field timeAggregation.
+    #[serde(rename = "timeAggregation")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time_aggregation: Option<MetricTimeAggregation>,
+}
+impl<'de> DeserializeStrict<'de> for QueryMetricTimeseriesRequest {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "endTimeUnixNano")]
+            end_time_unix_nano: Strict<SafeUnsignedLong>,
+            #[serde(rename = "filters")]
+            filters: Strict<Vec<MetricTagFilter>>,
+            #[serde(rename = "groupBy")]
+            group_by: Strict<Vec<MetricTagRef>>,
+            #[serde(rename = "intervalNanos")]
+            #[serde(default)]
+            interval_nanos: Strict<Option<SafeUnsignedLong>>,
+            #[serde(rename = "metricName")]
+            metric_name: Strict<String>,
+            #[serde(rename = "serviceName")]
+            #[serde(default)]
+            service_name: Strict<Option<String>>,
+            #[serde(rename = "spaceAggregation")]
+            #[serde(default)]
+            space_aggregation: Strict<Option<MetricSpaceAggregation>>,
+            #[serde(rename = "startTimeUnixNano")]
+            start_time_unix_nano: Strict<SafeUnsignedLong>,
+            #[serde(rename = "timeAggregation")]
+            #[serde(default)]
+            time_aggregation: Strict<Option<MetricTimeAggregation>>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            end_time_unix_nano: wire.end_time_unix_nano.0,
+            filters: wire.filters.0,
+            group_by: wire.group_by.0,
+            interval_nanos: wire.interval_nanos.0,
+            metric_name: wire.metric_name.0,
+            service_name: wire.service_name.0,
+            space_aggregation: wire.space_aggregation.0,
+            start_time_unix_nano: wire.start_time_unix_nano.0,
+            time_aggregation: wire.time_aggregation.0,
+        })
+    }
+}
+
+/// Bucket i covers [startTimeUnixNano + i * intervalNanos, + intervalNanos). The resolved
+/// aggregations are the ones applied, after family defaults. definition and both aggregations are
+/// absent when the metric has no series in the window, which is a successful empty result. unit is
+/// the metric's OTLP unit; a rate is that unit per second.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct QueryMetricTimeseriesResponse {
+    /// Contract field bucketCount.
+    #[serde(rename = "bucketCount")]
+    pub bucket_count: u32,
+    /// Contract field definition.
+    #[serde(rename = "definition")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub definition: Option<MetricNameDescriptor>,
+    /// Contract field intervalNanos.
+    #[serde(rename = "intervalNanos")]
+    pub interval_nanos: SafeUnsignedLong,
+    /// Contract field matchedSeries.
+    #[serde(rename = "matchedSeries")]
+    pub matched_series: u32,
+    /// Contract field series.
+    #[serde(rename = "series")]
+    pub series: Vec<MetricTimeseries>,
+    /// Contract field spaceAggregation.
+    #[serde(rename = "spaceAggregation")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub space_aggregation: Option<MetricSpaceAggregation>,
+    /// Contract field startTimeUnixNano.
+    #[serde(rename = "startTimeUnixNano")]
+    pub start_time_unix_nano: SafeUnsignedLong,
+    /// Contract field tableId.
+    #[serde(rename = "tableId")]
+    pub table_id: Uuid,
+    /// Contract field timeAggregation.
+    #[serde(rename = "timeAggregation")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time_aggregation: Option<MetricTimeAggregation>,
+    /// Contract field versionId.
+    #[serde(rename = "versionId")]
+    pub version_id: Uuid,
+}
+impl<'de> DeserializeStrict<'de> for QueryMetricTimeseriesResponse {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "bucketCount")]
+            bucket_count: Strict<u32>,
+            #[serde(rename = "definition")]
+            #[serde(default)]
+            definition: Strict<Option<MetricNameDescriptor>>,
+            #[serde(rename = "intervalNanos")]
+            interval_nanos: Strict<SafeUnsignedLong>,
+            #[serde(rename = "matchedSeries")]
+            matched_series: Strict<u32>,
+            #[serde(rename = "series")]
+            series: Strict<Vec<MetricTimeseries>>,
+            #[serde(rename = "spaceAggregation")]
+            #[serde(default)]
+            space_aggregation: Strict<Option<MetricSpaceAggregation>>,
+            #[serde(rename = "startTimeUnixNano")]
+            start_time_unix_nano: Strict<SafeUnsignedLong>,
+            #[serde(rename = "tableId")]
+            table_id: Strict<Uuid>,
+            #[serde(rename = "timeAggregation")]
+            #[serde(default)]
+            time_aggregation: Strict<Option<MetricTimeAggregation>>,
+            #[serde(rename = "versionId")]
+            version_id: Strict<Uuid>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            bucket_count: wire.bucket_count.0,
+            definition: wire.definition.0,
+            interval_nanos: wire.interval_nanos.0,
+            matched_series: wire.matched_series.0,
+            series: wire.series.0,
+            space_aggregation: wire.space_aggregation.0,
+            start_time_unix_nano: wire.start_time_unix_nano.0,
+            table_id: wire.table_id.0,
+            time_aggregation: wire.time_aggregation.0,
+            version_id: wire.version_id.0,
+        })
+    }
+}
+
 /// Search an inclusive start and exclusive end window using event time when nonzero, otherwise
 /// observed time, otherwise app ingestion time. Records with all three times zero are outside
 /// time-window searches; original timestamp fields are preserved. Text matching is literal and case
@@ -3601,6 +4150,109 @@ impl<'de> DeserializeStrict<'de> for SearchMetricPointsResponse {
             points: wire.points.0,
             table_id: wire.table_id.0,
             truncation: wire.truncation.0,
+            version_id: wire.version_id.0,
+        })
+    }
+}
+
+/// List the series of one exact metric name in a nonempty inclusive-start exclusive-end window of
+/// at most seven days, after an optional exact native service.name and tag filters. Feeds tag
+/// filter and group-by choices.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SearchMetricSeriesRequest {
+    /// Contract field endTimeUnixNano.
+    #[serde(rename = "endTimeUnixNano")]
+    pub end_time_unix_nano: SafeUnsignedLong,
+    /// Contract field filters.
+    #[serde(rename = "filters")]
+    pub filters: Vec<MetricTagFilter>,
+    /// Contract field metricName.
+    #[serde(rename = "metricName")]
+    pub metric_name: String,
+    /// Contract field serviceName.
+    #[serde(rename = "serviceName")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service_name: Option<String>,
+    /// Contract field startTimeUnixNano.
+    #[serde(rename = "startTimeUnixNano")]
+    pub start_time_unix_nano: SafeUnsignedLong,
+}
+impl<'de> DeserializeStrict<'de> for SearchMetricSeriesRequest {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "endTimeUnixNano")]
+            end_time_unix_nano: Strict<SafeUnsignedLong>,
+            #[serde(rename = "filters")]
+            filters: Strict<Vec<MetricTagFilter>>,
+            #[serde(rename = "metricName")]
+            metric_name: Strict<String>,
+            #[serde(rename = "serviceName")]
+            #[serde(default)]
+            service_name: Strict<Option<String>>,
+            #[serde(rename = "startTimeUnixNano")]
+            start_time_unix_nano: Strict<SafeUnsignedLong>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            end_time_unix_nano: wire.end_time_unix_nano.0,
+            filters: wire.filters.0,
+            metric_name: wire.metric_name.0,
+            service_name: wire.service_name.0,
+            start_time_unix_nano: wire.start_time_unix_nano.0,
+        })
+    }
+}
+
+/// Series of one exact immutable Table version. totalSeries counts series before tag filters,
+/// matchedSeries after them; tags lists every tag key of the matched series with its values.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SearchMetricSeriesResponse {
+    /// Contract field definitions.
+    #[serde(rename = "definitions")]
+    pub definitions: Vec<MetricNameDescriptor>,
+    /// Contract field matchedSeries.
+    #[serde(rename = "matchedSeries")]
+    pub matched_series: u32,
+    /// Contract field tableId.
+    #[serde(rename = "tableId")]
+    pub table_id: Uuid,
+    /// Contract field tags.
+    #[serde(rename = "tags")]
+    pub tags: Vec<MetricTagValues>,
+    /// Contract field totalSeries.
+    #[serde(rename = "totalSeries")]
+    pub total_series: u32,
+    /// Contract field versionId.
+    #[serde(rename = "versionId")]
+    pub version_id: Uuid,
+}
+impl<'de> DeserializeStrict<'de> for SearchMetricSeriesResponse {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "definitions")]
+            definitions: Strict<Vec<MetricNameDescriptor>>,
+            #[serde(rename = "matchedSeries")]
+            matched_series: Strict<u32>,
+            #[serde(rename = "tableId")]
+            table_id: Strict<Uuid>,
+            #[serde(rename = "tags")]
+            tags: Strict<Vec<MetricTagValues>>,
+            #[serde(rename = "totalSeries")]
+            total_series: Strict<u32>,
+            #[serde(rename = "versionId")]
+            version_id: Strict<Uuid>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            definitions: wire.definitions.0,
+            matched_series: wire.matched_series.0,
+            table_id: wire.table_id.0,
+            tags: wire.tags.0,
+            total_series: wire.total_series.0,
             version_id: wire.version_id.0,
         })
     }

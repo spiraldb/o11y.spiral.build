@@ -1,0 +1,373 @@
+.metrics-explorer[data-mode="explorer"] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* The query reads as a sentence: Graph [metric] from [filters] [avg] by [tags] … */
+.mx-query {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  padding: 10px var(--page-gutter, 12px);
+  border-bottom: 1px solid var(--sp-line);
+  font-size: 12px;
+}
+.mx-word {
+  color: var(--sp-ink-muted);
+  font-family: var(--sp-font-mono);
+}
+.mx-muted {
+  color: var(--sp-ink-faint);
+}
+.mx-chips {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  font-family: var(--sp-font-mono);
+}
+.mx-filter[data-negate] .query-token-key {
+  color: var(--log-error);
+}
+/* Point attributes are the common case; resource attributes get a quiet marker. */
+.mx-filter[data-source="resource"],
+.mx-group[data-source="resource"] {
+  border-style: dashed;
+}
+.mx-group .query-token-label {
+  cursor: default;
+}
+.mx-add {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px dashed var(--sp-control-border);
+  border-radius: var(--sp-radius);
+  background: none;
+  color: var(--sp-ink-muted);
+  cursor: pointer;
+}
+.mx-add:hover:not(:disabled) {
+  border-color: var(--sp-accent);
+  color: var(--sp-ink);
+}
+.mx-add:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+/* A label and its control wrap together. */
+.mx-clause {
+  display: inline-flex;
+  align-items: center;
+  gap: inherit;
+}
+/* Size to the chosen value so the query stays one sentence; .sp-input fills its container. */
+.mx-select {
+  width: auto;
+  min-width: 0;
+  height: 28px;
+  font-family: var(--sp-font-mono);
+  font-size: 12px;
+}
+
+.mx-combobox {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-height: 28px;
+  padding: 0 2px 0 8px;
+  border: 1px solid var(--sp-control-border);
+  border-radius: var(--sp-radius);
+  background: var(--sp-surface-raised);
+  color: var(--sp-ink);
+}
+.mx-combobox:focus-within {
+  border-color: var(--sp-accent);
+}
+.mx-combobox [data-slot="combobox-input"] {
+  flex: 1 1 8rem;
+  min-width: 6rem;
+  height: 26px;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--sp-ink);
+  font: 12px var(--sp-font-mono);
+}
+.mx-combobox [data-slot="combobox-input"]::placeholder {
+  color: var(--sp-ink-faint);
+}
+.mx-combobox [data-slot="combobox-input"][data-disabled] {
+  cursor: not-allowed;
+}
+.mx-metric {
+  width: min(22rem, 100%);
+}
+.mx-combobox-trigger {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--sp-ink-muted);
+  cursor: pointer;
+}
+.mx-values {
+  padding: 3px 4px;
+}
+.mx-value-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 22px;
+  padding: 0 2px 0 6px;
+  border: 1px solid var(--sp-edge);
+  border-radius: var(--sp-radius);
+  background: var(--sp-surface);
+  font: 12px var(--sp-font-mono);
+}
+.mx-value-remove {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--sp-ink-muted);
+  cursor: pointer;
+}
+
+.mx-listbox {
+  min-width: max(var(--anchor-width, 0px), 16rem);
+  max-height: min(var(--available-height, 60vh), 22rem);
+}
+.mx-option {
+  gap: 12px;
+  justify-content: space-between;
+  padding: 0 8px;
+  font-family: var(--sp-font-mono);
+  font-size: 12px;
+}
+.mx-option[data-highlighted] {
+  background: var(--sp-surface-hover);
+}
+.mx-option[data-selected] {
+  color: var(--sp-accent-ink);
+}
+.mx-option-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mx-option-hint,
+.mx-listbox-note {
+  color: var(--sp-ink-muted);
+  font-size: 11px;
+}
+.mx-listbox-note {
+  margin: 6px 8px 2px;
+}
+.mx-listbox [data-slot="combobox-empty"] {
+  padding: 6px 8px;
+  color: var(--sp-ink-muted);
+  font-size: 12px;
+}
+
+.mx-filter-popover,
+.mx-range-popover {
+  width: 22rem;
+}
+.mx-filter-form,
+.mx-range-form {
+  display: grid;
+  gap: 10px;
+}
+.mx-filter-form .mx-combobox {
+  display: flex;
+}
+.mx-filter-tag {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0;
+  font-family: var(--sp-font-mono);
+}
+.mx-filter-tag small,
+.mx-form-error {
+  color: var(--sp-ink-muted);
+  font-size: 11px;
+}
+.mx-form-error {
+  margin: 0;
+  color: var(--sp-error-ink);
+}
+.mx-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.mx-results {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.mx-results:focus-visible {
+  outline: 2px solid var(--sp-accent-ink);
+  outline-offset: -2px;
+}
+.mx-result[data-updating] .mx-chart,
+.mx-result[data-updating] .mx-legend {
+  opacity: 0.6;
+  transition: opacity var(--sp-duration, 150ms);
+}
+.mx-summary {
+  flex-wrap: wrap;
+  padding-block: 6px;
+  white-space: normal;
+}
+
+/* The chart frame: HTML axes around the toolkit's plot, so ticks carry the metric's unit. */
+.mx-chart {
+  display: grid;
+  grid-template-columns: 5.5rem minmax(0, 1fr);
+  grid-template-rows: 18rem 1.5rem auto;
+  margin: 12px var(--page-gutter, 12px) 4px 0;
+}
+.mx-chart-y,
+.mx-chart-x {
+  position: relative;
+  color: var(--sp-ink-muted);
+  font: 11px var(--sp-font-mono);
+  white-space: nowrap;
+}
+.mx-chart-y span {
+  position: absolute;
+  right: 8px;
+  transform: translateY(-50%);
+}
+.mx-chart-x {
+  grid-column: 2;
+}
+.mx-chart-x span {
+  position: absolute;
+  top: 4px;
+  transform: translateX(-50%);
+}
+.mx-chart-unit {
+  grid-column: 2;
+  justify-self: end;
+  color: var(--sp-ink-faint);
+  font-size: 11px;
+}
+.mx-chart-plot {
+  position: relative;
+  border-bottom: 1px solid var(--sp-edge);
+  cursor: crosshair;
+}
+.mx-chart-plot:focus-visible {
+  outline: 2px solid var(--sp-focus-ring);
+  outline-offset: 2px;
+}
+.mx-chart-grid i {
+  position: absolute;
+  right: 0;
+  left: 0;
+  border-top: 1px solid var(--sp-line);
+}
+.mx-tooltip {
+  position: absolute;
+  top: 8px;
+  z-index: 4;
+  display: grid;
+  gap: 2px;
+  min-width: 12rem;
+  max-width: 28rem;
+  margin-left: 12px;
+  padding: 8px;
+  border: 1px solid var(--sp-control-border);
+  border-radius: var(--sp-radius);
+  background: var(--sp-surface-raised);
+  box-shadow: var(--sp-shadow-float);
+  font: 11px var(--sp-font-mono);
+  pointer-events: none;
+}
+.mx-tooltip[data-side="left"] {
+  margin-left: 0;
+  transform: translateX(calc(-100% - 12px));
+}
+.mx-tooltip strong {
+  margin-bottom: 4px;
+  color: var(--sp-ink);
+  font-weight: 500;
+}
+.mx-tooltip-row {
+  display: grid;
+  grid-template-columns: 8px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+  color: var(--sp-ink-body);
+}
+.mx-tooltip-row[data-selected] {
+  color: var(--sp-ink);
+  font-weight: 600;
+}
+.mx-tooltip-row i,
+.mx-legend-name i {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+}
+.mx-tooltip-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mx-tooltip-row b {
+  color: var(--sp-ink);
+  font-weight: 500;
+}
+
+.mx-legend {
+  width: calc(100% - 2 * var(--page-gutter, 12px));
+  margin: 8px var(--page-gutter, 12px) 16px;
+  font-size: 12px;
+}
+.mx-legend td,
+.mx-legend th[scope="col"]:not(:first-child) {
+  text-align: right;
+  font-family: var(--sp-font-mono);
+  white-space: nowrap;
+}
+.mx-legend th[scope="row"] {
+  font-weight: 400;
+}
+.mx-legend tr[data-muted] {
+  opacity: 0.5;
+}
+.mx-legend-name {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--sp-ink);
+  font: 12px var(--sp-font-mono);
+  text-align: start;
+  cursor: pointer;
+}
+.mx-legend-name[aria-pressed="true"] {
+  font-weight: 600;
+}
+.mx-legend-tag > span {
+  color: var(--sp-ink-muted);
+}
+.mx-legend-tag em {
+  color: var(--sp-ink-faint);
+}
