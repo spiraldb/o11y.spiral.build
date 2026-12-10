@@ -2,7 +2,11 @@
 
 mod log_json;
 pub mod self_trace;
+mod series_key;
 pub use log_json::{LogPayloadJson, LogPayloadJsonError, decode_log_payload_json};
+pub use series_key::{
+    DecodedSeries, SeriesFamily, SeriesKeyError, attribute_text, decode_series_identity,
+};
 
 use bytes::Bytes;
 pub use opentelemetry_proto::tonic as otlp;

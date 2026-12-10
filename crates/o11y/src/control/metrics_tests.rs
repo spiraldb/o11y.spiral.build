@@ -562,16 +562,44 @@ async fn discovery_routes_recheck_delegated_visibility_before_reading_native_col
         service_name: Some(" checkout ".into()),
         limit: Some(100),
     };
+    let series = || SearchMetricSeriesRequest {
+        metric_name: "cpu".into(),
+        start_time_unix_nano: 1_u64.into(),
+        end_time_unix_nano: 100_u64.into(),
+        service_name: None,
+        filters: Vec::new(),
+    };
+    let timeseries = || QueryMetricTimeseriesRequest {
+        metric_name: "cpu".into(),
+        start_time_unix_nano: 1_u64.into(),
+        end_time_unix_nano: 100_000_000_000_u64.into(),
+        interval_nanos: None,
+        service_name: None,
+        filters: Vec::new(),
+        group_by: Vec::new(),
+        time_aggregation: None,
+        space_aggregation: None,
+    };
     for hidden in [id.clone(), SinkId(Uuid::new_v4())] {
-        assert_eq!(
+        let client = &fixture.client;
+        let statuses = [
             error_status(
-                fixture
-                    .client
-                    .discover_metric_names(auth("delegate-b"), hidden, request())
-                    .await
+                client
+                    .discover_metric_names(auth("delegate-b"), hidden.clone(), request())
+                    .await,
             ),
-            404
-        );
+            error_status(
+                client
+                    .search_metric_series(auth("delegate-b"), hidden.clone(), series())
+                    .await,
+            ),
+            error_status(
+                client
+                    .query_metric_timeseries(auth("delegate-b"), hidden, timeseries())
+                    .await,
+            ),
+        ];
+        assert_eq!(statuses, [404; 3]);
     }
     assert_eq!(
         error_status(

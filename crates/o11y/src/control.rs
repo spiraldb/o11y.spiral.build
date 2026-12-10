@@ -18,10 +18,12 @@ use o11y_api::objects::{
     MetricFamily, MetricOrder, MetricPoint, MetricTruncation, MetricsDestination, O11yError,
     PreviewAlertRuleRequest, PreviewAlertRuleResponse, QueryMetricInstantRequest,
     QueryMetricInstantResponse, QueryMetricRangeRequest, QueryMetricRangeResponse,
-    SearchLogsRequest, SearchLogsResponse, SearchMetricPointsRequest, SearchMetricPointsResponse,
-    SearchTracesRequest, SearchTracesResponse, Sink, SinkId, SinkLifecycle as WireLifecycle,
-    SinkPage, SpanRow, SummarizeLogsRequest, SummarizeLogsResponse, TraceDestination, TraceOrder,
-    TraceTruncation, UpdateAlertRuleRequest, UpdateSinkRequest,
+    QueryMetricTimeseriesRequest, QueryMetricTimeseriesResponse, SearchLogsRequest,
+    SearchLogsResponse, SearchMetricPointsRequest, SearchMetricPointsResponse,
+    SearchMetricSeriesRequest, SearchMetricSeriesResponse, SearchTracesRequest,
+    SearchTracesResponse, Sink, SinkId, SinkLifecycle as WireLifecycle, SinkPage, SpanRow,
+    SummarizeLogsRequest, SummarizeLogsResponse, TraceDestination, TraceOrder, TraceTruncation,
+    UpdateAlertRuleRequest, UpdateSinkRequest,
 };
 use o11y_auth::{DelegatedAuthError, DelegatedAuthenticator, DelegatedContext};
 use o11y_model::{
@@ -998,6 +1000,26 @@ impl O11yApi for ControlPlane {
             .await
             .map_err(Into::into)
     }
+    async fn search_metric_series(
+        &self,
+        auth: AuthHeader,
+        id: SinkId,
+        request: SearchMetricSeriesRequest,
+    ) -> ApiResult<SearchMetricSeriesResponse> {
+        self.search_metric_series_inner(auth, id, request)
+            .await
+            .map_err(Into::into)
+    }
+    async fn query_metric_timeseries(
+        &self,
+        auth: AuthHeader,
+        id: SinkId,
+        request: QueryMetricTimeseriesRequest,
+    ) -> ApiResult<QueryMetricTimeseriesResponse> {
+        self.query_metric_timeseries_inner(auth, id, request)
+            .await
+            .map_err(Into::into)
+    }
     async fn enable_traces(
         &self,
         auth: AuthHeader,
@@ -1469,5 +1491,7 @@ mod tests;
 mod metric_evaluation;
 
 mod metric_discovery;
+
+mod metric_timeseries;
 
 mod alert_rules;

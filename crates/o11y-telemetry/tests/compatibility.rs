@@ -1,8 +1,15 @@
 use o11y_telemetry::{
-    IdentityError, Logs, Metrics, Traces, annotations_identity, descriptor_identity,
+    Context, DecodedSeries, IdentityError, Logs, Metrics, SeriesFamily, SeriesKeyError, Traces,
+    annotations_identity, attribute_text, decode_series_identity, descriptor_identity,
     otlp::{
-        common::v1::{AnyValue, KeyValue, any_value::Value},
-        metrics::v1::{metric::Data, number_data_point},
+        common::v1::{
+            AnyValue, ArrayValue, InstrumentationScope, KeyValue, KeyValueList, any_value::Value,
+        },
+        metrics::v1::{
+            ExponentialHistogram, Gauge, Histogram, Metric, Sum, Summary, metric::Data,
+            number_data_point,
+        },
+        resource::v1::Resource,
     },
     series_identity,
 };
@@ -370,4 +377,295 @@ fn identifying_descriptors_exclude_annotations_and_extrinsic_point_properties() 
         assert_ne!(original_key, series_identity(c, &changed, &[]).unwrap());
         assert_ne!(original_descriptor, descriptor_identity(&changed).unwrap());
     }
+}
+
+/// A small seeded generator, so the round trip covers many shapes without a new dependency.
+struct Lcg(u64);
+impl Lcg {
+    fn next(&mut self) -> u64 {
+        self.0 = self
+            .0
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        self.0 >> 33
+    }
+    fn below(&mut self, n: u64) -> u64 {
+        self.next() % n
+    }
+    fn text(&mut self) -> String {
+        let alphabet = ["a", "b", "雪", "\0", "%", "service.name", ""];
+        (0..self.below(4))
+            .map(|_| alphabet[self.below(alphabet.len() as u64) as usize])
+            .collect()
+    }
+    fn value(&mut self, depth: usize) -> AnyValue {
+        let kind = self.below(if depth > 2 { 6 } else { 8 });
+        let value = match kind {
+            0 => None,
+            1 => Some(Value::StringValue(self.text())),
+            2 => Some(Value::BoolValue(self.below(2) == 1)),
+            3 => Some(Value::IntValue(self.next() as i64 - (1 << 30))),
+            // Finite doubles only, so decoded values compare equal.
+            4 => Some(Value::DoubleValue(self.next() as f64 / 7.0 - 1e6)),
+            5 => Some(Value::BytesValue(self.text().into_bytes())),
+            6 => Some(Value::ArrayValue(ArrayValue {
+                values: (0..self.below(3)).map(|_| self.value(depth + 1)).collect(),
+            })),
+            _ => Some(Value::KvlistValue(KeyValueList {
+                values: self.attributes(depth + 1),
+            })),
+        };
+        AnyValue { value }
+    }
+    /// Unique keys in arbitrary order; some values absent.
+    fn attributes(&mut self, depth: usize) -> Vec<KeyValue> {
+        let mut out: Vec<KeyValue> = Vec::new();
+        for _ in 0..self.below(4) {
+            let key = self.text();
+            if out.iter().any(|kv| kv.key == key) {
+                continue;
+            }
+            let value = (self.below(5) != 0).then(|| self.value(depth));
+            out.push(KeyValue {
+                key,
+                value,
+                ..Default::default()
+            });
+        }
+        out
+    }
+}
+/// Attribute lists in the canonical order a decoded key holds them, at every map level.
+fn canonical(attributes: &[KeyValue]) -> Vec<KeyValue> {
+    fn value(v: &AnyValue) -> AnyValue {
+        AnyValue {
+            value: match &v.value {
+                Some(Value::KvlistValue(m)) => Some(Value::KvlistValue(KeyValueList {
+                    values: canonical(&m.values),
+                })),
+                Some(Value::ArrayValue(a)) => Some(Value::ArrayValue(ArrayValue {
+                    values: a.values.iter().map(value).collect(),
+                })),
+                other => other.clone(),
+            },
+        }
+    }
+    let mut out: Vec<KeyValue> = attributes
+        .iter()
+        .map(|kv| KeyValue {
+            key: kv.key.clone(),
+            value: kv.value.as_ref().map(value),
+            ..Default::default()
+        })
+        .collect();
+    out.sort_by(|a, b| a.key.cmp(&b.key));
+    out
+}
+fn reencode(decoded: &DecodedSeries) -> Vec<u8> {
+    let resource = Resource {
+        attributes: decoded.resource_attributes.clone(),
+        ..Default::default()
+    };
+    let scope = InstrumentationScope {
+        name: decoded.scope_name.clone(),
+        version: decoded.scope_version.clone(),
+        attributes: decoded.scope_attributes.clone(),
+        ..Default::default()
+    };
+    let data = match decoded.family {
+        SeriesFamily::Gauge => Data::Gauge(Gauge::default()),
+        SeriesFamily::Sum {
+            is_monotonic,
+            aggregation_temporality,
+        } => Data::Sum(Sum {
+            is_monotonic,
+            aggregation_temporality,
+            ..Default::default()
+        }),
+        SeriesFamily::Histogram {
+            aggregation_temporality,
+        } => Data::Histogram(Histogram {
+            aggregation_temporality,
+            ..Default::default()
+        }),
+        SeriesFamily::ExponentialHistogram {
+            aggregation_temporality,
+        } => Data::ExponentialHistogram(ExponentialHistogram {
+            aggregation_temporality,
+            ..Default::default()
+        }),
+        SeriesFamily::Summary => Data::Summary(Summary::default()),
+    };
+    let metric = Metric {
+        name: decoded.metric_name.clone(),
+        unit: decoded.unit.clone(),
+        data: Some(data),
+        ..Default::default()
+    };
+    let context = Context {
+        resource: Some(&resource),
+        resource_schema_url: "",
+        scope: Some(&scope),
+        scope_schema_url: "",
+    };
+    series_identity(context, &metric, &decoded.point_attributes).unwrap()
+}
+
+#[test]
+fn series_keys_decode_to_their_canonical_components() {
+    let mut rng = Lcg(7);
+    for case in 0..2_000 {
+        let resource = Resource {
+            attributes: rng.attributes(0),
+            ..Default::default()
+        };
+        let scope = InstrumentationScope {
+            name: rng.text(),
+            version: rng.text(),
+            attributes: rng.attributes(0),
+            ..Default::default()
+        };
+        let temporality = rng.below(3) as i32;
+        let (data, family) = match case % 5 {
+            0 => (Data::Gauge(Gauge::default()), SeriesFamily::Gauge),
+            1 => {
+                let is_monotonic = rng.below(2) == 1;
+                (
+                    Data::Sum(Sum {
+                        is_monotonic,
+                        aggregation_temporality: temporality,
+                        ..Default::default()
+                    }),
+                    SeriesFamily::Sum {
+                        is_monotonic,
+                        aggregation_temporality: temporality,
+                    },
+                )
+            }
+            2 => (
+                Data::Histogram(Histogram {
+                    aggregation_temporality: temporality,
+                    ..Default::default()
+                }),
+                SeriesFamily::Histogram {
+                    aggregation_temporality: temporality,
+                },
+            ),
+            3 => (
+                Data::ExponentialHistogram(ExponentialHistogram {
+                    aggregation_temporality: temporality,
+                    ..Default::default()
+                }),
+                SeriesFamily::ExponentialHistogram {
+                    aggregation_temporality: temporality,
+                },
+            ),
+            _ => (Data::Summary(Summary::default()), SeriesFamily::Summary),
+        };
+        let metric = Metric {
+            name: rng.text(),
+            unit: rng.text(),
+            data: Some(data),
+            ..Default::default()
+        };
+        let points = rng.attributes(0);
+        let context = Context {
+            resource: (case % 7 != 0).then_some(&resource),
+            resource_schema_url: "",
+            scope: (case % 11 != 0).then_some(&scope),
+            scope_schema_url: "",
+        };
+        let key = series_identity(context, &metric, &points).unwrap();
+        let decoded = decode_series_identity(&key).unwrap();
+        let expected = DecodedSeries {
+            resource_attributes: context
+                .resource
+                .map_or_else(Vec::new, |r| canonical(&r.attributes)),
+            scope_name: context.scope.map_or_else(String::new, |s| s.name.clone()),
+            scope_version: context
+                .scope
+                .map_or_else(String::new, |s| s.version.clone()),
+            scope_attributes: context
+                .scope
+                .map_or_else(Vec::new, |s| canonical(&s.attributes)),
+            metric_name: metric.name.clone(),
+            unit: metric.unit.clone(),
+            family,
+            point_attributes: canonical(&points),
+        };
+        assert_eq!(decoded, expected, "case {case}");
+        assert_eq!(reencode(&decoded), key, "case {case}");
+        // Every strict prefix and any trailing byte is rejected.
+        assert_eq!(
+            decode_series_identity(&key[..key.len() - 1 - case % (key.len() - 1)]),
+            Err(SeriesKeyError)
+        );
+        let mut trailing = key.clone();
+        trailing.push(0);
+        assert_eq!(decode_series_identity(&trailing), Err(SeriesKeyError));
+    }
+}
+
+#[test]
+fn series_key_decoding_rejects_non_canonical_maps_and_huge_counts() {
+    let metric = Metric {
+        name: "m".into(),
+        data: Some(Data::Gauge(Gauge::default())),
+        ..Default::default()
+    };
+    let context = Context {
+        resource: None,
+        resource_schema_url: "",
+        scope: None,
+        scope_schema_url: "",
+    };
+    let attr = |key: &str| KeyValue {
+        key: key.into(),
+        value: Some(AnyValue {
+            value: Some(Value::IntValue(1)),
+        }),
+        ..Default::default()
+    };
+    let key = series_identity(context, &metric, &[attr("a"), attr("b")]).unwrap();
+    // Swap the two point attribute keys in place: same bytes, unsorted map.
+    let mut swapped = key.clone();
+    let a = swapped.iter().rposition(|b| *b == b'a').unwrap();
+    let b = swapped.iter().rposition(|b| *b == b'b').unwrap();
+    swapped.swap(a, b);
+    assert_eq!(decode_series_identity(&swapped), Err(SeriesKeyError));
+    // A point attribute count far beyond the remaining bytes.
+    let empty = series_identity(context, &metric, &[]).unwrap();
+    let mut huge = empty[..empty.len() - 8].to_vec();
+    huge.extend_from_slice(&u64::MAX.to_be_bytes());
+    assert_eq!(decode_series_identity(&huge), Err(SeriesKeyError));
+    assert_eq!(
+        decode_series_identity(b"o11y/otel-series/v2\0"),
+        Err(SeriesKeyError)
+    );
+}
+
+#[test]
+fn attribute_text_is_canonical_per_kind() {
+    let text = |value: Value| attribute_text(Some(&AnyValue { value: Some(value) }));
+    assert_eq!(text(Value::StringValue("eu-west".into())), "eu-west");
+    assert_eq!(text(Value::IntValue(-42)), "-42");
+    assert_eq!(text(Value::BoolValue(true)), "true");
+    assert_eq!(text(Value::DoubleValue(0.1)), "0.1");
+    assert_eq!(text(Value::DoubleValue(f64::NAN)), "NaN");
+    assert_eq!(text(Value::BytesValue(vec![0, 0xab])), "00ab");
+    assert_eq!(
+        text(Value::ArrayValue(ArrayValue {
+            values: vec![
+                AnyValue {
+                    value: Some(Value::IntValue(1))
+                },
+                AnyValue {
+                    value: Some(Value::BytesValue(vec![0xff]))
+                },
+                AnyValue { value: None },
+            ],
+        })),
+        r#"[1,"ff",null]"#
+    );
+    assert_eq!(attribute_text(None), "");
 }
