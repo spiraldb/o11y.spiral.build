@@ -457,7 +457,8 @@ fn storage_error(error: SdkError) -> StorageError {
 /// The branch head, the Table at `path` on it and the Table's input schema, once its stable ID
 /// matches `id`. A Table that lacks `added`, such as a log Table created before
 /// [`LOG_TIMESTAMP_COLUMN`] existed, gains it first, null in its earlier rows. When writers
-/// race to add it, the losers read the winner's.
+/// race to add it, the losers read the winner's. A writer that cannot add it, such as an
+/// installation without Catalog write authority, keeps writing without it.
 async fn resolve_table(
     project: &Project,
     branch: &str,
@@ -486,25 +487,29 @@ async fn resolve_table(
     let Some(added) = added.filter(|field| schema.field_with_name(field.name()).is_err()) else {
         return Ok((head, table, schema));
     };
-    let next = table
+    let altered = table
         .alter_schema([SchemaChange::AddColumn {
             field: Arc::new(added.clone()),
             after: None,
         }])
-        .await
-        .map_err(storage_error)?;
+        .await;
+    let next = match altered {
+        Ok(next) => next,
+        Err(error) => {
+            tracing::warn!(%error, column = added.name(), "could not add a column before writing");
+            return Ok((head, table, schema));
+        }
+    };
     let mut commit = head.commit();
-    commit
-        .update_table(&next)
-        .map_err(|_| StorageError::Unavailable)?;
-    // A failed or ambiguous publication may be another writer's addition winning; the
-    // resolved schema decides.
-    let _ = commit.publish().await;
-    let (head, table, schema) = resolve().await?;
-    if schema.field_with_name(added.name()).is_err() {
-        return Err(StorageError::Unavailable);
+    if commit.update_table(&next).is_err() {
+        return Ok((head, table, schema));
     }
-    Ok((head, table, schema))
+    // A failed or ambiguous publication may be another writer's addition winning, so the
+    // Table read afterwards decides which schema this write uses.
+    if let Err(error) = commit.publish().await {
+        tracing::warn!(%error, column = added.name(), "could not publish an added column");
+    }
+    resolve().await
 }
 
 /// Store `batches`, which share one schema, as the next segment of `table`'s ingest writer.

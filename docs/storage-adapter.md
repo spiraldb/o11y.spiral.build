@@ -159,7 +159,10 @@ fall back to a lower-priority one inside it, and the window is one native range 
 a stored column that file and zone statistics can prune. All-zero times, and times past the
 largest timestamp, store null and cannot match a window. A log Table created before the column
 existed gains it, null in its earlier rows, before its next write, so those rows are outside
-every window; until that write, search and summary find nothing. No original clock,
+every window; until that write, search and summary find nothing. Adding it publishes a Catalog
+commit with the installation's credential. An installation without Catalog write authority
+keeps writing without the column, and those logs stay outside every window until a writer
+that can add it does. No original clock,
 protobuf or response field is rewritten. Optional `service_name` is exact
 and case-sensitive: `None` is unconstrained, while `Some("")` matches only present empty
 service names, preserving the distinction from null. `minimum_severity` is inclusive
