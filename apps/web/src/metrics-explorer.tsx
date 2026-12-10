@@ -5,8 +5,6 @@ import {
   useRef,
   useState,
   type FormEvent,
-  type KeyboardEvent,
-  type PointerEvent,
   type ReactElement,
 } from "react";
 import { useLocation, useNavigate } from "react-router";
@@ -23,8 +21,6 @@ import {
   Switch,
   TextField,
 } from "@spiraldb/react/controls";
-import { SERIES_HUES, seriesColor } from "@spiraldb/react/channels";
-import { TimeSeriesPlot, type PlotSeries } from "@spiraldb/react/charts";
 import { Icon } from "@spiraldb/appkit";
 import {
   Combobox,
@@ -60,13 +56,9 @@ import {
   tagChoices,
   tagId,
   timeAggregationsFor,
-  timeLabel,
-  timeTicks,
   timeWindow,
   timeseriesRequest,
   valueFormat,
-  valueTicks,
-  type ChartLine,
   type ExplorerQuery,
   type RelativeRange,
   type SpaceAggregation,
@@ -75,9 +67,9 @@ import {
   type TagRef,
   type TagSource,
   type TimeAggregation,
-  type ValueFormat,
 } from "./metrics-explorer-model.ts";
 import { ExplorerActions } from "./shell.tsx";
+import { Legend, MetricChart, lineColor, type DrawnLine } from "./metrics-chart.tsx";
 import { TimeRange } from "./query-bar.tsx";
 import {
   ExplorationVisibility,
@@ -89,7 +81,10 @@ import "./metrics-explorer.css";
 const LIVE_INTERVAL_MS = 30_000;
 const AUTO = "auto";
 
-type Update = (change: (query: ExplorerQuery) => ExplorerQuery) => void;
+type Update = (
+  change: (query: ExplorerQuery) => ExplorerQuery,
+  history?: "push" | "replace",
+) => void;
 
 /**
  * The query is state seeded from the URL and mirrored back while this panel is visible. Visited
@@ -102,6 +97,7 @@ function useExplorerUrl(isVisible: boolean): [ExplorerQuery, Update] {
     parseExplorerParams(new URLSearchParams(location.search)),
   );
   const written = useRef<string>(undefined);
+  const push = useRef(false);
   const wanted = explorerSearch(query);
   const search = location.search.replace(/^\?/, "");
   useEffect(() => {
@@ -117,9 +113,14 @@ function useExplorerUrl(isVisible: boolean): [ExplorerQuery, Update] {
       return;
     }
     written.current = wanted;
-    void navigate({ search: wanted ? `?${wanted}` : "" }, { replace: true });
+    void navigate({ search: wanted ? `?${wanted}` : "" }, { replace: !push.current });
+    push.current = false;
   }, [isVisible, navigate, search, wanted]);
-  return [query, setQuery];
+  const update: Update = (change, history = "replace") => {
+    if (history === "push") push.current = true;
+    setQuery(change);
+  };
+  return [query, update];
 }
 
 function usePageVisible() {
@@ -308,6 +309,10 @@ export function MetricExplorer({
             updating={timeseries.isFetching}
             series={series.data}
             hasFilters={query.filters.length > 0}
+            onZoom={(range) => {
+              setLive(false);
+              update((current) => ({ ...current, range }), "push");
+            }}
           />
         )}
       </div>
@@ -980,9 +985,6 @@ function IntervalSelect({
   );
 }
 
-function lineColor(index: number) {
-  return seriesColor(index % SERIES_HUES);
-}
 
 interface ChartResultProps {
   metric: string;
@@ -990,6 +992,7 @@ interface ChartResultProps {
   updating: boolean;
   series?: Objects.O11ySearchMetricSeriesResponse;
   hasFilters: boolean;
+  onZoom: (range: ExplorerQuery["range"]) => void;
 }
 
 function NoData({ hasFilters }: { hasFilters: boolean }) {
@@ -1040,6 +1043,7 @@ function ChartBody({
   definition,
   timeAggregation,
   spaceAggregation,
+  onZoom,
 }: ChartResultProps & {
   definition: Objects.O11yMetricNameDescriptor;
   timeAggregation: string;
@@ -1050,8 +1054,13 @@ function ChartBody({
     () => valueFormat(definition.unit, definition.family, timeAggregation),
     [definition, timeAggregation],
   );
+  const drawn: DrawnLine[] = useMemo(
+    () => lines.map((line, index) => ({ ...line, source: "a", format, color: lineColor(index) })),
+    [lines, format],
+  );
   const [isolated, setIsolated] = useState<string>();
   const selected = lines.some((line) => line.id === isolated) ? isolated : undefined;
+  const isolate = (id: string) => setIsolated((current) => (current === id ? undefined : id));
   const definitions = series?.definitions.length ?? 1;
   return (
     <div className="mx-result" data-updating={updating || undefined}>
@@ -1086,239 +1095,18 @@ function ChartBody({
       ) : (
         <>
           <MetricChart
-            metric={metric}
-            data={data}
-            lines={lines}
-            format={format}
-            selected={selected}
-            onSelect={(id) => setIsolated((current) => (current === id ? undefined : id))}
+            label={`${metric} over time`}
+            frame={{
+              startMs: Number(BigInt(data.startTimeUnixNano) / 1_000_000n),
+              intervalSeconds: Number(BigInt(data.intervalNanos)) / 1e9,
+              bucketCount: data.bucketCount,
+            }}
+            lines={selected ? drawn.filter((line) => line.id === selected) : drawn}
+            onZoom={onZoom}
           />
-          <Legend
-            lines={lines}
-            format={format}
-            selected={selected}
-            onSelect={(id) => setIsolated((current) => (current === id ? undefined : id))}
-          />
+          <Legend lines={drawn} isolated={selected} onIsolate={isolate} />
         </>
       )}
     </div>
   );
 }
-
-const TOOLTIP_ROWS = 10;
-
-function MetricChart({
-  metric,
-  data,
-  lines,
-  format,
-  selected,
-  onSelect,
-}: {
-  metric: string;
-  data: Objects.O11yQueryMetricTimeseriesResponse;
-  lines: ChartLine[];
-  format: ValueFormat;
-  selected?: string;
-  onSelect: (id: string) => void;
-}) {
-  const intervalSeconds = Number(BigInt(data.intervalNanos)) / 1e9;
-  const startMs = Number(BigInt(data.startTimeUnixNano) / 1_000_000n);
-  const intervalMs = intervalSeconds * 1000;
-  const lastX = Math.max(data.bucketCount - 1, 1) * intervalSeconds;
-  const [hover, setHover] = useState<number | null>(null);
-  const x = useMemo(
-    () => ({ length: data.bucketCount, get: (index: number) => index * intervalSeconds }),
-    [data.bucketCount, intervalSeconds],
-  );
-  const plotted: PlotSeries[] = useMemo(
-    () =>
-      lines.map((line, index) => ({
-        id: line.id,
-        name: line.name,
-        color: lineColor(index),
-        x,
-        y: { length: line.values.length, get: (row: number) => line.values[row] },
-      })),
-    [lines, x],
-  );
-  const extent = useMemo(() => {
-    let min = Infinity,
-      max = -Infinity;
-    for (const line of lines)
-      for (const value of line.values)
-        if (value !== null) {
-          min = Math.min(min, value);
-          max = Math.max(max, value);
-        }
-    return valueTicks(min, max, format.tickStep);
-  }, [lines, format]);
-  const xDomain = useMemo((): [number, number] => [0, lastX], [lastX]);
-  const yDomain = extent.domain;
-  const endMs = startMs + lastX * 1000;
-  const ticks = timeTicks(startMs, endMs);
-  const bucketAt = (ratio: number) =>
-    Math.max(0, Math.min(data.bucketCount - 1, Math.round((ratio * lastX) / intervalSeconds)));
-  const move = (event: PointerEvent<HTMLDivElement>) => {
-    const rect = event.currentTarget.getBoundingClientRect();
-    if (!rect.width) return;
-    setHover(bucketAt((event.clientX - rect.left) / rect.width));
-  };
-  const keys = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-    event.preventDefault();
-    setHover((current) =>
-      Math.max(
-        0,
-        Math.min(
-          data.bucketCount - 1,
-          (current ?? (event.key === "ArrowLeft" ? data.bucketCount : -1)) +
-            (event.key === "ArrowLeft" ? -1 : 1),
-        ),
-      ),
-    );
-  };
-  const percentX = (seconds: number) => (seconds / lastX) * 100;
-  const percentY = (value: number) => ((yDomain[1] - value) / (yDomain[1] - yDomain[0] || 1)) * 100;
-  const hovered =
-    hover === null
-      ? []
-      : lines
-          .map((line, index) => ({ line, index, value: line.values[hover] }))
-          .filter((item) => item.value !== null)
-          .sort((a, b) =>
-            a.line.id === selected ? -1 : b.line.id === selected ? 1 : b.value! - a.value!,
-          );
-  return (
-    <div className="mx-chart">
-      <div className="mx-chart-y" aria-hidden="true">
-        {extent.ticks.map((tick) => (
-          <span key={tick} style={{ top: `${percentY(tick)}%` }}>
-            {format.format(tick, extent.step)}
-          </span>
-        ))}
-      </div>
-      <div
-        className="mx-chart-plot"
-        tabIndex={0}
-        aria-label={`Chart cursor. Use the left and right arrow keys to read values${format.label ? ` in ${format.label}` : ""}.`}
-        onPointerMove={move}
-        onPointerLeave={() => setHover(null)}
-        onKeyDown={keys}
-        onBlur={() => setHover(null)}
-      >
-        <div className="mx-chart-grid" aria-hidden="true">
-          {extent.ticks.map((tick) => (
-            <i key={tick} style={{ top: `${percentY(tick)}%` }} />
-          ))}
-        </div>
-        <TimeSeriesPlot
-          series={plotted}
-          xDomain={xDomain}
-          yDomain={yDomain}
-          label={`${metric} over time`}
-          selectedSeriesIds={selected ? [selected] : undefined}
-          onSelectSeries={onSelect}
-        />
-        {hover !== null ? (
-          <>
-            <div
-              className="sp-hover-line"
-              style={{ left: `${percentX(hover * intervalSeconds)}%` }}
-            />
-            <div
-              className="mx-tooltip"
-              role="status"
-              data-side={percentX(hover * intervalSeconds) > 55 ? "left" : "right"}
-              style={{ left: `${percentX(hover * intervalSeconds)}%` }}
-            >
-              <strong>{new Date(startMs + hover * intervalMs).toISOString().replace("T", " ").slice(0, 19)} UTC</strong>
-              {hovered.length === 0 ? <span className="mx-muted">No data in this bucket</span> : null}
-              {hovered.slice(0, TOOLTIP_ROWS).map(({ line, index, value }) => (
-                <span key={line.id} className="mx-tooltip-row" data-selected={line.id === selected || undefined}>
-                  <i style={{ background: lineColor(index) }} />
-                  <span className="mx-tooltip-name">{line.name}</span>
-                  <b>{format.format(value!)}</b>
-                </span>
-              ))}
-              {hovered.length > TOOLTIP_ROWS ? (
-                <span className="mx-muted">and {hovered.length - TOOLTIP_ROWS} more</span>
-              ) : null}
-            </div>
-          </>
-        ) : null}
-      </div>
-      <div className="mx-chart-x" aria-hidden="true">
-        {ticks.map((tick) => (
-          <span key={tick} style={{ left: `${percentX((tick - startMs) / 1000)}%` }}>
-            {timeLabel(tick, endMs - startMs)}
-          </span>
-        ))}
-      </div>
-      <span className="mx-chart-unit">{format.label ? `${format.label} · ` : ""}UTC</span>
-    </div>
-  );
-}
-
-function Legend({
-  lines,
-  format,
-  selected,
-  onSelect,
-}: {
-  lines: ChartLine[];
-  format: ValueFormat;
-  selected?: string;
-  onSelect: (id: string) => void;
-}) {
-  const show = (value: number | null) => (value === null ? "—" : format.format(value));
-  return (
-    <table className="data-table mx-legend">
-      <caption className="sp-sr-only">
-        Lines on the chart, highest average first. Select one to highlight it.
-      </caption>
-      <thead>
-        <tr>
-          <th scope="col">Group</th>
-          <th scope="col">Series</th>
-          <th scope="col">Avg</th>
-          <th scope="col">Min</th>
-          <th scope="col">Max</th>
-          <th scope="col">Last</th>
-        </tr>
-      </thead>
-      <tbody>
-        {lines.map((line, index) => (
-          <tr key={line.id} data-selected={line.id === selected || undefined} data-muted={(selected && line.id !== selected) || undefined}>
-            <th scope="row">
-              <button
-                type="button"
-                className="mx-legend-name"
-                aria-pressed={line.id === selected}
-                onClick={() => onSelect(line.id)}
-              >
-                <i style={{ background: lineColor(index) }} aria-hidden="true" />
-                {line.group.length ? (
-                  line.group.map((tag) => (
-                    <span key={tagId(tag)} className="mx-legend-tag" data-source={tag.source}>
-                      <span>{tag.key}:</span>
-                      {tag.value === "" ? <em>N/A</em> : tag.value}
-                    </span>
-                  ))
-                ) : (
-                  <span>{line.name}</span>
-                )}
-              </button>
-            </th>
-            <td>{line.seriesCount.toLocaleString()}</td>
-            <td>{show(line.avg)}</td>
-            <td>{show(line.min)}</td>
-            <td>{show(line.max)}</td>
-            <td>{show(line.last)}</td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
-  );
-}
-

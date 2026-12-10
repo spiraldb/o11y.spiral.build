@@ -291,16 +291,56 @@ it("shows an empty window as no data and keeps the query usable", async () => {
   ).toBe(false);
 });
 
-it("highlights a line from its legend row", async () => {
+it("isolates a line from its legend row and restores the rest", async () => {
   openShared();
   const f = fixture(signedIn, async (input) => base(input));
   show(f.runtime);
   await screen.findByText("2 lines from 2 series");
-  const row = screen.getByRole("button", { name: "http.route:/b" });
+  const row = screen.getByRole("button", { name: "a http.route:/b" });
   fireEvent.click(row);
   expect(row.getAttribute("aria-pressed")).toBe("true");
   fireEvent.click(row);
   expect(row.getAttribute("aria-pressed")).toBe("false");
+});
+
+function plotArea() {
+  const plot = screen.getByLabelText(/^Chart cursor/);
+  plot.getBoundingClientRect = () =>
+    ({ left: 0, top: 0, width: 300, height: 100, right: 300, bottom: 100, x: 0, y: 0 }) as DOMRect;
+  return plot;
+}
+
+it("shows one tooltip with the bucket time and each line's value", async () => {
+  openShared();
+  const f = fixture(signedIn, async (input) => base(input));
+  show(f.runtime);
+  await screen.findByText("2 lines from 2 series");
+  fireEvent.pointerMove(plotArea(), { clientX: 0, clientY: 50 });
+  const tooltips = document.querySelectorAll(".mx-tooltip");
+  expect(tooltips).toHaveLength(1);
+  expect(tooltips[0].textContent).toContain("2023-11-14 22:13:20 UTC");
+  expect(tooltips[0].textContent).toContain("250 ms");
+  expect(tooltips[0].textContent).not.toContain("12 ms");
+});
+
+it("zooms to a dragged range, turns Live off and goes back with history", async () => {
+  openShared();
+  const f = fixture(signedIn, async (input) => base(input));
+  show(f.runtime);
+  await screen.findByText("2 lines from 2 series");
+  const plot = plotArea();
+  fireEvent.click(plot);
+  expect(window.location.search).toBe(`?${sharedSearch}`);
+  fireEvent.pointerDown(plot, { clientX: 100, clientY: 50, button: 0, pointerId: 1 });
+  fireEvent.pointerMove(plot, { clientX: 150, clientY: 50, pointerId: 1 });
+  expect(document.querySelector(".mx-brush")).not.toBeNull();
+  fireEvent.pointerUp(plot, { clientX: 200, clientY: 50, pointerId: 1 });
+  await waitFor(() =>
+    expect(window.location.search).toContain(`&from=${START + 60_000}&to=${START + 180_000}`),
+  );
+  expect(document.querySelector(".mx-brush")).toBeNull();
+  act(() => window.history.back());
+  await waitFor(() => expect(window.location.search).toBe(`?${sharedSearch}`));
 });
 
 it("keeps the explorer query when leaving Metrics and coming back", async () => {

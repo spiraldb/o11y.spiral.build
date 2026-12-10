@@ -375,3 +375,26 @@
 .mx-legend-tag em {
   color: var(--sp-ink-faint);
 }
+
+.mx-chart-surface {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.mx-brush {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 3;
+  border-inline: 1px solid var(--sp-accent-ink);
+  background: color-mix(in srgb, var(--sp-accent-ink) 14%, transparent);
+  pointer-events: none;
+}
+.mx-tooltip {
+  max-height: 16rem;
+  overflow: hidden;
+}
+.mx-source {
+  color: var(--sp-ink-muted);
+  font-family: var(--sp-font-mono);
+}

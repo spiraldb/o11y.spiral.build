@@ -18,6 +18,7 @@ import {
   timeseriesRequest,
   valueFormat,
   valueTicks,
+  brushRange,
   type ExplorerQuery,
 } from "./metrics-explorer-model.ts";
 
@@ -201,6 +202,29 @@ describe("value formats", () => {
     expect(domain[0]).toBeLessThanOrEqual(100);
     expect(domain[1]).toBeGreaterThanOrEqual(1000);
     expect(ticks.every((tick) => tick % 256 === 0)).toBe(true);
+    expect(domain[0]).toBe(0);
+    expect(valueTicks(-5, -2, (raw) => raw).domain[1]).toBe(0);
+  });
+});
+
+describe("zoom", () => {
+  const plot = { startMs: 1_000_000, intervalMs: 60_000, bucketCount: 4 };
+  it("selects whole buckets from the drag's start to its end", () => {
+    expect(brushRange(plot, 0.4, 0.7)).toEqual({
+      kind: "absolute",
+      startMs: 1_060_000,
+      endMs: 1_180_000,
+    });
+    expect(brushRange(plot, 1, 2 / 3)).toEqual({
+      kind: "absolute",
+      startMs: 1_120_000,
+      endMs: 1_240_000,
+    });
+  });
+  it("keeps at least one bucket and ignores the whole chart", () => {
+    expect(brushRange(plot, 0.34, 0.35)).toMatchObject({ startMs: 1_060_000, endMs: 1_120_000 });
+    expect(brushRange(plot, 0, 1)).toBeUndefined();
+    expect(brushRange({ ...plot, bucketCount: 1 }, 0, 1)).toBeUndefined();
   });
 });
 

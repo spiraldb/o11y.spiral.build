@@ -461,46 +461,88 @@ export function groupLabel(group: readonly Objects.O11yMetricTag[], metric: stri
     : metric;
 }
 
+/** Average, extremes and last value of a line's buckets, ignoring gaps. */
+export function lineStats(
+  values: readonly (number | null)[],
+): Pick<ChartLine, "avg" | "min" | "max" | "last"> {
+  let sum = 0,
+    count = 0,
+    min: number | null = null,
+    max: number | null = null,
+    last: number | null = null;
+  for (const value of values) {
+    if (value === null) continue;
+    sum += value;
+    count++;
+    min = min === null ? value : Math.min(min, value);
+    max = max === null ? value : Math.max(max, value);
+    last = value;
+  }
+  return { avg: count ? sum / count : null, min, max, last };
+}
+
+/** The key of a group's tag values, equal for lines of the same group in any query. */
+export function groupKey(group: readonly Objects.O11yMetricTag[]): string {
+  return group
+    .map((tag) => `${tagId(tag)}=${encodeURIComponent(tag.value)}`)
+    .sort()
+    .join("&");
+}
+
+/** Every line of a response, highest average first. Ids start with `prefix`. */
+export function responseLines(
+  response: Objects.O11yQueryMetricTimeseriesResponse,
+  metric: string,
+  prefix = "line",
+): ChartLine[] {
+  const lines = response.series.map((series): ChartLine => {
+    const values: (number | null)[] = Array.from({ length: response.bucketCount }, () => null);
+    for (const point of series.points)
+      if (point.bucket < response.bucketCount && Number.isFinite(point.value))
+        values[point.bucket] = point.value;
+    return {
+      id: `${prefix}:${groupKey(series.group)}`,
+      name: groupLabel(series.group, metric),
+      group: series.group,
+      seriesCount: series.seriesCount,
+      values,
+      ...lineStats(values),
+    };
+  });
+  return lines.sort((a, b) => (b.avg ?? -Infinity) - (a.avg ?? -Infinity));
+}
+
 /** Lines sorted by average, highest first, keeping at most `cap`. */
 export function chartLines(
   response: Objects.O11yQueryMetricTimeseriesResponse,
   metric: string,
   cap = MAX_LINES,
 ): { lines: ChartLine[]; total: number } {
-  const lines = response.series.map((series): ChartLine => {
-    const values: (number | null)[] = Array.from({ length: response.bucketCount }, () => null);
-    let sum = 0,
-      count = 0,
-      min: number | null = null,
-      max: number | null = null,
-      lastBucket = -1,
-      last: number | null = null;
-    for (const point of series.points) {
-      if (point.bucket >= response.bucketCount || !Number.isFinite(point.value)) continue;
-      values[point.bucket] = point.value;
-      sum += point.value;
-      count++;
-      min = min === null ? point.value : Math.min(min, point.value);
-      max = max === null ? point.value : Math.max(max, point.value);
-      if (point.bucket > lastBucket) {
-        lastBucket = point.bucket;
-        last = point.value;
-      }
-    }
-    return {
-      id: `line:${series.group.map((tag) => `${tagId(tag)}=${encodeURIComponent(tag.value)}`).join("&")}`,
-      name: groupLabel(series.group, metric),
-      group: series.group,
-      seriesCount: series.seriesCount,
-      values,
-      avg: count ? sum / count : null,
-      min,
-      max,
-      last,
-    };
-  });
-  lines.sort((a, b) => (b.avg ?? -Infinity) - (a.avg ?? -Infinity));
+  const lines = responseLines(response, metric);
   return { lines: lines.slice(0, cap), total: lines.length };
+}
+
+/**
+ * The absolute range a drag across the chart selects, from the bucket under its start to the end
+ * of the bucket under its end. Ratios run 0 to 1 across the plot; `undefined` when the selection
+ * is the whole chart.
+ */
+export function brushRange(
+  plot: { startMs: number; intervalMs: number; bucketCount: number },
+  fromRatio: number,
+  toRatio: number,
+): { kind: "absolute"; startMs: number; endMs: number } | undefined {
+  if (plot.bucketCount < 2) return undefined;
+  const last = plot.bucketCount - 1;
+  const index = (ratio: number) => Math.max(0, Math.min(1, ratio)) * last;
+  const first = Math.floor(index(Math.min(fromRatio, toRatio)));
+  const end = Math.min(Math.floor(index(Math.max(fromRatio, toRatio))) + 1, plot.bucketCount);
+  if (first === 0 && end === plot.bucketCount) return undefined;
+  return {
+    kind: "absolute",
+    startMs: plot.startMs + first * plot.intervalMs,
+    endMs: plot.startMs + end * plot.intervalMs,
+  };
 }
 
 /** Round, evenly spaced y ticks covering the values, in the metric's own unit. */
@@ -511,6 +553,9 @@ export function valueTicks(
   count = 4,
 ): { ticks: number[]; domain: [number, number]; step: number } {
   if (!Number.isFinite(min) || !Number.isFinite(max)) return { ticks: [0, 1], domain: [0, 1], step: 1 };
+  // Like Datadog's default, the axis includes zero so heights compare across lines.
+  min = Math.min(min, 0);
+  max = Math.max(max, 0);
   if (min === max) {
     const pad = Math.abs(min) * 0.1 || 1;
     min -= pad;
