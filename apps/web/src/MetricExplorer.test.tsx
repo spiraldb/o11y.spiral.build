@@ -411,6 +411,20 @@ it("explains a formula over queries grouped by different tags", async () => {
   expect(screen.getByRole("textbox", { name: "Formula 1 expression" })).toHaveProperty("value", "a+b");
 });
 
+it("shares one tag search between queries of the same metric", async () => {
+  openShared(
+    `metric=http.server.request.duration&b.metric=http.server.request.duration&b.time=sum` +
+      `&from=${START}&to=${END}`,
+  );
+  const f = fixture(signedIn, async (input) => base(input));
+  show(f.runtime);
+  await screen.findByText("4 lines from 4 series");
+  const b = screen.getByRole("group", { name: "Query b" });
+  fireEvent.click(within(b).getByRole("button", { name: "Group by tag" }));
+  expect(await screen.findByRole("menuitemcheckbox", { name: /http\.route/ })).toBeTruthy();
+  expect(bodies(f.request.mock.calls, isSeries)).toHaveLength(1);
+});
+
 it("isolates a line from its legend row and restores the rest", async () => {
   openShared();
   const f = fixture(signedIn, async (input) => base(input));

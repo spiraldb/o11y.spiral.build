@@ -263,7 +263,7 @@ export function MetricChart({
               {hovered.length === 0 ? (
                 <span className="mx-muted">No data in this bucket</span>
               ) : null}
-              {hovered.map(({ line, value, isNearest }) => (
+              {tooltipRows(hovered).map(({ line, value, isNearest }) => (
                 <span
                   key={line.id}
                   className="mx-tooltip-row"
@@ -276,6 +276,9 @@ export function MetricChart({
                   <b>{line.format.format(value)}</b>
                 </span>
               ))}
+              {hovered.length > TOOLTIP_ROWS ? (
+                <span className="mx-muted">{hovered.length - TOOLTIP_ROWS} more lines</span>
+              ) : null}
             </div>
           </>
         ) : null}
@@ -357,4 +360,14 @@ export function Legend({
       </tbody>
     </table>
   );
+}
+
+const TOOLTIP_ROWS = 12;
+
+/** The highest values, always keeping the line nearest the pointer. */
+function tooltipRows<T extends { isNearest: boolean }>(rows: readonly T[]): readonly T[] {
+  if (rows.length <= TOOLTIP_ROWS) return rows;
+  const top = rows.slice(0, TOOLTIP_ROWS);
+  const nearest = rows.find((row) => row.isNearest);
+  return nearest && !top.includes(nearest) ? [...top.slice(0, -1), nearest] : top;
 }

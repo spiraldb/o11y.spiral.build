@@ -64,18 +64,27 @@ export function useScopedQueries<T>(
   const scope = useSpiralQueryScope();
   const isVisible = useContext(ExplorationVisibility);
   const cache = useQueryClient();
-  const results = useQueries({
-    queries: queries.map((query) => ({
+  // Rows can ask for the same entry, such as two queries of one metric's tag choices; each key is
+  // observed once and its result shared.
+  const keys = queries.map((query) => JSON.stringify(query.key));
+  const unique = queries.filter((_, index) => keys.indexOf(keys[index]) === index);
+  const uniqueKeys = unique.map((query) => JSON.stringify(query.key));
+  const observed = useQueries({
+    queries: unique.map((query) => ({
       queryKey: [...scope.key, "o11y", ...query.key],
-      enabled: scope.enabled && query.enabled && isVisible,
+      enabled:
+        scope.enabled &&
+        isVisible &&
+        queries.some((other, index) => other.enabled && keys[index] === JSON.stringify(query.key)),
       queryFn: ({ signal }: { signal: AbortSignal }) =>
         scope.run(() => query.operation(signal), signal),
       ...policy,
     })),
   });
+  const results = keys.map((key) => observed[uniqueKeys.indexOf(key)]!);
   const fetching = JSON.stringify(
-    queries.flatMap((query, index) =>
-      results[index]?.fetchStatus === "idle" ? [] : [[...scope.key, "o11y", ...query.key]],
+    unique.flatMap((query, index) =>
+      observed[index]?.fetchStatus === "idle" ? [] : [[...scope.key, "o11y", ...query.key]],
     ),
   );
   useEffect(() => {
