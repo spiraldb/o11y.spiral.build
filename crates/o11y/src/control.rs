@@ -32,8 +32,8 @@ use o11y_model::{
 use o11y_query::QueryHost;
 use o11y_state::{LogsBinding, NamedSink, PostgresSinkDatabase};
 use o11y_storage::{
-    LOG_TIMESTAMP_COLUMN, LogDetailError, LogSearchLimit, MetricPointRow, MetricSearchLimit, MetricSelection,
-    ResourceStringFilter, SearchLogsRequest as DomainSearchRequest,
+    LOG_TIMESTAMP_COLUMN, LogDetailError, LogSearchLimit, MetricPointRow, MetricSearchLimit,
+    MetricSelection, ResourceStringFilter, SearchLogsRequest as DomainSearchRequest,
     SearchMetricsRequest as DomainMetricRequest, SearchMetricsResult,
     SearchTracesRequest as DomainTraceRequest, SpiralLogsSearcher, SpiralMetricsSearcher,
     SpiralTracesSearcher, SummarizeLogsRequest as DomainSummaryRequest, TraceSearchLimit,
