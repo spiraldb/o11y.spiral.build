@@ -8,6 +8,7 @@ import {
   type ReactElement,
 } from "react";
 import { useLocation, useNavigate } from "react-router";
+import type { UseQueryResult } from "@tanstack/react-query";
 import type { Objects } from "@o11y/api";
 import {
   Button,
@@ -79,6 +80,16 @@ import {
 import "./metrics-explorer.css";
 
 const LIVE_INTERVAL_MS = 30_000;
+/**
+ * Name and tag choices load in the background as soon as they are known to be needed, and stay
+ * cached for a few minutes so pickers open populated.
+ */
+const choicesPolicy = {
+  ...explicitQueryPolicy,
+  refetchOnMount: true,
+  staleTime: 60_000,
+  gcTime: 5 * 60_000,
+} as const;
 const AUTO = "auto";
 
 type Update = (
@@ -169,7 +180,18 @@ export function MetricExplorer({
     (signal) =>
       runtime.api.searchMetricSeries(sink.id, seriesRequest(query, Date.now()), { signal }),
     query.metric !== "",
-    explicitQueryPolicy,
+    choicesPolicy,
+  );
+  const names = useScopedQuery(
+    ["metric-names", sink.id, explorerSearch({ ...DEFAULT_QUERY, range: query.range })],
+    (signal) =>
+      runtime.api.discoverMetricNames(
+        sink.id,
+        { ...timeWindow(query.range, Date.now()), limit: 200 },
+        { signal },
+      ),
+    true,
+    choicesPolicy,
   );
 
   // Edits change the query key and leave the new entry empty; keep the last chart of the same
@@ -223,8 +245,7 @@ export function MetricExplorer({
       <div className="mx-query" role="group" aria-label="Metric query">
         <span className="mx-word">Graph</span>
         <MetricPicker
-          sink={sink}
-          runtime={runtime}
+          names={names}
           query={query}
           onChange={(metric) =>
             update((current) => ({
@@ -443,28 +464,14 @@ function RangePicker({
 }
 
 function MetricPicker({
-  sink,
-  runtime,
+  names,
   query,
   onChange,
 }: {
-  sink: Objects.O11ySink;
-  runtime: BrowserRuntime;
+  names: UseQueryResult<Objects.O11yDiscoverMetricNamesResponse>;
   query: ExplorerQuery;
   onChange: (metric: string) => void;
 }) {
-  const [opened, setOpened] = useState(false);
-  const names = useScopedQuery(
-    ["metric-names", sink.id, explorerSearch({ ...DEFAULT_QUERY, range: query.range })],
-    (signal) =>
-      runtime.api.discoverMetricNames(
-        sink.id,
-        { ...timeWindow(query.range, Date.now()), limit: 200 },
-        { signal },
-      ),
-    opened,
-    explicitQueryPolicy,
-  );
   const definitions = useMemo(() => {
     const byName = new Map<string, Objects.O11yMetricNameDescriptor[]>();
     for (const definition of names.data?.definitions ?? [])
@@ -477,8 +484,9 @@ function MetricPicker({
       itemToLabel={(value) => String(value)}
       allowCustomValue
       autoHighlight
+      status={names.isError ? "error" : names.isPending ? "loading" : "idle"}
       onOpenChange={(open) => {
-        if (open) setOpened(true);
+        if (open && names.isStale && !names.isFetching) void names.refetch();
       }}
       onValueChange={(value) => {
         if (typeof value === "string" && value && value !== query.metric) onChange(value);
@@ -492,11 +500,15 @@ function MetricPicker({
       </div>
       <ComboboxContent className="sp-popover mx-listbox">
         <ComboboxEmpty>
-          {names.isFetching
-            ? "Loading metric names…"
-            : names.isError
-              ? "Metric names could not load. Type an exact name and press Enter."
-              : "No metric matches. Press Enter to graph the exact name typed."}
+          {(state) =>
+            state.loading
+              ? "Loading metric names…"
+              : names.isError
+                ? "Metric names could not load. Type an exact name and press Enter."
+                : state.empty
+                  ? "No metric matches. Press Enter to graph the exact name typed."
+                  : null
+          }
         </ComboboxEmpty>
         <ComboboxList>
           {definitions.map(([name, variants]) => (
@@ -620,8 +632,8 @@ function FilterChip({
     ["metric-series", sink.id, explorerSearch({ ...others, groupBy: [], timeAggregation: undefined, spaceAggregation: undefined, intervalSeconds: undefined })],
     (signal) =>
       runtime.api.searchMetricSeries(sink.id, seriesRequest(others, Date.now()), { signal }),
-    open,
-    explicitQueryPolicy,
+    true,
+    choicesPolicy,
   );
   const text = filterText(filter);
   return (

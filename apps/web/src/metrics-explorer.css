@@ -175,6 +175,9 @@
 .mx-listbox-note {
   margin: 6px 8px 2px;
 }
+.mx-listbox [data-slot="combobox-empty"]:not([data-empty], [data-loading]) {
+  display: none;
+}
 .mx-listbox [data-slot="combobox-empty"] {
   padding: 6px 8px;
   color: var(--sp-ink-muted);

@@ -86,6 +86,13 @@ const timeseriesResponse: Objects.O11yQueryMetricTimeseriesResponse = {
   ],
 };
 
+const namesResponse: Objects.O11yDiscoverMetricNamesResponse = {
+  tableId: metricsSink.metrics!.tableId,
+  versionId: "00000000-0000-4000-8000-000000000005",
+  inspectedRows: 10,
+  definitions: [definition, { metricName: "process.cpu.time", unit: "s", family: "sum", isMonotonic: true, aggregationTemporality: 2 }],
+};
+const isNames = (input: RequestInfo | URL) => String(input).endsWith("/metrics/names/search");
 const isTimeseries = (input: RequestInfo | URL) =>
   String(input).endsWith("/metrics/timeseries");
 const isSeries = (input: RequestInfo | URL) => String(input).endsWith("/metrics/series/search");
@@ -95,6 +102,7 @@ function base(input: RequestInfo | URL) {
   if (path === "/api/sinks/list") return Response.json({ sinks: [metricsSink] });
   if (path === `/api/sinks/${sink.id}`) return Response.json(metricsSink);
   if (path.endsWith("/logs/search")) return Response.json(logResponse());
+  if (isNames(input)) return Response.json(namesResponse);
   if (isSeries(input)) return Response.json(seriesResponse);
   if (isTimeseries(input)) return Response.json(timeseriesResponse);
   return platformResponse(input);
@@ -170,6 +178,21 @@ it("opens as the default view and waits for a metric before querying", async () 
   );
 });
 
+it("loads metric names and tags in the background so pickers open populated", async () => {
+  openShared("metric=http.server.request.duration");
+  const f = fixture(signedIn, async (input) => base(input));
+  show(f.runtime);
+  await screen.findByText("2 lines from 2 series");
+  expect(f.request.mock.calls.filter(([input]) => isNames(input))).toHaveLength(1);
+  expect(f.request.mock.calls.filter(([input]) => isSeries(input))).toHaveLength(1);
+  fireEvent.click(screen.getByRole("button", { name: "Show metrics" }));
+  expect(await screen.findByRole("option", { name: /process\.cpu\.time/ })).toBeTruthy();
+  expect(f.request.mock.calls.filter(([input]) => isNames(input))).toHaveLength(1);
+  fireEvent.click(screen.getByRole("button", { name: "Group by tag" }));
+  expect(await screen.findByRole("menuitemcheckbox", { name: /http\.route/ })).toBeTruthy();
+  expect(f.request.mock.calls.filter(([input]) => isSeries(input))).toHaveLength(1);
+});
+
 it("restores a shared view from the URL and sends its query", async () => {
   openShared();
   const f = fixture(signedIn, async (input) => base(input));
@@ -193,7 +216,16 @@ it("restores a shared view from the URL and sends its query", async () => {
       spaceAggregation: "max",
     },
   ]);
-  expect(bodies(f.request.mock.calls, isSeries)).toEqual([expected]);
+  // The query's tag choices, and each chip's choices without its own filter.
+  const searches = bodies(f.request.mock.calls, isSeries);
+  expect(searches).toHaveLength(3);
+  expect(searches).toEqual(
+    expect.arrayContaining([
+      expected,
+      { ...expected, filters: [expected.filters[1]] },
+      { ...expected, filters: [expected.filters[0]] },
+    ]),
+  );
   const call = f.request.mock.calls.find(([input]) => isTimeseries(input))!;
   expect(new Headers(call[1]?.headers).get("x-o11y-session")).toBe("test-binding");
 
