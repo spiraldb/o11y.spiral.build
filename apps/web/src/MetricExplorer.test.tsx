@@ -10,6 +10,7 @@ import {
   platformResponse,
   resetRuntimeFixtures,
   show,
+  openSettingsSection,
   openSinkView,
   signedIn,
   sink,
@@ -126,13 +127,44 @@ function bodies(calls: unknown[][], match: (input: RequestInfo | URL) => boolean
     .map(([, init]) => JSON.parse(String((init as RequestInit).body)));
 }
 
+it("enables metrics at the current revision and opens the explorer", async () => {
+  let enabled = false;
+  const f = fixture(signedIn, async (input, init) => {
+    if (String(input).endsWith(`/sinks/${sink.id}/metrics`)) {
+      expect(init?.method).toBe("PUT");
+      expect(JSON.parse(String(init?.body))).toEqual({ expectedRevision: "1" });
+      enabled = true;
+      return Response.json({ ...metricsSink, revision: "2" });
+    }
+    const path = new URL(String(input)).pathname;
+    if (!enabled && path === "/api/sinks/list") return Response.json({ sinks: [sink] });
+    if (!enabled && path === `/api/sinks/${sink.id}`) return Response.json(sink);
+    return base(input);
+  });
+  show(f.runtime);
+  await openSinkView("Metrics");
+  await screen.findByRole("heading", { name: "Metrics are not enabled" });
+  fireEvent.click(screen.getByRole("button", { name: "Manage sink" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Enable metrics" }));
+  await waitFor(() =>
+    expect(screen.queryByRole("button", { name: "Enable metrics" })).toBeNull(),
+  );
+  await openSettingsSection("Collector");
+  await screen.findByRole("heading", { name: "Collector setup" });
+  expect(document.querySelector(".collector-setup pre.collector-config")?.textContent).toContain(
+    "    metrics:",
+  );
+  await openSinkView("Metrics");
+  await screen.findByText("Choose a metric to graph", undefined, { timeout: 10_000 });
+});
+
 it("opens as the default view and waits for a metric before querying", async () => {
   const f = fixture(signedIn, async (input) => base(input));
   show(f.runtime);
   await openSinkView("Metrics");
   // The first test in a file also waits for the lazily loaded metrics module.
   await screen.findByText("Choose a metric to graph", undefined, { timeout: 10_000 });
-  expect((screen.getByLabelText("Metric view") as HTMLSelectElement).value).toBe("explorer");
+  expect(screen.queryByLabelText("Metric view")).toBeNull();
   expect(f.request.mock.calls.some(([input]) => isTimeseries(input) || isSeries(input))).toBe(
     false,
   );

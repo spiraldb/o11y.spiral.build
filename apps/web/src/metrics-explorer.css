@@ -1,5 +1,9 @@
-.metrics-explorer[data-mode="explorer"] {
-  grid-template-columns: minmax(0, 1fr);
+.metrics-pane {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
 }
 
 /* The query reads as a sentence: Graph [metric] from [filters] [avg] by [tags] … */

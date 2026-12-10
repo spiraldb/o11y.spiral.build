@@ -219,31 +219,6 @@ export function Documentation() {
             {" "}controls in the header. The address bar keeps the whole view, so
             you can share it.
           </p>
-          <p>
-            For exact observations or PromQL, switch <strong>Metric view</strong>.
-            There, select <strong>Find metric names</strong>
-            to discover observed names
-            within the chosen time and optional resource-service filters. Choose
-            a result to fill the explorer, or enter a known exact metric name.
-            Discovery reports limits; it is not a complete catalog of every name.
-          </p>
-          <p>
-            In <strong>Metric view</strong>, use <strong>Raw points</strong> and
-            {" "}<strong>Search points</strong> to inspect original observations.
-            Select a series to plot; <strong>Point details</strong> retains exact
-            integer text and floating-point bit patterns. Missing/stale values
-            are gaps, not zero. Raw plots do not compute rates or percentiles.
-          </p>
-          <p>
-            If your operator enables evaluation, choose
-            {" "}<strong>Evaluated range</strong>. Enter the raw metric name,
-            select <strong>Load metric definition</strong>, then use the offered
-            official alias and explicit time bounds, then select
-            {" "}<strong>Run evaluated range</strong>. Evaluation
-            supports a bounded subset of Prometheus semantics for one raw
-            metric. Unsupported input or exceeded budgets fail explicitly;
-            raw-point exploration remains available.
-          </p>
         </section>
 
         <section id="troubleshooting">

@@ -215,3 +215,7 @@
 .trace-span-ids > summary:hover {
   color: var(--sp-accent-ink);
 }
+.trace-explorer .log-query-text {
+  flex: 1 1 10rem;
+  min-width: 10rem;
+}

@@ -234,13 +234,6 @@ export async function openSinkView(
 }
 
 /** Open Metrics in one of its secondary views; the Explorer is the default. */
-export async function openMetricsMode(mode: "raw" | "range") {
-  await openSinkView("Metrics");
-  const select = await screen.findByLabelText("Metric view");
-  if ((select as HTMLSelectElement).value !== mode)
-    fireEvent.change(select, { target: { value: mode } });
-}
-
 /** Open a sub-page of the selected sink's Settings by its section link. */
 export async function openSettingsSection(
   label: "General" | "Collector" | "Resource columns" | "Alerts",

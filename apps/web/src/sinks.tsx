@@ -43,9 +43,9 @@ import { producerIds, sinkName, useSave } from "./sink-save.ts";
 import type { LogCorrelationSelection } from "./log-correlation.ts";
 import "./workspace.css";
 
-const MetricsExplorer = lazy(() =>
-  import("./metrics.tsx").then((module) => ({
-    default: module.MetricsExplorer,
+const MetricExplorer = lazy(() =>
+  import("./metrics-explorer.tsx").then((module) => ({
+    default: module.MetricExplorer,
   })),
 );
 
@@ -370,7 +370,7 @@ function SelectedSink({
         <ExplorationPanel isVisible={view === "Metrics"}>
           {sink.metrics ? (
             <Suspense fallback={<p role="status">Loading metric explorer…</p>}>
-              <MetricsExplorer sink={sink} runtime={runtime} />
+              <MetricExplorer key={sink.id} sink={sink} runtime={runtime} />
             </Suspense>
           ) : (
             <SignalSetup signal="Metrics" onManage={() => manage()} />

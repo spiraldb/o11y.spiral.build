@@ -91,12 +91,10 @@ server mutation. A sink creation retry retains its generated UUID while its requ
 fields remain unchanged.
 
 The workspace supports logs sinks, opt-in traces and metrics, name/producer/state edits and bounded
-committed log/span/raw-point search, native metric discovery and explicit evaluated metric
-ranges. The expandable [metric alert panel](../../docs/alert-rules.md) adds rule editing,
+committed log/span search and a metrics explorer. The expandable [metric alert panel](../../docs/alert-rules.md) adds rule editing,
 explicit draft/saved previews and separately loaded durable evaluation status. Firing condition
 and evaluation health are distinct; notification delivery is not available yet.
-The [metrics UI guide](../../docs/metrics-ui.md) describes official aliases, input
-scope, supported evaluation and chart limits. Create the first sink from the initial form.
+The [metrics UI guide](../../docs/metrics-ui.md) describes the explorer. Create the first sink from the initial form.
 For additional sinks, open **Manage** and select **New sink**.
 
 The workspace uses browser routes under `/explore/{sink_id}/` for `logs`, `traces`,
@@ -155,26 +153,7 @@ query and time range live in the URL search, so a view can be shared and survive
 Live toggle refetches every 30 seconds while the tab is visible and is off by default. Times are
 UTC.
 
-**Raw points** and **Evaluated range** remain under **Metric view**. Raw points search an exact
-metric name or canonical series key, a point observation/end-time window, and an optional exact
-service name. Results show the committed version, stored order and point/response-size limits.
-Series keys are variable-length canonical bytes beginning `o11y/otel-series/v1\0`, displayed
-as lowercase, even-length hexadecimal, with at most 64 KiB of decoded bytes. They are not hashes.
-Copy a full key from point details; the plot selector uses short numbered service/name labels
-with the selected full key in advanced details. Duplicate observations remain present. Integer values remain exact decimal strings; floating
-values show decoded binary64 values and their original unsigned bit patterns, including NaN,
-infinities and negative zero. Each point shows family, temporality, monotonicity and flags.
-`NO_RECORDED_VALUE` markers appear explicitly as missing/stale observations and are never plotted.
-Histogram bucket/quantile arrays, exemplars and attributes remain in the customer Table; this
-first view exposes the scalar projection rather than reconstructing those structures.
-
 The metrics explorer and its chart code load only for an enabled metrics destination.
-The public `@spiraldb/react/charts` ScatterPlot shows raw numeric observations for one selected
-series. Its x coordinates are relative seconds from an exact BigInt nanosecond origin. It does
-not join observations with lines or compute rates, delta totals, percentiles or PromQL. The UI
-reports omitted points: non-finite values, values outside ±9,007,199,254,740,991, unknown times,
-unsafe time offsets, missing/stale markers and points without scalar numeric values remain in
-the raw table. Truncated snapshots may omit relevant observations and are not a complete stream.
 
 DOM tests use real published components and generated clients with explicit test
 transports/auth-state doubles. They cover auth rendering, cookie restoration, session-bound
@@ -185,8 +164,7 @@ journey. Full browser/real-service qualification is a separate check.
 Metric DOM tests additionally cover explorer request building from a shared URL, superseded
 request cancellation, relative ranges, legend highlighting, URL restoration after leaving the
 view, budget/unsupported guidance and an empty window; the explorer's model tests cover URL round
-trips, request building, aggregations per metric shape, unit formatting and line caps. They also cover opt-in enablement, generated delegated name/key requests,
-exact integers and exceptional float bits, stale markers, duplicate/limited results, one-series
-plot selection, and retired query/session cancellation. The actual public chart mounts in
+trips, request building, aggregations per metric shape, unit formatting and line caps, and
+opt-in enablement. The actual public chart mounts in
 JSDOM with explicit observer/media shims; zero layout prevents canvas initialization. Canvas
 visualization and a complete real-service browser journey remain unqualified here.
