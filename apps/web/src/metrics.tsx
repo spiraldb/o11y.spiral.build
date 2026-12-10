@@ -1,4 +1,13 @@
-import { useId, useMemo, useRef, useState, type FormEvent } from "react";
+import {
+  useContext,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
+import { useLocation, useNavigate } from "react-router";
 import type { Objects } from "@o11y/api";
 import {
   Button,
@@ -15,7 +24,12 @@ import { compactTime } from "./log-table.tsx";
 import "./metrics.css";
 import { QueryField, TimeRange, type QueryToken } from "./query-bar.tsx";
 import { ExplorerActions } from "./shell.tsx";
-import { explicitQueryPolicy, useScopedQuery } from "./queries.ts";
+import {
+  ExplorationVisibility,
+  explicitQueryPolicy,
+  useScopedQuery,
+} from "./queries.ts";
+import { MetricExplorer } from "./metrics-explorer.tsx";
 
 import { doubleText, plotValue } from "./metric-values.ts";
 import { MetricRangeExplorer } from "./metrics-range.tsx";
@@ -609,7 +623,18 @@ function MetricRow({ point }: { point: Point }) {
   );
 }
 
-/** Only the active mode mounts, retiring its queries and form state when switched. */
+type MetricMode = "explorer" | "raw" | "range";
+const METRIC_MODES: readonly MetricMode[] = ["explorer", "raw", "range"];
+
+function modeFrom(search: string): MetricMode {
+  const mode = new URLSearchParams(search).get("mode");
+  return METRIC_MODES.find((item) => item !== "explorer" && item === mode) ?? "explorer";
+}
+
+/**
+ * Only the active mode mounts, retiring its queries and form state when switched. The mode is
+ * kept in the URL beside the explorer's query, and restored when the panel is shown again.
+ */
 export function MetricsExplorer({
   sink,
   runtime,
@@ -617,18 +642,37 @@ export function MetricsExplorer({
   sink: Objects.O11ySink;
   runtime: BrowserRuntime;
 }) {
-  const [mode, setMode] = useState<"raw" | "range">("raw");
+  const location = useLocation();
+  const navigate = useNavigate();
+  const isVisible = useContext(ExplorationVisibility);
+  const [mode, setModeState] = useState<MetricMode>(() => modeFrom(location.search));
   const [selectedMetric, setSelectedMetric] =
     useState<DiscoveredMetricSelection>();
+  useEffect(() => {
+    if (!isVisible) return;
+    if (location.search) setModeState(modeFrom(location.search));
+    else if (mode !== "explorer")
+      void navigate({ search: `?mode=${mode}` }, { replace: true });
+  }, [isVisible, location.search, mode, navigate]);
+  const setMode = (next: MetricMode) => {
+    setModeState(next);
+    const params = new URLSearchParams(location.search);
+    if (next === "explorer") params.delete("mode");
+    else params.set("mode", next);
+    const search = params.toString();
+    void navigate({ search: search ? `?${search}` : "" }, { replace: true });
+  };
   if (!sink.metrics) return null;
   return (
-    <div className="metrics-explorer">
-      <MetricDiscovery
-        key={sink.id}
-        sink={sink}
-        runtime={runtime}
-        onSelect={setSelectedMetric}
-      />
+    <div className="metrics-explorer" data-mode={mode}>
+      {mode === "explorer" ? null : (
+        <MetricDiscovery
+          key={sink.id}
+          sink={sink}
+          runtime={runtime}
+          onSelect={setSelectedMetric}
+        />
+      )}
       <div className="metrics-main">
         <div className="metrics-modebar">
           <label className="log-query-field">
@@ -638,19 +682,24 @@ export function MetricsExplorer({
             <select
               aria-label="Metric view"
               value={mode}
-              onChange={(event) => setMode(event.target.value as "raw" | "range")}
+              onChange={(event) => setMode(event.target.value as MetricMode)}
             >
+              <option value="explorer">Explorer</option>
               <option value="raw">Raw points</option>
               <option value="range">Evaluated range</option>
             </select>
           </label>
           <span>
-            {mode === "raw"
-              ? "Exact OTLP observations from one committed snapshot"
-              : "PromQL over official exporter aliases · Prometheus float64"}
+            {mode === "explorer"
+              ? "Time-bucketed series, aggregated by tag"
+              : mode === "raw"
+                ? "Exact OTLP observations from one committed snapshot"
+                : "PromQL over official exporter aliases · Prometheus float64"}
           </span>
         </div>
-        {mode === "raw" ? (
+        {mode === "explorer" ? (
+          <MetricExplorer key={sink.id} sink={sink} runtime={runtime} />
+        ) : mode === "raw" ? (
           <RawMetricsExplorer
             key={`${sink.id}:${selectedMetric?.invocation ?? ""}`}
             sink={sink}
