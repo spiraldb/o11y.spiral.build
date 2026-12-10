@@ -1,9 +1,9 @@
 # Native metric discovery and service selection
 
 Metric discovery reads the customer's existing points Table through the current delegated
-user ∩ installation credential. It projects five native descriptor columns: metric name,
-unit, family, aggregation temporality and monotonicity. It does not decode point/context
-protobufs, read histogram arrays, invoke the Prometheus worker or maintain a separate catalog.
+user ∩ installation credential and lists the metric names observed in a window. It does not
+decode point/context protobufs, invoke the Prometheus worker or maintain a separate catalog.
+A name's units, families and temporalities come from the series search once a metric is chosen.
 
 `POST /api/sinks/{id}/metrics/names/search` is defined in the app contract with generated
 Rust and TypeScript clients. Supply decimal-string nanosecond `startTimeUnixNano` and
@@ -12,25 +12,20 @@ Optional `namePrefix` is literal and case sensitive, including `%`, `_`, backsla
 Optional `serviceName` is the exact native resource `service.name`. Nonempty strings retain
 whitespace; empty means omit the optional filter. Both strings are limited to 1,024 UTF-8 bytes.
 
-Native sink/time/prefix/service predicates run before the 100,000-candidate bound. The reader
-opens one immutable Table version and requests 128-row columnar batches. It retains at most
-200 distinct identifying tuples (default API limit 50) with a conservative 1 MiB response bound.
-Descriptions and repeated observations do not create new definitions; actual unit/family/
-temporality/monotonicity variants remain distinct. Results sort the observed subset only.
+The sink/time/prefix/service predicates and the grouping run in ScanDAL: one aggregate scan of
+an immutable Table version groups matching points by `metric_name` and returns each distinct
+name once, never the points themselves. The aggregate keeps up to 10,000 names; the response
+lists at most 200 (default API limit 50), sorted, within a conservative 1 MiB bound.
 
-The response includes Table/version IDs, `inspectedRows`, definitions and optional truncation:
+The response includes Table/version IDs, names and optional truncation:
 
-- `rows`: another post-filter candidate exists beyond the inspected-row bound.
-- `definitions`: another distinct tuple would exceed the result bound.
-- `response_bytes`: another tuple would exceed the byte bound.
+- `names`: more names matched than the response lists, or than the aggregate keeps.
+- `response_bytes`: another name would exceed the byte bound.
 
-`inspectedRows` counts decoded candidates, including a tuple refused by a definition/byte bound,
-and excludes the undecoded extra row used to detect the row bound. It is not a total or a
-physical scan counter. Truncation means other definitions may exist; narrow the filters/window.
-Without truncation the matching scan was exhausted at that immutable version. This establishes
-observed definitions for that selection, not a persistent/global catalog, globally first names,
-cursor pagination or complete input for mathematical evaluation. SDK Arrow batches lack a
-byte allocation cap; request/accounting bounds do not establish hard RSS or physical scan bytes.
+Without truncation every matching name at that immutable version is listed. With `names`
+truncation from the response limit, the listed ones are the first in sorted order; narrow the
+prefix, service or window to see others. This lists names for that selection, not a
+persistent/global catalog, cursor pagination or complete input for mathematical evaluation.
 
 The Metrics explorer's metric picker lists discovered names for the chosen time range, loading
 them in the background when the page opens. Authorization and source versions are rechecked on

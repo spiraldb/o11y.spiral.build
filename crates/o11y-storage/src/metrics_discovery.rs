@@ -1,18 +1,17 @@
 //! Bounded native definition exploration, not a persistent catalog or complete metric stream.
-//! Filters precede row limits; only descriptor scalars are projected. Sorted output describes
-//! the observed subset, never global-first entries or a cursor. Arrow batches can allocate
-//! beyond the accounted response budget; neither physical scan bytes nor hard RSS are bounded.
+//! One ScanDAL aggregate groups the matching points by metric name, so the scan returns each
+//! distinct name once instead of every point. A name's units and families are a series search's
+//! concern. Names are sorted; when more exist than one response holds, the listed ones are the
+//! first by that order only if the aggregate kept every group.
 use crate::expression::to_wire;
 
-use std::{
-    collections::BTreeSet,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
-use arrow_array::{Array, BooleanArray, Int32Array, RecordBatch, StringArray};
+use arrow_array::{Array, BooleanArray, RecordBatch, StringArray, StringViewArray};
 use o11y_model::{
     DomainError, InstallationScope, Signal, SinkId, SinkSnapshot, TableId, VersionId,
 };
+use spiral::emit::{Aggregate, Emit, OTHER_COLUMN};
 use spiral::{Error as SdkError, Project, ScanOptions};
 use tokio::time::timeout_at;
 use vortex_expr::{and, col, eq, gt_eq, lit, lt};
@@ -21,13 +20,12 @@ use vortex_functions::expr::like;
 use crate::{MetricFamily, StorageError, storage_error};
 
 const OVERHEAD: usize = 4096;
-const COLUMNS: &[&str] = &[
-    "metric_name",
-    "unit",
-    "family",
-    "aggregation_temporality",
-    "is_monotonic",
-];
+/// The groups the discovery aggregate keeps; further names fold into its other row.
+/// Chosen: 50x the largest response (200 names), so a complete, sorted listing survives any
+/// realistic metric catalog per window, while the aggregate state stays a few MiB. Raise it
+/// only with evidence of sinks whose windows hold more distinct names.
+const MAX_GROUPS: u32 = 10_000;
+const NAME: &str = "metric_name";
 
 #[derive(Clone, Debug)]
 pub struct DiscoverMetricsRequest {
@@ -37,8 +35,7 @@ pub struct DiscoverMetricsRequest {
     pub service_name: Option<String>,
     /// Case-sensitive literal UTF-8 prefix, including literal %, _ and backslash characters.
     pub name_prefix: Option<String>,
-    pub max_definitions: usize,
-    pub max_rows: usize,
+    pub max_names: usize,
     /// Conservative JSON response estimate; hosts must also cap final serialized bytes.
     pub max_response_bytes: usize,
     pub deadline: Instant,
@@ -47,8 +44,7 @@ impl DiscoverMetricsRequest {
     pub fn validate(&self) -> Result<(), DomainError> {
         if self.start_time_unix_nanos >= self.end_time_unix_nanos
             || self.end_time_unix_nanos - self.start_time_unix_nanos > 7 * 24 * 3600 * 1_000_000_000
-            || !(1..=200).contains(&self.max_definitions)
-            || !(1..=100_000).contains(&self.max_rows)
+            || !(1..=200).contains(&self.max_names)
             || !(OVERHEAD..=1024 * 1024).contains(&self.max_response_bytes)
             || self
                 .service_name
@@ -74,20 +70,18 @@ pub struct MetricDefinitionRow {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MetricDiscoveryLimit {
-    Rows,
-    Definitions,
+    /// More distinct names matched than the request or the aggregate keeps.
+    Names,
+    /// Another name would exceed the response byte bound.
     ResponseBytes,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DiscoverMetricsResult {
     pub table_id: TableId,
     pub version_id: VersionId,
-    pub definitions: Vec<MetricDefinitionRow>,
-    /// Post-filter candidate rows decoded, including a descriptor rejected by definition/byte
-    /// limits. Excludes the extra, undecoded N+1 row sentinel. Not physical rows scanned/total.
-    pub inspected_rows: usize,
-    /// None means the matching scan was exhausted at this version, not a global catalog or
-    /// complete evaluation input. A limit reports why exploration stopped; no cursor is implied.
+    pub names: Vec<String>,
+    /// None means every matching name at this version is listed. A limit reports why
+    /// the listing stopped; no cursor is implied.
     pub truncation: Option<MetricDiscoveryLimit>,
 }
 /// Supply the SAME currently admitted delegated user Project. Scope/IDs are host consistency
@@ -155,14 +149,17 @@ impl SpiralMetricsDiscovery {
             .await
             .map_err(query_error)?
             .into_stream();
-        let mut builder = Definitions::new();
+        // The merged aggregate may arrive in several batches, or none for an empty match.
+        let mut groups = Groups::default();
         while let Some(batch) = stream.next_batch().await {
-            if builder.consume(&batch.map_err(query_error)?, &request)? {
-                break;
-            }
+            groups.consume(&batch.map_err(query_error)?)?;
         }
         check_deadline(request.deadline)?;
-        builder.finish(self.table_id.clone(), VersionId(identity.version_id))
+        Ok(groups.finish(
+            &request,
+            self.table_id.clone(),
+            VersionId(identity.version_id),
+        ))
     }
 }
 pub(crate) fn validate_binding(
@@ -226,127 +223,77 @@ fn scan_options(
         );
     }
     Ok(ScanOptions {
-        columns: Some(COLUMNS.iter().map(|v| v.to_string()).collect()),
+        columns: Some(vec![NAME.into()]),
         filter: Some(to_wire(predicate).map_err(|_| DomainError::Invalid)?),
-        limit: Some(request.max_rows as u64 + 1),
-        batch_rows: Some(128),
+        emit: Some(Emit::Aggregate(Aggregate {
+            groups: vec![NAME.into()],
+            aggregates: Vec::new(),
+            max_groups: Some(MAX_GROUPS),
+            limit: None,
+            order_by: None,
+        })),
         ..Default::default()
     })
 }
-#[derive(PartialEq, Eq, PartialOrd, Ord)]
-struct Key {
-    name: String,
-    unit: String,
-    family: i32,
-    temporality: Option<i32>,
-    monotonic: Option<bool>,
+/// The distinct names of the merged aggregate, and whether it folded any away.
+#[derive(Default)]
+struct Groups {
+    names: Vec<String>,
+    folded: bool,
 }
-struct Definitions {
-    keys: BTreeSet<Key>,
-    rows: usize,
-    bytes: usize,
-    truncation: Option<MetricDiscoveryLimit>,
-}
-impl Definitions {
-    fn new() -> Self {
-        Self {
-            keys: BTreeSet::new(),
-            rows: 0,
-            bytes: OVERHEAD,
-            truncation: None,
-        }
-    }
-    fn consume(
-        &mut self,
-        batch: &RecordBatch,
-        request: &DiscoverMetricsRequest,
-    ) -> Result<bool, DomainError> {
-        let view = Columns::new(batch)?;
+impl Groups {
+    fn consume(&mut self, batch: &RecordBatch) -> Result<(), DomainError> {
+        let names = Strings::new(batch, NAME)?;
+        let other: &BooleanArray = column(batch, OTHER_COLUMN)?;
         for row in 0..batch.num_rows() {
-            check_deadline(request.deadline)?;
-            if self.rows == request.max_rows {
-                self.truncation = Some(MetricDiscoveryLimit::Rows);
-                return Ok(true);
+            if other.is_null(row) {
+                return Err(DomainError::Unavailable);
             }
-            let DefinitionRef {
-                name,
-                unit,
-                family,
-                temporality,
-                monotonic,
-            } = view.row(row)?;
-            self.rows += 1;
-            // At most 200 retained keys; inspect borrowed cells before allocating/copying a new
-            // distinct descriptor. A valid oversized unit therefore truncates rather than copying.
-            if self.keys.iter().any(|k| {
-                k.name == name
-                    && k.unit == unit
-                    && k.family == family
-                    && k.temporality == temporality
-                    && k.monotonic == monotonic
-            }) {
+            if other.value(row) {
+                // The name is null on the folded row; its names are unknown.
+                self.folded = true;
                 continue;
             }
-            if self.keys.len() == request.max_definitions {
-                self.truncation = Some(MetricDiscoveryLimit::Definitions);
-                return Ok(true);
+            match names.value(row) {
+                Some(name) if !name.is_empty() && name.len() <= 1024 => {
+                    self.names.push(name.to_owned())
+                }
+                _ => return Err(DomainError::Unavailable),
             }
-            let cost = name
-                .len()
-                .checked_add(unit.len())
-                .and_then(|n| n.checked_mul(6))
-                .and_then(|n| n.checked_add(256))
-                .ok_or(DomainError::Unavailable)?;
-            if cost > request.max_response_bytes.saturating_sub(self.bytes) {
-                self.truncation = Some(MetricDiscoveryLimit::ResponseBytes);
-                return Ok(true);
-            }
-            self.bytes += cost;
-            self.keys.insert(Key {
-                name: name.into(),
-                unit: unit.into(),
-                family,
-                temporality,
-                monotonic,
-            });
         }
-        Ok(false)
+        Ok(())
     }
+    /// The first names in order that fit the request's count and byte bounds.
     fn finish(
-        self,
+        mut self,
+        request: &DiscoverMetricsRequest,
         table_id: TableId,
         version_id: VersionId,
-    ) -> Result<DiscoverMetricsResult, DomainError> {
-        let definitions = self
-            .keys
-            .into_iter()
-            .map(|k| {
-                Ok(MetricDefinitionRow {
-                    name: k.name,
-                    unit: k.unit,
-                    family: family(k.family)?,
-                    aggregation_temporality: k.temporality,
-                    is_monotonic: k.monotonic,
-                })
-            })
-            .collect::<Result<Vec<_>, DomainError>>()?;
-        Ok(DiscoverMetricsResult {
+    ) -> DiscoverMetricsResult {
+        self.names.sort_unstable();
+        let mut truncation = self.folded.then_some(MetricDiscoveryLimit::Names);
+        let mut bytes = OVERHEAD;
+        let mut names = Vec::with_capacity(self.names.len().min(request.max_names));
+        for name in self.names {
+            if names.len() == request.max_names {
+                truncation = Some(MetricDiscoveryLimit::Names);
+                break;
+            }
+            // Every byte may escape to six JSON bytes; 8 covers quotes and the separator.
+            let cost = name.len().saturating_mul(6).saturating_add(8);
+            if cost > request.max_response_bytes.saturating_sub(bytes) {
+                truncation = Some(MetricDiscoveryLimit::ResponseBytes);
+                break;
+            }
+            bytes += cost;
+            names.push(name);
+        }
+        DiscoverMetricsResult {
             table_id,
             version_id,
-            definitions,
-            inspected_rows: self.rows,
-            truncation: self.truncation,
-        })
-    }
-}
-fn family(value: i32) -> Result<MetricFamily, DomainError> {
-    match value {
-        0 => Ok(MetricFamily::Gauge),
-        1 => Ok(MetricFamily::Sum),
-        2 => Ok(MetricFamily::Histogram),
-        3 => Ok(MetricFamily::ExponentialHistogram),
-        4 => Ok(MetricFamily::Summary),
-        _ => Err(DomainError::Unavailable),
+            names,
+            truncation,
+        }
     }
 }
 fn column<'a, T: 'static>(batch: &'a RecordBatch, name: &str) -> Result<&'a T, DomainError> {
@@ -355,58 +302,28 @@ fn column<'a, T: 'static>(batch: &'a RecordBatch, name: &str) -> Result<&'a T, D
         .and_then(|a| a.as_any().downcast_ref())
         .ok_or(DomainError::Unavailable)
 }
-struct DefinitionRef<'a> {
-    name: &'a str,
-    unit: &'a str,
-    family: i32,
-    temporality: Option<i32>,
-    monotonic: Option<bool>,
+/// A string group column, which the aggregate returns in its stored Arrow type.
+enum Strings<'a> {
+    Utf8(&'a StringArray),
+    View(&'a StringViewArray),
 }
-struct Columns<'a> {
-    name: &'a StringArray,
-    unit: &'a StringArray,
-    family: &'a Int32Array,
-    temporality: &'a Int32Array,
-    monotonic: &'a BooleanArray,
-}
-impl<'a> Columns<'a> {
-    fn new(batch: &'a RecordBatch) -> Result<Self, DomainError> {
-        Ok(Self {
-            name: column(batch, "metric_name")?,
-            unit: column(batch, "unit")?,
-            family: column(batch, "family")?,
-            temporality: column(batch, "aggregation_temporality")?,
-            monotonic: column(batch, "is_monotonic")?,
-        })
+impl<'a> Strings<'a> {
+    fn new(batch: &'a RecordBatch, name: &str) -> Result<Self, DomainError> {
+        let array = batch.column_by_name(name).ok_or(DomainError::Unavailable)?;
+        if let Some(values) = array.as_any().downcast_ref() {
+            return Ok(Self::Utf8(values));
+        }
+        if let Some(values) = array.as_any().downcast_ref() {
+            return Ok(Self::View(values));
+        }
+        Err(DomainError::Unavailable)
     }
-    fn row(&self, row: usize) -> Result<DefinitionRef<'_>, DomainError> {
-        if self.name.is_null(row) || self.unit.is_null(row) || self.family.is_null(row) {
-            return Err(DomainError::Unavailable);
+    fn value(&self, row: usize) -> Option<&'a str> {
+        match self {
+            Self::Utf8(values) => (!values.is_null(row)).then(|| values.value(row)),
+            Self::View(values) => (!values.is_null(row)).then(|| values.value(row)),
         }
-        let name = self.name.value(row);
-        let unit = self.unit.value(row);
-        let f = self.family.value(row);
-        let t = (!self.temporality.is_null(row)).then(|| self.temporality.value(row));
-        let m = (!self.monotonic.is_null(row)).then(|| self.monotonic.value(row));
-        let shape = match family(f)? {
-            MetricFamily::Gauge | MetricFamily::Summary => t.is_none() && m.is_none(),
-            MetricFamily::Sum => matches!(t, Some(1 | 2)) && m.is_some(),
-            MetricFamily::Histogram | MetricFamily::ExponentialHistogram => {
-                matches!(t, Some(1 | 2)) && m.is_none()
-            }
-        };
-        if name.is_empty() || name.len() > 1024 || !shape {
-            return Err(DomainError::Unavailable);
-        }
-        Ok(DefinitionRef {
-            name,
-            unit,
-            family: f,
-            temporality: t,
-            monotonic: m,
-        })
     }
 }
-
 #[cfg(test)]
 mod tests;

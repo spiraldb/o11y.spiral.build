@@ -51,8 +51,8 @@ pub trait O11yApi: Send + Sync + 'static {
         sink_id: SinkId,
         request: DescribeMetricRequest,
     ) -> Result<MetricDefinitionResponse, CallError<O11yError>>;
-    /// Discover native metric definitions observed in a bounded window using the current delegated
-    /// user credential and exact source version. It does not decode point protobufs or enumerate an
+    /// Discover metric names observed in a bounded window using the current delegated user
+    /// credential and exact source version. It does not decode point protobufs or enumerate an
     /// unbounded catalog.
     async fn discover_metric_names(
         &self,

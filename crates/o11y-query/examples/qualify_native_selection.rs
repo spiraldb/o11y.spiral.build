@@ -6,9 +6,8 @@ use o11y_query::{
     ENGINE, MAPPING, MetricQuerySelection, PROTOCOL_VERSION, QueryError, QueryHost, RangeQuery,
 };
 use o11y_storage::{
-    DiscoverMetricsRequest, MetricDiscoveryLimit, MetricFamily, MetricsInputError,
-    MetricsInputLimits, MetricsInputRequest, PinnedMetricsSource, SpiralMetricsDiscovery,
-    SpiralMetricsWriter,
+    DiscoverMetricsRequest, MetricDiscoveryLimit, MetricsInputError, MetricsInputLimits,
+    MetricsInputRequest, PinnedMetricsSource, SpiralMetricsDiscovery, SpiralMetricsWriter,
 };
 use o11y_telemetry::{
     Metrics,
@@ -123,14 +122,13 @@ fn export(resources: Vec<ResourceMetrics>) -> Result<Metrics> {
     )
     .map_err(|_| "fixture encoding failed")
 }
-fn discover_request(max_rows: usize) -> DiscoverMetricsRequest {
+fn discover_request(max_names: usize) -> DiscoverMetricsRequest {
     DiscoverMetricsRequest {
         start_time_unix_nanos: T * 1_000_000,
         end_time_unix_nanos: (T + 20_000) * 1_000_000,
         service_name: Some(SERVICE.into()),
         name_prefix: Some(PREFIX.into()),
-        max_definitions: 200,
-        max_rows,
+        max_names,
         max_response_bytes: 1024 * 1024,
         deadline: deadline(),
     }
@@ -285,38 +283,27 @@ async fn qualify() -> Result<()> {
         table_id.clone(),
     )
     .map_err(|_| "discovery setup failed")?;
-    let definitions = discovery
-        .discover(&snapshot, discover_request(8))
+    let discovered = discovery
+        .discover(&snapshot, discover_request(200))
         .await
         .map_err(|_| "native discovery failed")?;
-    let names = definitions
-        .definitions
-        .iter()
-        .map(|d| d.name.clone())
-        .collect::<Vec<_>>();
-    if definitions.table_id != table_id
-        || definitions.version_id != version
-        || definitions.inspected_rows != 4
-        || definitions.truncation.is_some()
+    let names = discovered.names.clone();
+    if discovered.table_id != table_id
+        || discovered.version_id != version
+        || discovered.truncation.is_some()
         || names != [format!("{PREFIX}alpha"), format!("{PREFIX}beta")]
-        || definitions.definitions.iter().any(|d| {
-            d.unit != "1"
-                || d.family != MetricFamily::Gauge
-                || d.aggregation_temporality.is_some()
-                || d.is_monotonic.is_some()
-        })
     {
         return Err("literal native discovery result/provenance mismatch");
     }
     let limited = discovery
         .discover(&snapshot, discover_request(1))
         .await
-        .map_err(|_| "lower row discovery failed")?;
-    if limited.truncation != Some(MetricDiscoveryLimit::Rows)
-        || limited.inspected_rows != 1
+        .map_err(|_| "limited discovery failed")?;
+    if limited.truncation != Some(MetricDiscoveryLimit::Names)
+        || limited.names != [format!("{PREFIX}alpha")]
         || limited.version_id != version
     {
-        return Err("explicit row truncation mismatch");
+        return Err("explicit name truncation mismatch");
     }
     let pinned = PinnedMetricsSource::open(
         project.clone(),
@@ -428,7 +415,7 @@ async fn qualify() -> Result<()> {
     if values != [(T as i64, "7"), (T as i64 + 10_000, "9")] {
         return Err("selected range included other services or duplicate overcount");
     }
-    let evidence = serde_json::json!({"project_id":fixture.resources.project_id,"table_id":table_id.0,"version_id":version.0,"path":PATH,"raw_rows":TOTAL,"discovery_inspected_rows":4,"discovery_names":names,"lower_row_cap_truncation":"Rows","complete_service_points":3,"unfiltered_budget_failure":true,"nonexistent_service_metadata_empty":true,"native_multiset_oracle":true,"host_selected_describe_range":true,"engine":ENGINE,"mapping":MAPPING,"protocol_version":PROTOCOL_VERSION,"authority":"renewable installation SDK mechanics only; no human delegated HTTP/OAuth proof"});
+    let evidence = serde_json::json!({"project_id":fixture.resources.project_id,"table_id":table_id.0,"version_id":version.0,"path":PATH,"raw_rows":TOTAL,"discovery_names":names,"name_cap_truncation":"Names","complete_service_points":3,"unfiltered_budget_failure":true,"nonexistent_service_metadata_empty":true,"native_multiset_oracle":true,"host_selected_describe_range":true,"engine":ENGINE,"mapping":MAPPING,"protocol_version":PROTOCOL_VERSION,"authority":"renewable installation SDK mechanics only; no human delegated HTTP/OAuth proof"});
     fs::write(
         manifest
             .parent()

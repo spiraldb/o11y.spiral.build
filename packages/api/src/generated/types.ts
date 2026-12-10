@@ -45,7 +45,7 @@ export type O11yDescribeMetricRequest = { metricName: string; serviceName?: (str
 
 export type O11yDiscoverMetricNamesRequest = { endTimeUnixNano: string; limit?: (number) | (null); namePrefix?: (string) | (null); serviceName?: (string) | (null); startTimeUnixNano: string; };
 
-export type O11yDiscoverMetricNamesResponse = { definitions: Array<O11yMetricNameDescriptor>; inspectedRows: number; tableId: string; truncation?: (O11yMetricDiscoveryTruncation) | (null); versionId: string; };
+export type O11yDiscoverMetricNamesResponse = { names: Array<string>; tableId: string; truncation?: (O11yMetricDiscoveryTruncation) | (null); versionId: string; };
 
 export type O11yEditableSinkLifecycle = "active" | "suspended" | (string & {});
 
@@ -107,7 +107,7 @@ export type O11yLookupTraceRequest = { limit?: (number) | (null); traceId: strin
 
 export type O11yMetricDefinitionResponse = { aggregationTemporality?: (string) | (null); aliases: Array<string>; engine: string; family: O11yMetricFamily; isMonotonic?: (boolean) | (null); mapping: string; metricName: string; protocolVersion: number; tableId: string; unit: string; versionId: string; };
 
-export type O11yMetricDiscoveryTruncation = "rows" | "definitions" | "response_bytes" | (string & {});
+export type O11yMetricDiscoveryTruncation = "names" | "response_bytes" | (string & {});
 
 export type O11yMetricFamily = "gauge" | "sum" | "histogram" | "exponential_histogram" | "summary" | (string & {});
 

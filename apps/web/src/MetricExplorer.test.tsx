@@ -89,8 +89,7 @@ const timeseriesResponse: Objects.O11yQueryMetricTimeseriesResponse = {
 const namesResponse: Objects.O11yDiscoverMetricNamesResponse = {
   tableId: metricsSink.metrics!.tableId,
   versionId: "00000000-0000-4000-8000-000000000005",
-  inspectedRows: 10,
-  definitions: [definition, { metricName: "process.cpu.time", unit: "s", family: "sum", isMonotonic: true, aggregationTemporality: 2 }],
+  names: [definition.metricName, "process.cpu.time"],
 };
 const isNames = (input: RequestInfo | URL) => String(input).endsWith("/metrics/names/search");
 const isTimeseries = (input: RequestInfo | URL) =>
