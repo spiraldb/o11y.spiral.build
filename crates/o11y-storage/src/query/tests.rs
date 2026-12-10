@@ -1,3 +1,4 @@
+use crate::expression::test_session;
 use std::cmp::Reverse;
 use std::time::Duration;
 use vortex_arrow::ExecuteArrowExt as _;
@@ -23,7 +24,6 @@ use vortex_array::proto::expr::Expr;
 use vortex_array::{IntoArray, VortexSessionExecute};
 use vortex_arrow::ArrowSessionExt;
 use vortex_expr::proto::ExprSerializeProtoExt;
-use vortex_session::VortexSession;
 
 use crate::expression::DecodeVortex;
 use crate::{log_timestamp, log_timestamp_type};
@@ -138,7 +138,7 @@ fn actual_public_expression_kernels_enforce_time_service_and_severity_before_lim
         ),
     ];
     let batch = with_log_timestamp(&RecordBatch::try_from_iter(columns).unwrap());
-    let session = VortexSession::empty();
+    let session = test_session();
     let array = session
         .arrow()
         .from_arrow_record_batch(batch.clone(), batch.schema().as_ref())
@@ -421,7 +421,7 @@ fn correlated_selection(batch: &RecordBatch, request: &SearchLogsRequest) -> Rec
     };
     assert_eq!(top_k.keys[0].column, LOG_TIMESTAMP_COLUMN);
     let stored = with_log_timestamp(batch);
-    let session = VortexSession::empty();
+    let session = test_session();
     let mut context = session.create_execution_ctx();
     let schema = batch.schema();
     let native = session

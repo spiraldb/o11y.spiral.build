@@ -1,6 +1,7 @@
 use crate::expression::DecodeVortex;
 
 use super::*;
+use crate::expression::test_session;
 use crate::metrics_projection::tests::{export, fixture, snapshot};
 use crate::project_metrics;
 use arrow_array::StructArray as ArrowStructArray;
@@ -18,7 +19,6 @@ use vortex_array::{
 use vortex_arrow::ArrowSessionExt;
 use vortex_arrow::ExecuteArrowExt as _;
 use vortex_expr::ArrayExprExt as _;
-use vortex_session::VortexSession;
 
 fn request(name: &str) -> MetricsInputRequest {
     MetricsInputRequest {
@@ -377,7 +377,7 @@ fn native_name_sink_and_end_time_kernels_precede_n_plus_one_limits() {
     ])
     .unwrap()
     .into_array();
-    let session = VortexSession::empty();
+    let session = test_session();
     let mut context = session.create_execution_ctx();
     for (metadata, expected) in [
         (false, vec![false, true, false, false, false]),
@@ -533,7 +533,7 @@ fn native_selection(
     metadata: bool,
 ) -> RecordBatch {
     let options = scan_options(request, sink, limits, metadata).unwrap();
-    let session = VortexSession::empty();
+    let session = test_session();
     let mut context = session.create_execution_ctx();
     let schema = batch.schema();
     let native = session

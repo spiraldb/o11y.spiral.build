@@ -1,3 +1,4 @@
+use crate::expression::test_session;
 use arrow_array::{
     Array, BinaryArray, Float64Array, Int64Array, ListArray, StructArray, UInt64Array,
 };
@@ -16,7 +17,6 @@ use uuid::Uuid;
 use vortex_array::VortexSessionExecute;
 use vortex_arrow::ArrowSessionExt;
 use vortex_arrow::ExecuteArrowExt as _;
-use vortex_session::VortexSession;
 
 use super::*;
 use crate::{SpiralMetricsWriter, traces::tests::snapshot as traces_snapshot};
@@ -507,7 +507,7 @@ fn repeated_resource_identity_amplification_is_bounded_and_context_presence_pres
 
 fn vortex_roundtrip(batch: &RecordBatch) -> RecordBatch {
     let schema = batch.schema();
-    let session = VortexSession::empty();
+    let session = test_session();
     let mut ctx = session.create_execution_ctx();
     let native = session
         .arrow()

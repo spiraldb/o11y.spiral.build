@@ -4,10 +4,9 @@
 use arrow_array::{BooleanArray, Int64Array, StringViewArray, UInt8Array};
 use spiral::Table;
 use spiral::emit::{Aggregate, Emit, OTHER_COLUMN, ROWS_COLUMN};
-use vortex_array::dtype::{DType, Nullability, PType};
 use vortex_array::scalar::NumericOperator;
-use vortex_expr::{Expression as VortexExpression, binary, cast, lt_eq};
-use vortex_functions::expr::nested_case_when as case_when;
+use vortex_expr::{Expression as VortexExpression, binary, lt_eq};
+use vortex_functions::expr::{ext_storage, nested_case_when as case_when};
 
 use crate::expression::to_wire;
 
@@ -281,10 +280,7 @@ fn volume_scan_options(
 fn bucket_index(request: &SummarizeLogsRequest) -> Result<VortexExpression, DomainError> {
     let start = i64::try_from(request.start_time_unix_nanos).unwrap_or(i64::MAX);
     let width = i64::try_from(request.bucket_width()).map_err(|_| DomainError::Invalid)?;
-    let time = cast(
-        col(LOG_TIMESTAMP_COLUMN),
-        DType::Primitive(PType::I64, Nullability::Nullable),
-    );
+    let time = ext_storage(col(LOG_TIMESTAMP_COLUMN));
     // The filter admits only records in the window. Clamping keeps the subtraction defined
     // for any row the projection might see before the filter applies.
     let from_start = case_when(vec![(lt(time.clone(), lit(start)), lit(start))], Some(time));
