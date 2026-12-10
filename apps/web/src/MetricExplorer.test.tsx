@@ -364,7 +364,7 @@ it("graphs several queries on shared buckets with a formula joined by group", as
     return base(input);
   });
   show(f.runtime);
-  await screen.findByText("4 lines from 2 series");
+  await screen.findByText("4 lines from 4 series");
   const requests = bodies(f.request.mock.calls, isTimeseries);
   expect(requests.map((body) => body.metricName).sort()).toEqual([
     "http.server.request.count",
@@ -392,7 +392,23 @@ it("graphs several queries on shared buckets with a formula joined by group", as
 
   fireEvent.click(screen.getByRole("button", { name: "Add query" }));
   expect(await screen.findByRole("group", { name: "Query c" })).toBeTruthy();
-  await waitFor(() => expect(window.location.search).toContain("c.metric=&"));
+  // A new query copies the last one.
+  await waitFor(() =>
+    expect(window.location.search).toContain("c.metric=http.server.request.count"),
+  );
+  // A new formula sums the queries and hides them.
+  fireEvent.click(screen.getByRole("button", { name: "Add formula" }));
+  expect(await screen.findByRole("textbox", { name: "Formula 2 expression" })).toHaveProperty(
+    "value",
+    "a + b + c",
+  );
+  await waitFor(() =>
+    expect(new URLSearchParams(window.location.search).get("hide")?.split(",").sort()).toEqual([
+      "a",
+      "b",
+      "c",
+    ]),
+  );
 });
 
 it("explains a formula over queries grouped by different tags", async () => {

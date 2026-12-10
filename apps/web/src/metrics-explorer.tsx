@@ -321,17 +321,27 @@ export function MetricExplorer({
   const addQuery = () =>
     edit((current) => {
       const id = nextQueryId(current.queries);
-      return id
-        ? {
-            ...current,
-            queries: [...current.queries, emptyQuery(id)].sort((a, b) => a.id.localeCompare(b.id)),
-          }
-        : current;
+      if (!id) return current;
+      // Like Datadog, a new query starts as a copy of the last one, ready to vary one part.
+      const last = current.queries.at(-1);
+      const query = last ? { ...last, id } : emptyQuery(id);
+      return {
+        ...current,
+        queries: [...current.queries, query].sort((a, b) => a.id.localeCompare(b.id)),
+      };
     });
+  // A new formula starts as the sum of the queries and hides them, so the chart shows its
+  // result on its own axis; the query toggles bring them back.
   const addFormula = () =>
     update((current) => {
       const id = nextFormulaId(current.formulas);
-      return id ? { ...current, formulas: [...current.formulas, { id, expression: "" }] } : current;
+      if (!id) return current;
+      const ids = current.queries.filter((query) => query.metric !== "").map((query) => query.id);
+      return {
+        ...current,
+        formulas: [...current.formulas, { id, expression: ids.join(" + ") }],
+        hidden: [...new Set([...current.hidden, ...ids])],
+      };
     });
   const queryErrors = state.queries.flatMap((query, index) =>
     timeseries[index]?.isError && needed.has(query.id)
@@ -554,6 +564,12 @@ function buildChart(
     response.bucketCount === first!.bucketCount;
 
   const sources = new Map<string, FormulaSource & { lines: ChartLine[]; format: ValueFormat }>();
+  // Series count toward the chart when their query is drawn or feeds a drawn formula.
+  const drawnSources = new Set<string>(
+    state.queries.filter((query) => !hidden.has(query.id)).map((query) => query.id),
+  );
+  for (const { formula, parsed } of formulas)
+    if (parsed.ok && !hidden.has(formula.id)) parsed.refs.forEach((id) => drawnSources.add(id));
   let matchedSeries = 0;
   let hasDefinition = false;
   for (const query of state.queries) {
@@ -566,7 +582,7 @@ function buildChart(
         ? valueFormat(definition.unit, definition.family, timeAggregation)
         : PLAIN_NUMBER;
     sources.set(query.id, { lines, format, groupBy: query.groupBy.map(tagId) });
-    if (!hidden.has(query.id)) {
+    if (drawnSources.has(query.id)) {
       matchedSeries += response.matchedSeries;
       hasDefinition ||= definition != null;
     }
