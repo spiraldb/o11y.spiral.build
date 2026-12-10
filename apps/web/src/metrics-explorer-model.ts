@@ -40,6 +40,10 @@ export type TimeRangeSpec =
   | { kind: "absolute"; startMs: number; endMs: number };
 
 export const MAX_WINDOW_MS = 7 * 24 * 60 * 60_000;
+/** The server's request limits; it refuses requests beyond them as invalid arguments. */
+export const MAX_FILTERS = 20;
+export const MAX_FILTER_VALUES = 100;
+export const MAX_GROUP_BY = 10;
 
 /** Fixed rollups offered beside Auto, in seconds. */
 export const INTERVALS = [
@@ -276,13 +280,34 @@ export function timeseriesRequest(
   };
 }
 
-/** Time aggregations that apply to a family; rate and increase need a counter or histogram. */
-export function timeAggregationsFor(family: string | undefined): TimeAggregation[] {
-  if (family === "gauge") return ["avg", "min", "max", "sum", "count"];
-  if (family === "sum") return ["rate", "increase", "avg", "min", "max", "sum", "count"];
-  if (family === "histogram" || family === "exponential_histogram")
-    return ["rate", "increase", "avg", "count"];
-  return [...TIME_AGGREGATIONS];
+/** The parts of a metric definition that decide which time aggregations apply. */
+export interface MetricShape {
+  family: string;
+  isMonotonic?: boolean | null;
+  /** OTLP aggregation temporality: 0 unspecified, 1 delta, 2 cumulative. */
+  aggregationTemporality?: number | null;
+}
+
+function isDistribution(family: string | undefined): boolean {
+  return family === "histogram" || family === "exponential_histogram" || family === "summary";
+}
+
+/** Whether the shape's points accumulate, so rate and increase have a meaning. */
+function isCounter(shape: MetricShape): boolean {
+  if (shape.aggregationTemporality === 0) return false;
+  return isDistribution(shape.family) || (shape.family === "sum" && shape.isMonotonic === true);
+}
+
+/**
+ * Time aggregations the server accepts for a metric shape. Rate and increase need a monotonic
+ * sum or a distribution with a known temporality; distributions have no min or max, because
+ * their points' extremes are not aggregated. An unknown shape offers every aggregation.
+ */
+export function timeAggregationsFor(shape: MetricShape | undefined): TimeAggregation[] {
+  if (!shape) return [...TIME_AGGREGATIONS];
+  if (isDistribution(shape.family)) return isCounter(shape) ? ["rate", "increase", "avg", "sum", "count"] : [];
+  const values: TimeAggregation[] = ["avg", "min", "max", "sum", "count"];
+  return isCounter(shape) ? ["rate", "increase", ...values] : values;
 }
 
 export const TIME_AGGREGATION_LABELS: Record<TimeAggregation, string> = {
@@ -295,8 +320,22 @@ export const TIME_AGGREGATION_LABELS: Record<TimeAggregation, string> = {
   count: "count of points",
 };
 
-export function familyDefault(family: string | undefined): TimeAggregation {
-  return family === "gauge" || family === undefined ? "avg" : "rate";
+/**
+ * How the selector names an aggregation. A distribution's rate and increase count its
+ * observations, and its avg is the mean observation.
+ */
+export function timeAggregationLabel(aggregation: TimeAggregation, family: string | undefined) {
+  if (isDistribution(family)) {
+    if (aggregation === "rate") return "observations per second";
+    if (aggregation === "increase") return "observation count";
+    if (aggregation === "avg") return "mean observation";
+  }
+  return TIME_AGGREGATION_LABELS[aggregation];
+}
+
+/** The server's default time aggregation for a shape: rate for counters, avg otherwise. */
+export function familyDefault(shape: MetricShape | undefined): TimeAggregation {
+  return shape && isCounter(shape) ? "rate" : "avg";
 }
 
 /** How a chart writes one value of a metric, after its time aggregation. */
@@ -375,7 +414,7 @@ export function valueFormat(
 ): ValueFormat {
   const countsObservations =
     aggregation === "count" ||
-    ((family === "histogram" || family === "exponential_histogram") &&
+    (isDistribution(family) &&
       (aggregation === "rate" || aggregation === "increase"));
   const trimmed = unit.trim();
   const perSecondUnit = /^(.*)\/s$/.exec(trimmed);
@@ -417,6 +456,7 @@ export function groupLabel(group: readonly Objects.O11yMetricTag[], metric: stri
 /** Lines sorted by average, highest first, keeping at most `cap`. */
 export function chartLines(
   response: Objects.O11yQueryMetricTimeseriesResponse,
+  metric: string,
   cap = MAX_LINES,
 ): { lines: ChartLine[]; total: number } {
   const lines = response.series.map((series): ChartLine => {
@@ -441,7 +481,7 @@ export function chartLines(
     }
     return {
       id: `line:${series.group.map((tag) => `${tagId(tag)}=${encodeURIComponent(tag.value)}`).join("&")}`,
-      name: groupLabel(series.group, response.definition.metricName),
+      name: groupLabel(series.group, metric),
       group: series.group,
       seriesCount: series.seriesCount,
       values,
@@ -515,13 +555,13 @@ export function explorerError(error: unknown): ErrorGuidance {
     return {
       title: "This aggregation does not apply to this metric",
       guidance:
-        "Rate and count apply to counters and histograms; gauges take avg, min, max, sum or count. If the metric has several definitions in this window, such as two units, filter to one of them.",
+        "Rate and increase apply to monotonic counters and histograms; histograms and summaries have no min or max. If the metric has several definitions in this window, such as two units, filter to one of them.",
     };
   if (error instanceof O11yInvalidArgumentError)
     return {
       title: "The query was not accepted",
       guidance:
-        "Check the metric name, the time range (at most seven days) and the interval, then try again.",
+        `Check the metric name, the time range (at most seven days) and the interval. A query takes at most ${MAX_FILTERS} filters of ${MAX_FILTER_VALUES} values each and ${MAX_GROUP_BY} group-by tags.`,
     };
   if (error instanceof O11yDeadlineExceededError)
     return {

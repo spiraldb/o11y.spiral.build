@@ -224,7 +224,7 @@ it("sends a relative range ending now and keeps it in the URL", async () => {
 
 it.each([
   ["QueryBudgetExceeded", "Too many series or buckets to graph", /group by fewer tags/],
-  ["UnsupportedQuery", "This aggregation does not apply to this metric", /gauges take avg/],
+  ["UnsupportedQuery", "This aggregation does not apply to this metric", /monotonic counters/],
 ])("explains %s and what to change", async (name, title, guidance) => {
   openShared();
   const f = fixture(signedIn, async (input) => (isTimeseries(input) ? failure(name) : base(input)));
@@ -232,6 +232,31 @@ it.each([
   await screen.findByText(title);
   expect(screen.getByText(guidance)).toBeTruthy();
   expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+});
+
+it("shows an empty window as no data and keeps the query usable", async () => {
+  openShared("metric=http.server.request.duration");
+  const { definition: _, timeAggregation: __, spaceAggregation: ___, ...empty } =
+    timeseriesResponse;
+  const f = fixture(signedIn, async (input) =>
+    isTimeseries(input)
+      ? Response.json({ ...empty, matchedSeries: 0, series: [] })
+      : base(input),
+  );
+  show(f.runtime);
+  expect(await screen.findByText("No data in this range")).toBeTruthy();
+  expect(screen.getByText("No series in this range")).toBeTruthy();
+  expect(screen.queryByRole("alert")).toBeNull();
+  const query = screen.getByRole("group", { name: "Metric query" });
+  // The series search's definition still decides the time aggregation's default.
+  await waitFor(() =>
+    expect(
+      within(query).getByRole("combobox", { name: "Time aggregation" }).textContent,
+    ).toContain("observations per second"),
+  );
+  expect(
+    within(query).getByRole("button", { name: "Add tag filter" }).hasAttribute("disabled"),
+  ).toBe(false);
 });
 
 it("highlights a line from its legend row", async () => {

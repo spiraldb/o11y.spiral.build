@@ -44,7 +44,10 @@ import {
   DEFAULT_QUERY,
   INTERVALS,
   RELATIVE_RANGES,
-  TIME_AGGREGATION_LABELS,
+  timeAggregationLabel,
+  MAX_FILTERS,
+  MAX_FILTER_VALUES,
+  MAX_GROUP_BY,
   chartLines,
   explorerError,
   encodeFilter,
@@ -169,18 +172,20 @@ export function MetricExplorer({
 
   // Edits change the query key and leave the new entry empty; keep the last chart of the same
   // metric on screen, marked as updating, until the new one arrives.
-  const [retained, setRetained] = useState<Objects.O11yQueryMetricTimeseriesResponse>();
+  const [retained, setRetained] = useState<{
+    metric: string;
+    data: Objects.O11yQueryMetricTimeseriesResponse;
+  }>();
   useEffect(() => {
-    if (timeseries.data) setRetained(timeseries.data);
-  }, [timeseries.data]);
+    if (timeseries.data) setRetained({ metric: query.metric, data: timeseries.data });
+  }, [timeseries.data, query.metric]);
   const data =
     timeseries.data ??
-    (timeseries.isFetching && retained?.definition.metricName === query.metric
-      ? retained
-      : undefined);
+    (timeseries.isFetching && retained?.metric === query.metric ? retained.data : undefined);
 
   const tags = useMemo(() => tagChoices(series.data?.tags ?? []), [series.data]);
-  const family = data?.definition.family ?? series.data?.definitions[0]?.family;
+  // A window without series returns no definition; the series search may still name one.
+  const shape = data?.definition ?? series.data?.definitions[0];
 
   return (
     <section className="signal-explorer metrics-pane mx" aria-labelledby="mx-heading">
@@ -242,7 +247,7 @@ export function MetricExplorer({
         <AggregationSelect
           label="Space aggregation"
           value={query.spaceAggregation}
-          resolved={data?.spaceAggregation}
+          resolved={data?.spaceAggregation ?? undefined}
           options={["avg", "min", "max", "sum"]}
           optionLabel={(option) => option}
           onChange={(spaceAggregation) =>
@@ -257,9 +262,9 @@ export function MetricExplorer({
         <AggregationSelect
           label="Time aggregation"
           value={query.timeAggregation}
-          resolved={data?.timeAggregation ?? familyDefault(family)}
-          options={timeAggregationsFor(family)}
-          optionLabel={(option) => TIME_AGGREGATION_LABELS[option as TimeAggregation]}
+          resolved={data?.timeAggregation ?? familyDefault(shape ?? undefined)}
+          options={timeAggregationsFor(shape ?? undefined)}
+          optionLabel={(option) => timeAggregationLabel(option as TimeAggregation, shape?.family)}
           onChange={(timeAggregation) =>
             update((current) => ({
               ...current,
@@ -286,6 +291,7 @@ export function MetricExplorer({
           <EmptyState title="Loading metric…" loading compact />
         ) : (
           <ChartResult
+            metric={query.metric}
             data={data}
             updating={timeseries.isFetching}
             series={series.data}
@@ -551,7 +557,12 @@ function FilterList({
             type="button"
             className="mx-add"
             aria-label="Add tag filter"
-            disabled={!query.metric}
+            disabled={!query.metric || query.filters.length >= MAX_FILTERS}
+            title={
+              query.filters.length >= MAX_FILTERS
+                ? `A query takes at most ${MAX_FILTERS} filters`
+                : undefined
+            }
           >
             <Icon name="plus" size={14} />
           </button>
@@ -751,7 +762,9 @@ function FilterForm({
         autoHighlight
         disabled={!tag}
         value={values}
-        onValueChange={(next) => setValues(Array.isArray(next) ? next.map(String) : [])}
+        onValueChange={(next) =>
+          setValues(Array.isArray(next) ? next.map(String).slice(0, MAX_FILTER_VALUES) : [])
+        }
       >
         <ComboboxChips className="mx-combobox mx-values">
           <ComboboxValue>
@@ -784,6 +797,9 @@ function FilterForm({
           ) : null}
         </ComboboxContent>
       </Combobox>
+      {values.length >= MAX_FILTER_VALUES ? (
+        <p className="mx-listbox-note">A filter takes at most {MAX_FILTER_VALUES} values.</p>
+      ) : null}
       <Switch label="Exclude these values" checked={negate} onCheckedChange={setNegate} />
       <div className="mx-form-actions">
         <Button type="button" variant="ghost" onClick={onCancel}>
@@ -842,14 +858,20 @@ function GroupBy({
           </button>
         </Menu.Trigger>
         <Menu.Content className="mx-group-menu">
-          <Menu.Label>Group by</Menu.Label>
+          <Menu.Label>
+            Group by
+            {query.groupBy.length >= MAX_GROUP_BY ? ` (at most ${MAX_GROUP_BY} tags)` : ""}
+          </Menu.Label>
           {tags.length === 0 ? (
             <Menu.Item disabled>{emptyNote}</Menu.Item>
           ) : (
-            tags.map((item) => (
+            tags.map((item) => {
+              const checked = query.groupBy.some((tag) => sameTag(tag, item.tag));
+              return (
               <Menu.CheckboxItem
                 key={tagId(item.tag)}
-                checked={query.groupBy.some((tag) => sameTag(tag, item.tag))}
+                checked={checked}
+                disabled={!checked && query.groupBy.length >= MAX_GROUP_BY}
                 closeOnSelect={false}
                 hint={item.tag.source}
                 textValue={item.tag.key}
@@ -857,7 +879,8 @@ function GroupBy({
               >
                 {item.tag.key}
               </Menu.CheckboxItem>
-            ))
+              );
+            })
           )}
         </Menu.Content>
       </Menu.Root>
@@ -949,21 +972,71 @@ function lineColor(index: number) {
   return seriesColor(index % SERIES_HUES);
 }
 
-function ChartResult({
-  data,
-  updating,
-  series,
-  hasFilters,
-}: {
+interface ChartResultProps {
+  metric: string;
   data: Objects.O11yQueryMetricTimeseriesResponse;
   updating: boolean;
   series?: Objects.O11ySearchMetricSeriesResponse;
   hasFilters: boolean;
+}
+
+function NoData({ hasFilters }: { hasFilters: boolean }) {
+  return (
+    <EmptyState
+      compact
+      title="No data in this range"
+      description={
+        hasFilters
+          ? "No points matched the filters. Remove a filter or widen the time range."
+          : "The metric has no points in this time range. Widen the time range or check the Collector's metrics pipeline."
+      }
+    />
+  );
+}
+
+/** A window without series has no definition or aggregations; it is an empty result. */
+function ChartResult(props: ChartResultProps) {
+  const { data, updating, hasFilters } = props;
+  const { definition, timeAggregation, spaceAggregation } = data;
+  if (!definition || !timeAggregation || !spaceAggregation)
+    return (
+      <div className="mx-result" data-updating={updating || undefined}>
+        <div className="log-toolbar mx-summary">
+          <strong role="status">
+            No series in this range{updating ? " · Updating…" : ""}
+          </strong>
+        </div>
+        <NoData hasFilters={hasFilters} />
+      </div>
+    );
+  return (
+    <ChartBody
+      {...props}
+      definition={definition}
+      timeAggregation={timeAggregation}
+      spaceAggregation={spaceAggregation}
+    />
+  );
+}
+
+function ChartBody({
+  metric,
+  data,
+  updating,
+  series,
+  hasFilters,
+  definition,
+  timeAggregation,
+  spaceAggregation,
+}: ChartResultProps & {
+  definition: Objects.O11yMetricNameDescriptor;
+  timeAggregation: string;
+  spaceAggregation: string;
 }) {
-  const { lines, total } = useMemo(() => chartLines(data), [data]);
+  const { lines, total } = useMemo(() => chartLines(data, metric), [data, metric]);
   const format = useMemo(
-    () => valueFormat(data.definition.unit, data.definition.family, data.timeAggregation),
-    [data],
+    () => valueFormat(definition.unit, definition.family, timeAggregation),
+    [definition, timeAggregation],
   );
   const [isolated, setIsolated] = useState<string>();
   const selected = lines.some((line) => line.id === isolated) ? isolated : undefined;
@@ -977,10 +1050,11 @@ function ChartResult({
           {updating ? " · Updating…" : ""}
         </strong>
         <span>
-          {data.definition.metricName} · {data.definition.family}
-          {data.definition.unit ? ` · ${data.definition.unit}` : ""} ·{" "}
-          {TIME_AGGREGATION_LABELS[data.timeAggregation as TimeAggregation] ?? data.timeAggregation}
-          , {data.spaceAggregation} across series · every {intervalText(data.intervalNanos)}
+          {definition.metricName} · {definition.family}
+          {definition.unit ? ` · ${definition.unit}` : ""} ·{" "}
+          {timeAggregationLabel(timeAggregation as TimeAggregation, definition.family) ??
+            timeAggregation}
+          , {spaceAggregation} across series · every {intervalText(data.intervalNanos)}
         </span>
         {total > lines.length ? (
           <span className="log-result-limit">
@@ -991,23 +1065,16 @@ function ChartResult({
         {definitions > 1 ? (
           <span className="log-result-limit">
             This metric has {definitions} definitions in this range; the chart uses{" "}
-            {data.definition.unit || "no unit"} ({data.definition.family}).
+            {definition.unit || "no unit"} ({definition.family}).
           </span>
         ) : null}
       </div>
       {lines.length === 0 || lines.every((line) => line.avg === null) ? (
-        <EmptyState
-          compact
-          title="No data in this range"
-          description={
-            hasFilters
-              ? "No points matched the filters. Remove a filter or widen the time range."
-              : "The metric has no points in this time range. Widen the time range or check the Collector's metrics pipeline."
-          }
-        />
+        <NoData hasFilters={hasFilters} />
       ) : (
         <>
           <MetricChart
+            metric={metric}
             data={data}
             lines={lines}
             format={format}
@@ -1029,12 +1096,14 @@ function ChartResult({
 const TOOLTIP_ROWS = 10;
 
 function MetricChart({
+  metric,
   data,
   lines,
   format,
   selected,
   onSelect,
 }: {
+  metric: string;
   data: Objects.O11yQueryMetricTimeseriesResponse;
   lines: ChartLine[];
   format: ValueFormat;
@@ -1135,7 +1204,7 @@ function MetricChart({
           series={plotted}
           xDomain={xDomain}
           yDomain={yDomain}
-          label={`${data.definition.metricName} over time`}
+          label={`${metric} over time`}
           selectedSeriesIds={selected ? [selected] : undefined}
           onSelectSeries={onSelect}
         />

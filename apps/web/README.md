@@ -142,8 +142,12 @@ values and negation (`!key:value`); resource attributes have dashed chips. Tag k
 come from the series search for the current metric, window and the other filters, and a value
 can also be typed. The server buckets points (Auto picks at most 300 buckets) and applies the
 aggregations; omitted aggregations default by metric family, and the resolved ones are shown.
+The time aggregation offers only what the server accepts for the metric: rate and increase for
+monotonic sums and distributions, which count observations, and no min or max for histograms or
+summaries, whose avg is the mean observation. A query takes at most 20 filters of 100 values and
+10 group-by tags. A window without series is an empty result, shown as no data, not an error.
 The chart draws every returned line over real time with gaps for empty buckets, a crosshair
-tooltip and y-axis ticks in the metric's OTLP unit (`/s` for rates; histogram rates count
+tooltip and y-axis ticks in the metric's OTLP unit, from the response's bucket-aligned start (`/s` for rates; histogram rates count
 observations). It draws the top 50 lines by average and says when more exist; the legend
 table lists each group's tags with average, minimum, maximum and last values, and selecting a
 row highlights its line. Budget and unsupported-aggregation errors say what to change. The
@@ -180,8 +184,8 @@ journey. Full browser/real-service qualification is a separate check.
 
 Metric DOM tests additionally cover explorer request building from a shared URL, superseded
 request cancellation, relative ranges, legend highlighting, URL restoration after leaving the
-view, and budget/unsupported guidance; the explorer's model tests cover URL round trips, request
-building, unit formatting and line caps. They also cover opt-in enablement, generated delegated name/key requests,
+view, budget/unsupported guidance and an empty window; the explorer's model tests cover URL round
+trips, request building, aggregations per metric shape, unit formatting and line caps. They also cover opt-in enablement, generated delegated name/key requests,
 exact integers and exceptional float bits, stale markers, duplicate/limited results, one-series
 plot selection, and retired query/session cancellation. The actual public chart mounts in
 JSDOM with explicit observer/media shims; zero layout prevents canvas initialization. Canvas

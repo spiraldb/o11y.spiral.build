@@ -11,6 +11,8 @@ import {
   explorerParams,
   parseExplorerParams,
   seriesRequest,
+  familyDefault,
+  timeAggregationLabel,
   timeAggregationsFor,
   timeseriesRequest,
   valueFormat,
@@ -142,10 +144,24 @@ describe("requests", () => {
     ).toThrow(/seven days/);
   });
 
-  it("offers only time aggregations that apply to the family", () => {
-    expect(timeAggregationsFor("gauge")).not.toContain("rate");
-    expect(timeAggregationsFor("sum").slice(0, 2)).toEqual(["rate", "increase"]);
-    expect(timeAggregationsFor("histogram")).toEqual(["rate", "increase", "avg", "count"]);
+  it("offers only the time aggregations the server accepts for the shape", () => {
+    const counter = { family: "sum", isMonotonic: true, aggregationTemporality: 2 };
+    expect(timeAggregationsFor({ family: "gauge" })).toEqual(["avg", "min", "max", "sum", "count"]);
+    expect(timeAggregationsFor(counter).slice(0, 2)).toEqual(["rate", "increase"]);
+    expect(timeAggregationsFor({ ...counter, isMonotonic: false })).not.toContain("rate");
+    expect(timeAggregationsFor({ ...counter, aggregationTemporality: 0 })).not.toContain("rate");
+    for (const family of ["histogram", "exponential_histogram", "summary"])
+      expect(timeAggregationsFor({ family, aggregationTemporality: 1 })).toEqual([
+        "rate",
+        "increase",
+        "avg",
+        "sum",
+        "count",
+      ]);
+    expect(familyDefault({ ...counter, isMonotonic: false })).toBe("avg");
+    expect(familyDefault({ family: "summary" })).toBe("rate");
+    expect(timeAggregationLabel("avg", "histogram")).toBe("mean observation");
+    expect(timeAggregationLabel("rate", "sum")).toBe("as rate");
   });
 });
 
@@ -211,6 +227,7 @@ describe("lines", () => {
         { group: [tag("low")], seriesCount: 1, points: [{ bucket: 0, value: 1 }, { bucket: 3, value: 3 }] },
         { group: [tag("")], seriesCount: 2, points: [{ bucket: 1, value: 10 }] },
       ]),
+      "cpu",
     );
     expect(total).toBe(2);
     expect(lines.map((line) => line.name)).toEqual(["service.name:N/A", "service.name:low"]);
@@ -225,7 +242,7 @@ describe("lines", () => {
       seriesCount: 1,
       points: [{ bucket: 0, value: index }],
     }));
-    const { lines, total } = chartLines(response(many));
+    const { lines, total } = chartLines(response(many), "cpu");
     expect(total).toBe(60);
     expect(lines).toHaveLength(50);
     expect(lines[0].avg).toBe(59);
@@ -240,7 +257,7 @@ describe("errors", () => {
     ).toMatch(/Add a tag filter, group by fewer tags/);
     expect(
       explorerError(new O11yUnsupportedQueryError(envelope("UnsupportedQuery"), {})).guidance,
-    ).toMatch(/gauges take avg/);
+    ).toMatch(/monotonic counters/);
     expect(
       explorerError(
         new O11yInvalidArgumentError(
