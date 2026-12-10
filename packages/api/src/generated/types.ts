@@ -125,6 +125,24 @@ export type O11yMetricRangeSample = { timeUnixMillis: string; valueBits: O11yFlo
 
 export type O11yMetricRangeSeries = { labels: Array<O11yMetricLabel>; samples: Array<O11yMetricRangeSample>; };
 
+export type O11yMetricSpaceAggregation = "avg" | "min" | "max" | "sum" | (string & {});
+
+export type O11yMetricTag = { key: string; source: O11yMetricTagSource; value: string; };
+
+export type O11yMetricTagFilter = { negate?: (boolean) | (null); tag: O11yMetricTagRef; values: Array<string>; };
+
+export type O11yMetricTagRef = { key: string; source: O11yMetricTagSource; };
+
+export type O11yMetricTagSource = "resource" | "point" | (string & {});
+
+export type O11yMetricTagValues = { tag: O11yMetricTagRef; values: Array<string>; valuesTruncated: boolean; };
+
+export type O11yMetricTimeAggregation = "avg" | "min" | "max" | "sum" | "count" | "rate" | "increase" | (string & {});
+
+export type O11yMetricTimeseries = { group: Array<O11yMetricTag>; points: Array<O11yMetricTimeseriesPoint>; seriesCount: number; };
+
+export type O11yMetricTimeseriesPoint = { bucket: number; value: number; };
+
 export type O11yMetricTruncation = "points" | "response_bytes" | (string & {});
 
 export type O11yMetricsDestination = { binding: O11yLogsBinding; tableId: string; };
@@ -141,6 +159,10 @@ export type O11yQueryMetricRangeRequest = { endTimeUnixMillis: string; metricNam
 
 export type O11yQueryMetricRangeResponse = { engine: string; infos: Array<string>; mapping: string; protocolVersion: number; series: Array<O11yMetricRangeSeries>; tableId: string; versionId: string; warnings: Array<string>; };
 
+export type O11yQueryMetricTimeseriesRequest = { endTimeUnixNano: string; filters: Array<O11yMetricTagFilter>; groupBy: Array<O11yMetricTagRef>; intervalNanos?: (string) | (null); metricName: string; serviceName?: (string) | (null); spaceAggregation?: (O11yMetricSpaceAggregation) | (null); startTimeUnixNano: string; timeAggregation?: (O11yMetricTimeAggregation) | (null); };
+
+export type O11yQueryMetricTimeseriesResponse = { bucketCount: number; definition: O11yMetricNameDescriptor; intervalNanos: string; matchedSeries: number; series: Array<O11yMetricTimeseries>; spaceAggregation: O11yMetricSpaceAggregation; startTimeUnixNano: string; tableId: string; timeAggregation: O11yMetricTimeAggregation; versionId: string; };
+
 export type O11ySearchLogsRequest = { attributeColumns?: (Array<O11yLogAttributeRef>) | (null); attributeFilters?: (Array<O11yLogAttributeFilter>) | (null); bodyContains?: (string) | (null); endTimeUnixNano: string; limit?: (number) | (null); minimumSeverity?: (number) | (null); resourceFilters?: (Array<O11yLogResourceFilter>) | (null); serviceName?: (string) | (null); spanId?: (string) | (null); startTimeUnixNano: string; traceId?: (string) | (null); };
 
 export type O11ySearchLogsResponse = { commitId: string; order: O11yLogOrder; resourceColumns: Array<O11yLogResourceColumn>; rows: Array<O11yLogRow>; sinkRevision: O11ySinkRevision; tableId: string; truncation?: (O11yLogTruncation) | (null); versionId: string; };
@@ -148,6 +170,10 @@ export type O11ySearchLogsResponse = { commitId: string; order: O11yLogOrder; re
 export type O11ySearchMetricPointsRequest = { endTimeUnixNano: string; limit?: (number) | (null); metricName?: (string) | (null); seriesKey?: (string) | (null); serviceName?: (string) | (null); startTimeUnixNano: string; };
 
 export type O11ySearchMetricPointsResponse = { order: O11yMetricOrder; points: Array<O11yMetricPoint>; tableId: string; truncation?: (O11yMetricTruncation) | (null); versionId: string; };
+
+export type O11ySearchMetricSeriesRequest = { endTimeUnixNano: string; filters: Array<O11yMetricTagFilter>; metricName: string; serviceName?: (string) | (null); startTimeUnixNano: string; };
+
+export type O11ySearchMetricSeriesResponse = { definitions: Array<O11yMetricNameDescriptor>; matchedSeries: number; tableId: string; tags: Array<O11yMetricTagValues>; totalSeries: number; versionId: string; };
 
 export type O11ySearchTracesRequest = { endTimeUnixNano: string; limit?: (number) | (null); serviceName?: (string) | (null); startTimeUnixNano: string; };
 
