@@ -130,7 +130,7 @@ fn requests_validate_bounds_filters_and_group_by() {
         |r| {
             r.filters = vec![SeriesTagFilter {
                 tag: tag(SeriesTagSource::Point, "route"),
-                values: Vec::new(),
+                values: vec![String::new(); MAX_SERIES_FILTER_VALUES + 1],
                 negate: false,
             }]
         },
@@ -214,6 +214,65 @@ fn bucket_projection_and_filter_select_the_scan_range() {
         .execute::<PrimitiveArray>(&mut ctx)
         .unwrap();
     assert_eq!(buckets.as_slice::<u64>(), [0, 0, 1, 2, 4, 5, 2, 2]);
+}
+
+#[test]
+fn matched_keys_are_pushed_only_while_they_fit_the_expression_bounds() {
+    let plan = plan();
+    let selection = Selection {
+        metric_name: "requests",
+        service_name: None,
+        start: plan.scan_start(),
+        end: 50 * S,
+    };
+    let keys = |value: &str| -> Vec<Vec<u8>> {
+        (0..MAX_PUSHED_SERIES)
+            .map(|i| {
+                let attributes = [
+                    text("route", &format!("/api/v1/orders/{i}")),
+                    text("http.method", "POST"),
+                    text("detail", value),
+                ];
+                key(counter(), "checkout", &attributes)
+            })
+            .collect()
+    };
+    let session = VortexSession::empty();
+    let admits_unlisted_key = |series: &[Vec<u8>]| {
+        let options = bucket_scan_options(&selection, &sink(), &plan, Some(series)).unwrap();
+        let sink_text = sink().to_string();
+        let row = StructArray::from_fields(&[
+            (
+                "sink_id",
+                VarBinArray::from(vec![sink_text.as_str()]).into_array(),
+            ),
+            (
+                "metric_name",
+                VarBinArray::from(vec!["requests"]).into_array(),
+            ),
+            (
+                "series_key",
+                VarBinArray::from(vec![b"unlisted".as_slice()]).into_array(),
+            ),
+            (
+                "time_unix_nano",
+                PrimitiveArray::from_iter([10 * S]).into_array(),
+            ),
+        ])
+        .unwrap()
+        .into_array();
+        let filter = options.filter.unwrap().to_vortex(&session).unwrap();
+        row.apply(&filter)
+            .unwrap()
+            .execute::<BoolArray>(&mut session.create_execution_ctx())
+            .unwrap()
+            .to_bit_buffer()
+            .value(0)
+    };
+    // Realistic keys are pushed: another key is not admitted.
+    assert!(!admits_unlisted_key(&keys("small")));
+    // Keys too large for the SDK's encoded expression bound fall back to the selection alone.
+    assert!(admits_unlisted_key(&keys(&"x".repeat(2_048))));
 }
 
 #[test]
@@ -407,6 +466,12 @@ fn tag_filters_match_display_text_and_missing_tags_only_when_negated() {
     assert!(!route(false).matches(&without));
     assert!(!route(true).matches(&with));
     assert!(route(true).matches(&without));
+    let none = |negate| SeriesTagFilter {
+        values: Vec::new(),
+        ..route(negate)
+    };
+    assert!(!none(false).matches(&with));
+    assert!(none(true).matches(&with));
     // The source is part of the tag: service.name is a resource attribute.
     let service = |source| SeriesTagFilter {
         tag: tag(source, "service.name"),

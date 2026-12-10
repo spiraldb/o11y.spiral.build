@@ -7,7 +7,7 @@ Prometheus evaluator, so neither is limited to its raw-point input bound.
 
 Both take one exact metric name and a nonempty `[startTimeUnixNano, endTimeUnixNano)` window of
 at most seven days, an optional exact native `serviceName`, and tag filters. Names, service names
-and tag keys are 1 to 1,024 UTF-8 bytes. At most 20 filters with 1 to 100 values each.
+and tag keys are 1 to 1,024 UTF-8 bytes. At most 20 filters with at most 100 values each.
 
 ## Tags
 
@@ -21,7 +21,8 @@ arrays and maps as compact JSON, and an absent or empty value as the empty strin
 values can share a text (the string `1` and the integer 1); filters compare the text.
 
 A filter keeps series whose tag text is one of its values, or none of them when negated. A
-series without the tag matches only a negated filter. Filters combine with AND.
+series without the tag, or a filter without values, matches only when negated. Filters combine
+with AND.
 
 ## Series search
 
@@ -45,7 +46,8 @@ requested start.
 
 **Scan.** With tag filters, a series search over the same range and version resolves the
 matching keys first. Up to 512 matched keys are pushed into the bucket scan's filter as
-equalities; a larger match set is applied to the grouped result instead (exact either way,
+equalities while they fit the SDK's expression bounds; otherwise the match set is applied to the
+grouped result instead (exact either way,
 since the scan groups by series key). No match returns an empty result. The bucket scan reads
 `[start − interval, end)` — one extra bucket so counters have a predecessor — groups by
 `(series key, bucket)` and aggregates counts, sums, minima and maxima of `value_double` and

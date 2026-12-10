@@ -81,7 +81,7 @@ pub struct SeriesTag {
     pub key: String,
 }
 /// Keeps series whose tag text is one of `values`, or none of them when `negate`. A series
-/// without the tag matches only a negated filter.
+/// without the tag matches only a negated filter; an empty `values` matches only when negated.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SeriesTagFilter {
     pub tag: SeriesTag,
@@ -205,7 +205,6 @@ fn validate_selection(
         || filters.len() > MAX_SERIES_TAG_FILTERS
         || filters.iter().any(|f| {
             !valid_text(&f.tag.key)
-                || f.values.is_empty()
                 || f.values.len() > MAX_SERIES_FILTER_VALUES
                 || f.values.iter().any(|v| v.len() > MAX_TEXT_BYTES)
         })
@@ -515,13 +514,16 @@ fn selection_filter(
     if let Some(service) = selection.service_name {
         predicate = and(predicate, eq(col("service_name"), lit(service.to_owned())));
     }
+    // Pushing matched keys only narrows the groups; the grouped result is filtered again, so
+    // a key set too large for the SDK's expression bounds is read without it.
     if let Some(keys) = series_keys
         && let Some(keys) = or_collect(
             keys.iter()
                 .map(|key| eq(col(SERIES_KEY), lit(key.as_slice()))),
         )
+        && let Ok(pushed) = to_wire(and(predicate.clone(), keys))
     {
-        predicate = and(predicate, keys);
+        return Ok(pushed);
     }
     Ok(wire(predicate)?)
 }
