@@ -135,7 +135,8 @@ impl Fixture {
         Mock::given(method("GET"))
             .and(path("/.well-known/openid-configuration"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "issuer": server.uri(), "jwks_uri": format!("{}/keys", server.uri())
+                "issuer": server.uri(), "jwks_uri": format!("{}/keys", server.uri()),
+                "token_endpoint": format!("{}/oauth/token", server.uri())
             })))
             .mount(&server)
             .await;

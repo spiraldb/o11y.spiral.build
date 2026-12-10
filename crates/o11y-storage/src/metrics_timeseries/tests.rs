@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use crate::expression::test_session;
 use arrow_array::ArrayRef;
 use o11y_telemetry::otlp::common::v1::{AnyValue, KeyValue, any_value::Value};
 use o11y_telemetry::otlp::metrics::v1::{Gauge, Histogram, Metric, Sum, metric::Data};
@@ -9,7 +10,7 @@ use uuid::Uuid;
 use vortex_array::arrays::bool::BoolArrayExt;
 use vortex_array::arrays::{BoolArray, PrimitiveArray, StructArray, VarBinArray};
 use vortex_array::{IntoArray, VortexSessionExecute};
-use vortex_session::VortexSession;
+use vortex_expr::ArrayExprExt as _;
 
 use crate::expression::DecodeVortex;
 
@@ -188,7 +189,7 @@ fn bucket_projection_and_filter_select_the_scan_range() {
     ])
     .unwrap()
     .into_array();
-    let session = VortexSession::empty();
+    let session = test_session();
     let mut ctx = session.create_execution_ctx();
     let filter = options.filter.unwrap().to_vortex(&session).unwrap();
     let admitted = array
@@ -240,7 +241,7 @@ fn matched_keys_are_pushed_only_while_they_fit_the_expression_bounds() {
             })
             .collect()
     };
-    let session = VortexSession::empty();
+    let session = test_session();
     let admits_unlisted_key = |series: &[Vec<u8>]| {
         let options = bucket_scan_options(&selection, &sink(), &plan, Some(series)).unwrap();
         let sink_text = sink().to_string();

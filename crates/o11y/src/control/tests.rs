@@ -1,3 +1,4 @@
+use crate::testing::mount_oauth_discovery;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -81,6 +82,7 @@ impl Fixture {
             .await
             .unwrap();
         let platform = MockServer::start().await;
+        mount_oauth_discovery(&platform).await;
         for token in ["delegate-a", "delegate-b", "delegate-c"] {
             Mock::given(method("PUT"))
                 .and(path("/api/authorization/credential/verify"))
@@ -88,6 +90,7 @@ impl Fixture {
                 .respond_with(
                     ResponseTemplate::new(200).set_body_json(VerifiedCredentialInfo {
                         browser_origins: vec![],
+                        client_id: None,
                         caller: VerifiedCaller::User(identity(token)),
                         delegation: Some(DelegatedUserInfo {
                             actor: None,

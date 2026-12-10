@@ -26,6 +26,7 @@ use o11y_telemetry::{
 use prost::Message;
 use reqwest::Url;
 use serde::Deserialize;
+use spiral::auth::TokenEndpoint;
 use spiral::{
     Client, Error as SdkError, Project,
     api::apps::objects::InstallationStatus,
@@ -64,9 +65,8 @@ fn client(f: &Fixture, key: &str, scandal: &str) -> Result<Client, &'static str>
     let auth: Url = f.auth_url.parse().map_err(|_| "invalid auth endpoint")?;
     let provider = PrivateKeyJwtProvider::new(
         default_http_client().map_err(|_| "HTTP setup failed")?,
-        &auth,
+        TokenEndpoint::discovered(&auth),
     )
-    .map_err(|_| "provider setup failed")?
     .with_credentials(
         PrivateKeyCredentials::from_jwk(f.resources.application_id.clone(), key)
             .map_err(|_| "invalid app key")?,

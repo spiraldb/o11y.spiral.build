@@ -12,8 +12,8 @@ use arrow_array::{
 use o11y_model::DomainError;
 use spiral::{Expression, NamedExpression};
 use vortex_array::dtype::{DType, Nullability};
-use vortex_array::expr::{col, lit};
 use vortex_array::scalar::Scalar;
+use vortex_expr::{col, lit};
 
 /// Compiled from the `.proto` files of the locked `opentelemetry-proto` crate that encodes
 /// the stored payloads. `scripts/otlp_descriptor.py --check` keeps it current.

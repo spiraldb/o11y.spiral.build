@@ -13,11 +13,12 @@ use spiral::api::tables::objects::{
     SecretToken, SignedAccess, StorageAccess, StorageBinding, StorageMode,
 };
 use spiral::arrow_schema::{DataType, Field, Schema};
-use spiral::expr::{col, eq, lit};
 use spiral::scandal::{
     SplitBatch,
     wire::{ARROW_STREAM, attach_progress, encode_ipc, read_scan_schema},
 };
+use vortex_expr::proto::ExprSerializeProtoExt as _;
+use vortex_expr::{col, eq, lit};
 use wiremock::matchers::body_string_contains;
 
 use super::*;
@@ -214,9 +215,13 @@ async fn log_otlp_reads_only_the_requested_row_in_a_retained_catalog_snapshot() 
             },
         }],
     };
-    let predicate =
-        spiral::Expression::try_from(eq(col("sink_id"), lit(selected.reference.id.to_string())))
-            .unwrap();
+    let predicate = spiral::Expression::from_bytes(
+        &eq(col("sink_id"), lit(selected.reference.id.to_string()))
+            .serialize_proto()
+            .unwrap()
+            .encode_to_vec(),
+    )
+    .unwrap();
     Mock::given(method("POST"))
         .and(path("/scans/plan"))
         .and(header("authorization", "Bearer inert-delegate-a-scandal"))

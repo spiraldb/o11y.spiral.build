@@ -46,7 +46,8 @@ use parking_lot::Mutex;
 use reqwest_middleware::ClientWithMiddleware;
 use spiral::api::apps::objects::{ApplicationStatus, InstallationGrant};
 use spiral::auth::{
-    AppTokenVerifier, CredentialChain, PrivateKeyCredentials, PrivateKeyJwtProvider, TokenSource,
+    AppTokenVerifier, CredentialChain, PrivateKeyCredentials, PrivateKeyJwtProvider, TokenEndpoint,
+    TokenSource,
 };
 use spiral::http::default_http_client;
 use spiral::{Client, Project};
@@ -732,8 +733,7 @@ async fn connect_runtime(
     )
     .map_err(|_| RuntimeError::PrivateKey)?;
     let app_source: TokenSource = CredentialChain::new(vec![
-        PrivateKeyJwtProvider::new(http.clone(), &config.auth)
-            .map_err(|_| RuntimeError::Platform)?
+        PrivateKeyJwtProvider::new(http.clone(), TokenEndpoint::discovered(&config.auth))
             .with_credentials(credentials)
             .into(),
     ])

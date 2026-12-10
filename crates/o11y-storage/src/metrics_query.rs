@@ -13,7 +13,7 @@ use o11y_telemetry::otlp::metrics::v1::DataPointFlags;
 use spiral::{Error as SdkError, Project, ScanOptions};
 use std::time::Instant;
 use tokio::time::timeout_at;
-use vortex_array::expr::{and, col, eq, gt_eq, lit, lt};
+use vortex_expr::{and, col, eq, gt_eq, lit, lt};
 const MAX_POINTS: usize = 1000;
 const MAX_BYTES: usize = 4 * 1024 * 1024;
 const OVERHEAD: usize = 4096;

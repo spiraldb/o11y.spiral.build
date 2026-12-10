@@ -1,6 +1,7 @@
 use crate::expression::DecodeVortex;
 
 use super::*;
+use crate::expression::test_session;
 use crate::metrics_projection::tests::{export, fixture, snapshot};
 use crate::project_metrics;
 use arrow_array::StructArray as ArrowStructArray;
@@ -16,7 +17,8 @@ use vortex_array::{
     arrays::{BoolArray, PrimitiveArray, StructArray, VarBinArray},
 };
 use vortex_arrow::ArrowSessionExt;
-use vortex_session::VortexSession;
+use vortex_arrow::ExecuteArrowExt as _;
+use vortex_expr::ArrayExprExt as _;
 
 fn request(name: &str) -> MetricsInputRequest {
     MetricsInputRequest {
@@ -375,7 +377,7 @@ fn native_name_sink_and_end_time_kernels_precede_n_plus_one_limits() {
     ])
     .unwrap()
     .into_array();
-    let session = VortexSession::empty();
+    let session = test_session();
     let mut context = session.create_execution_ctx();
     for (metadata, expected) in [
         (false, vec![false, true, false, false, false]),
@@ -531,7 +533,7 @@ fn native_selection(
     metadata: bool,
 ) -> RecordBatch {
     let options = scan_options(request, sink, limits, metadata).unwrap();
-    let session = VortexSession::empty();
+    let session = test_session();
     let mut context = session.create_execution_ctx();
     let schema = batch.schema();
     let native = session
@@ -546,16 +548,13 @@ fn native_selection(
         .execute::<BoolArray>(&mut context)
         .unwrap();
     let filtered = native
-        .filter(matches.to_mask_fill_null_false(&mut context))
+        .filter(matches.to_mask_fill_null_false(&mut context).unwrap())
         .unwrap();
     let filtered = filtered
         .slice(0..filtered.len().min(options.limit.unwrap() as usize))
         .unwrap();
     let target = Field::new("rows", DataType::Struct(schema.fields().clone()), false);
-    let array = session
-        .arrow()
-        .execute_arrow(filtered, Some(&target), &mut context)
-        .unwrap();
+    let array = filtered.execute_arrow(Some(&target), &mut context).unwrap();
     let columns = array
         .as_any()
         .downcast_ref::<ArrowStructArray>()

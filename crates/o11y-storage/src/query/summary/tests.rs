@@ -1,5 +1,7 @@
+use crate::expression::test_session;
 use std::sync::Arc;
 use std::time::Duration;
+use vortex_expr::ArrayExprExt as _;
 
 use arrow_array::{ArrayRef, TimestampNanosecondArray};
 use arrow_schema::Field;
@@ -8,7 +10,6 @@ use vortex_array::arrays::bool::BoolArrayExt;
 use vortex_array::arrays::{BoolArray, PrimitiveArray, StructArray, VarBinArray};
 use vortex_array::{ArrayRef as VortexArrayRef, IntoArray, VortexSessionExecute};
 use vortex_arrow::ArrowSessionExt;
-use vortex_session::VortexSession;
 
 use crate::expression::DecodeVortex;
 use crate::log_timestamp;
@@ -38,7 +39,7 @@ fn request() -> SummarizeLogsRequest {
 
 /// The stored log timestamp column for these values, as a scan reads it.
 fn timestamps(values: impl IntoIterator<Item = Option<i64>>) -> VortexArrayRef {
-    let session = VortexSession::empty();
+    let session = test_session();
     let column = TimestampNanosecondArray::from_iter(values).with_timezone("UTC");
     let batch =
         RecordBatch::try_from_iter([(LOG_TIMESTAMP_COLUMN, Arc::new(column) as ArrayRef)]).unwrap();
@@ -70,7 +71,7 @@ fn project(expression: &Expression, rows: &[(u64, u64, u64, i32)]) -> PrimitiveA
     ])
     .unwrap()
     .into_array();
-    let session = VortexSession::empty();
+    let session = test_session();
     array
         .apply(&expression.to_vortex(&session).unwrap())
         .unwrap()
@@ -213,7 +214,7 @@ fn explorer_counts_ignore_only_the_filter_on_the_grouped_field() {
     ])
     .unwrap()
     .into_array();
-    let session = VortexSession::empty();
+    let session = test_session();
     let matching_rows = |options: ScanOptions| {
         let expression = options.filter.unwrap().to_vortex(&session).unwrap();
         let mask = array

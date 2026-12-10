@@ -17,9 +17,9 @@ use o11y_model::{
 use spiral::emit::{Emit, SortKey, TopK};
 use spiral::{Error as SdkError, Expression, NamedExpression, Project, ScanOptions, Table};
 use tokio::time::timeout_at;
-use vortex_array::expr::{Expression as VortexExpression, and, col, eq, gt_eq, lit, lt};
-use vortex_array::extension::datetime::{TimeUnit, Timestamp, TimestampOptions};
 use vortex_array::scalar::Scalar;
+use vortex_expr::{Expression as VortexExpression, and, col, eq, gt_eq, lit, lt};
+use vortex_temporal::datetime::{TimeUnit, Timestamp, TimestampOptions};
 
 use crate::{LOG_TIMESTAMP_COLUMN, StorageError, input_schema, storage_error};
 

@@ -22,7 +22,8 @@ use prost::Message as _;
 use serde::{Deserialize, Serialize};
 use spiral::api::apps::objects::InstallationStatus;
 use spiral::auth::{
-    AppTokenVerifier, CredentialChain, PrivateKeyCredentials, PrivateKeyJwtProvider, TokenSource,
+    AppTokenVerifier, CredentialChain, PrivateKeyCredentials, PrivateKeyJwtProvider, TokenEndpoint,
+    TokenSource,
 };
 use spiral::expr::{col, eq, lit};
 use spiral::http::default_http_client;
@@ -86,12 +87,13 @@ fn private_key(path: &str) -> Result<String, &'static str> {
 fn provider(fixture: &Fixture, id: &str, key: &str) -> Result<PrivateKeyJwtProvider, &'static str> {
     Ok(PrivateKeyJwtProvider::new(
         default_http_client().map_err(|_| "HTTP setup failed")?,
-        &fixture
-            .auth_url
-            .parse()
-            .map_err(|_| "invalid fixture auth URL")?,
+        TokenEndpoint::discovered(
+            &fixture
+                .auth_url
+                .parse::<Url>()
+                .map_err(|_| "invalid auth endpoint")?,
+        ),
     )
-    .map_err(|_| "credential provider setup failed")?
     .with_credentials(
         PrivateKeyCredentials::from_jwk(id.into(), key)
             .map_err(|_| "invalid fixture private key")?,

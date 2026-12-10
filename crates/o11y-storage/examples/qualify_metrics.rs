@@ -39,7 +39,9 @@ use o11y_telemetry::{
 use prost::Message;
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
-use spiral::auth::{CredentialChain, PrivateKeyCredentials, PrivateKeyJwtProvider, TokenSource};
+use spiral::auth::{
+    CredentialChain, PrivateKeyCredentials, PrivateKeyJwtProvider, TokenEndpoint, TokenSource,
+};
 use spiral::http::default_http_client;
 use spiral::{Client, Error as SdkError, ScanOptions};
 use tokio::time::timeout;
@@ -75,9 +77,8 @@ fn client(fixture: &Fixture, key: &str, scandal: &str) -> Result<Client, &'stati
             .map_err(|_| "invalid app key")?;
     let provider = PrivateKeyJwtProvider::new(
         default_http_client().map_err(|_| "HTTP client setup failed")?,
-        &auth,
+        TokenEndpoint::discovered(&auth),
     )
-    .map_err(|_| "app provider setup failed")?
     .with_credentials(credentials);
     let source: TokenSource = CredentialChain::new(vec![provider.into()]).into();
     Client::builder()

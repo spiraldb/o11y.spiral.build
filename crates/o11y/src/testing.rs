@@ -3,6 +3,8 @@ use std::process::Command;
 use std::time::Duration;
 use tokio_postgres::{Client, NoTls};
 use uuid::Uuid;
+use wiremock::matchers::{method, path};
+use wiremock::{Mock, MockServer, ResponseTemplate};
 
 pub(crate) struct Database {
     container_id: String,
@@ -84,4 +86,17 @@ impl Drop for Database {
             .args(["rm", "--force", &self.container_id])
             .output();
     }
+}
+
+/// Serve `server`'s OAuth discovery document, from which the SDK's credential providers read
+/// the token endpoint.
+pub(crate) async fn mount_oauth_discovery(server: &MockServer) {
+    Mock::given(method("GET"))
+        .and(path("/.well-known/openid-configuration"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "issuer": server.uri(),
+            "token_endpoint": format!("{}/oauth/token", server.uri()),
+        })))
+        .mount(server)
+        .await;
 }

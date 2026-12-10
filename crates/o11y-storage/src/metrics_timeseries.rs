@@ -22,11 +22,11 @@ use spiral::emit::{
 };
 use spiral::{Expression, NamedExpression, Project, ScanOptions, Table};
 use tokio::time::timeout_at;
-use vortex_array::expr::{
-    Expression as VortexExpression, and, binary, col, eq, gt_eq, lit, lt,
-    nested_case_when as case_when, or_collect,
+use vortex_array::scalar::NumericOperator;
+use vortex_expr::{
+    Expression as VortexExpression, and, binary, col, eq, gt_eq, lit, lt, or_collect,
 };
-use vortex_array::scalar_fn::fns::operators::Operator;
+use vortex_functions::expr::nested_case_when as case_when;
 
 pub use buckets::{
     AUTO_MAX_BUCKETS, BucketPlan, BucketStats, MAX_BUCKETS, MIN_INTERVAL_NANOS, SeriesShape,
@@ -561,6 +561,8 @@ fn series_scan_options(
             groups: vec![SERIES_KEY.into()],
             aggregates: Vec::new(),
             max_groups: Some(MAX_GROUPS),
+            limit: None,
+            order_by: None,
         })),
         ..Default::default()
     })
@@ -595,6 +597,7 @@ fn bucket_scan_options(
                 function: function(ColumnAggregate {
                     column: column.into(),
                 }),
+                filter: None,
             }
         };
     let count = |name: &str, column: &str| NamedAggregate {
@@ -602,6 +605,7 @@ fn bucket_scan_options(
         function: AggregateFunction::Count(CountAggregate {
             column: Some(column.into()),
         }),
+        filter: None,
     };
     let mut projection = vec![
         NamedExpression::new(BUCKET, wire(bucket_index(plan))?),
@@ -632,6 +636,8 @@ fn bucket_scan_options(
                 column_aggregate(MAX_SUM, AggregateFunction::Max, "sum"),
             ],
             max_groups: Some(MAX_GROUPS),
+            limit: None,
+            order_by: None,
         })),
         ..Default::default()
     })
@@ -644,8 +650,8 @@ fn bucket_index(plan: &BucketPlan) -> VortexExpression {
     let time = col("time_unix_nano");
     let from_start = case_when(vec![(lt(time.clone(), lit(start)), lit(start))], Some(time));
     binary(
-        Operator::Div,
-        binary(Operator::Sub, from_start, lit(start)),
+        NumericOperator::Div,
+        binary(NumericOperator::Sub, from_start, lit(start)),
         lit(plan.interval),
     )
 }

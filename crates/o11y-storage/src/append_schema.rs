@@ -1,10 +1,10 @@
 //! Bounded schema adaptation for customer-owned additive nullable fields.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use arrow_array::{RecordBatch, new_null_array};
-use arrow_schema::{DataType, Field, SchemaRef};
+use arrow_schema::{DataType, Field, Metadata, SchemaRef};
 use spiral::{Error as SdkError, Table};
 
 use crate::{LOG_TIMESTAMP_COLUMN, StorageError, storage_error};
@@ -103,7 +103,7 @@ impl SchemaBudget {
             .ok_or(StorageError::Unavailable)?;
         Ok(())
     }
-    fn metadata(&mut self, metadata: &HashMap<String, String>) -> Result<(), StorageError> {
+    fn metadata(&mut self, metadata: &Metadata) -> Result<(), StorageError> {
         for (key, value) in metadata {
             self.bytes(key.len())?;
             self.bytes(value.len())?;

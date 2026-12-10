@@ -1,6 +1,7 @@
 use crate::expression::DecodeVortex;
 
 use super::*;
+use crate::expression::test_session;
 use crate::metrics_projection::tests::export;
 use crate::{
     metrics_projection::tests::{fixture, snapshot},
@@ -14,7 +15,7 @@ use vortex_array::{
     arrays::bool::BoolArrayExt,
     arrays::{BoolArray, PrimitiveArray, StructArray, VarBinArray},
 };
-use vortex_session::VortexSession;
+use vortex_expr::ArrayExprExt as _;
 
 fn request(selection: MetricSelection) -> SearchMetricsRequest {
     SearchMetricsRequest {
@@ -89,7 +90,7 @@ fn actual_public_name_series_time_service_and_sink_kernels_precede_limit() {
     ])
     .unwrap()
     .into_array();
-    let session = VortexSession::empty();
+    let session = test_session();
     let mut ctx = session.create_execution_ctx();
     for selection in [
         MetricSelection::Name("requests".into()),

@@ -18,8 +18,11 @@ use o11y_telemetry::otlp::{
     metrics::v1::{Metric, metric::Data},
 };
 use prost::Message;
+use reqwest::Url;
 use serde::Deserialize;
-use spiral::auth::{CredentialChain, PrivateKeyCredentials, PrivateKeyJwtProvider, TokenSource};
+use spiral::auth::{
+    CredentialChain, PrivateKeyCredentials, PrivateKeyJwtProvider, TokenEndpoint, TokenSource,
+};
 use spiral::http::default_http_client;
 use spiral::{Client, ScanOptions};
 use tokio::time::timeout;
@@ -153,12 +156,13 @@ async fn qualify() -> Result<(), String> {
     let key = fs::read_to_string(key_path).map_err(|_| "private fixture credential unavailable")?;
     let provider = PrivateKeyJwtProvider::new(
         default_http_client().map_err(|_| "HTTP setup failed")?,
-        &fixture
-            .auth_url
-            .parse()
-            .map_err(|_| "invalid auth endpoint")?,
+        TokenEndpoint::discovered(
+            &fixture
+                .auth_url
+                .parse::<Url>()
+                .map_err(|_| "invalid auth endpoint")?,
+        ),
     )
-    .map_err(|_| "provider setup failed")?
     .with_credentials(
         PrivateKeyCredentials::from_jwk(fixture.resources.application_id.clone(), &key)
             .map_err(|_| "invalid app credential")?,

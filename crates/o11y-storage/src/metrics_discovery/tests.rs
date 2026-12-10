@@ -1,6 +1,7 @@
 use crate::expression::DecodeVortex;
 
 use super::*;
+use crate::expression::test_session;
 use crate::metrics_projection::tests::snapshot;
 use arrow_array::ArrayRef;
 use std::sync::Arc;
@@ -10,7 +11,7 @@ use vortex_array::{
     arrays::bool::BoolArrayExt,
     arrays::{BoolArray, PrimitiveArray, StructArray, VarBinArray},
 };
-use vortex_session::VortexSession;
+use vortex_expr::ArrayExprExt as _;
 
 fn request() -> DiscoverMetricsRequest {
     DiscoverMetricsRequest {
@@ -106,7 +107,7 @@ fn native_literal_prefix_sink_time_service_filters_precede_n_plus_one_limit() {
     ])
     .unwrap()
     .into_array();
-    let session = VortexSession::empty();
+    let session = test_session();
     let mut ctx = session.create_execution_ctx();
     let options = scan_options(&request(), &sink).unwrap();
     assert_eq!(options.limit, Some(5));

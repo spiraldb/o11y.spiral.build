@@ -1,3 +1,4 @@
+use crate::expression::test_session;
 use arrow_array::{
     Array, BinaryArray, Float64Array, Int64Array, ListArray, StructArray, UInt64Array,
 };
@@ -15,7 +16,7 @@ use spiral::{Client, IntoArrowStream};
 use uuid::Uuid;
 use vortex_array::VortexSessionExecute;
 use vortex_arrow::ArrowSessionExt;
-use vortex_session::VortexSession;
+use vortex_arrow::ExecuteArrowExt as _;
 
 use super::*;
 use crate::{SpiralMetricsWriter, traces::tests::snapshot as traces_snapshot};
@@ -506,17 +507,14 @@ fn repeated_resource_identity_amplification_is_bounded_and_context_presence_pres
 
 fn vortex_roundtrip(batch: &RecordBatch) -> RecordBatch {
     let schema = batch.schema();
-    let session = VortexSession::empty();
+    let session = test_session();
     let mut ctx = session.create_execution_ctx();
     let native = session
         .arrow()
         .from_arrow_record_batch(batch.clone(), schema.as_ref())
         .unwrap();
     let target = Field::new("points", DataType::Struct(schema.fields().clone()), false);
-    let arrow = session
-        .arrow()
-        .execute_arrow(native, Some(&target), &mut ctx)
-        .unwrap();
+    let arrow = native.execute_arrow(Some(&target), &mut ctx).unwrap();
     let array = arrow.as_any().downcast_ref::<StructArray>().unwrap();
     RecordBatch::try_new(schema, array.columns().to_vec()).unwrap()
 }

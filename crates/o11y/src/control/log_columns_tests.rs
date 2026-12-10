@@ -49,7 +49,7 @@ fn description(schema: &Schema) -> TableDescription {
         .zip(&ids)
         .map(|(field, id)| {
             let mut metadata = field.metadata().clone();
-            metadata.insert(TableSchema::FIELD_ID_METADATA_KEY.into(), id.clone());
+            metadata.insert(TableSchema::FIELD_ID_METADATA_KEY, id.clone());
             field.as_ref().clone().with_metadata(metadata)
         })
         .collect();
@@ -216,6 +216,7 @@ async fn schema_publication(fixture: &Fixture, next: Uuid, publish_ok: bool) {
                 resource_id: table,
                 sequence: 2_u64.into(),
                 version_id: next,
+                written: None,
             })
         })
         .mount(&fixture.platform)
