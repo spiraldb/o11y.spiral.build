@@ -812,7 +812,15 @@ async fn configured_readiness_tracks_database_fault_without_platform_requests() 
     drop(build(config(&values).unwrap().unwrap()).await.unwrap());
     values.insert("O11Y_DATABASE_MIGRATIONS", "verify".into());
     let app = build(config(&values).unwrap().unwrap()).await.unwrap();
-    assert_eq!(platform.received_requests().await.unwrap().len(), 6);
+    // Token endpoint discovery is cached per process, so it is not counted.
+    let platform_requests = platform
+        .received_requests()
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|request| request.url.path() != "/.well-known/openid-configuration")
+        .count();
+    assert_eq!(platform_requests, 6);
     let probe = |path| {
         app.clone()
             .oneshot(HttpRequest::get(path).body(Body::empty()).unwrap())
@@ -847,7 +855,14 @@ async fn configured_readiness_tracks_database_fault_without_platform_requests() 
     let ready_again = probe("/api/readiness").await.unwrap();
     assert_eq!(ready_again.status(), StatusCode::OK);
     assert_eq!(to_bytes(ready_again.into_body(), 32).await.unwrap(), "null");
-    assert_eq!(platform.received_requests().await.unwrap().len(), 6);
+    let platform_requests = platform
+        .received_requests()
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|request| request.url.path() != "/.well-known/openid-configuration")
+        .count();
+    assert_eq!(platform_requests, 6);
 }
 
 #[cfg(unix)]
