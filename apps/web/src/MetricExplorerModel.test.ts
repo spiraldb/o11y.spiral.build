@@ -9,6 +9,17 @@ import {
   chartLines,
   explorerError,
   explorerParams,
+  explorerSearch,
+  emptyQuery,
+  nanoWindow,
+  timeWindow,
+  autoInterval,
+  bucketCount,
+  DEFAULT_STATE,
+  MAX_BUCKETS,
+  MAX_FILTERS,
+  MAX_FILTER_VALUES,
+  MAX_GROUP_BY,
   parseExplorerParams,
   seriesRequest,
   familyDefault,
@@ -19,10 +30,12 @@ import {
   valueFormat,
   valueTicks,
   brushRange,
-  type ExplorerQuery,
+  type ExplorerState,
+  type MetricQuery,
 } from "./metrics-explorer-model.ts";
 
-const query: ExplorerQuery = {
+const query: MetricQuery = {
+  id: "a",
   metric: "http.server.request.duration",
   filters: [
     { source: "resource", key: "service.name", values: ["checkout", "cart"], negate: false },
@@ -34,9 +47,15 @@ const query: ExplorerQuery = {
   ],
   timeAggregation: "rate",
   spaceAggregation: "max",
+};
+const state: ExplorerState = {
+  queries: [query],
+  formulas: [],
+  hidden: [],
   intervalSeconds: 60,
   range: { kind: "absolute", startMs: 1_700_000_000_000, endMs: 1_700_003_600_000 },
 };
+const window = nanoWindow({ startMs: 1_700_000_000_000, endMs: 1_700_003_600_000 });
 
 function envelope(name: string) {
   return {
@@ -49,53 +68,83 @@ function envelope(name: string) {
 
 describe("URL state", () => {
   it("round-trips filters, negation, group-by, aggregations, interval and range", () => {
-    const params = explorerParams(query);
-    expect(parseExplorerParams(new URLSearchParams(params.toString()))).toEqual(query);
+    const params = explorerParams(state);
+    expect(parseExplorerParams(new URLSearchParams(params.toString()))).toEqual(state);
     expect(params.getAll("filter")).toEqual([
       "r:service.name:checkout,cart",
       "!p:http.route:%2Fapi%2Fa%3Ab,x%2Cy",
     ]);
   });
 
-  it("omits defaults and keeps a relative range", () => {
-    const relative: ExplorerQuery = {
-      metric: "cpu",
-      filters: [],
-      groupBy: [],
-      range: { kind: "relative", key: "4h" },
+  it("round-trips several queries, formulas and hidden rows, keeping letters", () => {
+    const several: ExplorerState = {
+      ...state,
+      queries: [
+        query,
+        { ...emptyQuery("c"), metric: "http.server.requests", groupBy: query.groupBy },
+      ],
+      formulas: [
+        { id: "f1", expression: "a + c" },
+        { id: "f2", expression: "(a - c) / c * 100" },
+      ],
+      hidden: ["a", "f2"],
     };
-    expect(explorerParams(relative).toString()).toBe("metric=cpu&range=4h");
-    expect(parseExplorerParams(new URLSearchParams("metric=cpu&range=4h"))).toEqual(relative);
-    expect(explorerParams({ ...relative, range: { kind: "relative", key: "1h" } }).toString()).toBe(
-      "metric=cpu",
-    );
+    const search = explorerSearch(several);
+    expect(search).toContain("c.metric=http.server.requests&c.by=p:http.route");
+    expect(search).toContain("f1=a%20%2B%20c");
+    expect(search).toContain("hide=a,f2");
+    expect(parseExplorerParams(new URLSearchParams(search))).toEqual(several);
+    const withoutA = { ...several, queries: several.queries.slice(1), formulas: [], hidden: [] };
+    expect(parseExplorerParams(new URLSearchParams(explorerSearch(withoutA)))).toEqual(withoutA);
   });
 
-  it("drops malformed entries instead of failing", () => {
+  it("reads a single-query link as query a and writes it the same way", () => {
+    const link = "metric=cpu&by=r:host.name&time=max&range=4h";
+    const parsed = parseExplorerParams(new URLSearchParams(link));
+    expect(parsed).toEqual({
+      queries: [
+        {
+          ...emptyQuery("a"),
+          metric: "cpu",
+          groupBy: [{ source: "resource", key: "host.name" }],
+          timeAggregation: "max",
+        },
+      ],
+      formulas: [],
+      hidden: [],
+      range: { kind: "relative", key: "4h" },
+    });
+    expect(explorerSearch(parsed)).toBe(link);
+    expect(explorerSearch(DEFAULT_STATE)).toBe("");
+    expect(parseExplorerParams(new URLSearchParams(""))).toEqual(DEFAULT_STATE);
+  });
+
+  it("drops malformed entries and clamps to the server's limits", () => {
     const parsed = parseExplorerParams(
       new URLSearchParams(
-        "metric=cpu&filter=x:bad:1&filter=r:host.name:&by=q:host&time=p99&space=median&interval=7&from=5&to=1",
+        "metric=cpu&filter=x:bad:1&filter=r:host.name:&by=q:host&time=p99&space=median&interval=7&from=5&to=1&hide=z&f9=a",
       ),
     );
-    expect(parsed).toEqual({
-      metric: "cpu",
-      filters: [],
-      groupBy: [],
-      timeAggregation: undefined,
-      spaceAggregation: undefined,
-      intervalSeconds: undefined,
-      range: { kind: "relative", key: "1h" },
-    });
+    expect(parsed).toEqual({ ...DEFAULT_STATE, queries: [{ ...emptyQuery("a"), metric: "cpu" }] });
     const tooLong = parseExplorerParams(
       new URLSearchParams(`from=0&to=${8 * 24 * 60 * 60_000}`),
     );
     expect(tooLong.range).toEqual({ kind: "relative", key: "1h" });
+    const wide = new URLSearchParams("metric=cpu");
+    for (let index = 0; index < 25; index++) {
+      wide.append("filter", `r:k${index}:${Array.from({ length: 120 }, (_, v) => v).join(",")}`);
+      wide.append("by", `p:t${index}`);
+    }
+    const clamped = parseExplorerParams(wide).queries[0];
+    expect(clamped.filters).toHaveLength(MAX_FILTERS);
+    expect(clamped.filters[0].values).toHaveLength(MAX_FILTER_VALUES);
+    expect(clamped.groupBy).toHaveLength(MAX_GROUP_BY);
   });
 });
 
 describe("requests", () => {
-  it("builds the timeseries request from the query", () => {
-    expect(timeseriesRequest(query, 0)).toEqual({
+  it("builds the timeseries request from the query, window and shared interval", () => {
+    expect(timeseriesRequest(query, window, 60)).toEqual({
       metricName: "http.server.request.duration",
       startTimeUnixNano: "1700000000000000000",
       endTimeUnixNano: "1700003600000000000",
@@ -111,39 +160,42 @@ describe("requests", () => {
       timeAggregation: "rate",
       spaceAggregation: "max",
     });
-  });
-
-  it("omits automatic interval and default aggregations, and anchors relative ranges", () => {
-    const request = timeseriesRequest(
-      { metric: "cpu", filters: [], groupBy: [], range: { kind: "relative", key: "15m" } },
-      1_700_000_900_000,
-    );
-    expect(request).toEqual({
+    expect(timeseriesRequest({ ...emptyQuery("b"), metric: "cpu" }, window, 300)).toEqual({
       metricName: "cpu",
-      startTimeUnixNano: "1700000000000000000",
-      endTimeUnixNano: "1700000900000000000",
+      ...window,
       filters: [],
       groupBy: [],
+      intervalNanos: "300000000000",
     });
   });
 
   it("lists series with the same window and filters", () => {
-    expect(seriesRequest(query, 0)).toEqual({
+    expect(seriesRequest(query, window)).toEqual({
       metricName: query.metric,
-      startTimeUnixNano: "1700000000000000000",
-      endTimeUnixNano: "1700003600000000000",
-      filters: timeseriesRequest(query, 0).filters,
+      ...window,
+      filters: timeseriesRequest(query, window, 60).filters,
     });
   });
 
-  it("rejects a missing metric and windows over seven days", () => {
-    expect(() => timeseriesRequest({ ...query, metric: "" }, 0)).toThrow(/metric/);
-    expect(() =>
-      timeseriesRequest(
-        { ...query, range: { kind: "absolute", startMs: 0, endMs: 7 * 86_400_000 + 1 } },
-        0,
-      ),
-    ).toThrow(/seven days/);
+  it("anchors relative ranges and rejects a missing metric or a window over seven days", () => {
+    expect(timeWindow({ kind: "relative", key: "15m" }, 1_700_000_900_000)).toEqual({
+      startTimeUnixNano: "1700000000000000000",
+      endTimeUnixNano: "1700000900000000000",
+    });
+    expect(() => timeseriesRequest({ ...query, metric: "" }, window, 60)).toThrow(/metric/);
+    expect(() => timeWindow({ kind: "absolute", startMs: 0, endMs: 7 * 86_400_000 + 1 }, 0)).toThrow(
+      /seven days/,
+    );
+  });
+
+  it("chooses the server's automatic interval from the aligned window", () => {
+    const hour = 3_600_000;
+    expect(autoInterval({ startMs: 0, endMs: 5 * hour })).toBe(60);
+    // Aligning the start down to the minute adds a bucket: 301 one-minute buckets is too many.
+    expect(bucketCount({ startMs: 30_000, endMs: 30_000 + 5 * hour }, 60)).toBe(301);
+    expect(autoInterval({ startMs: 30_000, endMs: 30_000 + 5 * hour })).toBe(120);
+    expect(autoInterval({ startMs: 0, endMs: 7 * 24 * hour })).toBe(3600);
+    expect(bucketCount({ startMs: 0, endMs: 7 * 24 * hour }, 60)).toBeGreaterThan(MAX_BUCKETS);
   });
 
   it("offers only the time aggregations the server accepts for the shape", () => {

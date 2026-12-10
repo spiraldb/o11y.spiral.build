@@ -215,9 +215,13 @@ export function Documentation() {
             Choose a metric, add tag filters such as <code>service.name:checkout</code>
             {" "}(choose <strong>Exclude these values</strong> to negate one), pick
             how series combine and which tags to group by, and the chart updates.
-            Use the time range, <strong>Live</strong> and <strong>Refresh</strong>
-            {" "}controls in the header. The address bar keeps the whole view, so
-            you can share it.
+            Select <strong>Add query</strong> to graph more metrics on the same chart,
+            and <strong>Add formula</strong> to combine them by letter, such as
+            {" "}<code>a / b * 100</code>; select a row's letter to show or hide it.
+            Drag across the chart to zoom in, and use the browser's Back to zoom out.
+            Select a legend row to show only that line. Use the time range,
+            {" "}<strong>Live</strong> and <strong>Refresh</strong> controls in the
+            header. The address bar keeps the whole view, so you can share it.
           </p>
         </section>
 

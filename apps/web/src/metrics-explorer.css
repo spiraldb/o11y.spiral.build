@@ -6,15 +6,63 @@
   min-height: 0;
 }
 
-/* The query reads as a sentence: Graph [metric] from [filters] [avg] by [tags] … */
+/* Each query reads as a sentence: a [metric] from [filters] [avg] by [tags] [rate]. */
+.mx-queries {
+  display: grid;
+  gap: 6px;
+  padding: 10px var(--page-gutter, 12px);
+  border-bottom: 1px solid var(--sp-line);
+}
 .mx-query {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px 8px;
-  padding: 10px var(--page-gutter, 12px);
-  border-bottom: 1px solid var(--sp-line);
   font-size: 12px;
+}
+.mx-query[data-hidden] > :not(.mx-letter, .mx-row-remove) {
+  opacity: 0.55;
+}
+.mx-letter {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--sp-control-border);
+  border-radius: var(--sp-radius);
+  background: none;
+  color: var(--sp-ink-faint);
+  font: 600 12px var(--sp-font-mono);
+  cursor: pointer;
+}
+.mx-letter[data-pressed] {
+  border-color: var(--sp-accent);
+  background: color-mix(in srgb, var(--sp-accent) 14%, transparent);
+  color: var(--sp-accent-ink);
+}
+.mx-letter:focus-visible {
+  outline: 2px solid var(--sp-focus-ring);
+  outline-offset: 1px;
+}
+.mx-row-remove {
+  margin-inline-start: auto;
+}
+.mx-formula-input {
+  flex: 1 1 16rem;
+  max-width: 32rem;
+  height: 28px;
+  font-size: 12px;
+}
+.mx-query-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  font-size: 12px;
+}
+.mx-query-actions > .mx-clause {
+  margin-inline-start: auto;
 }
 .mx-word {
   color: var(--sp-ink-muted);

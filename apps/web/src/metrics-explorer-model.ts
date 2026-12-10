@@ -57,20 +57,48 @@ export const INTERVALS = [
   { seconds: 86400, label: "1d" },
 ] as const;
 
-export interface ExplorerQuery {
+/** Query letters, in the order rows show them; a row keeps its letter when another is removed. */
+export const QUERY_IDS = ["a", "b", "c", "d", "e", "f"] as const;
+export type QueryId = (typeof QUERY_IDS)[number];
+export const MAX_QUERIES = QUERY_IDS.length;
+export const FORMULA_IDS = ["f1", "f2", "f3", "f4"] as const;
+export type FormulaId = (typeof FORMULA_IDS)[number];
+export const MAX_FORMULAS = FORMULA_IDS.length;
+
+/** One row of the explorer: a metric with its filters, grouping and aggregations. */
+export interface MetricQuery {
+  id: QueryId;
   metric: string;
   filters: TagFilter[];
   groupBy: TagRef[];
   timeAggregation?: TimeAggregation;
   spaceAggregation?: SpaceAggregation;
+}
+
+/** An expression over query letters, drawn as lines of its own. */
+export interface Formula {
+  id: FormulaId;
+  expression: string;
+}
+
+/** Everything the explorer shows. Time range and interval are shared by every query. */
+export interface ExplorerState {
+  queries: MetricQuery[];
+  formulas: Formula[];
+  /** Query and formula ids that are computed but not drawn. */
+  hidden: string[];
   intervalSeconds?: number;
   range: TimeRangeSpec;
 }
 
-export const DEFAULT_QUERY: ExplorerQuery = {
-  metric: "",
-  filters: [],
-  groupBy: [],
+export function emptyQuery(id: QueryId): MetricQuery {
+  return { id, metric: "", filters: [], groupBy: [] };
+}
+
+export const DEFAULT_STATE: ExplorerState = {
+  queries: [emptyQuery("a")],
+  formulas: [],
+  hidden: [],
   range: { kind: "relative", key: "1h" },
 };
 
@@ -152,10 +180,37 @@ export function decodeFilter(text: string): TagFilter | undefined {
   }
 }
 
+function parseQuery(params: URLSearchParams, id: QueryId, prefix: string): MetricQuery {
+  const time = params.get(`${prefix}time`);
+  const space = params.get(`${prefix}space`);
+  const groupBy: TagRef[] = [];
+  for (const text of params.getAll(`${prefix}by`)) {
+    const tag = parseTag(text);
+    if (tag && !groupBy.some((item) => sameTag(item, tag)) && groupBy.length < MAX_GROUP_BY)
+      groupBy.push(tag);
+  }
+  return {
+    id,
+    metric: params.get(`${prefix}metric`) ?? "",
+    filters: params
+      .getAll(`${prefix}filter`)
+      .map(decodeFilter)
+      .filter((filter): filter is TagFilter => filter !== undefined)
+      .slice(0, MAX_FILTERS)
+      .map((filter) => ({ ...filter, values: filter.values.slice(0, MAX_FILTER_VALUES) })),
+    groupBy,
+    timeAggregation: TIME_AGGREGATIONS.find((item) => item === time),
+    spaceAggregation: SPACE_AGGREGATIONS.find((item) => item === space),
+  };
+}
+
+/** Query `a` is unprefixed, so single-query links read as before; later queries are `b.metric`… */
+function queryPrefix(id: QueryId) {
+  return id === "a" ? "" : `${id}.`;
+}
+
 /** Reads the explorer's search params, dropping anything malformed rather than failing. */
-export function parseExplorerParams(params: URLSearchParams): ExplorerQuery {
-  const time = params.get("time");
-  const space = params.get("space");
+export function parseExplorerParams(params: URLSearchParams): ExplorerState {
   const interval = Number(params.get("interval"));
   const relative = RELATIVE_RANGES.find((item) => item.key === params.get("range"));
   const startMs = Number(params.get("from"));
@@ -168,20 +223,17 @@ export function parseExplorerParams(params: URLSearchParams): ExplorerQuery {
     startMs >= 0 &&
     startMs < endMs &&
     endMs - startMs <= MAX_WINDOW_MS;
-  const groupBy: TagRef[] = [];
-  for (const text of params.getAll("by")) {
-    const tag = parseTag(text);
-    if (tag && !groupBy.some((item) => sameTag(item, tag))) groupBy.push(tag);
-  }
+  const later = QUERY_IDS.filter((id) => id !== "a" && params.has(`${id}.metric`));
+  const ids: QueryId[] = params.has("metric") || later.length === 0 ? ["a", ...later] : later;
+  const formulas = FORMULA_IDS.filter((id) => params.has(id)).map((id) => ({
+    id,
+    expression: params.get(id) ?? "",
+  }));
+  const known = new Set<string>([...ids, ...formulas.map((formula) => formula.id)]);
   return {
-    metric: params.get("metric") ?? "",
-    filters: params
-      .getAll("filter")
-      .map(decodeFilter)
-      .filter((filter): filter is TagFilter => filter !== undefined),
-    groupBy,
-    timeAggregation: TIME_AGGREGATIONS.find((item) => item === time),
-    spaceAggregation: SPACE_AGGREGATIONS.find((item) => item === space),
+    queries: ids.map((id) => parseQuery(params, id, queryPrefix(id))),
+    formulas,
+    hidden: [...new Set((params.get("hide") ?? "").split(","))].filter((id) => known.has(id)),
     intervalSeconds: INTERVALS.some((item) => item.seconds === interval) ? interval : undefined,
     range: absolute
       ? { kind: "absolute", startMs, endMs }
@@ -190,36 +242,65 @@ export function parseExplorerParams(params: URLSearchParams): ExplorerQuery {
 }
 
 /**
- * The query's search string. Separators that are legal in a query string stay literal so a shared
- * link reads like the query; `+`, `&`, `=` and `#` stay escaped.
+ * A search string's readable form: separators that are legal in a query string stay literal so a
+ * shared link reads like the query; `+`, `&`, `=` and `#` stay escaped.
  */
-export function explorerSearch(query: ExplorerQuery): string {
+function readableSearch(params: URLSearchParams): string {
   const readable = (text: string) =>
     encodeURIComponent(text)
       .replace(/%3A/g, ":")
       .replace(/%2C/g, ",")
       .replace(/%21/g, "!")
       .replace(/%2F/g, "/");
-  return [...explorerParams(query)]
-    .map(([name, value]) => `${name}=${readable(value)}`)
-    .join("&");
+  return [...params].map(([name, value]) => `${name}=${readable(value)}`).join("&");
 }
 
-export function explorerParams(query: ExplorerQuery): URLSearchParams {
+export function explorerSearch(state: ExplorerState): string {
+  return readableSearch(explorerParams(state));
+}
+
+function appendQuery(params: URLSearchParams, query: MetricQuery, prefix: string) {
+  params.append(`${prefix}metric`, query.metric);
+  for (const filter of query.filters) params.append(`${prefix}filter`, encodeFilter(filter));
+  for (const tag of query.groupBy) params.append(`${prefix}by`, tagId(tag));
+  if (query.spaceAggregation) params.set(`${prefix}space`, query.spaceAggregation);
+  if (query.timeAggregation) params.set(`${prefix}time`, query.timeAggregation);
+}
+
+/** One query's own parameters, as the key of its requests. */
+export function querySearch(query: MetricQuery): string {
   const params = new URLSearchParams();
-  if (query.metric) params.set("metric", query.metric);
-  for (const filter of query.filters) params.append("filter", encodeFilter(filter));
-  for (const tag of query.groupBy) params.append("by", tagId(tag));
-  if (query.spaceAggregation) params.set("space", query.spaceAggregation);
-  if (query.timeAggregation) params.set("time", query.timeAggregation);
-  if (query.intervalSeconds) params.set("interval", String(query.intervalSeconds));
-  if (query.range.kind === "relative") {
-    if (query.range.key !== "1h") params.set("range", query.range.key);
+  appendQuery(params, query, "");
+  return readableSearch(params);
+}
+
+export function explorerParams(state: ExplorerState): URLSearchParams {
+  const params = new URLSearchParams();
+  const isBlank =
+    state.queries.length === 1 &&
+    state.queries[0].id === "a" &&
+    state.queries[0].metric === "" &&
+    state.formulas.length === 0;
+  if (!isBlank)
+    for (const query of state.queries) appendQuery(params, query, queryPrefix(query.id));
+  for (const formula of state.formulas) params.set(formula.id, formula.expression);
+  if (state.hidden.length) params.set("hide", state.hidden.join(","));
+  if (state.intervalSeconds) params.set("interval", String(state.intervalSeconds));
+  if (state.range.kind === "relative") {
+    if (state.range.key !== "1h") params.set("range", state.range.key);
   } else {
-    params.set("from", String(query.range.startMs));
-    params.set("to", String(query.range.endMs));
+    params.set("from", String(state.range.startMs));
+    params.set("to", String(state.range.endMs));
   }
   return params;
+}
+
+/** The first unused query letter, or `undefined` when every letter is taken. */
+export function nextQueryId(queries: readonly MetricQuery[]): QueryId | undefined {
+  return QUERY_IDS.find((id) => !queries.some((query) => query.id === id));
+}
+export function nextFormulaId(formulas: readonly Formula[]): FormulaId | undefined {
+  return FORMULA_IDS.find((id) => !formulas.some((formula) => formula.id === id));
 }
 
 export interface NanoWindow {
@@ -228,18 +309,63 @@ export interface NanoWindow {
 }
 
 /** A relative range ends at `anchorMs`; an absolute one ignores it. */
-export function timeWindow(range: TimeRangeSpec, anchorMs: number): NanoWindow {
-  const [start, end] =
+export function resolveWindow(
+  range: TimeRangeSpec,
+  anchorMs: number,
+): { startMs: number; endMs: number } {
+  const [startMs, endMs] =
     range.kind === "absolute"
       ? [range.startMs, range.endMs]
       : [anchorMs - RELATIVE_RANGES.find((item) => item.key === range.key)!.ms, anchorMs];
-  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || start >= end)
+  if (
+    !Number.isSafeInteger(startMs) ||
+    !Number.isSafeInteger(endMs) ||
+    startMs < 0 ||
+    startMs >= endMs
+  )
     throw new Error("Choose a time range whose start is before its end.");
-  if (end - start > MAX_WINDOW_MS) throw new Error("Choose a time range of at most seven days.");
+  if (endMs - startMs > MAX_WINDOW_MS) throw new Error("Choose a time range of at most seven days.");
+  return { startMs, endMs };
+}
+
+export function timeWindow(range: TimeRangeSpec, anchorMs: number): NanoWindow {
+  return nanoWindow(resolveWindow(range, anchorMs));
+}
+
+export function nanoWindow(window: { startMs: number; endMs: number }): NanoWindow {
   return {
-    startTimeUnixNano: (BigInt(start) * 1_000_000n).toString(),
-    endTimeUnixNano: (BigInt(end) * 1_000_000n).toString(),
+    startTimeUnixNano: (BigInt(window.startMs) * 1_000_000n).toString(),
+    endTimeUnixNano: (BigInt(window.endMs) * 1_000_000n).toString(),
   };
+}
+
+/** The server's automatic intervals, smallest first, in seconds (`buckets.rs`). */
+const AUTO_INTERVALS = [
+  60, 120, 300, 600, 900, 1800, 3600, 7200, 14400, 21600, 43200, 86400,
+] as const;
+const AUTO_MAX_BUCKETS = 300;
+/** The most buckets the server accepts for a requested interval. */
+export const MAX_BUCKETS = 1000;
+
+/** Buckets of `intervalSeconds` from the window's start, aligned down to the interval, to its end. */
+export function bucketCount(
+  window: { startMs: number; endMs: number },
+  intervalSeconds: number,
+): number {
+  const interval = intervalSeconds * 1000;
+  const start = window.startMs - (window.startMs % interval);
+  return Math.ceil((window.endMs - start) / interval);
+}
+
+/**
+ * The interval the server would choose: the smallest round interval giving at most 300 buckets.
+ * Every query sends it explicitly, so all of them share bucket edges.
+ */
+export function autoInterval(window: { startMs: number; endMs: number }): number {
+  return (
+    AUTO_INTERVALS.find((seconds) => bucketCount(window, seconds) <= AUTO_MAX_BUCKETS) ??
+    AUTO_INTERVALS[AUTO_INTERVALS.length - 1]
+  );
 }
 
 function requestFilters(filters: readonly TagFilter[]): Objects.O11yMetricTagFilter[] {
@@ -251,30 +377,25 @@ function requestFilters(filters: readonly TagFilter[]): Objects.O11yMetricTagFil
 }
 
 export function seriesRequest(
-  query: Pick<ExplorerQuery, "metric" | "filters" | "range">,
-  anchorMs: number,
+  query: Pick<MetricQuery, "metric" | "filters">,
+  window: NanoWindow,
 ): Objects.O11ySearchMetricSeriesRequest {
   if (!query.metric) throw new Error("Choose a metric to graph.");
-  return {
-    metricName: query.metric,
-    ...timeWindow(query.range, anchorMs),
-    filters: requestFilters(query.filters),
-  };
+  return { metricName: query.metric, ...window, filters: requestFilters(query.filters) };
 }
 
 export function timeseriesRequest(
-  query: ExplorerQuery,
-  anchorMs: number,
+  query: MetricQuery,
+  window: NanoWindow,
+  intervalSeconds: number,
 ): Objects.O11yQueryMetricTimeseriesRequest {
   if (!query.metric) throw new Error("Choose a metric to graph.");
   return {
     metricName: query.metric,
-    ...timeWindow(query.range, anchorMs),
+    ...window,
     filters: requestFilters(query.filters),
     groupBy: query.groupBy.map(({ source, key }) => ({ source, key })),
-    ...(query.intervalSeconds
-      ? { intervalNanos: (BigInt(query.intervalSeconds) * 1_000_000_000n).toString() }
-      : {}),
+    intervalNanos: (BigInt(intervalSeconds) * 1_000_000_000n).toString(),
     ...(query.timeAggregation ? { timeAggregation: query.timeAggregation } : {}),
     ...(query.spaceAggregation ? { spaceAggregation: query.spaceAggregation } : {}),
   };

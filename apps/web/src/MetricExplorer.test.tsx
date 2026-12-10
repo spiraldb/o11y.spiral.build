@@ -311,7 +311,7 @@ it("shows an empty window as no data and keeps the query usable", async () => {
   expect(await screen.findByText("No data in this range")).toBeTruthy();
   expect(screen.getByText("No series in this range")).toBeTruthy();
   expect(screen.queryByRole("alert")).toBeNull();
-  const query = screen.getByRole("group", { name: "Metric query" });
+  const query = screen.getByRole("group", { name: "Query a" });
   // The series search's definition still decides the time aggregation's default.
   await waitFor(() =>
     expect(
@@ -321,6 +321,94 @@ it("shows an empty window as no data and keeps the query usable", async () => {
   expect(
     within(query).getByRole("button", { name: "Add tag filter" }).hasAttribute("disabled"),
   ).toBe(false);
+});
+
+const countDefinition: Objects.O11yMetricNameDescriptor = {
+  metricName: "http.server.request.count",
+  unit: "{request}",
+  family: "sum",
+  isMonotonic: true,
+  aggregationTemporality: 2,
+};
+const countResponse: Objects.O11yQueryMetricTimeseriesResponse = {
+  ...timeseriesResponse,
+  definition: countDefinition,
+  timeAggregation: "increase",
+  spaceAggregation: "sum",
+  series: [
+    {
+      group: [{ source: "point", key: "http.route", value: "/a" }],
+      seriesCount: 1,
+      points: [
+        { bucket: 0, value: 10 },
+        { bucket: 2, value: 20 },
+      ],
+    },
+    {
+      group: [{ source: "point", key: "http.route", value: "/b" }],
+      seriesCount: 1,
+      points: [{ bucket: 1, value: 4 }],
+    },
+  ],
+};
+
+it("graphs several queries on shared buckets with a formula joined by group", async () => {
+  openShared(
+    `metric=http.server.request.duration&by=p:http.route` +
+      `&b.metric=http.server.request.count&b.by=p:http.route&f1=a/b&hide=b` +
+      `&from=${START}&to=${END}`,
+  );
+  const f = fixture(signedIn, async (input, init) => {
+    if (isTimeseries(input) && JSON.parse(String(init?.body)).metricName === countDefinition.metricName)
+      return Response.json(countResponse);
+    return base(input);
+  });
+  show(f.runtime);
+  await screen.findByText("4 lines from 2 series");
+  const requests = bodies(f.request.mock.calls, isTimeseries);
+  expect(requests.map((body) => body.metricName).sort()).toEqual([
+    "http.server.request.count",
+    "http.server.request.duration",
+  ]);
+  for (const body of requests)
+    expect(body).toMatchObject({
+      startTimeUnixNano: `${START}000000`,
+      endTimeUnixNano: `${END}000000`,
+      intervalNanos: "60000000000",
+    });
+  const legend = screen.getByRole("table");
+  const cells = (name: string) =>
+    within(screen.getByRole("button", { name }).closest("tr")!)
+      .getAllByRole("cell")
+      .map((cell) => cell.textContent);
+  expect(cells("a/b http.route:/a")).toEqual(["—", "50", "25", "75", "75"]);
+  expect(cells("a/b http.route:/b")).toEqual(["—", "3", "3", "3", "3"]);
+  expect(within(legend).queryByRole("button", { name: /^b / })).toBeNull();
+
+  fireEvent.click(screen.getByRole("button", { name: "Show query b" }));
+  await screen.findByText("6 lines from 4 series");
+  expect(screen.getByRole("button", { name: "b http.route:/a" })).toBeTruthy();
+  expect(window.location.search).not.toContain("hide=");
+
+  fireEvent.click(screen.getByRole("button", { name: "Add query" }));
+  expect(await screen.findByRole("group", { name: "Query c" })).toBeTruthy();
+  await waitFor(() => expect(window.location.search).toContain("c.metric=&"));
+});
+
+it("explains a formula over queries grouped by different tags", async () => {
+  openShared(
+    `metric=http.server.request.duration&by=p:http.route` +
+      `&b.metric=http.server.request.duration&b.by=r:service.name&f1=a%2Bb` +
+      `&from=${START}&to=${END}`,
+  );
+  const f = fixture(signedIn, async (input) => base(input));
+  show(f.runtime);
+  expect(
+    await screen.findByText(
+      "Queries a, b group by different tags; group them by the same tags to combine them.",
+    ),
+  ).toBeTruthy();
+  expect(screen.getByRole("textbox", { name: "Formula 1 expression" })).toHaveProperty("value", "a+b");
 });
 
 it("isolates a line from its legend row and restores the rest", async () => {

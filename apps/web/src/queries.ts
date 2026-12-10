@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSpiralQueryScope } from "@spiraldb/react/spiral";
 
 export const ExplorationVisibility = createContext(true);
@@ -48,4 +48,40 @@ export function useScopedQuery<T>(
       void cache.cancelQueries({ queryKey, exact: true });
   }, [cache, isVisible, queryKey, result.fetchStatus]);
   return result;
+}
+
+type QueryPolicy = NonNullable<Parameters<typeof useScopedQuery>[3]>;
+
+/** `useScopedQuery` for a list whose length changes, such as one query per explorer row. */
+export function useScopedQueries<T>(
+  queries: readonly {
+    key: readonly unknown[];
+    operation: (signal: AbortSignal) => Promise<T>;
+    enabled: boolean;
+  }[],
+  policy: QueryPolicy = {},
+) {
+  const scope = useSpiralQueryScope();
+  const isVisible = useContext(ExplorationVisibility);
+  const cache = useQueryClient();
+  const results = useQueries({
+    queries: queries.map((query) => ({
+      queryKey: [...scope.key, "o11y", ...query.key],
+      enabled: scope.enabled && query.enabled && isVisible,
+      queryFn: ({ signal }: { signal: AbortSignal }) =>
+        scope.run(() => query.operation(signal), signal),
+      ...policy,
+    })),
+  });
+  const fetching = JSON.stringify(
+    queries.flatMap((query, index) =>
+      results[index]?.fetchStatus === "idle" ? [] : [[...scope.key, "o11y", ...query.key]],
+    ),
+  );
+  useEffect(() => {
+    if (isVisible) return;
+    for (const queryKey of JSON.parse(fetching) as unknown[][])
+      void cache.cancelQueries({ queryKey, exact: true });
+  }, [cache, isVisible, fetching]);
+  return results;
 }

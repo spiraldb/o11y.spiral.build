@@ -132,26 +132,39 @@ Span rows show exact timing, duration, status and whether each parent appears in
 returned results. Late spans, sampling and result limits can leave gaps; duplicates
 are retained. No complete-trace or indexed lookup performance claim is made.
 
-Enable metrics to provision one stable raw-points Table in the sink's Project. Metrics open in
-the **Explorer**, which reads as a sentence: graph a metric from tag filters, aggregated across
-series and grouped by tag keys, with a time aggregation and an interval. The metric picker lists
-names discovered in the window with their type and unit. Filter chips take `key:value`, several
-values and negation (`!key:value`); resource attributes have dashed chips. Tag keys and values
-come from the series search for the current metric, window and the other filters, and a value
-can also be typed. The server buckets points (Auto picks at most 300 buckets) and applies the
-aggregations; omitted aggregations default by metric family, and the resolved ones are shown.
-The time aggregation offers only what the server accepts for the metric: rate and increase for
-monotonic sums and distributions, which count observations, and no min or max for histograms or
-summaries, whose avg is the mean observation. A query takes at most 20 filters of 100 values and
-10 group-by tags. A window without series is an empty result, shown as no data, not an error.
-The chart draws every returned line over real time with gaps for empty buckets, a crosshair
-tooltip and y-axis ticks in the metric's OTLP unit, from the response's bucket-aligned start (`/s` for rates; histogram rates count
-observations). It draws the top 50 lines by average and says when more exist; the legend
-table lists each group's tags with average, minimum, maximum and last values, and selecting a
-row highlights its line. Budget and unsupported-aggregation errors say what to change. The
-query and time range live in the URL search, so a view can be shared and survives reload; the
-Live toggle refetches every 30 seconds while the tab is visible and is off by default. Times are
-UTC.
+Enable metrics to provision one stable raw-points Table in the sink's Project. The Metrics page
+is the **Explorer**, modelled on Datadog's Metrics Explorer. Each query row, lettered `a` to `f`,
+reads as a sentence: graph a metric from tag filters, aggregated across series and grouped by tag
+keys, with a time aggregation. **Add query** adds rows (up to six); a row's letter shows or hides
+it, and **Add formula** adds up to four expressions over the letters (`+ − × ÷`, numbers and
+parentheses, such as `(a - b) / a * 100`), evaluated per bucket in the browser. Formulas join
+lines of grouped queries on identical group tag values; a query without group-by applies to every
+group, and queries grouped by different tags are refused with an explanation. A missing operand or
+a division by zero is a gap. Hidden queries still load when a drawn formula uses them.
+
+Metric names load in the background when the page opens, and each query's tag keys and values as
+soon as its metric is set, so pickers open populated. Filter chips take `key:value`, several
+values and negation (`!key:value`); resource attributes have dashed chips. The time aggregation
+offers only what the server accepts for the metric: rate and increase for monotonic sums and
+distributions, which count observations, and no min or max for histograms or summaries, whose avg
+is the mean observation. A query takes at most 20 filters of 100 values and 10 group-by tags.
+
+Time range and interval are shared. The browser computes the automatic interval with the server's
+rule (the smallest of 1m to 1d giving at most 300 buckets from the start aligned down to the
+interval) and sends it with every query, so all lines share bucket edges; fixed intervals that
+would exceed 1,000 buckets are disabled. The chart draws lines over real time with gaps for empty
+buckets, from the response's bucket-aligned start. The y axis includes zero and takes the first
+line's unit; the tooltip and legend show each line in its own unit (a formula keeps its queries'
+unit only for sums, differences and constant scaling). There is one tooltip: the bucket time and
+every line's value, highest first, with the line nearest the pointer emphasised. Drag across the
+chart to zoom to the selected buckets; that sets an absolute range, turns Live off and adds a
+history entry, so Back undoes it. The chart draws at most 50 lines, taking each row's highest
+averages in turn, and says when lines are left out. Selecting a legend row shows only that line;
+selecting it again restores the rest. A window without series is an empty result, shown as no
+data. Budget and unsupported-aggregation errors say what to change, per query. The whole view
+lives in the URL search; a single-query link reads as before (`metric=…`), and later queries use
+prefixed parameters (`b.metric=…`). Live moves the window every 30 seconds while the tab is
+visible and is off by default. Times are UTC.
 
 The metrics explorer and its chart code load only for an enabled metrics destination.
 
@@ -162,9 +175,11 @@ bounded log/trace results, trace enablement, correlation and missing-parent disp
 journey. Full browser/real-service qualification is a separate check.
 
 Metric DOM tests additionally cover explorer request building from a shared URL, superseded
-request cancellation, relative ranges, legend highlighting, URL restoration after leaving the
-view, budget/unsupported guidance and an empty window; the explorer's model tests cover URL round
-trips, request building, aggregations per metric shape, unit formatting and line caps, and
-opt-in enablement. The actual public chart mounts in
+request cancellation, relative ranges, background name and tag loading, several queries on shared
+buckets with a formula joined by group, legend isolation, the single tooltip, drag-to-zoom with
+history, URL restoration after leaving the view, budget/unsupported guidance, an empty window and
+opt-in enablement; the explorer's model and formula tests cover multi-query URL round trips,
+request building, the automatic interval, the formula parser, evaluator and group join,
+aggregations per metric shape, unit formatting and zoom ranges. The actual public chart mounts in
 JSDOM with explicit observer/media shims; zero layout prevents canvas initialization. Canvas
 visualization and a complete real-service browser journey remain unqualified here.
