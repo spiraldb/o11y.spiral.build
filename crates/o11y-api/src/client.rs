@@ -246,8 +246,8 @@ impl O11yClient {
         serde_json::from_slice(&bytes)
             .map_err(|_| CallError::protocol_response(status, "invalid JSON response"))
     }
-    /// Discover native metric definitions observed in a bounded window using the current delegated
-    /// user credential and exact source version. It does not decode point protobufs or enumerate an
+    /// Discover metric names observed in a bounded window using the current delegated user
+    /// credential and exact source version. It does not decode point protobufs or enumerate an
     /// unbounded catalog.
     pub async fn discover_metric_names_http(
         &self,

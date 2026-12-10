@@ -1,8 +1,7 @@
 //! Native metadata discovery is resource-scoped and independent of evaluator availability.
-use o11y_api::objects::{MetricDiscoveryTruncation, MetricNameDescriptor};
+use o11y_api::objects::MetricDiscoveryTruncation;
 use o11y_storage::{
-    DiscoverMetricsRequest, DiscoverMetricsResult, MetricDiscoveryLimit,
-    MetricFamily as NativeFamily, SpiralMetricsDiscovery,
+    DiscoverMetricsRequest, DiscoverMetricsResult, MetricDiscoveryLimit, SpiralMetricsDiscovery,
 };
 
 use super::*;
@@ -39,64 +38,35 @@ fn discovery_request(request: DiscoverMetricNamesRequest) -> ControlResult<Disco
         end_time_unix_nanos: request.end_time_unix_nano.0,
         service_name: request.service_name,
         name_prefix: request.name_prefix,
-        max_definitions: usize::try_from(request.limit.unwrap_or(50)).map_err(|_| invalid())?,
-        max_rows: 100_000,
+        max_names: usize::try_from(request.limit.unwrap_or(50)).map_err(|_| invalid())?,
         max_response_bytes: MAX_DISCOVERY_BYTES,
         deadline: Instant::now() + Duration::from_secs(20),
     };
     request.validate().map_err(domain_error)?;
     Ok(request)
 }
-fn native_family(family: NativeFamily) -> MetricFamily {
-    match family {
-        NativeFamily::Gauge => MetricFamily::Gauge,
-        NativeFamily::Sum => MetricFamily::Sum,
-        NativeFamily::Histogram => MetricFamily::Histogram,
-        NativeFamily::ExponentialHistogram => MetricFamily::ExponentialHistogram,
-        NativeFamily::Summary => MetricFamily::Summary,
-    }
-}
 fn discovery_response(result: DiscoverMetricsResult) -> ControlResult<DiscoverMetricNamesResponse> {
     let mut response = DiscoverMetricNamesResponse {
         table_id: result.table_id.0,
         version_id: result.version_id.0,
-        definitions: Vec::new(),
-        inspected_rows: u32::try_from(result.inspected_rows).map_err(|_| unavailable())?,
+        names: Vec::new(),
         truncation: result.truncation.map(|value| match value {
-            MetricDiscoveryLimit::Rows => MetricDiscoveryTruncation::Rows,
-            MetricDiscoveryLimit::Definitions => MetricDiscoveryTruncation::Definitions,
+            MetricDiscoveryLimit::Names => MetricDiscoveryTruncation::Names,
             MetricDiscoveryLimit::ResponseBytes => MetricDiscoveryTruncation::ResponseBytes,
         }),
     };
     let mut bytes = serde_json::to_vec(&response)
         .map_err(|_| unavailable())?
         .len();
-    for definition in result.definitions {
-        let definition = MetricNameDescriptor {
-            metric_name: definition.name,
-            unit: definition.unit,
-            family: native_family(definition.family),
-            aggregation_temporality: definition.aggregation_temporality,
-            is_monotonic: definition.is_monotonic,
-        };
-        bytes = bytes.saturating_add(
-            serde_json::to_vec(&definition)
-                .map_err(|_| unavailable())?
-                .len()
-                + 1,
-        );
+    for name in result.names {
+        // The escaped name and its separator.
+        bytes =
+            bytes.saturating_add(serde_json::to_vec(&name).map_err(|_| unavailable())?.len() + 1);
         if bytes > MAX_DISCOVERY_BYTES - 256 {
             response.truncation = Some(MetricDiscoveryTruncation::ResponseBytes);
             break;
         }
-        response.definitions.push(definition);
-    }
-    if serde_json::to_vec(&response)
-        .map_err(|_| unavailable())?
-        .len()
-        > MAX_DISCOVERY_BYTES
-    {
-        return Err(unavailable());
+        response.names.push(name);
     }
     Ok(response)
 }
@@ -104,7 +74,6 @@ fn discovery_response(result: DiscoverMetricsResult) -> ControlResult<DiscoverMe
 #[cfg(test)]
 mod tests {
     use super::*;
-    use o11y_storage::MetricDefinitionRow;
 
     fn request() -> DiscoverMetricNamesRequest {
         DiscoverMetricNamesRequest {
@@ -120,7 +89,7 @@ mod tests {
         let value = discovery_request(request()).unwrap();
         assert_eq!(value.name_prefix.as_deref(), Some("r%_\\雪"));
         assert_eq!(value.service_name.as_deref(), Some(" checkout "));
-        assert_eq!(value.max_definitions, 50);
+        assert_eq!(value.max_names, 50);
         for limit in [-1, 0, 201] {
             let mut value = request();
             value.limit = Some(limit);
@@ -140,34 +109,22 @@ mod tests {
         }
     }
     #[test]
-    fn generated_discovery_response_preserves_variants_and_final_escaped_byte_limit() {
+    fn discovery_response_keeps_truncation_and_the_final_byte_bound() {
         let mut result = DiscoverMetricsResult {
             table_id: TableId(Uuid::from_u128(1)),
             version_id: VersionId(Uuid::from_u128(2)),
-            definitions: vec![MetricDefinitionRow {
-                name: "latency".into(),
-                unit: "ms".into(),
-                family: NativeFamily::Histogram,
-                aggregation_temporality: Some(2),
-                is_monotonic: None,
-            }],
-            inspected_rows: 3,
-            truncation: Some(MetricDiscoveryLimit::Rows),
+            names: vec!["latency".into()],
+            truncation: Some(MetricDiscoveryLimit::Names),
         };
         let response = discovery_response(result.clone()).unwrap();
-        assert_eq!(response.definitions[0].family, MetricFamily::Histogram);
-        assert_eq!(response.definitions[0].aggregation_temporality, Some(2));
-        assert_eq!(response.inspected_rows, 3);
-        assert_eq!(response.truncation, Some(MetricDiscoveryTruncation::Rows));
-        result.definitions.push(MetricDefinitionRow {
-            name: "large".into(),
-            unit: "\u{0001}".repeat(MAX_DISCOVERY_BYTES),
-            family: NativeFamily::Gauge,
-            aggregation_temporality: None,
-            is_monotonic: None,
-        });
+        assert_eq!(response.names, ["latency"]);
+        assert_eq!(response.truncation, Some(MetricDiscoveryTruncation::Names));
+        result
+            .names
+            .push("\u{0001}".repeat(MAX_DISCOVERY_BYTES / 6));
+        result.truncation = None;
         let response = discovery_response(result).unwrap();
-        assert_eq!(response.definitions.len(), 1);
+        assert_eq!(response.names, ["latency"]);
         assert_eq!(
             response.truncation,
             Some(MetricDiscoveryTruncation::ResponseBytes)

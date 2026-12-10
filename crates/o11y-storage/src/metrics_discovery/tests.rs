@@ -19,42 +19,38 @@ fn request() -> DiscoverMetricsRequest {
         end_time_unix_nanos: 300,
         service_name: Some("checkout".into()),
         name_prefix: Some("r%_\\雪".into()),
-        max_definitions: 3,
-        max_rows: 4,
+        max_names: 3,
         max_response_bytes: 64 * 1024,
         deadline: Instant::now() + Duration::from_secs(10),
     }
 }
-type FixtureRow<'a> = (&'a str, &'a str, i32, Option<i32>, Option<bool>);
-fn batch(rows: &[FixtureRow<'_>]) -> RecordBatch {
+/// A merged aggregate batch: one row per name, then a folded row when `folded`.
+fn groups(names: &[&str], folded: bool) -> RecordBatch {
     RecordBatch::try_from_iter([
         (
-            "metric_name",
-            Arc::new(StringArray::from_iter_values(rows.iter().map(|r| r.0))) as ArrayRef,
+            NAME,
+            Arc::new(StringViewArray::from_iter(
+                names.iter().map(|n| Some(*n)).chain(folded.then_some(None)),
+            )) as ArrayRef,
         ),
         (
-            "unit",
-            Arc::new(StringArray::from_iter_values(rows.iter().map(|r| r.1))) as ArrayRef,
-        ),
-        (
-            "family",
-            Arc::new(Int32Array::from_iter_values(rows.iter().map(|r| r.2))) as ArrayRef,
-        ),
-        (
-            "aggregation_temporality",
-            Arc::new(Int32Array::from_iter(rows.iter().map(|r| r.3))) as ArrayRef,
-        ),
-        (
-            "is_monotonic",
-            Arc::new(BooleanArray::from_iter(rows.iter().map(|r| r.4))) as ArrayRef,
+            OTHER_COLUMN,
+            Arc::new(BooleanArray::from_iter(
+                names
+                    .iter()
+                    .map(|_| Some(false))
+                    .chain(folded.then_some(Some(true))),
+            )) as ArrayRef,
         ),
     ])
     .unwrap()
 }
-fn finish(builder: Definitions) -> DiscoverMetricsResult {
-    builder
-        .finish(TableId(Uuid::new_v4()), VersionId(Uuid::new_v4()))
-        .unwrap()
+fn discover(batches: &[RecordBatch], request: &DiscoverMetricsRequest) -> DiscoverMetricsResult {
+    let mut groups = Groups::default();
+    for batch in batches {
+        groups.consume(batch).unwrap();
+    }
+    groups.finish(request, TableId(Uuid::new_v4()), VersionId(Uuid::new_v4()))
 }
 #[test]
 fn native_literal_prefix_sink_time_service_filters_precede_n_plus_one_limit() {
@@ -110,9 +106,14 @@ fn native_literal_prefix_sink_time_service_filters_precede_n_plus_one_limit() {
     let session = test_session();
     let mut ctx = session.create_execution_ctx();
     let options = scan_options(&request(), &sink).unwrap();
-    assert_eq!(options.limit, Some(5));
-    assert_eq!(options.batch_rows, Some(128));
-    assert_eq!(options.columns.unwrap(), COLUMNS);
+    assert_eq!(options.limit, None);
+    assert_eq!(options.columns.unwrap(), [NAME]);
+    let Some(Emit::Aggregate(aggregate)) = options.emit else {
+        panic!("discovery groups by name");
+    };
+    assert_eq!(aggregate.groups, [NAME]);
+    assert!(aggregate.aggregates.is_empty());
+    assert_eq!(aggregate.max_groups, Some(MAX_GROUPS));
     let filter = options.filter.unwrap().to_vortex(&session).unwrap();
     let actual = array
         .apply(&filter)
@@ -126,139 +127,55 @@ fn native_literal_prefix_sink_time_service_filters_precede_n_plus_one_limit() {
     );
 }
 #[test]
-fn duplicate_rows_dedup_native_tuple_and_sort_only_observed_subset() {
-    let mut r = request();
-    r.max_rows = 100;
-    r.max_definitions = 20;
-    let first = batch(&[
-        ("z", "1", 0, None, None),
-        ("a", "s", 1, Some(2), Some(true)),
-        ("z", "1", 0, None, None),
-    ]);
-    let second = batch(&[
-        ("a", "s", 1, Some(1), Some(false)),
-        ("a", "s", 1, Some(2), Some(true)),
-        ("a", "s", 2, Some(2), None),
-        ("a", "s", 3, Some(1), None),
-        ("a", "s", 4, None, None),
-    ]);
-    let mut builder = Definitions::new();
-    assert!(!builder.consume(&first, &r).unwrap());
-    assert!(!builder.consume(&second, &r).unwrap());
-    let result = finish(builder);
-    assert_eq!(result.inspected_rows, 8);
-    assert_eq!(result.definitions.len(), 6);
+fn names_sort_across_batches() {
+    let result = discover(
+        &[groups(&["z", "b"], false), groups(&["a"], false)],
+        &request(),
+    );
+    assert_eq!(result.names, ["a", "b", "z"]);
     assert_eq!(result.truncation, None);
-    assert_eq!(result.definitions[0].name, "a");
-    assert_eq!(result.definitions[0].aggregation_temporality, Some(1));
-    assert_eq!(result.definitions[5].name, "z");
+    assert!(discover(&[], &request()).names.is_empty());
 }
 #[test]
-fn row_sentinel_is_not_decoded_or_counted_and_duplicate_boundary_is_honest() {
+fn folded_count_and_byte_bounds_report_truncation() {
     let mut r = request();
-    r.max_rows = 2;
-    let mut builder = Definitions::new();
-    assert!(
-        !builder
-            .consume(
-                &batch(&[("a", "", 0, None, None), ("a", "", 0, None, None)]),
-                &r
-            )
-            .unwrap()
-    );
-    assert!(
-        builder
-            .consume(&batch(&[("unread", "", 99, None, None)]), &r)
-            .unwrap()
-    );
-    let result = finish(builder);
-    assert_eq!(result.inspected_rows, 2);
-    assert_eq!(result.definitions.len(), 1);
-    assert_eq!(result.truncation, Some(MetricDiscoveryLimit::Rows));
+    let folded = discover(&[groups(&["a"], true)], &r);
+    assert_eq!(folded.names, ["a"]);
+    assert_eq!(folded.truncation, Some(MetricDiscoveryLimit::Names));
+    r.max_names = 1;
+    let counted = discover(&[groups(&["b", "a"], false)], &r);
+    assert_eq!(counted.names, ["a"]);
+    assert_eq!(counted.truncation, Some(MetricDiscoveryLimit::Names));
+    r.max_names = 3;
+    r.max_response_bytes = OVERHEAD + 6 + 8;
+    let sized = discover(&[groups(&["a", "b"], false)], &r);
+    assert_eq!(sized.names, ["a"]);
+    assert_eq!(sized.truncation, Some(MetricDiscoveryLimit::ResponseBytes));
 }
 #[test]
-fn distinct_and_response_budgets_are_explicit_and_keep_bounded_state() {
-    let mut r = request();
-    r.max_definitions = 1;
-    r.max_rows = 100;
-    let mut builder = Definitions::new();
-    assert!(
-        builder
-            .consume(
-                &batch(&[
-                    ("a", "", 0, None, None),
-                    ("a", "", 0, None, None),
-                    ("b", "", 0, None, None)
-                ]),
-                &r
-            )
-            .unwrap()
-    );
-    let result = finish(builder);
-    assert_eq!(result.inspected_rows, 3);
-    assert_eq!(result.truncation, Some(MetricDiscoveryLimit::Definitions));
-    assert_eq!(result.definitions.len(), 1);
-    r.max_definitions = 3;
-    r.max_response_bytes = OVERHEAD + 256 + 6;
-    let mut builder = Definitions::new();
-    assert!(
-        builder
-            .consume(
-                &batch(&[("a", "", 0, None, None), ("b", "", 0, None, None)]),
-                &r
-            )
-            .unwrap()
-    );
-    let result = finish(builder);
-    assert_eq!(result.inspected_rows, 2);
-    assert_eq!(result.truncation, Some(MetricDiscoveryLimit::ResponseBytes));
-    assert_eq!(result.definitions.len(), 1);
-    let mut builder = Definitions::new();
-    assert!(
-        builder
-            .consume(&batch(&[("a", &"x".repeat(300_000), 0, None, None)]), &r)
-            .unwrap()
-    );
-    assert!(builder.keys.is_empty());
-}
-#[test]
-fn malformed_native_shapes_required_nulls_and_unknown_enums_fail_closed() {
-    for row in [
-        ("a", "", 99, None, None),
-        ("a", "", 0, Some(1), None),
-        ("a", "", 1, Some(0), Some(true)),
-        ("a", "", 1, Some(2), None),
-        ("a", "", 2, Some(2), Some(false)),
-        ("a", "", 4, Some(2), None),
-        ("", "", 0, None, None),
-    ] {
+fn empty_null_and_oversized_names_fail_closed() {
+    let long = "x".repeat(1025);
+    for name in ["", long.as_str()] {
         assert_eq!(
-            Definitions::new().consume(&batch(&[row]), &request()),
+            Groups::default().consume(&groups(&[name], false)),
             Err(DomainError::Unavailable)
         );
     }
-    let good = batch(&[("a", "", 0, None, None)]);
-    for name in ["metric_name", "unit", "family"] {
-        let arrays = good
-            .schema()
-            .fields()
-            .iter()
-            .zip(good.columns())
-            .map(|(field, array)| {
-                let value = if field.name() == name {
-                    arrow_array::new_null_array(field.data_type(), 1)
-                } else {
-                    array.clone()
-                };
-                (field.name().clone(), value)
-            })
-            .collect::<Vec<_>>();
-        let invalid = RecordBatch::try_from_iter(arrays).unwrap();
-        assert_eq!(
-            Definitions::new().consume(&invalid, &request()),
-            Err(DomainError::Unavailable)
-        );
-    }
+    let null = RecordBatch::try_from_iter([
+        (
+            NAME,
+            Arc::new(StringArray::from(vec![None::<&str>])) as ArrayRef,
+        ),
+        (
+            OTHER_COLUMN,
+            Arc::new(BooleanArray::from(vec![false])) as ArrayRef,
+        ),
+    ])
+    .unwrap();
+    assert_eq!(
+        Groups::default().consume(&null),
+        Err(DomainError::Unavailable)
+    );
 }
 #[test]
 fn request_scope_limits_and_deadline_fail_before_scan() {
@@ -271,7 +188,7 @@ fn request_scope_limits_and_deadline_fail_before_scan() {
     assert_eq!(r.validate(), Err(DomainError::Invalid));
     for value in [0, 201] {
         r = request();
-        r.max_definitions = value;
+        r.max_names = value;
         assert_eq!(r.validate(), Err(DomainError::Invalid));
     }
     r = request();

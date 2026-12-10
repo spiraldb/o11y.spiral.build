@@ -415,7 +415,7 @@ types:
       warnings: list<string>
       infos: list<string>
   DiscoverMetricNamesRequest:
-    docs: Discover identifying metric definitions observed in a nonempty inclusive-start exclusive-end window of at most seven days. Optional namePrefix is literal and case sensitive; serviceName selects exact native resource service.name. All predicates precede bounded candidate inspection.
+    docs: Discover metric names observed in a nonempty inclusive-start exclusive-end window of at most seven days. Optional namePrefix is literal and case sensitive; serviceName selects exact native resource service.name. Matching points are grouped by name in one ScanDAL aggregate.
     fields:
       startTimeUnixNano: uint64
       endTimeUnixNano: uint64
@@ -431,14 +431,13 @@ types:
       aggregationTemporality: optional<int32>
       isMonotonic: optional<boolean>
   MetricDiscoveryTruncation:
-    enum: [rows, definitions, response_bytes]
+    enum: [names, response_bytes]
   DiscoverMetricNamesResponse:
-    docs: Definitions from one exact immutable Table version, sorted within the observed subset. Truncation means incomplete discovery; these are not globally first names, a persistent catalog, a total count or a cursor page. inspectedRows counts post-native-filter candidates, not physical rows/bytes scanned.
+    docs: Distinct metric names matching the request in one exact immutable Table version, sorted. Without truncation every matching name is listed. Truncation means more matched than the response holds; a persistent catalog, total count or cursor page is not implied. A name's units and families come from searchMetricSeries.
     fields:
       tableId: uuid
       versionId: uuid
-      definitions: list<MetricNameDescriptor>
-      inspectedRows: uint32
+      names: list<string>
       truncation: optional<MetricDiscoveryTruncation>
   MetricTagSource:
     docs: Where an OTLP attribute is set. Resource attributes describe the producer; point attributes describe one series of a metric.
@@ -847,7 +846,7 @@ services:
         paginationExemption: Evaluation is bounded and complete or fails; mathematical results cannot be paginated or truncated silently.
         errors: [Unauthenticated, NotFound, InvalidArgument, UnsupportedQuery, QueryBudgetExceeded, Unavailable, DeadlineExceeded]
       discover_metric_names:
-        docs: Discover native metric definitions observed in a bounded window using the current delegated user credential and exact source version. It does not decode point protobufs or enumerate an unbounded catalog.
+        docs: Discover metric names observed in a bounded window using the current delegated user credential and exact source version. It does not decode point protobufs or enumerate an unbounded catalog.
         method: POST
         path: /api/sinks/{sink_id}/metrics/names/search
         pathParameters:

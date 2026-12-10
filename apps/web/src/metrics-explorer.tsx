@@ -106,6 +106,7 @@ import {
   useScopedQuery,
 } from "./queries.ts";
 import { usePendingIndicator } from "./pending.ts";
+import { MetricChartSkeleton, MetricNamesSkeleton } from "./metrics-skeleton.tsx";
 import "./metrics-explorer.css";
 
 const LIVE_INTERVAL_MS = 30_000;
@@ -468,7 +469,7 @@ export function MetricExplorer({
             description="Pick a metric name, then narrow it with tag filters and split it with group by. Choices come from the series seen in the selected time range."
           />
         ) : showsChartWait ? (
-          <EmptyState title="Loading metric…" loading compact />
+          <MetricChartSkeleton label="Loading metric…" />
         ) : !chart.frame ? null : (
           <div className="mx-result" data-updating={isFetching || undefined}>
             <div className="log-toolbar mx-summary">
@@ -1170,12 +1171,6 @@ function MetricPicker({
   query: MetricQuery;
   onChange: (metric: string) => void;
 }) {
-  const definitions = useMemo(() => {
-    const byName = new Map<string, Objects.O11yMetricNameDescriptor[]>();
-    for (const definition of names.data?.definitions ?? [])
-      byName.set(definition.metricName, [...(byName.get(definition.metricName) ?? []), definition]);
-    return [...byName.entries()];
-  }, [names.data]);
   return (
     <Combobox
       value={query.metric || null}
@@ -1199,9 +1194,9 @@ function MetricPicker({
       <ComboboxContent className="sp-popover mx-listbox">
         <ComboboxEmpty>
           {(state) =>
-            state.loading
-              ? "Loading metric names…"
-              : names.isError
+            state.loading ? (
+              <MetricNamesSkeleton />
+            ) : names.isError
                 ? "Metric names could not load. Type an exact name and press Enter."
                 : state.empty
                   ? "No metric matches. Press Enter to graph the exact name typed."
@@ -1209,23 +1204,16 @@ function MetricPicker({
           }
         </ComboboxEmpty>
         <ComboboxList>
-          {definitions.map(([name, variants]) => (
+          {(names.data?.names ?? []).map((name) => (
             <ComboboxItem key={name} value={name} label={name} className="sp-menu-item mx-option">
               <span className="mx-option-name">{name}</span>
-              <span className="mx-option-hint">
-                {variants
-                  .map(
-                    (variant) =>
-                      `${variant.family}${variant.unit ? ` · ${variant.unit}` : ""}`,
-                  )
-                  .join(" | ")}
-              </span>
             </ComboboxItem>
           ))}
         </ComboboxList>
         {names.data?.truncation ? (
           <p className="mx-listbox-note">
-            Showing the first metrics found. Type an exact name to graph another.
+            Showing the first {names.data.names.length} metrics by name. Type an exact name to
+            graph another.
           </p>
         ) : null}
       </ComboboxContent>

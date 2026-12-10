@@ -28,6 +28,7 @@ import {
 
 import type { BrowserRuntime } from "./auth.ts";
 import { errorMessage } from "./errors.ts";
+import { MetricChartSkeleton } from "./metrics-skeleton.tsx";
 import { usePendingIndicator } from "./pending.ts";
 import { ExplorationVisibility, useScopedQuery } from "./queries.ts";
 import {
@@ -278,7 +279,9 @@ export function SinkWorkspace({
 
 /** Shown only if the metric explorer's chunk is still loading after the indicator delay. */
 function MetricExplorerFallback() {
-  return usePendingIndicator(true) ? <p role="status">Loading metric explorer…</p> : null;
+  return usePendingIndicator(true) ? (
+    <MetricChartSkeleton label="Loading metric explorer…" withQuery />
+  ) : null;
 }
 
 function SelectedSink({

@@ -783,9 +783,9 @@ impl<'de> DeserializeStrict<'de> for DescribeMetricRequest {
     }
 }
 
-/// Discover identifying metric definitions observed in a nonempty inclusive-start exclusive-end
-/// window of at most seven days. Optional namePrefix is literal and case sensitive; serviceName
-/// selects exact native resource service.name. All predicates precede bounded candidate inspection.
+/// Discover metric names observed in a nonempty inclusive-start exclusive-end window of at most
+/// seven days. Optional namePrefix is literal and case sensitive; serviceName selects exact native
+/// resource service.name. Matching points are grouped by name in one ScanDAL aggregate.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DiscoverMetricNamesRequest {
     /// Contract field endTimeUnixNano.
@@ -837,18 +837,15 @@ impl<'de> DeserializeStrict<'de> for DiscoverMetricNamesRequest {
     }
 }
 
-/// Definitions from one exact immutable Table version, sorted within the observed subset.
-/// Truncation means incomplete discovery; these are not globally first names, a persistent catalog,
-/// a total count or a cursor page. inspectedRows counts post-native-filter candidates, not physical
-/// rows/bytes scanned.
+/// Distinct metric names matching the request in one exact immutable Table version, sorted. Without
+/// truncation every matching name is listed. Truncation means more matched than the response holds;
+/// a persistent catalog, total count or cursor page is not implied. A name's units and families
+/// come from searchMetricSeries.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DiscoverMetricNamesResponse {
-    /// Contract field definitions.
-    #[serde(rename = "definitions")]
-    pub definitions: Vec<MetricNameDescriptor>,
-    /// Contract field inspectedRows.
-    #[serde(rename = "inspectedRows")]
-    pub inspected_rows: u32,
+    /// Contract field names.
+    #[serde(rename = "names")]
+    pub names: Vec<String>,
     /// Contract field tableId.
     #[serde(rename = "tableId")]
     pub table_id: Uuid,
@@ -865,10 +862,8 @@ impl<'de> DeserializeStrict<'de> for DiscoverMetricNamesResponse {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
         struct __Wire {
-            #[serde(rename = "definitions")]
-            definitions: Strict<Vec<MetricNameDescriptor>>,
-            #[serde(rename = "inspectedRows")]
-            inspected_rows: Strict<u32>,
+            #[serde(rename = "names")]
+            names: Strict<Vec<String>>,
             #[serde(rename = "tableId")]
             table_id: Strict<Uuid>,
             #[serde(rename = "truncation")]
@@ -879,8 +874,7 @@ impl<'de> DeserializeStrict<'de> for DiscoverMetricNamesResponse {
         }
         let wire = __Wire::deserialize(deserializer)?;
         Ok(Self {
-            definitions: wire.definitions.0,
-            inspected_rows: wire.inspected_rows.0,
+            names: wire.names.0,
             table_id: wire.table_id.0,
             truncation: wire.truncation.0,
             version_id: wire.version_id.0,
@@ -2496,9 +2490,7 @@ impl<'de> DeserializeStrict<'de> for MetricDefinitionResponse {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MetricDiscoveryTruncation {
     /// A known contract value.
-    Rows,
-    /// A known contract value.
-    Definitions,
+    Names,
     /// A known contract value.
     ResponseBytes,
     /// A value introduced by a newer server.
@@ -2507,8 +2499,7 @@ pub enum MetricDiscoveryTruncation {
 impl Serialize for MetricDiscoveryTruncation {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.serialize_str(match self {
-            Self::Rows => "rows",
-            Self::Definitions => "definitions",
+            Self::Names => "names",
             Self::ResponseBytes => "response_bytes",
             Self::Unknown(value) => value,
         })
@@ -2517,8 +2508,7 @@ impl Serialize for MetricDiscoveryTruncation {
 impl<'de> Deserialize<'de> for MetricDiscoveryTruncation {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         Ok(match String::deserialize(deserializer)?.as_str() {
-            "rows" => Self::Rows,
-            "definitions" => Self::Definitions,
+            "names" => Self::Names,
             "response_bytes" => Self::ResponseBytes,
             value => Self::Unknown(value.to_owned()),
         })
@@ -2528,16 +2518,13 @@ impl<'de> DeserializeStrict<'de> for MetricDiscoveryTruncation {
     fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         #[derive(Deserialize)]
         enum __Known {
-            #[serde(rename = "rows")]
-            Rows,
-            #[serde(rename = "definitions")]
-            Definitions,
+            #[serde(rename = "names")]
+            Names,
             #[serde(rename = "response_bytes")]
             ResponseBytes,
         }
         Ok(match __Known::deserialize(deserializer)? {
-            __Known::Rows => Self::Rows,
-            __Known::Definitions => Self::Definitions,
+            __Known::Names => Self::Names,
             __Known::ResponseBytes => Self::ResponseBytes,
         })
     }

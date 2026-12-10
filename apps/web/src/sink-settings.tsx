@@ -748,7 +748,7 @@ function DataArrival({ sink, runtime }: { sink: Sink; runtime: BrowserRuntime })
                   { ...lookback(), limit: 1 },
                   { signal },
                 )
-              ).definitions.length > 0
+              ).names.length > 0
             }
           />
         ) : null}

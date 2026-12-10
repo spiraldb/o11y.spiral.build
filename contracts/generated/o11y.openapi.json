@@ -632,7 +632,7 @@
       },
       "o11y.DiscoverMetricNamesRequest": {
         "additionalProperties": false,
-        "description": "Discover identifying metric definitions observed in a nonempty inclusive-start exclusive-end window of at most seven days. Optional namePrefix is literal and case sensitive; serviceName selects exact native resource service.name. All predicates precede bounded candidate inspection.",
+        "description": "Discover metric names observed in a nonempty inclusive-start exclusive-end window of at most seven days. Optional namePrefix is literal and case sensitive; serviceName selects exact native resource service.name. Matching points are grouped by name in one ScanDAL aggregate.",
         "properties": {
           "endTimeUnixNano": {
             "anyOf": [
@@ -709,19 +709,13 @@
       },
       "o11y.DiscoverMetricNamesResponse": {
         "additionalProperties": false,
-        "description": "Definitions from one exact immutable Table version, sorted within the observed subset. Truncation means incomplete discovery; these are not globally first names, a persistent catalog, a total count or a cursor page. inspectedRows counts post-native-filter candidates, not physical rows/bytes scanned.",
+        "description": "Distinct metric names matching the request in one exact immutable Table version, sorted. Without truncation every matching name is listed. Truncation means more matched than the response holds; a persistent catalog, total count or cursor page is not implied. A name's units and families come from searchMetricSeries.",
         "properties": {
-          "definitions": {
+          "names": {
             "items": {
-              "$ref": "#/components/schemas/o11y.MetricNameDescriptor"
+              "type": "string"
             },
             "type": "array"
-          },
-          "inspectedRows": {
-            "format": "uint32",
-            "maximum": 4294967295,
-            "minimum": 0,
-            "type": "integer"
           },
           "tableId": {
             "format": "uuid",
@@ -743,8 +737,7 @@
           }
         },
         "required": [
-          "definitions",
-          "inspectedRows",
+          "names",
           "tableId",
           "versionId"
         ],
@@ -1904,8 +1897,7 @@
       },
       "o11y.MetricDiscoveryTruncation": {
         "enum": [
-          "rows",
-          "definitions",
+          "names",
           "response_bytes"
         ],
         "type": "string",
@@ -6130,7 +6122,7 @@
     },
     "/api/sinks/{sink_id}/metrics/names/search": {
       "post": {
-        "description": "Discover native metric definitions observed in a bounded window using the current delegated user credential and exact source version. It does not decode point protobufs or enumerate an unbounded catalog.",
+        "description": "Discover metric names observed in a bounded window using the current delegated user credential and exact source version. It does not decode point protobufs or enumerate an unbounded catalog.",
         "operationId": "o11y.discover_metric_names",
         "parameters": [
           {
