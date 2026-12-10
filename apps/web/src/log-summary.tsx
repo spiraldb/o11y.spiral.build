@@ -425,7 +425,7 @@ export function LogFacets({
     );
   const matched = n(summary.matchedRows);
   return (
-    <aside className="log-facets" aria-label="Field values">
+    <aside className="log-facets" aria-label="Field values" data-updating={pending || undefined}>
       <section>
         <h3>Severity</h3>
         <ul>

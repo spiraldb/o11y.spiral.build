@@ -410,6 +410,12 @@
   min-height: 0;
   overflow: hidden;
 }
+/* The last search's rows and value counts while the next one runs. */
+.log-results[data-updating],
+.log-facets[data-updating] {
+  opacity: 0.6;
+  transition: opacity var(--sp-duration, 150ms);
+}
 .log-skeleton-row {
   display: flex;
   align-items: center;

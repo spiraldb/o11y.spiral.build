@@ -27,6 +27,17 @@
   min-height: 0;
   overflow: hidden;
 }
+/* A search's output; the last one's, dimmed, while the next search runs. */
+.trace-results {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.trace-results[data-updating] {
+  opacity: 0.6;
+  transition: opacity var(--sp-duration, 150ms);
+}
 .trace-pane-status,
 .trace-empty {
   margin: 0;
