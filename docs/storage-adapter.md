@@ -153,10 +153,14 @@ unsigned nanosecond interval `[start_time_unix_nanos, end_time_unix_nanos)`, row
 response budgets and an absolute monotonic deadline. The window uses nonzero event time,
 otherwise nonzero observed time, otherwise nonzero app ingestion time. Event/observed priority
 follows the [OpenTelemetry log model](https://opentelemetry.io/docs/specs/otel/logs/data-model/#field-observedtimestamp);
-ingestion fallback is the app's policy. All-zero times are unknown and cannot match a window.
-Three guarded native branches implement this priority before result limits: a higher-priority
-time outside the window cannot fall back to a lower-priority one inside it. No stored timestamp,
-protobuf, schema or response field is rewritten. Optional `service_name` is exact
+ingestion fallback is the app's policy. Ingest stores the chosen time in the nullable
+`timestamp` column (`Timestamp(ns, UTC)`), so a higher-priority time outside the window cannot
+fall back to a lower-priority one inside it, and the window is one native range predicate on
+a stored column that file and zone statistics can prune. All-zero times, and times past the
+largest timestamp, store null and cannot match a window. A log Table created before the column
+existed gains it, null in its earlier rows, before its next write, so those rows are outside
+every window; until that write, search and summary find nothing. No original clock,
+protobuf or response field is rewritten. Optional `service_name` is exact
 and case-sensitive: `None` is unconstrained, while `Some("")` matches only present empty
 service names, preserving the distinction from null. `minimum_severity` is inclusive
 (standard OTLP values 0–24); `body_contains` is a literal case-sensitive substring of string
@@ -203,11 +207,11 @@ Every search freshly pins the delegated Project branch, resolves the path, verif
 its Table ID against the sink and resolved target, and records the exact immutable
 Table `VersionId`. A native `sink_id` predicate also restricts rows to the checked snapshot's Sink ID,
 including when multiple sinks share one Table. All predicates are in
-`ScanOptions.filter`, followed by a ScanDAL top-k of `max_rows + 1` rows. Its key is a
-projected `case_when` of the same clock the window used (nonzero event time, otherwise
-nonzero observed time, otherwise ingestion time), descending, so returned rows are
-**newest first** and rows with equal times keep stored order. The top-k reads every split
-the filter admits: its key is computed, so split statistics cannot rule a split out. The
+`ScanOptions.filter`, followed by a ScanDAL top-k of `max_rows + 1` rows. Its key is the stored
+`timestamp`, descending with nulls last, so returned rows are **newest first** and rows with
+equal times keep stored order. The scan passes `timestamp` through unchanged, so the top-k
+reads the most promising split first and skips splits whose statistics show they cannot hold
+a winner. The
 extra matching row distinguishes an exactly-full complete result from row truncation, and
 every truncated row is no newer than the returned ones. A successful result with `truncation: None` means the matching
 scan completed at that Table version; it does not establish event-time completeness,

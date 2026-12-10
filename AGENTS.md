@@ -120,9 +120,11 @@ Preserve current authority during replay. Suspension pauses unpublishable backlo
 drop accepted data or bypass revoked permissions. Separate producer retries from consumer replay.
 Do not claim end-to-end exactly-once delivery.
 
-Log window filtering and display choose nonzero event time, then observed time, then app
-ingestion time. Keep all three original fields and mark the chosen source; never rewrite an
-unknown original timestamp. All-zero clocks remain outside time-window searches. See
+A log's time is nonzero event time, then observed time, then app ingestion time. Ingest stores
+it once, in the `timestamp` column; window filters, histograms and ordering read only that
+column, never a recomputation from the clocks. Keep all three original fields and mark the
+chosen source; never rewrite an unknown original timestamp. All-zero clocks store a null
+timestamp and stay outside time-window searches, as do rows written before the column existed. See
 [log time and native predicates](docs/storage-adapter.md#bounded-delegated-log-search).
 
 Filter before limits/top-k/aggregation. Query limits, incompleteness, source frontiers and freshness

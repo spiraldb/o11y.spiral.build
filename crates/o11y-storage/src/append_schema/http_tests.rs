@@ -30,8 +30,8 @@ use wiremock::{
 };
 
 use crate::{
-    LogWrite, SpiralLogsWriter, SpiralMetricsWriter, SpiralTracesWriter, StorageError, logs_schema,
-    metrics_schema, resource_string_column, traces_schema,
+    LOG_TIMESTAMP_COLUMN, LogWrite, SpiralLogsWriter, SpiralMetricsWriter, SpiralTracesWriter,
+    StorageError, logs_schema, metrics_schema, resource_string_column, traces_schema,
 };
 
 const PROJECT: &str = "project_append_fixture";
@@ -738,4 +738,41 @@ async fn all_signals_accept_segments_without_catalog_publication() {
                 || r.url.path().ends_with("/operations/publish")
         }));
     }
+}
+
+#[tokio::test]
+async fn a_log_table_without_its_timestamp_gains_it_before_any_append() {
+    let fields: Vec<_> = logs_schema()
+        .fields()
+        .iter()
+        .filter(|field| field.name() != LOG_TIMESTAMP_COLUMN)
+        .cloned()
+        .collect();
+    let fixture = Fixture::new(Signal::Logs, Arc::new(Schema::new(fields)), 200).await;
+    // The fixture keeps describing the old schema, as when another writer's change is not yet
+    // visible: the writer publishes the added column, reads the Table again and appends nothing.
+    assert_eq!(
+        fixture.publish(&Signal::Logs).await,
+        Err(StorageError::Unavailable)
+    );
+    let paths: Vec<_> = fixture
+        .server
+        .received_requests()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|r| r.url.path().to_owned())
+        .collect();
+    let position = |suffix: &str| paths.iter().position(|path| path.ends_with(suffix));
+    let edited = position("/writes/finalize").unwrap();
+    let published = position("/operations/publish").unwrap();
+    assert!(edited < published);
+    assert_eq!(
+        paths
+            .iter()
+            .filter(|path| path.as_str() == "/tables/describe")
+            .count(),
+        2
+    );
+    assert!(!paths.iter().any(|path| path == "/writes/append"));
 }

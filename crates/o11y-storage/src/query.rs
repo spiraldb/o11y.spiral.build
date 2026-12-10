@@ -15,13 +15,13 @@ use o11y_model::{
     validate_resource_string_promotions,
 };
 use spiral::emit::{Emit, SortKey, TopK};
-use spiral::{Error as SdkError, Expression, NamedExpression, Project, ScanOptions};
+use spiral::{Error as SdkError, Expression, NamedExpression, Project, ScanOptions, Table};
 use tokio::time::timeout_at;
-use vortex_array::expr::{
-    Expression as VortexExpression, and, col, eq, gt, gt_eq, lit, lt, nested_case_when, or,
-};
+use vortex_array::expr::{Expression as VortexExpression, and, col, eq, gt_eq, lit, lt};
+use vortex_array::extension::datetime::{TimeUnit, Timestamp, TimestampOptions};
+use vortex_array::scalar::Scalar;
 
-use crate::{StorageError, storage_error};
+use crate::{LOG_TIMESTAMP_COLUMN, StorageError, input_schema, storage_error};
 
 mod attributes;
 mod detail;
@@ -36,8 +36,6 @@ const MAX_ROWS: usize = 2_000;
 const MAX_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 const RESPONSE_OVERHEAD: usize = 4096;
 const ROW_ID_COLUMN: &str = "__o11y_log_row_id";
-/// The clock a row's window and order use, projected for the top-k to sort by.
-const LOG_TIME_COLUMN: &str = "__o11y_log_time_unix_nano";
 const COLUMNS: [&str; 12] = [
     "time_unix_nano",
     "observed_time_unix_nano",
@@ -61,12 +59,11 @@ pub struct ResourceStringFilter {
 }
 
 /// Domain request, not an HTTP DTO. The time interval is [start,end), in exact u64 nanos.
-/// Search uses nonzero event time, otherwise nonzero observed time (the OTel timestamp
-/// fallback). As an app search policy, when both are zero it uses nonzero ingestion time.
-/// All-zero clocks remain unknown and are excluded. Raw clocks and retained protobufs
-/// are never rewritten or replaced. Stored nulls are not zero/missing sentinels: a null
-/// needed to choose priority causes a native nonmatch, and any selected row with a null
-/// required clock fails decoding.
+/// Search matches the stored log timestamp: nonzero event time, otherwise nonzero observed time
+/// (the OTel timestamp fallback), otherwise, as an app policy, ingestion time. Rows without
+/// one, because every clock is zero or they predate the column, are excluded. Raw clocks and
+/// retained protobufs are never rewritten or replaced; any selected row with a null clock
+/// fails decoding.
 #[derive(Clone, Debug)]
 pub struct SearchLogsRequest {
     pub start_time_unix_nanos: u64,
@@ -262,12 +259,6 @@ impl SpiralLogsSearcher {
         }
         // Membership is checked only after the delegated read and exact Table identity check.
         validate_filter_membership(&request.resource_filters, &self.resource_promotions)?;
-        let scan = table
-            .scan(scan_options(&request, &sink, &self.resource_promotions)?)
-            .await
-            .map_err(query_error)?;
-        validate_resource_schema(scan.schema().as_ref(), &self.resource_promotions)?;
-        let mut stream = scan.into_stream();
         let mut result = SearchLogsResult {
             table_id: self.table_id.clone(),
             version_id: VersionId(identity.version_id),
@@ -275,6 +266,16 @@ impl SpiralLogsSearcher {
             rows: Vec::new(),
             truncation: None,
         };
+        let scan = match table
+            .scan(scan_options(&request, &sink, &self.resource_promotions)?)
+            .await
+        {
+            Ok(scan) => scan,
+            Err(_) if lacks_log_timestamp(&table).await => return Ok(result),
+            Err(error) => return Err(query_error(error)),
+        };
+        validate_resource_schema(scan.schema().as_ref(), &self.resource_promotions)?;
+        let mut stream = scan.into_stream();
         let mut bytes = RESPONSE_OVERHEAD;
         while let Some(batch) = stream.next_batch().await {
             let batch = batch.map_err(query_error)?;
@@ -331,6 +332,14 @@ fn consume_batch(
     Ok(false)
 }
 
+/// Whether `table` predates [`LOG_TIMESTAMP_COLUMN`]. It gains the column on its next write;
+/// until then no row has a timestamp, so every window is empty.
+async fn lacks_log_timestamp(table: &Table) -> bool {
+    input_schema(table)
+        .await
+        .is_ok_and(|schema| schema.field_with_name(LOG_TIMESTAMP_COLUMN).is_err())
+}
+
 fn query_error(error: SdkError) -> DomainError {
     match storage_error(error) {
         StorageError::NotFound => DomainError::NotFound,
@@ -351,8 +360,10 @@ fn scan_options(
         .iter()
         .map(|v| v.to_string())
         .chain(promotions.iter().map(|v| v.column_name.clone()))
+        .chain([LOG_TIMESTAMP_COLUMN.to_owned()])
         .collect();
-    // The sort key is computed, so every output is a projection.
+    // Attribute outputs are computed, so every output is a projection. The stored timestamp
+    // passes through unchanged, which lets the top-k skip splits that cannot hold a winner.
     let mut projection = columns
         .iter()
         .map(|name| {
@@ -363,10 +374,6 @@ fn scan_options(
         })
         .collect::<Result<Vec<_>, DomainError>>()?;
     projection.extend(attributes::projections(&request.attribute_columns)?);
-    projection.push(NamedExpression::new(
-        LOG_TIME_COLUMN,
-        to_wire(log_time()).map_err(|_| DomainError::Invalid)?,
-    ));
     // `k` is one more than the rows returned, so a full result shows whether more matched.
     let k = u32::try_from(request.max_rows + 1).map_err(|_| DomainError::Invalid)?;
     Ok(ScanOptions {
@@ -374,7 +381,7 @@ fn scan_options(
         filter: Some(log_filter(request, sink)?),
         emit: Some(Emit::TopK(TopK {
             keys: vec![SortKey {
-                column: LOG_TIME_COLUMN.into(),
+                column: LOG_TIMESTAMP_COLUMN.into(),
                 descending: Some(true),
                 nulls_first: Some(false),
             }],
@@ -385,48 +392,33 @@ fn scan_options(
     })
 }
 
-/// The clock `log_filter` matched a row's window by: nonzero event time, otherwise nonzero
-/// observed time, otherwise ingestion time.
-fn log_time() -> VortexExpression {
-    nested_case_when(
-        vec![
-            (gt(col("time_unix_nano"), lit(0_u64)), col("time_unix_nano")),
-            (
-                gt(col("observed_time_unix_nano"), lit(0_u64)),
-                col("observed_time_unix_nano"),
-            ),
-        ],
-        Some(col("ingested_at_unix_nano")),
-    )
+/// A UTC nanosecond timestamp literal that compares with [`LOG_TIMESTAMP_COLUMN`]. Times past
+/// the largest timestamp saturate, so a window starting there selects nothing.
+fn log_timestamp_literal(nanos: u64) -> VortexExpression {
+    lit(Scalar::extension::<Timestamp>(
+        TimestampOptions {
+            unit: TimeUnit::Nanoseconds,
+            tz: Some("UTC".into()),
+        },
+        i64::try_from(nanos).unwrap_or(i64::MAX).into(),
+    ))
 }
 
 /// Native predicates shared by search and summary, so both select exactly the same records.
 fn log_filter(request: &SearchLogsRequest, sink: &SinkId) -> Result<Expression, DomainError> {
-    let known_time_in_window = |field: &str| {
-        and(
-            gt(col(field), lit(0_u64)),
-            and(
-                gt_eq(col(field), lit(request.start_time_unix_nanos)),
-                lt(col(field), lit(request.end_time_unix_nanos)),
-            ),
-        )
-    };
-    // A later clock can qualify only when every higher-priority raw clock is zero.
-    // Keep all branches native and ahead of the N+1 bound; no residual time filtering.
-    let best_available_time = or(
-        known_time_in_window("time_unix_nano"),
-        and(
-            eq(col("time_unix_nano"), lit(0_u64)),
-            or(
-                known_time_in_window("observed_time_unix_nano"),
-                and(
-                    eq(col("observed_time_unix_nano"), lit(0_u64)),
-                    known_time_in_window("ingested_at_unix_nano"),
-                ),
-            ),
+    // Rows without a timestamp, written before the column existed or with every clock zero,
+    // are outside every window.
+    let in_window = and(
+        gt_eq(
+            col(LOG_TIMESTAMP_COLUMN),
+            log_timestamp_literal(request.start_time_unix_nanos),
+        ),
+        lt(
+            col(LOG_TIMESTAMP_COLUMN),
+            log_timestamp_literal(request.end_time_unix_nanos),
         ),
     );
-    let mut filter = to_wire(best_available_time).map_err(|_| DomainError::Invalid)?;
+    let mut filter = to_wire(in_window).map_err(|_| DomainError::Invalid)?;
     filter = filter
         .and(&sink_filter(sink)?)
         .map_err(|_| DomainError::Invalid)?;

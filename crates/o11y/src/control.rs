@@ -32,7 +32,7 @@ use o11y_model::{
 use o11y_query::QueryHost;
 use o11y_state::{LogsBinding, NamedSink, PostgresSinkDatabase};
 use o11y_storage::{
-    LogDetailError, LogSearchLimit, MetricPointRow, MetricSearchLimit, MetricSelection,
+    LOG_TIMESTAMP_COLUMN, LogDetailError, LogSearchLimit, MetricPointRow, MetricSearchLimit, MetricSelection,
     ResourceStringFilter, SearchLogsRequest as DomainSearchRequest,
     SearchMetricsRequest as DomainMetricRequest, SearchMetricsResult,
     SearchTracesRequest as DomainTraceRequest, SpiralLogsSearcher, SpiralMetricsSearcher,
@@ -40,6 +40,7 @@ use o11y_storage::{
     TraceSelection, logs_schema, metrics_schema, read_log_detail, traces_schema,
 };
 use spiral::api::scandal::objects::ScandalError;
+use spiral::arrow_schema::Schema;
 use spiral::{Error as SdkError, PublishError, ScanOptions, Table};
 use spiral_contract::auth::AuthHeader;
 use spiral_contract::call::CallError;
@@ -169,7 +170,17 @@ impl ControlPlane {
                     })
                     .await
                     .map_err(sdk_error)?;
-                if scan.schema().fields() != empty.schema().fields() {
+                // A log Table created before the log timestamp gains it on its next write.
+                let expected = empty.schema();
+                let is_expected = |existing: &Schema| {
+                    existing.fields() == expected.fields()
+                        || expected
+                            .fields()
+                            .iter()
+                            .filter(|field| field.name() != LOG_TIMESTAMP_COLUMN)
+                            .eq(existing.fields().iter())
+                };
+                if !is_expected(&scan.schema()) {
                     return Err(O11yError::Conflict {});
                 }
                 table
