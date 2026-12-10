@@ -568,7 +568,7 @@ export function RuleEditor({
           background evaluation state. Disabled rules can be previewed.
         </p>
         {previewOperation.busy ? (
-          <p role="status">Evaluating preview…</p>
+          <p className="pending-reveal" role="status">Evaluating preview…</p>
         ) : previewOperation.error ? (
           <Callout tone="error" title="Preview unavailable">
             {previewOperation.error}
@@ -591,7 +591,7 @@ export function RuleEditor({
             trigger evaluation.
           </p>
           {status.busy ? (
-            <p role="status">Loading evaluation status…</p>
+            <p className="pending-reveal" role="status">Loading evaluation status…</p>
           ) : status.error ? (
             <Callout tone="error" title="Evaluation status unavailable">
               {status.error}

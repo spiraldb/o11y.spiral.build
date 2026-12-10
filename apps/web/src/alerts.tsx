@@ -115,7 +115,7 @@ function RuleWorkspace({
         </Button>
       </div>
       {list.isPending && !confirmed ? (
-        <p role="status">Loading alert rules…</p>
+        <p className="pending-reveal" role="status">Loading alert rules…</p>
       ) : list.isError && !confirmed ? (
         <Callout tone="error" title="Could not load alert rules">
           {errorMessage(list.error)}
@@ -220,7 +220,7 @@ function RuleLoader({
         {errorMessage(detail.error)}
       </Callout>
     );
-  if (!rule) return <p role="status">Loading alert rule…</p>;
+  if (!rule) return <p className="pending-reveal" role="status">Loading alert rule…</p>;
   if (rule.id !== ruleId || rule.sinkId !== sink.id)
     return (
       <Callout tone="error" title="Alert rule unavailable">

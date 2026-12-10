@@ -943,7 +943,7 @@ export function LogsExplorer({
       {!selection && autoSearch !== undefined ? (
         <section className="log-volume" aria-hidden="true">
           <div className="log-volume-head">
-            <Skeleton width="8rem" />
+            <Skeleton className="pending-reveal" width="8rem" />
           </div>
           <div className="log-volume-bars" />
           <div className="log-volume-axis" />
@@ -1284,7 +1284,7 @@ function windowBound(unixNano: string): string {
 /** Placeholder rows while a search runs, shaped like the results table. */
 function LogResultsSkeleton() {
   return (
-    <div className="log-skeleton" role="status">
+    <div className="log-skeleton pending-reveal" role="status">
       <VisuallyHidden>Searching committed logs…</VisuallyHidden>
       <Toolbar className="log-toolbar" aria-hidden="true">
         <Skeleton width="9rem" />

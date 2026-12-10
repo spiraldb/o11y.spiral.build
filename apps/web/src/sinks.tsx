@@ -43,10 +43,10 @@ import { producerIds, sinkName, useSave } from "./sink-save.ts";
 import type { LogCorrelationSelection } from "./log-correlation.ts";
 import "./workspace.css";
 
+/** Loads the metric explorer's chunk; repeated calls share the one module load. */
+const loadMetricExplorer = () => import("./metrics-explorer.tsx");
 const MetricExplorer = lazy(() =>
-  import("./metrics-explorer.tsx").then((module) => ({
-    default: module.MetricExplorer,
-  })),
+  loadMetricExplorer().then((module) => ({ default: module.MetricExplorer })),
 );
 
 type Sink = Objects.O11ySink;
@@ -232,7 +232,7 @@ export function SinkWorkspace({
               </Callout>
             ) : null}
             {route.kind === "home" && list.isPending ? (
-              <p role="status">Loading sinks…</p>
+              <p className="pending-reveal" role="status">Loading sinks…</p>
             ) : null}
             {route.kind === "setup" ? (
               <CreateSink
@@ -250,7 +250,7 @@ export function SinkWorkspace({
               />
             ) : null}
             {route.kind === "sink" && selected.isPending ? (
-              <p role="status">Loading sink…</p>
+              <p className="pending-reveal" role="status">Loading sink…</p>
             ) : null}
             {route.kind === "sink" && selected.isError ? (
               <Callout tone="error" title="Could not open sink">
@@ -297,6 +297,10 @@ function SelectedSink({
   onReload: () => void;
 }) {
   const navigate = useNavigate();
+  // Fetch the metric explorer before it is opened, so switching to Metrics does not wait.
+  useEffect(() => {
+    if (sink.metrics) void loadMetricExplorer();
+  }, [sink.metrics]);
   const [visited, setVisited] = useState(() => new Set<SinkView>([view]));
   useEffect(() => {
     setVisited((previous) =>
@@ -369,7 +373,13 @@ function SelectedSink({
       {view === "Metrics" || visited.has("Metrics") ? (
         <ExplorationPanel isVisible={view === "Metrics"}>
           {sink.metrics ? (
-            <Suspense fallback={<p role="status">Loading metric explorer…</p>}>
+            <Suspense
+              fallback={
+                <p className="pending-reveal" role="status">
+                  Loading metric explorer…
+                </p>
+              }
+            >
               <MetricExplorer key={sink.id} sink={sink} runtime={runtime} />
             </Suspense>
           ) : (

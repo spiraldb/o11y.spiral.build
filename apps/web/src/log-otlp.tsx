@@ -100,7 +100,7 @@ export function LogRecordPanel({
         // Attributes come first, so their place is held while the payload loads. The
         // placeholder fades in only after a short delay, so a fast load shows nothing.
         <OtlpSection name="Attributes">
-          <div className="log-otlp-skeleton" role="status" aria-label="Loading attributes">
+          <div className="log-otlp-skeleton pending-reveal" role="status" aria-label="Loading attributes">
             <span />
             <span />
             <span />

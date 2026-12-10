@@ -466,7 +466,7 @@ export function MetricExplorer({
             description="Pick a metric name, then narrow it with tag filters and split it with group by. Choices come from the series seen in the selected time range."
           />
         ) : !chart.frame ? (
-          queryErrors.length ? null : <EmptyState title="Loading metric…" loading compact />
+          queryErrors.length ? null : <EmptyState className="pending-reveal" title="Loading metric…" loading compact />
         ) : (
           <div className="mx-result" data-updating={isFetching || undefined}>
             <div className="log-toolbar mx-summary">

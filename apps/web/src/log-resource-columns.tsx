@@ -145,7 +145,7 @@ function ColumnEditor({
         an earlier revision.
       </p>
       {list.isPending && !confirmed ? (
-        <p role="status">Loading resource columns…</p>
+        <p className="pending-reveal" role="status">Loading resource columns…</p>
       ) : list.isError && !confirmed ? (
         <Callout tone="error" title="Could not load resource columns">
           <p>{errorMessage(list.error)}</p>

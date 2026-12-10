@@ -620,12 +620,10 @@
   margin: 0;
 }
 
-/* Fades in only if loading outlasts the delay, so fast loads never flash. */
 .log-otlp-skeleton {
   display: grid;
   gap: 6px;
   padding: 2px 0;
-  animation: log-otlp-fade-in 200ms var(--sp-ease) 250ms both;
 }
 .log-otlp-skeleton > span {
   height: 10px;
@@ -637,19 +635,6 @@
 }
 .log-otlp-skeleton > span:nth-child(3) {
   width: 60%;
-}
-@keyframes log-otlp-fade-in {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .log-otlp-skeleton {
-    animation: none;
-  }
 }
 
 .value-tree-branch > details > summary > .value-tree-caret::before {

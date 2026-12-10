@@ -297,7 +297,7 @@ function QueryState({
 }) {
   if (query.isPending)
     return (
-      <p className="trace-pane-status" role="status">
+      <p className="trace-pane-status pending-reveal" role="status">
         {pending}
       </p>
     );

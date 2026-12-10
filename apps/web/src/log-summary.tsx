@@ -252,7 +252,7 @@ export function LogVolume({
       >
         {pending && !summary
           ? volumeSkeleton.map((height, index) => (
-              <Skeleton key={index} className="log-volume-skeleton" style={{ height }} />
+              <Skeleton key={index} className="log-volume-skeleton pending-reveal" style={{ height }} />
             ))
           : null}
         {buckets.map((bucket, index) => {
@@ -408,7 +408,7 @@ export function LogFacets({
     return (
       <aside className="log-facets" aria-label="Field values">
         {pending ? (
-          <div className="log-facets-skeleton" aria-hidden="true">
+          <div className="log-facets-skeleton pending-reveal" aria-hidden="true">
             {[0, 1].map((group) => (
               <section key={group}>
                 <Skeleton width="5rem" />
