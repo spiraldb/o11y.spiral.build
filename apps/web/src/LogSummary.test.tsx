@@ -399,3 +399,30 @@ it("prints exact counts past the old row cap and keeps search usable when counti
   await screen.findByText("still searchable");
   expect(await screen.findByText(/^Volume unavailable:/)).toBeTruthy();
 });
+
+it("keeps the last search's rows on screen, marked as updating, while the next one runs", async () => {
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const f = fixture(signedIn, async (input, init) => {
+    const path = new URL(String(input)).pathname;
+    if (path === "/api/sinks/list") return Response.json({ sinks: [sink] });
+    if (path === `/api/sinks/${sink.id}`) return Response.json(sink);
+    if (path.endsWith("/logs/summary")) return Response.json(summary());
+    if (path.endsWith("/logs/search")) {
+      if (!JSON.parse(String(init?.body)).minimumSeverity)
+        return Response.json(logResponse([row("first search")]));
+      await held;
+      return Response.json(logResponse([row("second search")]));
+    }
+    return platformResponse(input);
+  });
+  show(f.runtime);
+  const output = await screen.findByRole("region", { name: "Log search output" });
+  await within(output).findByText("first search");
+  fireEvent.click(await screen.findByTitle("Show Error and more severe"));
+  await waitFor(() => expect(output.hasAttribute("data-updating")).toBe(true));
+  expect(within(output).getByText("first search")).toBeTruthy();
+  release();
+  await within(output).findByText("second search");
+  expect(output.hasAttribute("data-updating")).toBe(false);
+});

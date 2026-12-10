@@ -2,6 +2,7 @@ import {
   useContext,
   useEffect,
   useId,
+  useMemo,
   useRef,
   useState,
   type FormEvent,
@@ -61,7 +62,9 @@ import {
   explicitQueryPolicy,
   ExplorationVisibility,
   useScopedQuery,
+  useKept,
 } from "./queries.ts";
+import { usePendingIndicator } from "./pending.ts";
 import {
   correlationIds,
   type LogCorrelationSelection,
@@ -560,6 +563,33 @@ export function LogsExplorer({
     : summary.data && !summaryData
       ? "The summary response was not recognized."
       : undefined;
+  // While a search re-runs, the last one that landed stays on screen, dimmed, instead of a
+  // skeleton. Once the new search fails, the last one is dropped: an error, such as lost access
+  // to the sink, must not leave earlier results showing.
+  const searchFailed = selection !== undefined && results.isError;
+  const currentRead = useMemo(
+    () => (selection && data ? { selection, data } : undefined),
+    [selection, data],
+  );
+  const keptRead = useKept(currentRead);
+  const shownRead = searchFailed ? undefined : keptRead;
+  const shownSelection = shownRead?.selection;
+  const shownData = shownRead?.data;
+  const showsStaleRead = shownRead !== undefined && shownRead !== currentRead;
+  // The first search has no read to keep; skeletons have the results' shape, so arriving rows
+  // replace them at once.
+  const isFirstSearchPending =
+    shownRead === undefined &&
+    !searchFailed &&
+    (selection !== undefined || autoSearch !== undefined);
+  const showsSearchSkeleton = usePendingIndicator(isFirstSearchPending) && isFirstSearchPending;
+  const currentSummary = useMemo(
+    () => (selection && summaryData ? { request: selection.request, summary: summaryData } : undefined),
+    [selection, summaryData],
+  );
+  const keptSummary = useKept(currentSummary);
+  const shownSummary = searchFailed || summary.isError ? currentSummary : keptSummary;
+  const isSummaryStale = shownSummary !== undefined && shownSummary !== currentSummary;
   const [lines, setLines] = useState<LogLines>("one");
   /**
    * The windows the volume chart zoomed in from, innermost last, each with the window it
@@ -940,20 +970,22 @@ export function LogsExplorer({
           ) : null}
         </div>
       ) : null}
-      {!selection && autoSearch !== undefined ? (
+      {!shownSummary && !selection && autoSearch !== undefined ? (
         <section className="log-volume" aria-hidden="true">
           <div className="log-volume-head">
-            <Skeleton width="8rem" />
+            {showsSearchSkeleton ? <Skeleton width="8rem" /> : null}
           </div>
           <div className="log-volume-bars" />
           <div className="log-volume-axis" />
         </section>
-      ) : selection ? (
+      ) : shownSummary || selection ? (
         <LogVolume
-          summary={summaryData}
-          severityFiltered={selection.request.minimumSeverity !== undefined}
-          window={selection.request}
-          pending={summaryPending}
+          summary={shownSummary?.summary}
+          severityFiltered={
+            (shownSummary?.request ?? selection!.request).minimumSeverity !== undefined
+          }
+          window={shownSummary?.request ?? selection!.request}
+          pending={summaryPending || isSummaryStale}
           error={summaryError ? `Volume unavailable: ${summaryError}` : undefined}
           onZoom={(window) => {
             zoomHistory.current.push({ from: timeWindow, context: windowContext, to: window });
@@ -972,7 +1004,10 @@ export function LogsExplorer({
             zoomHistory.current = [];
             setWindowContext("zoom");
             setCorrelationNotes([]);
-            searchWith(filters, widened(selection.request, BigInt(Date.now()) * 1_000_000n));
+            searchWith(
+              filters,
+              widened(shownSummary?.request ?? selection!.request, BigInt(Date.now()) * 1_000_000n),
+            );
           }}
         />
       ) : null}
@@ -982,8 +1017,8 @@ export function LogsExplorer({
         style={inspector.style}
       >
         <LogFacets
-          summary={selection ? summaryData : undefined}
-          pending={selection ? summaryPending : autoSearch !== undefined}
+          summary={shownSummary?.summary}
+          pending={selection ? summaryPending || isSummaryStale : autoSearch !== undefined}
           resourceColumns={data?.resourceColumns ?? resourceColumns}
           service={filters.service}
           severity={filters.severity}
@@ -1012,6 +1047,9 @@ export function LogsExplorer({
           className="explorer-results log-results"
           role="region"
           aria-label="Log search output"
+          aria-busy={showsStaleRead || undefined}
+          data-updating={showsStaleRead || undefined}
+          inert={showsStaleRead}
           ref={results$}
           onKeyDown={(event) => {
             if (event.target instanceof HTMLInputElement) return;
@@ -1019,30 +1057,26 @@ export function LogsExplorer({
             else if (event.key === "k") step(-1);
           }}
         >
-          {!selection ? (
-            autoSearch !== undefined ? <LogResultsSkeleton /> : null
-          ) : results.isPending ? (
-            <LogResultsSkeleton />
-          ) : results.isError ? (
+          {selection && results.isError ? (
             <Callout tone="error" title="Could not search logs">
               <p>{errorMessage(results.error)}</p>
               <Button onClick={() => void results.refetch()}>Retry search</Button>
             </Callout>
-          ) : data ? (
+          ) : shownSelection && shownData ? (
             <>
               <Toolbar className="log-toolbar" role="status">
                 <strong>
-                  {data.rows.length.toLocaleString()}{" "}
-                  {data.rows.length === 1 ? "row" : "rows"} returned
+                  {shownData.rows.length.toLocaleString()}{" "}
+                  {shownData.rows.length === 1 ? "row" : "rows"} returned
                 </strong>
-                <span>Limit {selection.request.limit?.toLocaleString()}</span>
-                {data.order === "newest_first" ? <span>Newest first</span> : null}
+                <span>Limit {shownSelection.request.limit?.toLocaleString()}</span>
+                {shownData.order === "newest_first" ? <span>Newest first</span> : null}
                 {results.isFetching ? <span>Refreshing…</span> : null}
-                {data.truncation ? (
+                {shownData.truncation ? (
                   <span className="log-result-limit">
-                    {data.truncation === "rows"
+                    {shownData.truncation === "rows"
                       ? "The row limit was reached."
-                      : data.truncation === "response_bytes"
+                      : shownData.truncation === "response_bytes"
                         ? "The response size limit was reached."
                         : "A result bound was reached."}{" "}
                     Narrow the window or filters.
@@ -1060,15 +1094,15 @@ export function LogsExplorer({
                   ]}
                 />
               </Toolbar>
-              {data.order !== "newest_first" ? (
+              {shownData.order !== "newest_first" ? (
                 <Callout title="Result ordering">
                   The server reported an unrecognized ordering. No newest-first
                   order is implied.
                 </Callout>
               ) : null}
-              {data.rows.length === 0 ? (
+              {shownData.rows.length === 0 ? (
                 <div className="empty-logs">
-                  <h3>{data.truncation ? "No rows returned" : "No logs matched"}</h3>
+                  <h3>{shownData.truncation ? "No rows returned" : "No logs matched"}</h3>
                   <p>
                     Broaden the time window or filters, or check that your
                     Collector is sending logs to this sink.
@@ -1081,21 +1115,23 @@ export function LogsExplorer({
                 </div>
               ) : (
                 <LogTable
-                  key={`${selection.invocation}:${data.commitId}:${data.versionId}`}
-                  rows={data.rows}
+                  key={`${shownSelection.invocation}:${shownData.commitId}:${shownData.versionId}`}
+                  rows={shownData.rows}
                   lines={lines}
                   caption={
-                    data.order === "newest_first"
+                    shownData.order === "newest_first"
                       ? "Log results. Newest first from one committed snapshot."
                       : "Log results. Rows come from one committed snapshot."
                   }
                   inspected={inspectedIndex}
                   onInspect={inspect}
-                  attributeColumns={selection.request.attributeColumns ?? []}
+                  attributeColumns={shownSelection.request.attributeColumns ?? []}
                   onRemoveColumn={attributeActions.toggleColumn}
                 />
               )}
             </>
+          ) : showsSearchSkeleton ? (
+            <LogResultsSkeleton />
           ) : null}
         </div>
         {inspectedRow && inspectedIndex !== undefined && selection && data ? (
@@ -1174,11 +1210,11 @@ export function LogsExplorer({
           </aside>
         ) : null}
       </div>
-      {selection && data ? (
+      {shownSelection && shownData ? (
         <footer className="log-statusbar">
-          <span>{compactLogWindow(selection.request)}</span>
-          <span>Table version {data.versionId.slice(0, 8)}</span>
-          <span>Sink revision {data.sinkRevision}</span>
+          <span>{compactLogWindow(shownSelection.request)}</span>
+          <span>Table version {shownData.versionId.slice(0, 8)}</span>
+          <span>Sink revision {shownData.sinkRevision}</span>
           <details className="snapshot">
             <summary>Snapshot details</summary>
             <div className="log-menu-panel log-menu-up">
@@ -1189,60 +1225,60 @@ export function LogsExplorer({
               </p>
               <dl>
                 <dt>Start (inclusive)</dt>
-                <dd>{windowBound(selection.request.startTimeUnixNano)}</dd>
+                <dd>{windowBound(shownSelection.request.startTimeUnixNano)}</dd>
                 <dt>End (exclusive)</dt>
-                <dd>{windowBound(selection.request.endTimeUnixNano)}</dd>
+                <dd>{windowBound(shownSelection.request.endTimeUnixNano)}</dd>
                 <dt>Row limit</dt>
-                <dd>{selection.request.limit}</dd>
-                {selection.request.bodyContains != null ? (
+                <dd>{shownSelection.request.limit}</dd>
+                {shownSelection.request.bodyContains != null ? (
                   <>
                     <dt>Body contains</dt>
-                    <dd>{JSON.stringify(selection.request.bodyContains)}</dd>
+                    <dd>{JSON.stringify(shownSelection.request.bodyContains)}</dd>
                   </>
                 ) : null}
-                {selection.request.serviceName != null ? (
+                {shownSelection.request.serviceName != null ? (
                   <>
                     <dt>Exact service</dt>
-                    <dd>{JSON.stringify(selection.request.serviceName)}</dd>
+                    <dd>{JSON.stringify(shownSelection.request.serviceName)}</dd>
                   </>
                 ) : null}
-                {selection.request.minimumSeverity ? (
+                {shownSelection.request.minimumSeverity ? (
                   <>
                     <dt>Minimum severity</dt>
-                    <dd>{severityLabel(selection.request.minimumSeverity)}</dd>
+                    <dd>{severityLabel(shownSelection.request.minimumSeverity)}</dd>
                   </>
                 ) : null}
-                {selection.request.traceId ? (
+                {shownSelection.request.traceId ? (
                   <>
                     <dt>Trace ID</dt>
-                    <dd>{selection.request.traceId}</dd>
+                    <dd>{shownSelection.request.traceId}</dd>
                   </>
                 ) : null}
-                {selection.request.spanId ? (
+                {shownSelection.request.spanId ? (
                   <>
                     <dt>Span ID</dt>
-                    <dd>{selection.request.spanId}</dd>
+                    <dd>{shownSelection.request.spanId}</dd>
                   </>
                 ) : null}
-                {selection.request.resourceFilters?.map((filter) => (
+                {shownSelection.request.resourceFilters?.map((filter) => (
                   <div key={filter.columnName} className="log-snapshot-filter">
                     <dt>{filter.columnName}</dt>
                     <dd>{JSON.stringify(filter.value)}</dd>
                   </div>
                 ))}
                 <dt>Table</dt>
-                <dd>{data.tableId}</dd>
+                <dd>{shownData.tableId}</dd>
                 <dt>Version</dt>
-                <dd>{data.versionId}</dd>
+                <dd>{shownData.versionId}</dd>
                 <dt>Order</dt>
-                <dd>{data.order}</dd>
+                <dd>{shownData.order}</dd>
                 <dt>Selected configuration revision</dt>
-                <dd>{data.sinkRevision}</dd>
+                <dd>{shownData.sinkRevision}</dd>
                 <dt>Resource column definitions</dt>
                 <dd>
-                  {data.resourceColumns.length ? (
+                  {shownData.resourceColumns.length ? (
                     <ul>
-                      {data.resourceColumns.map((column) => (
+                      {shownData.resourceColumns.map((column) => (
                         <li key={column.columnName}>
                           {column.columnName}:{" "}
                           <code style={{ whiteSpace: "pre-wrap" }}>

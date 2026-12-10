@@ -410,6 +410,12 @@
   min-height: 0;
   overflow: hidden;
 }
+/* The last search's rows and value counts while the next one runs. */
+.log-results[data-updating],
+.log-facets[data-updating] {
+  opacity: 0.6;
+  transition: opacity var(--sp-duration, 150ms);
+}
 .log-skeleton-row {
   display: flex;
   align-items: center;
@@ -620,12 +626,10 @@
   margin: 0;
 }
 
-/* Fades in only if loading outlasts the delay, so fast loads never flash. */
 .log-otlp-skeleton {
   display: grid;
   gap: 6px;
   padding: 2px 0;
-  animation: log-otlp-fade-in 200ms var(--sp-ease) 250ms both;
 }
 .log-otlp-skeleton > span {
   height: 10px;
@@ -637,19 +641,6 @@
 }
 .log-otlp-skeleton > span:nth-child(3) {
   width: 60%;
-}
-@keyframes log-otlp-fade-in {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .log-otlp-skeleton {
-    animation: none;
-  }
 }
 
 .value-tree-branch > details > summary > .value-tree-caret::before {

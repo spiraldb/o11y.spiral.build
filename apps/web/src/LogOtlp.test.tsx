@@ -89,8 +89,9 @@ it("shows the searched record at once and adds the stored OTLP payload when it l
   await selectRow(2);
   // The search row renders before the payload read completes.
   expect(within(panel()).getByText("same preview")).toBeTruthy();
-  // The Attributes section is held with a delayed placeholder until the payload loads.
-  expect(within(panel()).getByRole("status", { name: "Loading attributes" })).toBeTruthy();
+  // The Attributes section is held with a placeholder once the load outlasts the indicator delay.
+  expect(within(panel()).queryByRole("status", { name: "Loading attributes" })).toBeNull();
+  expect(await within(panel()).findByRole("status", { name: "Loading attributes" })).toBeTruthy();
   await waitFor(() => expect(load).toHaveBeenCalledTimes(1));
   await act(async () => late.resolve(Response.json(otlp)));
 

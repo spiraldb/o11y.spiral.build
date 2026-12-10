@@ -1,5 +1,5 @@
-import { createContext, useContext, useEffect } from "react";
-import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { createContext, useContext, useEffect, useState } from "react";
+import { keepPreviousData, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSpiralQueryScope } from "@spiraldb/react/spiral";
 
 export const ExplorationVisibility = createContext(true);
@@ -25,6 +25,8 @@ export function useScopedQuery<T>(
     retry?: boolean;
     staleTime?: number;
     gcTime?: number;
+    /** Keep the last key's data, as placeholder data, while a new key loads. */
+    keepPreviousData?: boolean;
   } = {},
   /** Optional bounded polling; return false to stop. */
   refetchInterval?: (data: T | undefined) => number | false,
@@ -33,11 +35,13 @@ export function useScopedQuery<T>(
   const isVisible = useContext(ExplorationVisibility);
   const cache = useQueryClient();
   const queryKey = [...scope.key, "o11y", ...key];
+  const { keepPreviousData: keepsPreviousData, ...options } = policy;
   const result = useQuery({
     queryKey,
     enabled: scope.enabled && enabled && isVisible,
     queryFn: ({ signal }) => scope.run(() => operation(signal), signal),
-    ...policy,
+    ...options,
+    ...(keepsPreviousData ? { placeholderData: keepPreviousData } : {}),
     ...(refetchInterval
       ? { refetchInterval: (query: { state: { data: T | undefined } }) =>
           refetchInterval(query.state.data) }
@@ -51,6 +55,17 @@ export function useScopedQuery<T>(
 }
 
 type QueryPolicy = NonNullable<Parameters<typeof useScopedQuery>[3]>;
+
+/**
+ * The latest defined `value`, or the last one before it while `value` is undefined. A view keeps
+ * showing its last read, marked stale, while the next one loads instead of blanking to a loading
+ * state. Pass a stable value (memoize objects): each new identity replaces the kept one.
+ */
+export function useKept<T>(value: T | undefined): T | undefined {
+  const [kept, setKept] = useState(value);
+  if (value !== undefined && value !== kept) setKept(value);
+  return value ?? kept;
+}
 
 /** `useScopedQuery` for a list whose length changes, such as one query per explorer row. */
 export function useScopedQueries<T>(

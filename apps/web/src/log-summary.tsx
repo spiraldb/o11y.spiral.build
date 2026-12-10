@@ -3,6 +3,7 @@ import type { Objects } from "@o11y/api";
 import { Skeleton } from "@spiraldb/react/controls";
 
 import type { LogTimeWindow } from "./log-correlation.ts";
+import { usePendingIndicator } from "./pending.ts";
 
 type Counts = Objects.O11yLogSeverityCounts;
 
@@ -97,6 +98,8 @@ export function LogVolume({
   onZoom: (window: LogTimeWindow) => void;
   onZoomOut: () => void;
 }) {
+  // Skeleton bars have the chart's shape, so arriving bars replace them at once.
+  const showsSkeleton = usePendingIndicator(pending && !summary) && !summary;
   const start = BigInt(window.startTimeUnixNano);
   const end = BigInt(window.endTimeUnixNano);
   const buckets = summary?.buckets ?? [];
@@ -212,7 +215,7 @@ export function LogVolume({
         <strong>
           {summary
             ? `${n(summary.matchedRows).toLocaleString()} ${countLabel}`
-            : pending
+            : showsSkeleton
               ? "Counting logs…"
               : "Log volume"}
         </strong>
@@ -250,7 +253,7 @@ export function LogVolume({
             : undefined
         }
       >
-        {pending && !summary
+        {showsSkeleton
           ? volumeSkeleton.map((height, index) => (
               <Skeleton key={index} className="log-volume-skeleton" style={{ height }} />
             ))
@@ -404,10 +407,12 @@ export function LogFacets({
   onSeverity: (minimum: number) => void;
   onResource: (columnName: string, value: string) => void;
 }) {
+  // Skeleton groups have the facets' shape, so arriving values replace them at once.
+  const showsSkeleton = usePendingIndicator(pending && !summary) && !summary;
   if (!summary)
     return (
       <aside className="log-facets" aria-label="Field values">
-        {pending ? (
+        {showsSkeleton ? (
           <div className="log-facets-skeleton" aria-hidden="true">
             {[0, 1].map((group) => (
               <section key={group}>
@@ -418,14 +423,14 @@ export function LogFacets({
               </section>
             ))}
           </div>
-        ) : (
+        ) : pending ? null : (
           <p className="hint">Value counts are unavailable for this search.</p>
         )}
       </aside>
     );
   const matched = n(summary.matchedRows);
   return (
-    <aside className="log-facets" aria-label="Field values">
+    <aside className="log-facets" aria-label="Field values" data-updating={pending || undefined}>
       <section>
         <h3>Severity</h3>
         <ul>

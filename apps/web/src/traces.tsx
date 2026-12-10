@@ -15,6 +15,7 @@ import { errorMessage } from "./errors.ts";
 import { timestamp } from "./logs.tsx";
 import { compactTime } from "./log-table.tsx";
 import { explicitQueryPolicy, useScopedQuery } from "./queries.ts";
+import { usePendingIndicator } from "./pending.ts";
 import { TraceWaterfall } from "./trace-waterfall.tsx";
 import {
   logsForSpan,
@@ -93,11 +94,16 @@ export function TracesExplorer({
         }
       : undefined,
   );
+  // A new search keeps the last one's spans on screen, dimmed, until it lands; each result
+  // carries the request that produced it, so the chart's axis always matches its spans.
   const searched = useScopedQuery(
     ["traces", "search", sink.id, search],
-    (signal) => runtime.api.searchTraces(sink.id, search!.request, { signal }),
+    async (signal) => {
+      const request = search!.request;
+      return { request, response: await runtime.api.searchTraces(sink.id, request, { signal }) };
+    },
     search !== undefined && sink.traces !== undefined,
-    explicitQueryPolicy,
+    { ...explicitQueryPolicy, keepPreviousData: true },
   );
   const looked = useScopedQuery(
     ["traces", "lookup", sink.id, lookup],
@@ -252,7 +258,6 @@ export function TracesExplorer({
           <section className="trace-pane" aria-label="Span search results">
             <SearchResults
               query={searched}
-              request={search.request}
               selectedTrace={lookup?.request.traceId}
               onTrace={(value) => openTrace(value, search.request.limit ?? 200)}
             />
@@ -290,17 +295,19 @@ function QueryState({
   failure,
   retry,
 }: {
-  query: TraceQuery;
+  query: { isPending: boolean; isError: boolean; error: unknown; refetch: () => unknown };
   pending: string;
   failure: string;
   retry: string;
 }) {
-  if (query.isPending)
+  const showsWait = usePendingIndicator(query.isPending);
+  if (showsWait)
     return (
       <p className="trace-pane-status" role="status">
         {pending}
       </p>
     );
+  if (query.isPending) return null;
   if (query.isError)
     return (
       <div className="trace-pane-status">
@@ -355,17 +362,19 @@ function Snapshot({ data }: { data: Objects.O11ySearchTracesResponse }) {
 
 function SearchResults({
   query,
-  request,
   selectedTrace,
   onTrace,
 }: {
-  query: TraceQuery;
-  request: Objects.O11ySearchTracesRequest;
+  query: ReturnType<
+    typeof useScopedQuery<{
+      request: Objects.O11ySearchTracesRequest;
+      response: Objects.O11ySearchTracesResponse;
+    }>
+  >;
   selectedTrace?: string;
   onTrace: (id: string) => void;
 }) {
-  const data = query.data;
-  if (!data)
+  if (!query.data)
     return (
       <QueryState
         query={query}
@@ -374,8 +383,15 @@ function SearchResults({
         retry="Retry trace search"
       />
     );
+  const { request, response: data } = query.data;
+  const isStale = query.isPlaceholderData;
   return (
-    <>
+    <div
+      className="trace-results"
+      aria-busy={isStale || undefined}
+      data-updating={isStale || undefined}
+      inert={isStale}
+    >
       <div className="log-toolbar">
         <strong role="status">
           {data.spans.length.toLocaleString()} spans
@@ -417,7 +433,7 @@ function SearchResults({
         <span className="spacer" />
         <Snapshot data={data} />
       </footer>
-    </>
+    </div>
   );
 }
 
