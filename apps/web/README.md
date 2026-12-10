@@ -91,12 +91,10 @@ server mutation. A sink creation retry retains its generated UUID while its requ
 fields remain unchanged.
 
 The workspace supports logs sinks, opt-in traces and metrics, name/producer/state edits and bounded
-committed log/span/raw-point search, native metric discovery and explicit evaluated metric
-ranges. The expandable [metric alert panel](../../docs/alert-rules.md) adds rule editing,
+committed log/span search and a metrics explorer. The expandable [metric alert panel](../../docs/alert-rules.md) adds rule editing,
 explicit draft/saved previews and separately loaded durable evaluation status. Firing condition
 and evaluation health are distinct; notification delivery is not available yet.
-The [metrics UI guide](../../docs/metrics-ui.md) describes official aliases, input
-scope, supported evaluation and chart limits. Create the first sink from the initial form.
+The [metrics UI guide](../../docs/metrics-ui.md) describes the explorer. Create the first sink from the initial form.
 For additional sinks, open **Manage** and select **New sink**.
 
 The workspace uses browser routes under `/explore/{sink_id}/` for `logs`, `traces`,
@@ -134,47 +132,41 @@ Span rows show exact timing, duration, status and whether each parent appears in
 returned results. Late spans, sampling and result limits can leave gaps; duplicates
 are retained. No complete-trace or indexed lookup performance claim is made.
 
-Enable metrics to provision one stable raw-points Table in the sink's Project. Metrics open in
-the **Explorer**, which reads as a sentence: graph a metric from tag filters, aggregated across
-series and grouped by tag keys, with a time aggregation and an interval. The metric picker lists
-names discovered in the window with their type and unit. Filter chips take `key:value`, several
-values and negation (`!key:value`); resource attributes have dashed chips. Tag keys and values
-come from the series search for the current metric, window and the other filters, and a value
-can also be typed. The server buckets points (Auto picks at most 300 buckets) and applies the
-aggregations; omitted aggregations default by metric family, and the resolved ones are shown.
-The time aggregation offers only what the server accepts for the metric: rate and increase for
-monotonic sums and distributions, which count observations, and no min or max for histograms or
-summaries, whose avg is the mean observation. A query takes at most 20 filters of 100 values and
-10 group-by tags. A window without series is an empty result, shown as no data, not an error.
-The chart draws every returned line over real time with gaps for empty buckets, a crosshair
-tooltip and y-axis ticks in the metric's OTLP unit, from the response's bucket-aligned start (`/s` for rates; histogram rates count
-observations). It draws the top 50 lines by average and says when more exist; the legend
-table lists each group's tags with average, minimum, maximum and last values, and selecting a
-row highlights its line. Budget and unsupported-aggregation errors say what to change. The
-query and time range live in the URL search, so a view can be shared and survives reload; the
-Live toggle refetches every 30 seconds while the tab is visible and is off by default. Times are
-UTC.
+Enable metrics to provision one stable raw-points Table in the sink's Project. The Metrics page
+is the **Explorer**, modelled on Datadog's Metrics Explorer. Each query row, lettered `a` to `f`,
+reads as a sentence: graph a metric from tag filters, aggregated across series and grouped by tag
+keys, with a time aggregation. **Add query** adds rows (up to six); a row's letter shows or hides
+it, and **Add formula** adds up to four expressions over the letters (`+ − × ÷`, numbers and
+parentheses, such as `(a - b) / a * 100`), evaluated per bucket in the browser. Formulas join
+lines of grouped queries on identical group tag values; a query without group-by applies to every
+group, and queries grouped by different tags are refused with an explanation. A missing operand or
+a division by zero is a gap. Hidden queries still load when a drawn formula uses them.
 
-**Raw points** and **Evaluated range** remain under **Metric view**. Raw points search an exact
-metric name or canonical series key, a point observation/end-time window, and an optional exact
-service name. Results show the committed version, stored order and point/response-size limits.
-Series keys are variable-length canonical bytes beginning `o11y/otel-series/v1\0`, displayed
-as lowercase, even-length hexadecimal, with at most 64 KiB of decoded bytes. They are not hashes.
-Copy a full key from point details; the plot selector uses short numbered service/name labels
-with the selected full key in advanced details. Duplicate observations remain present. Integer values remain exact decimal strings; floating
-values show decoded binary64 values and their original unsigned bit patterns, including NaN,
-infinities and negative zero. Each point shows family, temporality, monotonicity and flags.
-`NO_RECORDED_VALUE` markers appear explicitly as missing/stale observations and are never plotted.
-Histogram bucket/quantile arrays, exemplars and attributes remain in the customer Table; this
-first view exposes the scalar projection rather than reconstructing those structures.
+Metric names load in the background when the page opens, and each query's tag keys and values as
+soon as its metric is set, so pickers open populated. Filter chips take `key:value`, several
+values and negation (`!key:value`); resource attributes have dashed chips. The time aggregation
+offers only what the server accepts for the metric: rate and increase for monotonic sums and
+distributions, which count observations, and no min or max for histograms or summaries, whose avg
+is the mean observation. A query takes at most 20 filters of 100 values and 10 group-by tags.
+
+Time range and interval are shared. The browser computes the automatic interval with the server's
+rule (the smallest of 1m to 1d giving at most 300 buckets from the start aligned down to the
+interval) and sends it with every query, so all lines share bucket edges; fixed intervals that
+would exceed 1,000 buckets are disabled. The chart draws lines over real time with gaps for empty
+buckets, from the response's bucket-aligned start. The y axis includes zero and takes the first
+line's unit; the tooltip and legend show each line in its own unit (a formula keeps its queries'
+unit only for sums, differences and constant scaling). There is one tooltip: the bucket time and
+every line's value, highest first, with the line nearest the pointer emphasised. Drag across the
+chart to zoom to the selected buckets; that sets an absolute range, turns Live off and adds a
+history entry, so Back undoes it. The chart draws at most 50 lines, taking each row's highest
+averages in turn, and says when lines are left out. Selecting a legend row shows only that line;
+selecting it again restores the rest. A window without series is an empty result, shown as no
+data. Budget and unsupported-aggregation errors say what to change, per query. The whole view
+lives in the URL search; a single-query link reads as before (`metric=…`), and later queries use
+prefixed parameters (`b.metric=…`). Live moves the window every 30 seconds while the tab is
+visible and is off by default. Times are UTC.
 
 The metrics explorer and its chart code load only for an enabled metrics destination.
-The public `@spiraldb/react/charts` ScatterPlot shows raw numeric observations for one selected
-series. Its x coordinates are relative seconds from an exact BigInt nanosecond origin. It does
-not join observations with lines or compute rates, delta totals, percentiles or PromQL. The UI
-reports omitted points: non-finite values, values outside ±9,007,199,254,740,991, unknown times,
-unsafe time offsets, missing/stale markers and points without scalar numeric values remain in
-the raw table. Truncated snapshots may omit relevant observations and are not a complete stream.
 
 DOM tests use real published components and generated clients with explicit test
 transports/auth-state doubles. They cover auth rendering, cookie restoration, session-bound
@@ -183,10 +175,11 @@ bounded log/trace results, trace enablement, correlation and missing-parent disp
 journey. Full browser/real-service qualification is a separate check.
 
 Metric DOM tests additionally cover explorer request building from a shared URL, superseded
-request cancellation, relative ranges, legend highlighting, URL restoration after leaving the
-view, budget/unsupported guidance and an empty window; the explorer's model tests cover URL round
-trips, request building, aggregations per metric shape, unit formatting and line caps. They also cover opt-in enablement, generated delegated name/key requests,
-exact integers and exceptional float bits, stale markers, duplicate/limited results, one-series
-plot selection, and retired query/session cancellation. The actual public chart mounts in
+request cancellation, relative ranges, background name and tag loading, several queries on shared
+buckets with a formula joined by group, legend isolation, the single tooltip, drag-to-zoom with
+history, URL restoration after leaving the view, budget/unsupported guidance, an empty window and
+opt-in enablement; the explorer's model and formula tests cover multi-query URL round trips,
+request building, the automatic interval, the formula parser, evaluator and group join,
+aggregations per metric shape, unit formatting and zoom ranges. The actual public chart mounts in
 JSDOM with explicit observer/media shims; zero layout prevents canvas initialization. Canvas
 visualization and a complete real-service browser journey remain unqualified here.

@@ -5,11 +5,10 @@ import {
   useRef,
   useState,
   type FormEvent,
-  type KeyboardEvent,
-  type PointerEvent,
   type ReactElement,
 } from "react";
 import { useLocation, useNavigate } from "react-router";
+import type { UseQueryResult } from "@tanstack/react-query";
 import type { Objects } from "@o11y/api";
 import {
   Button,
@@ -23,8 +22,6 @@ import {
   Switch,
   TextField,
 } from "@spiraldb/react/controls";
-import { SERIES_HUES, seriesColor } from "@spiraldb/react/channels";
-import { TimeSeriesPlot, type PlotSeries } from "@spiraldb/react/charts";
 import { Icon } from "@spiraldb/appkit";
 import {
   Combobox,
@@ -39,35 +36,49 @@ import {
   ComboboxTrigger,
   ComboboxValue,
 } from "@ui-sdk/react/combobox";
+import { Toggle } from "@ui-sdk/react/toggle";
 import type { BrowserRuntime } from "./auth.ts";
 import {
-  DEFAULT_QUERY,
+  QUERY_IDS,
   INTERVALS,
-  RELATIVE_RANGES,
-  timeAggregationLabel,
+  MAX_BUCKETS,
   MAX_FILTERS,
   MAX_FILTER_VALUES,
   MAX_GROUP_BY,
-  chartLines,
-  explorerError,
+  MAX_LINES,
+  RELATIVE_RANGES,
+  autoInterval,
+  bucketCount,
+  emptyQuery,
   encodeFilter,
+  explorerError,
   explorerSearch,
   familyDefault,
-  spaceDefault,
+  groupKey,
+  groupLabel,
+  lineStats,
+  nanoWindow,
+  nextFormulaId,
+  nextQueryId,
   parseExplorerParams,
+  querySearch,
+  resolveWindow,
+  responseLines,
   sameTag,
   seriesRequest,
+  spaceDefault,
   tagChoices,
   tagId,
+  timeAggregationLabel,
   timeAggregationsFor,
-  timeLabel,
-  timeTicks,
   timeWindow,
   timeseriesRequest,
   valueFormat,
-  valueTicks,
   type ChartLine,
-  type ExplorerQuery,
+  type ExplorerState,
+  type Formula,
+  type MetricQuery,
+  type QueryId,
   type RelativeRange,
   type SpaceAggregation,
   type TagChoices,
@@ -75,34 +86,59 @@ import {
   type TagRef,
   type TagSource,
   type TimeAggregation,
+  type TimeRangeSpec,
   type ValueFormat,
 } from "./metrics-explorer-model.ts";
+import {
+  evaluateFormula,
+  formulaUnit,
+  parseFormula,
+  type FormulaSource,
+  type ParsedFormula,
+} from "./metric-formula.ts";
 import { ExplorerActions } from "./shell.tsx";
+import { Legend, MetricChart, lineColor, type DrawnLine, type PlotFrame } from "./metrics-chart.tsx";
 import { TimeRange } from "./query-bar.tsx";
 import {
   ExplorationVisibility,
   explicitQueryPolicy,
+  useScopedQueries,
   useScopedQuery,
 } from "./queries.ts";
 import "./metrics-explorer.css";
 
 const LIVE_INTERVAL_MS = 30_000;
 const AUTO = "auto";
+/**
+ * Name and tag choices load in the background as soon as they are known to be needed, and stay
+ * cached for a few minutes so pickers open populated.
+ */
+const choicesPolicy = {
+  ...explicitQueryPolicy,
+  refetchOnMount: true,
+  staleTime: 60_000,
+  gcTime: 5 * 60_000,
+} as const;
 
-type Update = (change: (query: ExplorerQuery) => ExplorerQuery) => void;
+type Update = (
+  change: (state: ExplorerState) => ExplorerState,
+  history?: "push" | "replace",
+) => void;
+type QueryChange = (change: (query: MetricQuery) => MetricQuery) => void;
 
 /**
- * The query is state seeded from the URL and mirrored back while this panel is visible. Visited
- * panels stay mounted, and sidebar links carry no search, so returning to Metrics restores it.
+ * The state is seeded from the URL and mirrored back while this panel is visible. Visited panels
+ * stay mounted, and sidebar links carry no search, so returning to Metrics restores it.
  */
-function useExplorerUrl(isVisible: boolean): [ExplorerQuery, Update] {
+function useExplorerUrl(isVisible: boolean): [ExplorerState, Update] {
   const location = useLocation();
   const navigate = useNavigate();
-  const [query, setQuery] = useState(() =>
+  const [state, setState] = useState(() =>
     parseExplorerParams(new URLSearchParams(location.search)),
   );
   const written = useRef<string>(undefined);
-  const wanted = explorerSearch(query);
+  const push = useRef(false);
+  const wanted = explorerSearch(state);
   const search = location.search.replace(/^\?/, "");
   useEffect(() => {
     if (!isVisible) return;
@@ -113,13 +149,18 @@ function useExplorerUrl(isVisible: boolean): [ExplorerQuery, Update] {
     // History navigation or a pasted link replaced the search we wrote: adopt it.
     if (search !== "" && written.current !== undefined && search !== written.current) {
       written.current = search;
-      setQuery(parseExplorerParams(new URLSearchParams(search)));
+      setState(parseExplorerParams(new URLSearchParams(search)));
       return;
     }
     written.current = wanted;
-    void navigate({ search: wanted ? `?${wanted}` : "" }, { replace: true });
+    void navigate({ search: wanted ? `?${wanted}` : "" }, { replace: !push.current });
+    push.current = false;
   }, [isVisible, navigate, search, wanted]);
-  return [query, setQuery];
+  const update: Update = (change, history = "replace") => {
+    if (history === "push") push.current = true;
+    setState(change);
+  };
+  return [state, update];
 }
 
 function usePageVisible() {
@@ -132,6 +173,39 @@ function usePageVisible() {
   return visible;
 }
 
+function rangeKey(range: TimeRangeSpec) {
+  return range.kind === "relative" ? range.key : `${range.startMs}-${range.endMs}`;
+}
+
+/** Keeps a query's last chart on screen, marked as updating, while an edit of it loads. */
+function useRetained(
+  queries: readonly MetricQuery[],
+  results: readonly UseQueryResult<Objects.O11yQueryMetricTimeseriesResponse>[],
+) {
+  const [retained, setRetained] = useState<
+    Partial<Record<QueryId, { metric: string; data: Objects.O11yQueryMetricTimeseriesResponse }>>
+  >({});
+  useEffect(() => {
+    setRetained((previous) => {
+      let next = previous;
+      queries.forEach((query, index) => {
+        const data = results[index]?.data;
+        if (data && previous[query.id]?.data !== data)
+          next = { ...next, [query.id]: { metric: query.metric, data } };
+      });
+      return next;
+    });
+  });
+  return queries.map((query, index) => {
+    const result = results[index];
+    const kept = retained[query.id];
+    return (
+      result?.data ??
+      (result?.isFetching && kept?.metric === query.metric ? kept.data : undefined)
+    );
+  });
+}
+
 export function MetricExplorer({
   sink,
   runtime,
@@ -141,52 +215,141 @@ export function MetricExplorer({
 }) {
   const isVisible = useContext(ExplorationVisibility);
   const pageVisible = usePageVisible();
-  const [query, update] = useExplorerUrl(isVisible);
+  const [state, update] = useExplorerUrl(isVisible);
   const [live, setLive] = useState(false);
-  const isLive = live && query.range.kind === "relative";
-  const queryText = explorerSearch(query);
-
-  const timeseries = useScopedQuery(
-    ["metric-timeseries", sink.id, queryText],
-    (signal) =>
-      runtime.api.queryMetricTimeseries(sink.id, timeseriesRequest(query, Date.now()), {
-        signal,
-      }),
-    query.metric !== "",
-    explicitQueryPolicy,
-    () => (isLive && pageVisible ? LIVE_INTERVAL_MS : false),
-  );
-  const seriesKey = explorerSearch({
-    ...query,
-    groupBy: [],
-    timeAggregation: undefined,
-    spaceAggregation: undefined,
-    intervalSeconds: undefined,
-  });
-  const series = useScopedQuery(
-    ["metric-series", sink.id, seriesKey],
-    (signal) =>
-      runtime.api.searchMetricSeries(sink.id, seriesRequest(query, Date.now()), { signal }),
-    query.metric !== "",
-    explicitQueryPolicy,
-  );
-
-  // Edits change the query key and leave the new entry empty; keep the last chart of the same
-  // metric on screen, marked as updating, until the new one arrives.
-  const [retained, setRetained] = useState<{
-    metric: string;
-    data: Objects.O11yQueryMetricTimeseriesResponse;
-  }>();
+  const isLive = live && state.range.kind === "relative";
+  // Every query graphs the same window: a relative range ends at this anchor, which moves on
+  // query edits, Refresh and Live ticks, never per request.
+  const [anchor, setAnchor] = useState(() => Date.now());
+  const edit: Update = (change, history) => {
+    setAnchor(Date.now());
+    update(change, history);
+  };
   useEffect(() => {
-    if (timeseries.data) setRetained({ metric: query.metric, data: timeseries.data });
-  }, [timeseries.data, query.metric]);
-  const data =
-    timeseries.data ??
-    (timeseries.isFetching && retained?.metric === query.metric ? retained.data : undefined);
+    if (!isLive || !pageVisible || !isVisible) return;
+    const timer = setInterval(() => setAnchor(Date.now()), LIVE_INTERVAL_MS);
+    return () => clearInterval(timer);
+  }, [isLive, pageVisible, isVisible]);
 
-  const tags = useMemo(() => tagChoices(series.data?.tags ?? []), [series.data]);
-  // A window without series returns no definition; the series search may still name one.
-  const shape = data?.definition ?? series.data?.definitions[0];
+  const span = resolveWindow(state.range, anchor);
+  const requestWindow = nanoWindow(span);
+  const explicitInterval =
+    state.intervalSeconds && bucketCount(span, state.intervalSeconds) <= MAX_BUCKETS
+      ? state.intervalSeconds
+      : undefined;
+  const intervalSeconds = explicitInterval ?? autoInterval(span);
+  const hidden = new Set(state.hidden);
+  const formulas = useMemo(
+    () =>
+      state.formulas.map((formula) => ({ formula, parsed: parseFormula(formula.expression) })),
+    [state.formulas],
+  );
+  // Hidden queries still load when a drawn formula uses them.
+  const needed = new Set<string>(state.queries.filter((query) => !hidden.has(query.id)).map((query) => query.id));
+  for (const { formula, parsed } of formulas)
+    if (parsed.ok && !hidden.has(formula.id)) parsed.refs.forEach((id) => needed.add(id));
+
+  const timeseries = useScopedQueries(
+    state.queries.map((query) => ({
+      key: [
+        "metric-timeseries",
+        sink.id,
+        querySearch(query),
+        requestWindow.startTimeUnixNano,
+        requestWindow.endTimeUnixNano,
+        intervalSeconds,
+      ],
+      operation: (signal: AbortSignal) =>
+        runtime.api.queryMetricTimeseries(
+          sink.id,
+          timeseriesRequest(query, requestWindow, intervalSeconds),
+          { signal },
+        ),
+      enabled: query.metric !== "" && needed.has(query.id),
+    })),
+    explicitQueryPolicy,
+  );
+  const series = useScopedQueries(
+    state.queries.map((query) => ({
+      key: ["metric-series", sink.id, querySearch(choicesQuery(query)), rangeKey(state.range)],
+      operation: (signal: AbortSignal) =>
+        runtime.api.searchMetricSeries(
+          sink.id,
+          seriesRequest(query, timeWindow(state.range, Date.now())),
+          { signal },
+        ),
+      enabled: query.metric !== "",
+    })),
+    choicesPolicy,
+  );
+  const names = useScopedQuery(
+    ["metric-names", sink.id, rangeKey(state.range)],
+    (signal) =>
+      runtime.api.discoverMetricNames(
+        sink.id,
+        { ...timeWindow(state.range, Date.now()), limit: 200 },
+        { signal },
+      ),
+    true,
+    choicesPolicy,
+  );
+  const data = useRetained(state.queries, timeseries);
+  const slots = QUERY_IDS.map((id) => {
+    const index = state.queries.findIndex((query) => query.id === id);
+    return index < 0 ? undefined : data[index];
+  });
+  const chart = useMemo(
+    () => buildChart(state, formulas, new Map(state.queries.map((query, index) => [query.id, data[index]]))),
+    // The response slots and the state's text identify everything the chart depends on.
+    [explorerSearch(state), formulas, ...slots],
+  );
+  const [isolated, setIsolated] = useState<string>();
+  const selected = chart.drawn.some((line) => line.id === isolated) ? isolated : undefined;
+
+  const changeQuery = (id: QueryId): QueryChange => (change) =>
+    edit((current) => ({
+      ...current,
+      queries: current.queries.map((query) => (query.id === id ? change(query) : query)),
+    }));
+  const setHidden = (id: string, isHidden: boolean) =>
+    update((current) => ({
+      ...current,
+      hidden: isHidden
+        ? [...current.hidden.filter((item) => item !== id), id]
+        : current.hidden.filter((item) => item !== id),
+    }));
+  const addQuery = () =>
+    edit((current) => {
+      const id = nextQueryId(current.queries);
+      if (!id) return current;
+      // Like Datadog, a new query starts as a copy of the last one, ready to vary one part.
+      const last = current.queries.at(-1);
+      const query = last ? { ...last, id } : emptyQuery(id);
+      return {
+        ...current,
+        queries: [...current.queries, query].sort((a, b) => a.id.localeCompare(b.id)),
+      };
+    });
+  // A new formula starts as the sum of the queries and hides them, so the chart shows its
+  // result on its own axis; the query toggles bring them back.
+  const addFormula = () =>
+    update((current) => {
+      const id = nextFormulaId(current.formulas);
+      if (!id) return current;
+      const ids = current.queries.filter((query) => query.metric !== "").map((query) => query.id);
+      return {
+        ...current,
+        formulas: [...current.formulas, { id, expression: ids.join(" + ") }],
+        hidden: [...new Set([...current.hidden, ...ids])],
+      };
+    });
+  const queryErrors = state.queries.flatMap((query, index) =>
+    timeseries[index]?.isError && needed.has(query.id)
+      ? [{ query, error: timeseries[index].error, retry: () => void timeseries[index].refetch() }]
+      : [],
+  );
+  const hasMetric = state.queries.some((query) => query.metric !== "");
+  const isFetching = timeseries.some((result) => result.isFetching);
 
   return (
     <section className="signal-explorer metrics-pane mx" aria-labelledby="mx-heading">
@@ -195,16 +358,16 @@ export function MetricExplorer({
       </h2>
       <ExplorerActions>
         <RangePicker
-          range={query.range}
-          onChange={(range) => update((current) => ({ ...current, range }))}
+          range={state.range}
+          onChange={(range) => edit((current) => ({ ...current, range }))}
         />
         <Switch
           className="mx-live"
           label="Live"
           checked={isLive}
-          disabled={query.range.kind !== "relative"}
+          disabled={state.range.kind !== "relative"}
           title={
-            query.range.kind === "relative"
+            state.range.kind === "relative"
               ? `Refresh every ${LIVE_INTERVAL_MS / 1000} seconds while this tab is visible`
               : "Live refresh needs a relative time range"
           }
@@ -213,105 +376,656 @@ export function MetricExplorer({
         <IconButton
           label="Refresh"
           icon={<Icon name="refresh" size={16} />}
-          disabled={!query.metric}
+          disabled={!hasMetric}
           onClick={() => {
-            void timeseries.refetch();
+            if (state.range.kind === "relative") setAnchor(Date.now());
+            else for (const result of timeseries) if (result.data || result.isError) void result.refetch();
           }}
         />
       </ExplorerActions>
-      <div className="mx-query" role="group" aria-label="Metric query">
-        <span className="mx-word">Graph</span>
-        <MetricPicker
-          sink={sink}
-          runtime={runtime}
-          query={query}
-          onChange={(metric) =>
-            update((current) => ({
-              ...current,
-              metric,
-              filters: [],
-              groupBy: [],
-              timeAggregation: undefined,
-              spaceAggregation: undefined,
-            }))
-          }
-        />
-        <span className="mx-word">from</span>
-        <FilterList
-          sink={sink}
-          runtime={runtime}
-          query={query}
-          tags={tags}
-          tagsNote={tagsNote(series)}
-          update={update}
-        />
-        <AggregationSelect
-          label="Space aggregation"
-          value={query.spaceAggregation}
-          // The default item names what the server applies without a choice, not the current one.
-          resolved={
-            query.spaceAggregation
-              ? spaceDefault(shape ?? undefined)
-              : (data?.spaceAggregation ?? spaceDefault(shape ?? undefined))
-          }
-          options={["avg", "min", "max", "sum"]}
-          optionLabel={(option) => option}
-          onChange={(spaceAggregation) =>
-            update((current) => ({
-              ...current,
-              spaceAggregation: spaceAggregation as SpaceAggregation | undefined,
-            }))
-          }
-        />
-        <span className="mx-word">by</span>
-        <GroupBy query={query} tags={tags} emptyNote={tagsNote(series)} update={update} />
-        <AggregationSelect
-          label="Time aggregation"
-          value={query.timeAggregation}
-          resolved={
-            query.timeAggregation
-              ? familyDefault(shape ?? undefined)
-              : (data?.timeAggregation ?? familyDefault(shape ?? undefined))
-          }
-          options={timeAggregationsFor(shape ?? undefined)}
-          optionLabel={(option) => timeAggregationLabel(option as TimeAggregation, shape?.family)}
-          onChange={(timeAggregation) =>
-            update((current) => ({
-              ...current,
-              timeAggregation: timeAggregation as TimeAggregation | undefined,
-            }))
-          }
-        />
-        <span className="mx-clause">
-          <span className="mx-word">every</span>
-          <IntervalSelect
-            value={query.intervalSeconds}
-            resolvedNanos={data?.intervalNanos}
-            onChange={(intervalSeconds) => update((current) => ({ ...current, intervalSeconds }))}
+      <div className="mx-queries">
+        {state.queries.map((query, index) => (
+          <QueryRow
+            key={query.id}
+            sink={sink}
+            runtime={runtime}
+            query={query}
+            range={state.range}
+            names={names}
+            series={series[index]}
+            data={data[index]}
+            isHidden={hidden.has(query.id)}
+            canRemove={state.queries.length > 1}
+            onHiddenChange={(isHidden) => setHidden(query.id, isHidden)}
+            onRemove={() =>
+              edit((current) => ({
+                ...current,
+                queries: current.queries.filter((item) => item.id !== query.id),
+                hidden: current.hidden.filter((item) => item !== query.id),
+              }))
+            }
+            change={changeQuery(query.id)}
           />
-        </span>
+        ))}
+        {formulas.map(({ formula, parsed }, index) => (
+          <FormulaRow
+            key={formula.id}
+            index={index + 1}
+            formula={formula}
+            parsed={parsed}
+            error={chart.formulaErrors.get(formula.id)}
+            isHidden={hidden.has(formula.id)}
+            onHiddenChange={(isHidden) => setHidden(formula.id, isHidden)}
+            onChange={(expression) =>
+              update((current) => ({
+                ...current,
+                formulas: current.formulas.map((item) =>
+                  item.id === formula.id ? { ...item, expression } : item,
+                ),
+              }))
+            }
+            onRemove={() =>
+              update((current) => ({
+                ...current,
+                formulas: current.formulas.filter((item) => item.id !== formula.id),
+                hidden: current.hidden.filter((item) => item !== formula.id),
+              }))
+            }
+          />
+        ))}
+        <div className="mx-query-actions">
+          <Button variant="ghost" onClick={addQuery} disabled={!nextQueryId(state.queries)}>
+            <Icon name="plus" size={14} /> Add query
+          </Button>
+          <Button variant="ghost" onClick={addFormula} disabled={!nextFormulaId(state.formulas)}>
+            <Icon name="plus" size={14} /> Add formula
+          </Button>
+          <span className="mx-clause">
+            <span className="mx-word">every</span>
+            <IntervalSelect
+              value={explicitInterval}
+              autoSeconds={autoInterval(span)}
+              fits={(seconds) => bucketCount(span, seconds) <= MAX_BUCKETS}
+              onChange={(next) => edit((current) => ({ ...current, intervalSeconds: next }))}
+            />
+          </span>
+        </div>
       </div>
       <div className="mx-results" role="region" aria-label="Metric chart" tabIndex={0}>
-        {!query.metric ? (
+        {queryErrors.map(({ query, error, retry }) => (
+          <QueryError
+            key={query.id}
+            query={state.queries.length > 1 ? query.id : undefined}
+            error={error}
+            onRetry={retry}
+          />
+        ))}
+        {!hasMetric ? (
           <EmptyState
             title="Choose a metric to graph"
             description="Pick a metric name, then narrow it with tag filters and split it with group by. Choices come from the series seen in the selected time range."
           />
-        ) : timeseries.isError ? (
-          <QueryError error={timeseries.error} onRetry={() => void timeseries.refetch()} />
-        ) : !data ? (
-          <EmptyState title="Loading metric…" loading compact />
+        ) : !chart.frame ? (
+          queryErrors.length ? null : <EmptyState title="Loading metric…" loading compact />
         ) : (
-          <ChartResult
-            metric={query.metric}
-            data={data}
-            updating={timeseries.isFetching}
-            series={series.data}
-            hasFilters={query.filters.length > 0}
-          />
+          <div className="mx-result" data-updating={isFetching || undefined}>
+            <div className="log-toolbar mx-summary">
+              <strong role="status">
+                {chart.hasDefinition
+                  ? `${chart.drawn.length.toLocaleString()} ${chart.drawn.length === 1 ? "line" : "lines"} from ${chart.matchedSeries.toLocaleString()} series`
+                  : "No series in this range"}
+                {isFetching ? " · Updating…" : ""}
+              </strong>
+              <span>every {intervalText(chart.frame.intervalSeconds)}</span>
+              {chart.total > chart.drawn.length ? (
+                <span className="log-result-limit">
+                  Showing {chart.drawn.length} of {chart.total.toLocaleString()} lines, the
+                  highest averages of each query. Filter, group by fewer tags or hide a query to
+                  see the rest.
+                </span>
+              ) : null}
+              {state.queries.map((query, index) => {
+                const definitions = series[index]?.data?.definitions ?? [];
+                const definition = data[index]?.definition;
+                return definitions.length > 1 && definition && !hidden.has(query.id) ? (
+                  <span key={query.id} className="log-result-limit">
+                    Query {query.id}: {query.metric} has {definitions.length} definitions in this
+                    range; the chart uses {definition.unit || "no unit"} ({definition.family}).
+                  </span>
+                ) : null;
+              })}
+            </div>
+            {chart.drawn.every((line) => line.avg === null) ? (
+              <NoData hasFilters={state.queries.some((query) => query.filters.length > 0)} />
+            ) : (
+              <>
+                <MetricChart
+                  label={`${[...new Set(chart.drawn.map((line) => state.queries.find((query) => query.id === line.source)?.metric ?? line.source))].join(", ")} over time`}
+                  frame={chart.frame}
+                  lines={selected ? chart.drawn.filter((line) => line.id === selected) : chart.drawn}
+                  onZoom={(range) => {
+                    setLive(false);
+                    edit((current) => ({ ...current, range }), "push");
+                  }}
+                />
+                <Legend
+                  lines={chart.drawn}
+                  isolated={selected}
+                  onIsolate={(id) => setIsolated((current) => (current === id ? undefined : id))}
+                />
+              </>
+            )}
+          </div>
         )}
       </div>
     </section>
+  );
+}
+
+/** The query as its tag choices see it: grouping and aggregations do not change them. */
+function choicesQuery(query: MetricQuery): MetricQuery {
+  return { ...query, groupBy: [], timeAggregation: undefined, spaceAggregation: undefined };
+}
+
+const PLAIN_NUMBER = valueFormat("1", "gauge", "avg");
+
+interface ChartModel {
+  frame?: PlotFrame;
+  drawn: DrawnLine[];
+  total: number;
+  matchedSeries: number;
+  /** Whether any drawn query found its metric in the window. */
+  hasDefinition: boolean;
+  formulaErrors: Map<string, string>;
+}
+
+/**
+ * The lines to draw: each visible query's and formula's lines, highest average first, taking
+ * lines from every row in turn so one wide query cannot crowd the others out of the cap.
+ */
+function buildChart(
+  state: ExplorerState,
+  formulas: readonly { formula: Formula; parsed: ParsedFormula }[],
+  data: ReadonlyMap<QueryId, Objects.O11yQueryMetricTimeseriesResponse | undefined>,
+): ChartModel {
+  const hidden = new Set(state.hidden);
+  const first = state.queries.map((query) => data.get(query.id)).find((item) => item);
+  const frame: PlotFrame | undefined = first && {
+    startMs: Number(BigInt(first.startTimeUnixNano) / 1_000_000n),
+    intervalSeconds: Number(BigInt(first.intervalNanos)) / 1e9,
+    bucketCount: first.bucketCount,
+  };
+  const formulaErrors = new Map<string, string>();
+  if (!frame)
+    return { drawn: [], total: 0, matchedSeries: 0, hasDefinition: false, formulaErrors };
+  const sameFrame = (response: Objects.O11yQueryMetricTimeseriesResponse) =>
+    response.startTimeUnixNano === first!.startTimeUnixNano &&
+    response.intervalNanos === first!.intervalNanos &&
+    response.bucketCount === first!.bucketCount;
+
+  const sources = new Map<string, FormulaSource & { lines: ChartLine[]; format: ValueFormat }>();
+  // Series count toward the chart when their query is drawn or feeds a drawn formula.
+  const drawnSources = new Set<string>(
+    state.queries.filter((query) => !hidden.has(query.id)).map((query) => query.id),
+  );
+  for (const { formula, parsed } of formulas)
+    if (parsed.ok && !hidden.has(formula.id)) parsed.refs.forEach((id) => drawnSources.add(id));
+  let matchedSeries = 0;
+  let hasDefinition = false;
+  for (const query of state.queries) {
+    const response = data.get(query.id);
+    if (!response || !sameFrame(response)) continue;
+    const { definition, timeAggregation } = response;
+    const lines = definition && timeAggregation ? responseLines(response, query.metric, query.id) : [];
+    const format =
+      definition && timeAggregation
+        ? valueFormat(definition.unit, definition.family, timeAggregation)
+        : PLAIN_NUMBER;
+    sources.set(query.id, { lines, format, groupBy: query.groupBy.map(tagId) });
+    if (drawnSources.has(query.id)) {
+      matchedSeries += response.matchedSeries;
+      hasDefinition ||= definition != null;
+    }
+  }
+
+  const rows: { source: string; lines: ChartLine[]; format: ValueFormat }[] = [];
+  for (const query of state.queries) {
+    const source = sources.get(query.id);
+    if (source && !hidden.has(query.id)) rows.push({ source: query.id, ...source });
+  }
+  for (const { formula, parsed } of formulas) {
+    if (formula.expression.trim() === "") continue;
+    if (!parsed.ok) {
+      formulaErrors.set(formula.id, parsed.error);
+      continue;
+    }
+    const unknown = parsed.refs.filter((id) => !state.queries.some((query) => query.id === id));
+    if (unknown.length) {
+      formulaErrors.set(formula.id, `No query ${unknown.join(", ")}`);
+      continue;
+    }
+    if (hidden.has(formula.id) || parsed.refs.some((id) => !sources.has(id))) continue;
+    const result = evaluateFormula(parsed.expr, parsed.refs, sources, frame.bucketCount);
+    if ("error" in result) {
+      formulaErrors.set(formula.id, result.error);
+      continue;
+    }
+    const formats = parsed.refs.map((id) => sources.get(id)!.format);
+    const format =
+      formulaUnit(parsed.expr) === "unit" &&
+      formats.every((item) => item.label === formats[0].label)
+        ? formats[0]
+        : PLAIN_NUMBER;
+    const expression = formula.expression.trim();
+    rows.push({
+      source: expression,
+      format,
+      lines: result.lines
+        .map((line) => ({
+          id: `${formula.id}:${groupKey(line.group)}`,
+          name: groupLabel(line.group, expression),
+          group: line.group,
+          seriesCount: 0,
+          values: line.values,
+          ...lineStats(line.values),
+        }))
+        .sort((a, b) => (b.avg ?? -Infinity) - (a.avg ?? -Infinity)),
+    });
+  }
+
+  const taken = rows.map(() => 0);
+  let count = 0;
+  for (let rank = 0; count < MAX_LINES && rows.some((row) => rank < row.lines.length); rank++)
+    rows.forEach((row, index) => {
+      if (count < MAX_LINES && rank < row.lines.length) {
+        taken[index]++;
+        count++;
+      }
+    });
+  const drawn: DrawnLine[] = [];
+  rows.forEach((row, index) => {
+    for (const line of row.lines.slice(0, taken[index]))
+      drawn.push({ ...line, source: row.source, format: row.format, color: lineColor(drawn.length) });
+  });
+  return {
+    frame,
+    drawn,
+    total: rows.reduce((sum, row) => sum + row.lines.length, 0),
+    matchedSeries,
+    hasDefinition: hasDefinition || rows.some((row) => !state.queries.some((query) => query.id === row.source)),
+    formulaErrors,
+  };
+}
+
+function QueryRow({
+  sink,
+  runtime,
+  query,
+  range,
+  names,
+  series,
+  data,
+  isHidden,
+  canRemove,
+  onHiddenChange,
+  onRemove,
+  change,
+}: {
+  sink: Objects.O11ySink;
+  runtime: BrowserRuntime;
+  query: MetricQuery;
+  range: TimeRangeSpec;
+  names: UseQueryResult<Objects.O11yDiscoverMetricNamesResponse>;
+  series?: UseQueryResult<Objects.O11ySearchMetricSeriesResponse>;
+  data?: Objects.O11yQueryMetricTimeseriesResponse;
+  isHidden: boolean;
+  canRemove: boolean;
+  onHiddenChange: (isHidden: boolean) => void;
+  onRemove: () => void;
+  change: QueryChange;
+}) {
+  const tags = useMemo(() => tagChoices(series?.data?.tags ?? []), [series?.data]);
+  // A window without series returns no definition; the series search may still name one.
+  const shape = data?.definition ?? series?.data?.definitions[0];
+  const note = tagsNote(series ?? { isFetching: false, isError: false, error: undefined });
+  return (
+    <div className="mx-query" role="group" aria-label={`Query ${query.id}`} data-hidden={isHidden || undefined}>
+      <Toggle
+        className="mx-letter"
+        aria-label={`Show query ${query.id}`}
+        pressed={!isHidden}
+        onPressedChange={(pressed) => onHiddenChange(!pressed)}
+      >
+        {query.id}
+      </Toggle>
+      <MetricPicker
+        names={names}
+        query={query}
+        onChange={(metric) =>
+          change((current) => ({ ...emptyQuery(current.id), metric }))
+        }
+      />
+      <span className="mx-word">from</span>
+      <FilterList
+        sink={sink}
+        runtime={runtime}
+        query={query}
+        range={range}
+        tags={tags}
+        tagsNote={note}
+        change={change}
+      />
+      <AggregationSelect
+        label="Space aggregation"
+        value={query.spaceAggregation}
+        // The default item names what the server applies without a choice, not the current one.
+        resolved={
+          query.spaceAggregation
+            ? spaceDefault(shape ?? undefined)
+            : (data?.spaceAggregation ?? spaceDefault(shape ?? undefined))
+        }
+        options={["avg", "min", "max", "sum"]}
+        optionLabel={(option) => option}
+        onChange={(spaceAggregation) =>
+          change((current) => ({
+            ...current,
+            spaceAggregation: spaceAggregation as SpaceAggregation | undefined,
+          }))
+        }
+      />
+      <span className="mx-word">by</span>
+      <GroupBy query={query} tags={tags} emptyNote={note} change={change} />
+      <AggregationSelect
+        label="Time aggregation"
+        value={query.timeAggregation}
+        resolved={
+          query.timeAggregation
+            ? familyDefault(shape ?? undefined)
+            : (data?.timeAggregation ?? familyDefault(shape ?? undefined))
+        }
+        options={timeAggregationsFor(shape ?? undefined)}
+        optionLabel={(option) => timeAggregationLabel(option as TimeAggregation, shape?.family)}
+        onChange={(timeAggregation) =>
+          change((current) => ({
+            ...current,
+            timeAggregation: timeAggregation as TimeAggregation | undefined,
+          }))
+        }
+      />
+      {canRemove ? (
+        <IconButton
+          className="mx-row-remove"
+          label={`Remove query ${query.id}`}
+          icon={<Icon name="close" size={14} />}
+          onClick={onRemove}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+function FormulaRow({
+  index,
+  formula,
+  parsed,
+  error,
+  isHidden,
+  onHiddenChange,
+  onChange,
+  onRemove,
+}: {
+  index: number;
+  formula: Formula;
+  parsed: ParsedFormula;
+  error?: string;
+  isHidden: boolean;
+  onHiddenChange: (isHidden: boolean) => void;
+  onChange: (expression: string) => void;
+  onRemove: () => void;
+}) {
+  const [draft, setDraft] = useState(formula.expression);
+  const [editing, setEditing] = useState(formula.expression === "");
+  const text = editing ? draft : formula.expression;
+  const commit = () => {
+    setEditing(false);
+    if (draft !== formula.expression) onChange(draft);
+  };
+  const shown = error ?? (!parsed.ok && formula.expression.trim() !== "" ? parsed.error : undefined);
+  return (
+    <div
+      className="mx-query mx-formula"
+      role="group"
+      aria-label={`Formula ${index}`}
+      data-hidden={isHidden || undefined}
+    >
+      <Toggle
+        className="mx-letter"
+        aria-label={`Show formula ${index}`}
+        pressed={!isHidden}
+        onPressedChange={(pressed) => onHiddenChange(!pressed)}
+      >
+        ƒ
+      </Toggle>
+      <TextField
+        mono
+        className="mx-formula-input"
+        aria-label={`Formula ${index} expression`}
+        aria-invalid={shown ? true : undefined}
+        placeholder="a / b * 100"
+        spellCheck={false}
+        autoFocus={formula.expression === ""}
+        value={text}
+        onFocus={() => {
+          setDraft(formula.expression);
+          setEditing(true);
+        }}
+        onChange={(event) => setDraft(event.target.value)}
+        onBlur={commit}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") commit();
+          if (event.key === "Escape") {
+            setDraft(formula.expression);
+            setEditing(false);
+          }
+        }}
+      />
+      {shown ? <span className="mx-form-error">{shown}</span> : null}
+      <IconButton
+        className="mx-row-remove"
+        label={`Remove formula ${index}`}
+        icon={<Icon name="close" size={14} />}
+        onClick={onRemove}
+      />
+    </div>
+  );
+}
+
+function FilterList({
+  sink,
+  runtime,
+  query,
+  range,
+  tags,
+  tagsNote,
+  change,
+}: {
+  sink: Objects.O11ySink;
+  runtime: BrowserRuntime;
+  query: MetricQuery;
+  range: TimeRangeSpec;
+  tags: TagChoices[];
+  tagsNote: string;
+  change: QueryChange;
+}) {
+  const replace = (index: number, filter?: TagFilter) =>
+    change((current) => ({
+      ...current,
+      filters: filter
+        ? current.filters.map((item, at) => (at === index ? filter : item))
+        : current.filters.filter((_, at) => at !== index),
+    }));
+  return (
+    <span className="mx-chips">
+      {query.filters.length === 0 ? <span className="mx-word mx-muted">everywhere</span> : null}
+      {query.filters.map((filter, index) => (
+        <FilterChip
+          key={encodeFilter(filter)}
+          sink={sink}
+          runtime={runtime}
+          query={query}
+          range={range}
+          filter={filter}
+          index={index}
+          onChange={(next) => replace(index, next)}
+        />
+      ))}
+      <FilterPopover
+        title="Add a tag filter"
+        trigger={
+          <button
+            type="button"
+            className="mx-add"
+            aria-label="Add tag filter"
+            disabled={!query.metric || query.filters.length >= MAX_FILTERS}
+            title={
+              query.filters.length >= MAX_FILTERS
+                ? `A query takes at most ${MAX_FILTERS} filters`
+                : undefined
+            }
+          >
+            <Icon name="plus" size={14} />
+          </button>
+        }
+        tags={tags}
+        emptyNote={tagsNote}
+        onApply={(filter) =>
+          change((current) =>
+            current.filters.some((item) => encodeFilter(item) === encodeFilter(filter))
+              ? current
+              : { ...current, filters: [...current.filters, filter] },
+          )
+        }
+      />
+    </span>
+  );
+}
+
+function FilterChip({
+  sink,
+  runtime,
+  query,
+  range,
+  filter,
+  index,
+  onChange,
+}: {
+  sink: Objects.O11ySink;
+  runtime: BrowserRuntime;
+  query: MetricQuery;
+  range: TimeRangeSpec;
+  filter: TagFilter;
+  index: number;
+  onChange: (filter?: TagFilter) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  // Values for this tag without this chip's own filter, so another value can be added.
+  const others = { ...query, filters: query.filters.filter((_, at) => at !== index) };
+  const values = useScopedQuery(
+    ["metric-series", sink.id, querySearch(choicesQuery(others)), rangeKey(range)],
+    (signal) =>
+      runtime.api.searchMetricSeries(sink.id, seriesRequest(others, timeWindow(range, Date.now())), {
+        signal,
+      }),
+    query.metric !== "",
+    choicesPolicy,
+  );
+  const text = filterText(filter);
+  return (
+    <span className="query-token mx-filter" data-source={filter.source} data-negate={filter.negate || undefined}>
+      <FilterPopover
+        title="Edit tag filter"
+        open={open}
+        onOpenChange={setOpen}
+        initial={filter}
+        trigger={
+          <button
+            type="button"
+            className="query-token-label"
+            aria-label={`Edit filter ${text}`}
+            title={`${sourceLabel(filter.source)} ${filter.key}`}
+          >
+            <span className="query-token-key">
+              {filter.negate ? "!" : ""}
+              {filter.key}
+            </span>
+            :<b>{filter.values.join(", ")}</b>
+          </button>
+        }
+        tags={tagChoices(values.data?.tags ?? [])}
+        emptyNote={tagsNote(values)}
+        onApply={onChange}
+      />
+      <button
+        type="button"
+        className="query-token-remove"
+        aria-label={`Remove filter ${text}`}
+        onClick={() => onChange(undefined)}
+      >
+        <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+          <path d="M4.5 4.5l7 7m0-7l-7 7" />
+        </svg>
+      </button>
+    </span>
+  );
+}
+
+function intervalText(seconds: number) {
+  return (
+    INTERVALS.find((item) => item.seconds === seconds)?.label ??
+    (seconds % 86400 === 0
+      ? `${seconds / 86400}d`
+      : seconds % 3600 === 0
+        ? `${seconds / 3600}h`
+        : seconds % 60 === 0
+          ? `${seconds / 60}m`
+          : `${seconds}s`)
+  );
+}
+
+function IntervalSelect({
+  value,
+  autoSeconds,
+  fits,
+  onChange,
+}: {
+  value?: number;
+  autoSeconds: number;
+  fits: (seconds: number) => boolean;
+  onChange: (seconds?: number) => void;
+}) {
+  const auto = `auto (${intervalText(autoSeconds)})`;
+  return (
+    <Select.Root
+      value={value ? String(value) : AUTO}
+      onValueChange={(next) => onChange(next === AUTO ? undefined : Number(next))}
+    >
+      <Select.Trigger aria-label="Interval" className="mx-select" />
+      <Select.Content>
+        <Select.Item value={AUTO} textValue={auto}>
+          {auto}
+        </Select.Item>
+        {INTERVALS.map((item) => (
+          <Select.Item
+            key={item.seconds}
+            value={String(item.seconds)}
+            disabled={!fits(item.seconds)}
+            hint={fits(item.seconds) ? undefined : "too many buckets"}
+          >
+            {item.label}
+          </Select.Item>
+        ))}
+      </Select.Content>
+    </Select.Root>
   );
 }
 
@@ -321,11 +1035,19 @@ function tagsNote(result: { isFetching: boolean; isError: boolean; error: unknow
   return "No tag keys in this time range.";
 }
 
-function QueryError({ error, onRetry }: { error: unknown; onRetry: () => void }) {
+function QueryError({
+  query,
+  error,
+  onRetry,
+}: {
+  query?: QueryId;
+  error: unknown;
+  onRetry: () => void;
+}) {
   const { title, guidance } = explorerError(error);
   return (
     <div className="trace-pane-status">
-      <Callout tone="error" title={title}>
+      <Callout tone="error" title={query ? `Query ${query}: ${title}` : title}>
         <p>{guidance}</p>
         <Button onClick={onRetry}>Retry</Button>
       </Callout>
@@ -333,7 +1055,7 @@ function QueryError({ error, onRetry }: { error: unknown; onRetry: () => void })
   );
 }
 
-function rangeLabel(range: ExplorerQuery["range"]): string {
+function rangeLabel(range: TimeRangeSpec): string {
   if (range.kind === "relative")
     return RELATIVE_RANGES.find((item) => item.key === range.key)!.label;
   const format = (ms: number) => new Date(ms).toISOString().slice(0, 16).replace("T", " ");
@@ -348,8 +1070,8 @@ function RangePicker({
   range,
   onChange,
 }: {
-  range: ExplorerQuery["range"];
-  onChange: (range: ExplorerQuery["range"]) => void;
+  range: TimeRangeSpec;
+  onChange: (range: TimeRangeSpec) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState({ start: "", end: "" });
@@ -438,28 +1160,14 @@ function RangePicker({
 }
 
 function MetricPicker({
-  sink,
-  runtime,
+  names,
   query,
   onChange,
 }: {
-  sink: Objects.O11ySink;
-  runtime: BrowserRuntime;
-  query: ExplorerQuery;
+  names: UseQueryResult<Objects.O11yDiscoverMetricNamesResponse>;
+  query: MetricQuery;
   onChange: (metric: string) => void;
 }) {
-  const [opened, setOpened] = useState(false);
-  const names = useScopedQuery(
-    ["metric-names", sink.id, explorerSearch({ ...DEFAULT_QUERY, range: query.range })],
-    (signal) =>
-      runtime.api.discoverMetricNames(
-        sink.id,
-        { ...timeWindow(query.range, Date.now()), limit: 200 },
-        { signal },
-      ),
-    opened,
-    explicitQueryPolicy,
-  );
   const definitions = useMemo(() => {
     const byName = new Map<string, Objects.O11yMetricNameDescriptor[]>();
     for (const definition of names.data?.definitions ?? [])
@@ -472,8 +1180,9 @@ function MetricPicker({
       itemToLabel={(value) => String(value)}
       allowCustomValue
       autoHighlight
+      status={names.isError ? "error" : names.isPending ? "loading" : "idle"}
       onOpenChange={(open) => {
-        if (open) setOpened(true);
+        if (open && names.isStale && !names.isFetching) void names.refetch();
       }}
       onValueChange={(value) => {
         if (typeof value === "string" && value && value !== query.metric) onChange(value);
@@ -487,11 +1196,15 @@ function MetricPicker({
       </div>
       <ComboboxContent className="sp-popover mx-listbox">
         <ComboboxEmpty>
-          {names.isFetching
-            ? "Loading metric names…"
-            : names.isError
-              ? "Metric names could not load. Type an exact name and press Enter."
-              : "No metric matches. Press Enter to graph the exact name typed."}
+          {(state) =>
+            state.loading
+              ? "Loading metric names…"
+              : names.isError
+                ? "Metric names could not load. Type an exact name and press Enter."
+                : state.empty
+                  ? "No metric matches. Press Enter to graph the exact name typed."
+                  : null
+          }
         </ComboboxEmpty>
         <ComboboxList>
           {definitions.map(([name, variants]) => (
@@ -524,138 +1237,6 @@ function sourceLabel(source: TagSource) {
 
 function filterText(filter: TagFilter) {
   return `${filter.negate ? "!" : ""}${filter.key}:${filter.values.join(", ")}`;
-}
-
-function FilterList({
-  sink,
-  runtime,
-  query,
-  tags,
-  tagsNote,
-  update,
-}: {
-  sink: Objects.O11ySink;
-  runtime: BrowserRuntime;
-  query: ExplorerQuery;
-  tags: TagChoices[];
-  tagsNote: string;
-  update: Update;
-}) {
-  const replace = (index: number, filter?: TagFilter) =>
-    update((current) => ({
-      ...current,
-      filters: filter
-        ? current.filters.map((item, at) => (at === index ? filter : item))
-        : current.filters.filter((_, at) => at !== index),
-    }));
-  return (
-    <span className="mx-chips">
-      {query.filters.length === 0 ? <span className="mx-word mx-muted">everywhere</span> : null}
-      {query.filters.map((filter, index) => (
-        <FilterChip
-          key={encodeFilter(filter)}
-          sink={sink}
-          runtime={runtime}
-          query={query}
-          filter={filter}
-          index={index}
-          onChange={(next) => replace(index, next)}
-        />
-      ))}
-      <FilterPopover
-        title="Add a tag filter"
-        trigger={
-          <button
-            type="button"
-            className="mx-add"
-            aria-label="Add tag filter"
-            disabled={!query.metric || query.filters.length >= MAX_FILTERS}
-            title={
-              query.filters.length >= MAX_FILTERS
-                ? `A query takes at most ${MAX_FILTERS} filters`
-                : undefined
-            }
-          >
-            <Icon name="plus" size={14} />
-          </button>
-        }
-        tags={tags}
-        emptyNote={tagsNote}
-        onApply={(filter) =>
-          update((current) =>
-            current.filters.some((item) => encodeFilter(item) === encodeFilter(filter))
-              ? current
-              : { ...current, filters: [...current.filters, filter] },
-          )
-        }
-      />
-    </span>
-  );
-}
-
-function FilterChip({
-  sink,
-  runtime,
-  query,
-  filter,
-  index,
-  onChange,
-}: {
-  sink: Objects.O11ySink;
-  runtime: BrowserRuntime;
-  query: ExplorerQuery;
-  filter: TagFilter;
-  index: number;
-  onChange: (filter?: TagFilter) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  // Values for this tag without this chip's own filter, so another value can be added.
-  const others = { ...query, filters: query.filters.filter((_, at) => at !== index) };
-  const values = useScopedQuery(
-    ["metric-series", sink.id, explorerSearch({ ...others, groupBy: [], timeAggregation: undefined, spaceAggregation: undefined, intervalSeconds: undefined })],
-    (signal) =>
-      runtime.api.searchMetricSeries(sink.id, seriesRequest(others, Date.now()), { signal }),
-    open,
-    explicitQueryPolicy,
-  );
-  const text = filterText(filter);
-  return (
-    <span className="query-token mx-filter" data-source={filter.source} data-negate={filter.negate || undefined}>
-      <FilterPopover
-        title="Edit tag filter"
-        open={open}
-        onOpenChange={setOpen}
-        initial={filter}
-        trigger={
-          <button
-            type="button"
-            className="query-token-label"
-            aria-label={`Edit filter ${text}`}
-            title={`${sourceLabel(filter.source)} ${filter.key}`}
-          >
-            <span className="query-token-key">
-              {filter.negate ? "!" : ""}
-              {filter.key}
-            </span>
-            :<b>{filter.values.join(", ")}</b>
-          </button>
-        }
-        tags={tagChoices(values.data?.tags ?? [])}
-        emptyNote={tagsNote(values)}
-        onApply={onChange}
-      />
-      <button
-        type="button"
-        className="query-token-remove"
-        aria-label={`Remove filter ${text}`}
-        onClick={() => onChange(undefined)}
-      >
-        <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-          <path d="M4.5 4.5l7 7m0-7l-7 7" />
-        </svg>
-      </button>
-    </span>
-  );
 }
 
 function FilterPopover({
@@ -829,15 +1410,15 @@ function GroupBy({
   query,
   tags,
   emptyNote,
-  update,
+  change,
 }: {
-  query: ExplorerQuery;
+  query: MetricQuery;
   tags: TagChoices[];
   emptyNote: string;
-  update: Update;
+  change: QueryChange;
 }) {
   const toggle = (tag: TagRef, checked: boolean) =>
-    update((current) => ({
+    change((current) => ({
       ...current,
       groupBy: checked
         ? [...current.groupBy.filter((item) => !sameTag(item, tag)), tag]
@@ -938,60 +1519,6 @@ function AggregationSelect({
   );
 }
 
-function intervalText(nanos: string) {
-  const seconds = Number(BigInt(nanos) / 1_000_000_000n);
-  return (
-    INTERVALS.find((item) => item.seconds === seconds)?.label ??
-    (seconds % 3600 === 0
-      ? `${seconds / 3600}h`
-      : seconds % 60 === 0
-        ? `${seconds / 60}m`
-        : `${seconds}s`)
-  );
-}
-
-function IntervalSelect({
-  value,
-  resolvedNanos,
-  onChange,
-}: {
-  value?: number;
-  resolvedNanos?: string;
-  onChange: (seconds?: number) => void;
-}) {
-  const auto = resolvedNanos && !value ? `auto (${intervalText(resolvedNanos)})` : "auto";
-  return (
-    <Select.Root
-      value={value ? String(value) : AUTO}
-      onValueChange={(next) => onChange(next === AUTO ? undefined : Number(next))}
-    >
-      <Select.Trigger aria-label="Interval" className="mx-select" />
-      <Select.Content>
-        <Select.Item value={AUTO} textValue={auto}>
-          {auto}
-        </Select.Item>
-        {INTERVALS.map((item) => (
-          <Select.Item key={item.seconds} value={String(item.seconds)}>
-            {item.label}
-          </Select.Item>
-        ))}
-      </Select.Content>
-    </Select.Root>
-  );
-}
-
-function lineColor(index: number) {
-  return seriesColor(index % SERIES_HUES);
-}
-
-interface ChartResultProps {
-  metric: string;
-  data: Objects.O11yQueryMetricTimeseriesResponse;
-  updating: boolean;
-  series?: Objects.O11ySearchMetricSeriesResponse;
-  hasFilters: boolean;
-}
-
 function NoData({ hasFilters }: { hasFilters: boolean }) {
   return (
     <EmptyState
@@ -1003,322 +1530,6 @@ function NoData({ hasFilters }: { hasFilters: boolean }) {
           : "The metric has no points in this time range. Widen the time range or check the Collector's metrics pipeline."
       }
     />
-  );
-}
-
-/** A window without series has no definition or aggregations; it is an empty result. */
-function ChartResult(props: ChartResultProps) {
-  const { data, updating, hasFilters } = props;
-  const { definition, timeAggregation, spaceAggregation } = data;
-  if (!definition || !timeAggregation || !spaceAggregation)
-    return (
-      <div className="mx-result" data-updating={updating || undefined}>
-        <div className="log-toolbar mx-summary">
-          <strong role="status">
-            No series in this range{updating ? " · Updating…" : ""}
-          </strong>
-        </div>
-        <NoData hasFilters={hasFilters} />
-      </div>
-    );
-  return (
-    <ChartBody
-      {...props}
-      definition={definition}
-      timeAggregation={timeAggregation}
-      spaceAggregation={spaceAggregation}
-    />
-  );
-}
-
-function ChartBody({
-  metric,
-  data,
-  updating,
-  series,
-  hasFilters,
-  definition,
-  timeAggregation,
-  spaceAggregation,
-}: ChartResultProps & {
-  definition: Objects.O11yMetricNameDescriptor;
-  timeAggregation: string;
-  spaceAggregation: string;
-}) {
-  const { lines, total } = useMemo(() => chartLines(data, metric), [data, metric]);
-  const format = useMemo(
-    () => valueFormat(definition.unit, definition.family, timeAggregation),
-    [definition, timeAggregation],
-  );
-  const [isolated, setIsolated] = useState<string>();
-  const selected = lines.some((line) => line.id === isolated) ? isolated : undefined;
-  const definitions = series?.definitions.length ?? 1;
-  return (
-    <div className="mx-result" data-updating={updating || undefined}>
-      <div className="log-toolbar mx-summary">
-        <strong role="status">
-          {data.series.length.toLocaleString()} {data.series.length === 1 ? "line" : "lines"} from{" "}
-          {data.matchedSeries.toLocaleString()} series
-          {updating ? " · Updating…" : ""}
-        </strong>
-        <span>
-          {definition.metricName} · {definition.family}
-          {definition.unit ? ` · ${definition.unit}` : ""} ·{" "}
-          {timeAggregationLabel(timeAggregation as TimeAggregation, definition.family) ??
-            timeAggregation}
-          , {spaceAggregation} across series · every {intervalText(data.intervalNanos)}
-        </span>
-        {total > lines.length ? (
-          <span className="log-result-limit">
-            Showing the top {lines.length} of {total.toLocaleString()} lines by average. Filter or
-            group by fewer tags to see the rest.
-          </span>
-        ) : null}
-        {definitions > 1 ? (
-          <span className="log-result-limit">
-            This metric has {definitions} definitions in this range; the chart uses{" "}
-            {definition.unit || "no unit"} ({definition.family}).
-          </span>
-        ) : null}
-      </div>
-      {lines.length === 0 || lines.every((line) => line.avg === null) ? (
-        <NoData hasFilters={hasFilters} />
-      ) : (
-        <>
-          <MetricChart
-            metric={metric}
-            data={data}
-            lines={lines}
-            format={format}
-            selected={selected}
-            onSelect={(id) => setIsolated((current) => (current === id ? undefined : id))}
-          />
-          <Legend
-            lines={lines}
-            format={format}
-            selected={selected}
-            onSelect={(id) => setIsolated((current) => (current === id ? undefined : id))}
-          />
-        </>
-      )}
-    </div>
-  );
-}
-
-const TOOLTIP_ROWS = 10;
-
-function MetricChart({
-  metric,
-  data,
-  lines,
-  format,
-  selected,
-  onSelect,
-}: {
-  metric: string;
-  data: Objects.O11yQueryMetricTimeseriesResponse;
-  lines: ChartLine[];
-  format: ValueFormat;
-  selected?: string;
-  onSelect: (id: string) => void;
-}) {
-  const intervalSeconds = Number(BigInt(data.intervalNanos)) / 1e9;
-  const startMs = Number(BigInt(data.startTimeUnixNano) / 1_000_000n);
-  const intervalMs = intervalSeconds * 1000;
-  const lastX = Math.max(data.bucketCount - 1, 1) * intervalSeconds;
-  const [hover, setHover] = useState<number | null>(null);
-  const x = useMemo(
-    () => ({ length: data.bucketCount, get: (index: number) => index * intervalSeconds }),
-    [data.bucketCount, intervalSeconds],
-  );
-  const plotted: PlotSeries[] = useMemo(
-    () =>
-      lines.map((line, index) => ({
-        id: line.id,
-        name: line.name,
-        color: lineColor(index),
-        x,
-        y: { length: line.values.length, get: (row: number) => line.values[row] },
-      })),
-    [lines, x],
-  );
-  const extent = useMemo(() => {
-    let min = Infinity,
-      max = -Infinity;
-    for (const line of lines)
-      for (const value of line.values)
-        if (value !== null) {
-          min = Math.min(min, value);
-          max = Math.max(max, value);
-        }
-    return valueTicks(min, max, format.tickStep);
-  }, [lines, format]);
-  const xDomain = useMemo((): [number, number] => [0, lastX], [lastX]);
-  const yDomain = extent.domain;
-  const endMs = startMs + lastX * 1000;
-  const ticks = timeTicks(startMs, endMs);
-  const bucketAt = (ratio: number) =>
-    Math.max(0, Math.min(data.bucketCount - 1, Math.round((ratio * lastX) / intervalSeconds)));
-  const move = (event: PointerEvent<HTMLDivElement>) => {
-    const rect = event.currentTarget.getBoundingClientRect();
-    if (!rect.width) return;
-    setHover(bucketAt((event.clientX - rect.left) / rect.width));
-  };
-  const keys = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-    event.preventDefault();
-    setHover((current) =>
-      Math.max(
-        0,
-        Math.min(
-          data.bucketCount - 1,
-          (current ?? (event.key === "ArrowLeft" ? data.bucketCount : -1)) +
-            (event.key === "ArrowLeft" ? -1 : 1),
-        ),
-      ),
-    );
-  };
-  const percentX = (seconds: number) => (seconds / lastX) * 100;
-  const percentY = (value: number) => ((yDomain[1] - value) / (yDomain[1] - yDomain[0] || 1)) * 100;
-  const hovered =
-    hover === null
-      ? []
-      : lines
-          .map((line, index) => ({ line, index, value: line.values[hover] }))
-          .filter((item) => item.value !== null)
-          .sort((a, b) =>
-            a.line.id === selected ? -1 : b.line.id === selected ? 1 : b.value! - a.value!,
-          );
-  return (
-    <div className="mx-chart">
-      <div className="mx-chart-y" aria-hidden="true">
-        {extent.ticks.map((tick) => (
-          <span key={tick} style={{ top: `${percentY(tick)}%` }}>
-            {format.format(tick, extent.step)}
-          </span>
-        ))}
-      </div>
-      <div
-        className="mx-chart-plot"
-        tabIndex={0}
-        aria-label={`Chart cursor. Use the left and right arrow keys to read values${format.label ? ` in ${format.label}` : ""}.`}
-        onPointerMove={move}
-        onPointerLeave={() => setHover(null)}
-        onKeyDown={keys}
-        onBlur={() => setHover(null)}
-      >
-        <div className="mx-chart-grid" aria-hidden="true">
-          {extent.ticks.map((tick) => (
-            <i key={tick} style={{ top: `${percentY(tick)}%` }} />
-          ))}
-        </div>
-        <TimeSeriesPlot
-          series={plotted}
-          xDomain={xDomain}
-          yDomain={yDomain}
-          label={`${metric} over time`}
-          selectedSeriesIds={selected ? [selected] : undefined}
-          onSelectSeries={onSelect}
-        />
-        {hover !== null ? (
-          <>
-            <div
-              className="sp-hover-line"
-              style={{ left: `${percentX(hover * intervalSeconds)}%` }}
-            />
-            <div
-              className="mx-tooltip"
-              role="status"
-              data-side={percentX(hover * intervalSeconds) > 55 ? "left" : "right"}
-              style={{ left: `${percentX(hover * intervalSeconds)}%` }}
-            >
-              <strong>{new Date(startMs + hover * intervalMs).toISOString().replace("T", " ").slice(0, 19)} UTC</strong>
-              {hovered.length === 0 ? <span className="mx-muted">No data in this bucket</span> : null}
-              {hovered.slice(0, TOOLTIP_ROWS).map(({ line, index, value }) => (
-                <span key={line.id} className="mx-tooltip-row" data-selected={line.id === selected || undefined}>
-                  <i style={{ background: lineColor(index) }} />
-                  <span className="mx-tooltip-name">{line.name}</span>
-                  <b>{format.format(value!)}</b>
-                </span>
-              ))}
-              {hovered.length > TOOLTIP_ROWS ? (
-                <span className="mx-muted">and {hovered.length - TOOLTIP_ROWS} more</span>
-              ) : null}
-            </div>
-          </>
-        ) : null}
-      </div>
-      <div className="mx-chart-x" aria-hidden="true">
-        {ticks.map((tick) => (
-          <span key={tick} style={{ left: `${percentX((tick - startMs) / 1000)}%` }}>
-            {timeLabel(tick, endMs - startMs)}
-          </span>
-        ))}
-      </div>
-      <span className="mx-chart-unit">{format.label ? `${format.label} · ` : ""}UTC</span>
-    </div>
-  );
-}
-
-function Legend({
-  lines,
-  format,
-  selected,
-  onSelect,
-}: {
-  lines: ChartLine[];
-  format: ValueFormat;
-  selected?: string;
-  onSelect: (id: string) => void;
-}) {
-  const show = (value: number | null) => (value === null ? "—" : format.format(value));
-  return (
-    <table className="data-table mx-legend">
-      <caption className="sp-sr-only">
-        Lines on the chart, highest average first. Select one to highlight it.
-      </caption>
-      <thead>
-        <tr>
-          <th scope="col">Group</th>
-          <th scope="col">Series</th>
-          <th scope="col">Avg</th>
-          <th scope="col">Min</th>
-          <th scope="col">Max</th>
-          <th scope="col">Last</th>
-        </tr>
-      </thead>
-      <tbody>
-        {lines.map((line, index) => (
-          <tr key={line.id} data-selected={line.id === selected || undefined} data-muted={(selected && line.id !== selected) || undefined}>
-            <th scope="row">
-              <button
-                type="button"
-                className="mx-legend-name"
-                aria-pressed={line.id === selected}
-                onClick={() => onSelect(line.id)}
-              >
-                <i style={{ background: lineColor(index) }} aria-hidden="true" />
-                {line.group.length ? (
-                  line.group.map((tag) => (
-                    <span key={tagId(tag)} className="mx-legend-tag" data-source={tag.source}>
-                      <span>{tag.key}:</span>
-                      {tag.value === "" ? <em>N/A</em> : tag.value}
-                    </span>
-                  ))
-                ) : (
-                  <span>{line.name}</span>
-                )}
-              </button>
-            </th>
-            <td>{line.seriesCount.toLocaleString()}</td>
-            <td>{show(line.avg)}</td>
-            <td>{show(line.min)}</td>
-            <td>{show(line.max)}</td>
-            <td>{show(line.last)}</td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
   );
 }
 

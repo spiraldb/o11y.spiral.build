@@ -32,13 +32,10 @@ observed definitions for that selection, not a persistent/global catalog, global
 cursor pagination or complete input for mathematical evaluation. SDK Arrow batches lack a
 byte allocation cap; request/accounting bounds do not establish hard RSS or physical scan bytes.
 
-The UI's **Find metrics** panel runs explicitly, displays limits and snapshot metadata, and
-prepares the chosen name, exact resource service and time window in raw or evaluated exploration.
-Selection does not execute a query. Each explicit operation fetches afresh; retired query entries
-are discarded. Editing filters retires/cancels old requests and results. Focus/reconnect/retry
-cannot silently repeat metric discovery, raw search or evaluation. Authorization and source
-versions are rechecked on each backend request. Browser cancellation does not undo already
-admitted server work; backend deadlines/admission remain applicable.
+The Metrics explorer's metric picker lists discovered names for the chosen time range, loading
+them in the background when the page opens. Authorization and source versions are rechecked on
+each backend request. Browser cancellation does not undo already admitted server work; backend
+deadlines/admission remain applicable.
 
 ## Evaluator source universe
 
