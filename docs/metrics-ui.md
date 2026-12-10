@@ -1,7 +1,10 @@
 # Metric exploration and evaluated ranges
 
 Enable metrics on a sink to create its stable customer-owned points Table. The Metric view
-control offers **Raw points** (the default) and **Evaluated range**. Only the active mode is
+control offers **Explorer** (the default), **Raw points** and **Evaluated range**. The Explorer
+charts one metric with tag filters, group-by and time/space aggregations, from values ScanDAL
+aggregates server-side by series and time bucket; see [time-bucketed metrics](metrics-timeseries.md)
+for its semantics and bounds. Only the active mode is
 mounted; changing mode retires its reads and clears its form/results. Metrics/chart code remains
 behind the existing lazy, metrics-enabled workspace boundary.
 
