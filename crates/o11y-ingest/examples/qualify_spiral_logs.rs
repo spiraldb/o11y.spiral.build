@@ -38,7 +38,8 @@ use serde::Deserialize;
 use serde_json::json;
 use sha2::{Digest as _, Sha256};
 use spiral::auth::{
-    AppTokenVerifier, CredentialChain, PrivateKeyCredentials, PrivateKeyJwtProvider, TokenSource,
+    AppTokenVerifier, CredentialChain, PrivateKeyCredentials, PrivateKeyJwtProvider, TokenEndpoint,
+    TokenSource,
 };
 use spiral::http::default_http_client;
 use spiral::{Client, ScanOptions};
@@ -128,9 +129,8 @@ fn provider(fixture: &Fixture, id: &str, key: &str) -> Result<PrivateKeyJwtProvi
         PrivateKeyCredentials::from_jwk(id.to_owned(), key).map_err(|_| "invalid private JWK")?;
     Ok(PrivateKeyJwtProvider::new(
         default_http_client().map_err(|_| "HTTP client unavailable")?,
-        &auth,
+        TokenEndpoint::discovered(&auth),
     )
-    .map_err(|_| "private key provider unavailable")?
     .with_credentials(credentials))
 }
 fn app_token_source(fixture: &Fixture, key: &str) -> Result<TokenSource, &'static str> {

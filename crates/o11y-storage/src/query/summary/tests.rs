@@ -1,5 +1,6 @@
 use std::sync::Arc;
 use std::time::Duration;
+use vortex_expr::ArrayExprExt as _;
 
 use arrow_array::{ArrayRef, TimestampNanosecondArray};
 use arrow_schema::Field;

@@ -10,6 +10,7 @@ use vortex_array::{
     arrays::bool::BoolArrayExt,
     arrays::{BoolArray, PrimitiveArray, StructArray, VarBinArray},
 };
+use vortex_expr::ArrayExprExt as _;
 use vortex_session::VortexSession;
 
 fn request() -> DiscoverMetricsRequest {

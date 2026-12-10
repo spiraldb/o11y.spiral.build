@@ -21,6 +21,7 @@ fn user() -> CallerUserIdentity {
 fn verification() -> VerifiedCredentialInfo {
     VerifiedCredentialInfo {
         browser_origins: vec![],
+        client_id: None,
         caller: VerifiedCaller::User(user()),
         delegation: Some(DelegatedUserInfo {
             actor: None,

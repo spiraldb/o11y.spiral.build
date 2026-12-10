@@ -1,5 +1,7 @@
 use std::cmp::Reverse;
 use std::time::Duration;
+use vortex_arrow::ExecuteArrowExt as _;
+use vortex_expr::ArrayExprExt as _;
 
 use arrow_array::{
     ArrayRef, BinaryArray, BooleanArray, Float64Array, Int32Array, Int64Array, StringArray,
@@ -17,10 +19,10 @@ use std::sync::Arc;
 use uuid::Uuid;
 use vortex_array::arrays::bool::BoolArrayExt;
 use vortex_array::arrays::{BoolArray, PrimitiveArray};
-use vortex_array::expr::proto::ExprSerializeProtoExt;
 use vortex_array::proto::expr::Expr;
 use vortex_array::{IntoArray, VortexSessionExecute};
 use vortex_arrow::ArrowSessionExt;
+use vortex_expr::proto::ExprSerializeProtoExt;
 use vortex_session::VortexSession;
 
 use crate::expression::DecodeVortex;
@@ -436,7 +438,8 @@ fn correlated_selection(batch: &RecordBatch, request: &SearchLogsRequest) -> Rec
         .unwrap()
         .execute::<BoolArray>(&mut context)
         .unwrap()
-        .to_mask_fill_null_false(&mut context);
+        .to_mask_fill_null_false(&mut context)
+        .unwrap();
     let times = stored
         .column_by_name(LOG_TIMESTAMP_COLUMN)
         .unwrap()
@@ -452,10 +455,7 @@ fn correlated_selection(batch: &RecordBatch, request: &SearchLogsRequest) -> Rec
         .take(PrimitiveArray::from_iter(order.into_iter().map(|row| row as u64)).into_array())
         .unwrap();
     let target = Field::new("rows", DataType::Struct(schema.fields().clone()), false);
-    let arrow = session
-        .arrow()
-        .execute_arrow(selected, Some(&target), &mut context)
-        .unwrap();
+    let arrow = selected.execute_arrow(Some(&target), &mut context).unwrap();
     let columns = arrow
         .as_any()
         .downcast_ref::<ArrowStructArray>()

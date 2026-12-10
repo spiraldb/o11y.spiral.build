@@ -16,6 +16,8 @@ use vortex_array::{
     arrays::{BoolArray, PrimitiveArray, StructArray, VarBinArray},
 };
 use vortex_arrow::ArrowSessionExt;
+use vortex_arrow::ExecuteArrowExt as _;
+use vortex_expr::ArrayExprExt as _;
 use vortex_session::VortexSession;
 
 fn request(name: &str) -> MetricsInputRequest {
@@ -546,16 +548,13 @@ fn native_selection(
         .execute::<BoolArray>(&mut context)
         .unwrap();
     let filtered = native
-        .filter(matches.to_mask_fill_null_false(&mut context))
+        .filter(matches.to_mask_fill_null_false(&mut context).unwrap())
         .unwrap();
     let filtered = filtered
         .slice(0..filtered.len().min(options.limit.unwrap() as usize))
         .unwrap();
     let target = Field::new("rows", DataType::Struct(schema.fields().clone()), false);
-    let array = session
-        .arrow()
-        .execute_arrow(filtered, Some(&target), &mut context)
-        .unwrap();
+    let array = filtered.execute_arrow(Some(&target), &mut context).unwrap();
     let columns = array
         .as_any()
         .downcast_ref::<ArrowStructArray>()

@@ -3,8 +3,8 @@
 use o11y_model::DomainError;
 use prost::Message;
 use spiral::Expression;
-use vortex_array::expr::Expression as VortexExpression;
-use vortex_array::expr::proto::ExprSerializeProtoExt;
+use vortex_expr::Expression as VortexExpression;
+use vortex_expr::proto::ExprSerializeProtoExt;
 
 pub(crate) fn to_wire(expression: VortexExpression) -> Result<Expression, DomainError> {
     let mut pending = vec![(&expression, 1usize)];

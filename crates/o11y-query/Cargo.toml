@@ -25,7 +25,7 @@ tokio = { workspace = true, features = ["process", "io-util", "time", "sync"] }
 
 [dev-dependencies]
 o11y-telemetry = { path = "../o11y-telemetry" }
-arrow-array = "59.2"
+arrow-array = "60.1"
 uuid.workspace = true
 reqwest.workspace = true
 spiral-sdk = { path = "../../.upstream/spiraldb/lang/rust/spiral-sdk", default-features = false, features = [

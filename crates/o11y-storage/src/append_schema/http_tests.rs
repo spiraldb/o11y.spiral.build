@@ -47,7 +47,7 @@ fn description(schema: &Schema) -> TableDescription {
         .zip(&ids)
         .map(|(field, id)| {
             let mut metadata = field.metadata().clone();
-            metadata.insert(TableSchema::FIELD_ID_METADATA_KEY.into(), id.clone());
+            metadata.insert(TableSchema::FIELD_ID_METADATA_KEY, id.clone());
             field.as_ref().clone().with_metadata(metadata)
         })
         .collect();
@@ -189,6 +189,7 @@ impl Fixture {
                 receipts: vec![FragmentReceipt {
                     token: "inert-receipt".into(),
                 }],
+                written: None,
             }))
             .mount(&server)
             .await;
@@ -200,6 +201,7 @@ impl Fixture {
                     resource_id: table,
                     sequence: 2_u64.into(),
                     version_id: next,
+                    written: None,
                 }),
             )
             .mount(&server)

@@ -5,10 +5,9 @@ use arrow_array::{BooleanArray, Int64Array, StringViewArray, UInt8Array};
 use spiral::Table;
 use spiral::emit::{Aggregate, Emit, OTHER_COLUMN, ROWS_COLUMN};
 use vortex_array::dtype::{DType, Nullability, PType};
-use vortex_array::expr::{
-    Expression as VortexExpression, binary, cast, lt_eq, nested_case_when as case_when,
-};
-use vortex_array::scalar_fn::fns::operators::Operator;
+use vortex_array::scalar::NumericOperator;
+use vortex_expr::{Expression as VortexExpression, binary, cast, lt_eq};
+use vortex_functions::expr::nested_case_when as case_when;
 
 use crate::expression::to_wire;
 
@@ -271,6 +270,8 @@ fn volume_scan_options(
             aggregates: Vec::new(),
             // Every possible group, so none fold into the other row.
             max_groups: Some((request.buckets() * SEVERITY_BANDS) as u32),
+            limit: None,
+            order_by: None,
         })),
         ..Default::default()
     })
@@ -288,8 +289,8 @@ fn bucket_index(request: &SummarizeLogsRequest) -> Result<VortexExpression, Doma
     // for any row the projection might see before the filter applies.
     let from_start = case_when(vec![(lt(time.clone(), lit(start)), lit(start))], Some(time));
     Ok(binary(
-        Operator::Div,
-        binary(Operator::Sub, from_start, lit(start)),
+        NumericOperator::Div,
+        binary(NumericOperator::Sub, from_start, lit(start)),
         lit(width),
     ))
 }
@@ -383,6 +384,8 @@ fn facet_scan_options(
             groups: vec![column_name.into()],
             aggregates: Vec::new(),
             max_groups: Some(MAX_TRACKED_VALUES),
+            limit: None,
+            order_by: None,
         })),
         ..Default::default()
     })

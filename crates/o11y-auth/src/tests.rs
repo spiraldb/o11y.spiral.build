@@ -502,6 +502,7 @@ fn installation_details(snapshot: &SinkSnapshot) -> InstallationDetails {
             status: InstallationStatus::Active,
             approved: Some(grant.clone()),
             requested: grant,
+            logo_url: None,
         },
     }
 }

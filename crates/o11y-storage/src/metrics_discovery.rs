@@ -15,7 +15,8 @@ use o11y_model::{
 };
 use spiral::{Error as SdkError, Project, ScanOptions};
 use tokio::time::timeout_at;
-use vortex_array::expr::{and, col, eq, gt_eq, like, lit, lt};
+use vortex_expr::{and, col, eq, gt_eq, lit, lt};
+use vortex_functions::expr::like;
 
 use crate::{MetricFamily, StorageError, storage_error};
 

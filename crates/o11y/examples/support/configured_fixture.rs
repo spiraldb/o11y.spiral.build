@@ -4,7 +4,9 @@ use o11y_state::PostgresSinkDatabase;
 use serde::Deserialize;
 use spiral::{
     Client,
-    auth::{CredentialChain, PrivateKeyCredentials, PrivateKeyJwtProvider, TokenSource},
+    auth::{
+        CredentialChain, PrivateKeyCredentials, PrivateKeyJwtProvider, TokenEndpoint, TokenSource,
+    },
     http::default_http_client,
 };
 #[cfg(unix)]
@@ -60,12 +62,13 @@ pub(super) fn private_key(path: &str) -> Result<String> {
 fn provider(fixture: &Fixture, id: &str, key: &str) -> Result<PrivateKeyJwtProvider> {
     Ok(PrivateKeyJwtProvider::new(
         default_http_client().map_err(|_| "HTTP setup failed")?,
-        &fixture
-            .auth_url
-            .parse()
-            .map_err(|_| "invalid fixture auth URL")?,
+        TokenEndpoint::discovered(
+            &fixture
+                .auth_url
+                .parse::<Url>()
+                .map_err(|_| "invalid auth endpoint")?,
+        ),
     )
-    .map_err(|_| "credential provider setup failed")?
     .with_credentials(
         PrivateKeyCredentials::from_jwk(id.into(), key)
             .map_err(|_| "invalid fixture private key")?,

@@ -28,7 +28,9 @@ use spiral::expr::{col, eq, lit};
 use spiral::{
     AuthHeader, CallError, Client, Error as SdkError, Expression, ScanOptions,
     api::apps::objects::InstallationStatus,
-    auth::{CredentialChain, PrivateKeyCredentials, PrivateKeyJwtProvider, TokenSource},
+    auth::{
+        CredentialChain, PrivateKeyCredentials, PrivateKeyJwtProvider, TokenEndpoint, TokenSource,
+    },
     http::default_http_client,
 };
 use std::{
@@ -89,9 +91,8 @@ fn client(f: &Fixture, key: &str) -> Result<Client> {
     let auth: Url = f.auth_url.parse().map_err(|_| "auth endpoint invalid")?;
     let provider = PrivateKeyJwtProvider::new(
         default_http_client().map_err(|_| "HTTP setup failed")?,
-        &auth,
+        TokenEndpoint::discovered(&auth),
     )
-    .map_err(|_| "provider setup failed")?
     .with_credentials(
         PrivateKeyCredentials::from_jwk(f.resources.application_id.clone(), key)
             .map_err(|_| "invalid app key")?,

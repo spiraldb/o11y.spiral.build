@@ -6,7 +6,7 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 use std::time::Duration;
 
-use spiral::auth::{PrivateKeyCredentials, PrivateKeyJwtProvider};
+use spiral::auth::{PrivateKeyCredentials, PrivateKeyJwtProvider, TokenEndpoint};
 use spiral::http::default_http_client;
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::time::{sleep, timeout};
@@ -143,9 +143,8 @@ async fn main() -> Result<(), &'static str> {
     }
     let provider = PrivateKeyJwtProvider::new(
         default_http_client().map_err(|_| "HTTP setup failed")?,
-        &auth_url,
+        TokenEndpoint::discovered(&auth_url),
     )
-    .map_err(|_| "credential provider setup failed")?
     .with_credentials(
         PrivateKeyCredentials::from_jwk(workload_id.clone(), &key)
             .map_err(|_| "invalid Workload JWK")?,

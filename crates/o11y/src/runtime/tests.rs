@@ -1,5 +1,6 @@
 use super::*;
 use crate::testing::Database;
+use crate::testing::mount_oauth_discovery;
 use arrow_array::{Array, BinaryArray, StringArray, UInt64Array};
 use async_trait::async_trait;
 use axum::http::{Extensions, Request as HttpRequest, StatusCode};
@@ -377,6 +378,7 @@ async fn retained_resource_mapping_projects_old_snapshot_against_new_additive_sc
         current
     );
     let platform = MockServer::start().await;
+    mount_oauth_discovery(&platform).await;
     let observed = Arc::new(AtomicUsize::new(0));
     let publisher = DynamicPublisher {
         ingest_tables: HashMap::new(),
@@ -732,6 +734,7 @@ impl Drop for ApplicationKeyFixture {
 async fn configured_readiness_tracks_database_fault_without_platform_requests() {
     let pg = Database::start().await;
     let platform = MockServer::start().await;
+    mount_oauth_discovery(&platform).await;
     let mut values = configured();
     values.remove("O11Y_APP_JWK_FILE");
     values.insert("O11Y_APP_JWK_JSON", APPLICATION_TEST_JWK.into());
@@ -769,6 +772,7 @@ async fn configured_readiness_tracks_database_fault_without_platform_requests() 
                 organization_id: "org_runtime".into(),
                 project_id: "project_runtime".into(),
                 status: ApplicationStatus::Active,
+                logo_url: None,
                 configuration: ApplicationConfiguration {
                     allowed_cors_origins: None,
                     audiences: None,
@@ -850,6 +854,7 @@ async fn configured_readiness_tracks_database_fault_without_platform_requests() 
 #[tokio::test]
 async fn rejected_application_credentials_never_fall_back_to_database_or_personal_auth() {
     let server = MockServer::start().await;
+    mount_oauth_discovery(&server).await;
     Mock::given(method("POST"))
         .and(path("/oauth/token"))
         .respond_with(ResponseTemplate::new(401))

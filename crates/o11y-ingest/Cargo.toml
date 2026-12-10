@@ -34,7 +34,7 @@ tonic = { version = "0.14", default-features = false, features = [
 uuid.workspace = true
 
 [dev-dependencies]
-arrow-array = "59.2"
+arrow-array = "60.1"
 o11y-storage = { path = "../o11y-storage" }
 serde = { workspace = true, features = ["derive"] }
 sha2 = "0.10"

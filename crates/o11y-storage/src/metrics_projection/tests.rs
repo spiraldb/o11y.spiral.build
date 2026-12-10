@@ -15,6 +15,7 @@ use spiral::{Client, IntoArrowStream};
 use uuid::Uuid;
 use vortex_array::VortexSessionExecute;
 use vortex_arrow::ArrowSessionExt;
+use vortex_arrow::ExecuteArrowExt as _;
 use vortex_session::VortexSession;
 
 use super::*;
@@ -513,10 +514,7 @@ fn vortex_roundtrip(batch: &RecordBatch) -> RecordBatch {
         .from_arrow_record_batch(batch.clone(), schema.as_ref())
         .unwrap();
     let target = Field::new("points", DataType::Struct(schema.fields().clone()), false);
-    let arrow = session
-        .arrow()
-        .execute_arrow(native, Some(&target), &mut ctx)
-        .unwrap();
+    let arrow = native.execute_arrow(Some(&target), &mut ctx).unwrap();
     let array = arrow.as_any().downcast_ref::<StructArray>().unwrap();
     RecordBatch::try_new(schema, array.columns().to_vec()).unwrap()
 }

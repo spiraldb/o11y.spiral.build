@@ -40,7 +40,7 @@ use o11y_telemetry::{
 use prost::Message;
 use spiral::{Error as SdkError, Project, ScanOptions, Table};
 use tokio::time::timeout_at;
-use vortex_array::expr::{and, col, eq, gt_eq, lit, lt};
+use vortex_expr::{and, col, eq, gt_eq, lit, lt};
 
 use crate::{StorageError, storage_error};
 

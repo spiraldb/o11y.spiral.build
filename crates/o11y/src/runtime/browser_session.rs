@@ -389,7 +389,6 @@ async fn renew(
     let issued = app
         .request_tokens(OAuth2Grant::RefreshToken {
             refresh_token: grant,
-            organization_id: None,
         })
         .await
         .map_err(|status| match status {

@@ -605,7 +605,6 @@ async fn a_connection_failure_before_the_exchange_is_retryable() {
     let result = app
         .request_tokens(OAuth2Grant::RefreshToken {
             refresh_token: "original".into(),
-            organization_id: None,
         })
         .await;
     assert!(matches!(result, Err(StatusCode::SERVICE_UNAVAILABLE)));

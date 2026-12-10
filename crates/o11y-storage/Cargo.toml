@@ -10,8 +10,8 @@ workspace = true
 
 [dependencies]
 tracing = "0.1"
-arrow-array = "59.2"
-arrow-schema = "59.2"
+arrow-array = "60.1"
+arrow-schema = "60.1"
 o11y-model = { path = "../o11y-model" }
 o11y-telemetry = { path = "../o11y-telemetry" }
 spiral-sdk = { path = "../../.upstream/spiraldb/lang/rust/spiral-sdk", default-features = false, features = [
@@ -24,13 +24,16 @@ prost = "0.14"
 serde_json.workspace = true
 
 tokio = { workspace = true, features = ["rt", "sync", "time"] }
-vortex-array = { git = "https://github.com/vortex-data/vortex.git", rev = "5e08d3a9c80a448c92bd2ab52c509873ba0ccdeb" }
+vortex-array = { git = "https://github.com/vortex-data/vortex.git", rev = "9a724cac6d3d57f543846a739d51baf595ba6b6b" }
+vortex-expr = { git = "https://github.com/vortex-data/vortex.git", rev = "9a724cac6d3d57f543846a739d51baf595ba6b6b" }
+vortex-functions = { git = "https://github.com/vortex-data/vortex.git", rev = "9a724cac6d3d57f543846a739d51baf595ba6b6b" }
+vortex-temporal = { git = "https://github.com/vortex-data/vortex.git", rev = "9a724cac6d3d57f543846a739d51baf595ba6b6b" }
 
 [dev-dependencies]
-arrow-buffer = "59.2"
+arrow-buffer = "60.1"
 wiremock = "0.6"
-vortex-arrow = { git = "https://github.com/vortex-data/vortex.git", rev = "5e08d3a9c80a448c92bd2ab52c509873ba0ccdeb" }
-vortex-session = { git = "https://github.com/vortex-data/vortex.git", rev = "5e08d3a9c80a448c92bd2ab52c509873ba0ccdeb" }
+vortex-arrow = { git = "https://github.com/vortex-data/vortex.git", rev = "9a724cac6d3d57f543846a739d51baf595ba6b6b" }
+vortex-session = { git = "https://github.com/vortex-data/vortex.git", rev = "9a724cac6d3d57f543846a739d51baf595ba6b6b" }
 uuid.workspace = true
 serde.workspace = true
 reqwest.workspace = true

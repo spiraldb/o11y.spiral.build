@@ -25,7 +25,7 @@ o11y-api.workspace = true
 spiral-contract.workspace = true
 tokio = { workspace = true, features = ["sync", "time"] }
 
-arrow-array = "59.2"
+arrow-array = "60.1"
 deadpool-postgres.workspace = true
 futures.workspace = true
 o11y-auth = { path = "../o11y-auth" }
@@ -54,7 +54,8 @@ url = "2"
 uuid.workspace = true
 
 [dev-dependencies]
-vortex-array = { git = "https://github.com/vortex-data/vortex.git", rev = "5e08d3a9c80a448c92bd2ab52c509873ba0ccdeb" }
+vortex-array = { git = "https://github.com/vortex-data/vortex.git", rev = "9a724cac6d3d57f543846a739d51baf595ba6b6b" }
+vortex-expr = { git = "https://github.com/vortex-data/vortex.git", rev = "9a724cac6d3d57f543846a739d51baf595ba6b6b" }
 wiremock = "0.6"
 
 tower.workspace = true
