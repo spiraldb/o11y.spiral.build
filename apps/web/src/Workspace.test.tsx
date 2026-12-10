@@ -44,7 +44,7 @@ describe("sink and logs workspace", () => {
     expect(screen.getByText("2023-11-14 22:13:20.000")).toBeTruthy();
     expect(screen.getByTitle("Event time · 1700000000000000001 ns")).toBeTruthy();
     expect(screen.getByText(/response size limit was reached/)).toBeTruthy();
-    expect(screen.getByRole("grid", { name: /Rows use stored order/ })).toBeTruthy();
+    expect(screen.getByRole("grid", { name: /Newest first from one committed snapshot/ })).toBeTruthy();
     const call = f.request.mock.calls.find(([input]) =>
       String(input).endsWith("/logs/search"),
     )!;
@@ -178,7 +178,7 @@ describe("sink and logs workspace", () => {
     await openSinkView("Manage");
     expect(screen.queryByRole("heading", { name: "Explore logs" })).toBeNull();
     await openSinkView("Logs");
-    expect(screen.getByRole("grid", { name: /Rows use stored order/ })).toBeTruthy();
+    expect(screen.getByRole("grid", { name: /Newest first from one committed snapshot/ })).toBeTruthy();
     expect(logCalls()).toHaveLength(1);
 
     fireEvent.change(screen.getByLabelText("Body contains"), {

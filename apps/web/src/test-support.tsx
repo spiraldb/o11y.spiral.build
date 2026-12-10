@@ -85,7 +85,7 @@ export function logResponse(
     tableId: sink.logsTableId,
     versionId: "00000000-0000-4000-8000-000000000003",
     commitId: "00000000-0000-4000-8000-000000000004",
-    order: "stored",
+    order: "newest_first",
     rows,
     sinkRevision: "1",
     resourceColumns: [],

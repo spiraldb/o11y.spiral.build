@@ -163,7 +163,7 @@ service names, preserving the distinction from null. `minimum_severity` is inclu
 bodies. Non-string or absent bodies have null `body_text` and do not match a body filter.
 Over-1024-byte filters, empty body filters, empty/reversed intervals and invalid budgets
 are rejected before I/O. Optional fixed-width binary trace/span IDs are nonzero; a span ID
-requires its trace ID. Their native equality predicates run before the same N+1 limit.
+requires its trace ID. Their native equality predicates run before the same N+1 top-k.
 
 `resource_filters` accepts at most sixteen distinct configured native column names and
 exact string values of at most 1,024 UTF-8 bytes. Empty and whitespace-only strings remain
@@ -175,7 +175,7 @@ disclose an inaccessible sink. Valid unknown names return 400 only for a visible
 All configured native columns are projected, even when no resource filter is set. The scan's
 returned schema must contain each as nullable UTF8 before streaming; missing or incompatible
 columns return unavailable, including empty scans. There is no additional schema RPC and no
-unfiltered fallback. Native resource predicates precede N+1 like the canonical predicates.
+unfiltered fallback. Native resource predicates precede the N+1 top-k like the canonical predicates.
 Prepared typed Arrow arrays stay borrowed per batch; row JSON strings are copied only after
 checked conservative byte accounting includes dynamic names, null markers and escaped values.
 The host also reserves the actual serialized definition metadata and checks the complete wire
@@ -203,10 +203,13 @@ Every search freshly pins the delegated Project branch, resolves the path, verif
 its Table ID against the sink and resolved target, and records the exact immutable
 Table `VersionId`. A native `sink_id` predicate also restricts rows to the checked snapshot's Sink ID,
 including when multiple sinks share one Table. All predicates are in
-`ScanOptions.filter`, followed by a native
-`max_rows + 1` limit. Returned rows are in **stored order**, not latest-first or global
-event-time order. The extra matching row distinguishes an exactly-full complete result
-from row truncation. A successful result with `truncation: None` means the matching
+`ScanOptions.filter`, followed by a ScanDAL top-k of `max_rows + 1` rows. Its key is a
+projected `case_when` of the same clock the window used (nonzero event time, otherwise
+nonzero observed time, otherwise ingestion time), descending, so returned rows are
+**newest first** and rows with equal times keep stored order. The top-k reads every split
+the filter admits: its key is computed, so split statistics cannot rule a split out. The
+extra matching row distinguishes an exactly-full complete result from row truncation, and
+every truncated row is no newer than the returned ones. A successful result with `truncation: None` means the matching
 scan completed at that Table version; it does not establish event-time completeness,
 latest freshness or completeness across other resources.
 

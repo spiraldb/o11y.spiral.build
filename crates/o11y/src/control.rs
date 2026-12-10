@@ -728,7 +728,7 @@ impl ControlPlane {
                 table_id: result.table_id.0,
                 version_id: result.version_id.0,
                 commit_id: result.catalog_commit_id.as_uuid(),
-                order: LogOrder::Stored,
+                order: LogOrder::NewestFirst,
                 rows: Vec::new(),
                 truncation: result.truncation.map(|value| match value {
                     LogSearchLimit::Rows => LogTruncation::Rows,

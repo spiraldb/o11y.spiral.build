@@ -83,7 +83,7 @@ export type O11yLogFacet = { complete: boolean; otherCount: string; values: Arra
 
 export type O11yLogFacetValue = { count: string; value?: (string) | (null); };
 
-export type O11yLogOrder = "stored" | (string & {});
+export type O11yLogOrder = "newest_first" | (string & {});
 
 export type O11yLogResourceColumn = { attributeKey: string; columnName: string; };
 

@@ -1,4 +1,4 @@
-//! Bounded stored-order log reads. The host supplies current delegated user ∩ installation
+//! Bounded newest-first log reads. The host supplies current delegated user ∩ installation
 //! authority; no installation/producer fallback, cache, cursor or embedded engine exists.
 use crate::expression::to_wire;
 
@@ -14,9 +14,12 @@ use o11y_model::{
     ResourceStringPromotion, Signal, SinkId, SinkSnapshot, TableId, VersionId,
     validate_resource_string_promotions,
 };
+use spiral::emit::{Emit, SortKey, TopK};
 use spiral::{Error as SdkError, Expression, NamedExpression, Project, ScanOptions};
 use tokio::time::timeout_at;
-use vortex_array::expr::{and, col, eq, gt, gt_eq, lit, lt, or};
+use vortex_array::expr::{
+    Expression as VortexExpression, and, col, eq, gt, gt_eq, lit, lt, nested_case_when, or,
+};
 
 use crate::{StorageError, storage_error};
 
@@ -33,6 +36,8 @@ const MAX_ROWS: usize = 2_000;
 const MAX_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 const RESPONSE_OVERHEAD: usize = 4096;
 const ROW_ID_COLUMN: &str = "__o11y_log_row_id";
+/// The clock a row's window and order use, projected for the top-k to sort by.
+const LOG_TIME_COLUMN: &str = "__o11y_log_time_unix_nano";
 const COLUMNS: [&str; 12] = [
     "time_unix_nano",
     "observed_time_unix_nano",
@@ -166,7 +171,8 @@ pub enum LogSearchLimit {
     Rows,
     ResponseBytes,
 }
-/// Rows are in stored order at this exact immutable Table version, never latest-first.
+/// Rows are newest first by the time each row's window match used, at this exact immutable
+/// Table version. Rows with equal times keep stored order.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SearchLogsResult {
     pub table_id: TableId,
@@ -346,31 +352,52 @@ fn scan_options(
         .map(|v| v.to_string())
         .chain(promotions.iter().map(|v| v.column_name.clone()))
         .collect();
-    // `columns` and `projection` are exclusive; attribute decodes need a projection.
-    let (columns, projection) = if request.attribute_columns.is_empty() {
-        (Some(columns), None)
-    } else {
-        let mut outputs = columns
-            .iter()
-            .map(|name| {
-                Ok(NamedExpression::new(
-                    name.as_str(),
-                    to_wire(col(name.as_str())).map_err(|_| DomainError::Invalid)?,
-                ))
-            })
-            .collect::<Result<Vec<_>, DomainError>>()?;
-        outputs.extend(attributes::projections(&request.attribute_columns)?);
-        (None, Some(outputs))
-    };
+    // The sort key is computed, so every output is a projection.
+    let mut projection = columns
+        .iter()
+        .map(|name| {
+            Ok(NamedExpression::new(
+                name.as_str(),
+                to_wire(col(name.as_str())).map_err(|_| DomainError::Invalid)?,
+            ))
+        })
+        .collect::<Result<Vec<_>, DomainError>>()?;
+    projection.extend(attributes::projections(&request.attribute_columns)?);
+    projection.push(NamedExpression::new(
+        LOG_TIME_COLUMN,
+        to_wire(log_time()).map_err(|_| DomainError::Invalid)?,
+    ));
+    // `k` is one more than the rows returned, so a full result shows whether more matched.
+    let k = u32::try_from(request.max_rows + 1).map_err(|_| DomainError::Invalid)?;
     Ok(ScanOptions {
-        columns,
-        projection,
+        projection: Some(projection),
         filter: Some(log_filter(request, sink)?),
-        limit: Some(request.max_rows as u64 + 1),
-        batch_rows: Some(128),
+        emit: Some(Emit::TopK(TopK {
+            keys: vec![SortKey {
+                column: LOG_TIME_COLUMN.into(),
+                descending: Some(true),
+                nulls_first: Some(false),
+            }],
+            k,
+        })),
         row_id_column: Some(ROW_ID_COLUMN.into()),
         ..Default::default()
     })
+}
+
+/// The clock `log_filter` matched a row's window by: nonzero event time, otherwise nonzero
+/// observed time, otherwise ingestion time.
+fn log_time() -> VortexExpression {
+    nested_case_when(
+        vec![
+            (gt(col("time_unix_nano"), lit(0_u64)), col("time_unix_nano")),
+            (
+                gt(col("observed_time_unix_nano"), lit(0_u64)),
+                col("observed_time_unix_nano"),
+            ),
+        ],
+        Some(col("ingested_at_unix_nano")),
+    )
 }
 
 /// Native predicates shared by search and summary, so both select exactly the same records.

@@ -16,6 +16,7 @@ use spiral::api::tables::objects::{
     CreateVersionResponse, SecretToken, SignedAccess, StorageAccess, StorageBinding, StorageMode,
 };
 use spiral::arrow_schema::{DataType, Field, Schema, SchemaRef};
+use spiral::emit::Emit;
 
 use wiremock::matchers::body_string_contains;
 
@@ -60,6 +61,32 @@ fn description(schema: &Schema) -> TableDescription {
             .map(|id| (id, TableColumn::Stored(StoredColumn {})))
             .collect(),
     }
+}
+/// The schema a plan reports: a projection's outputs, where a computed output (here only the
+/// log search's sort time) is a nullable UInt64, then any requested row-ID column.
+fn output_schema(stored: &Schema, request: &PlanScanRequest) -> Schema {
+    let mut fields = match &request.scan.projection {
+        None => stored
+            .fields()
+            .iter()
+            .map(|field| field.as_ref().clone())
+            .collect(),
+        Some(projection) => projection
+            .iter()
+            .map(|output| match stored.field_with_name(&output.name) {
+                Ok(field) => field.clone(),
+                Err(_) => Field::new(&output.name, DataType::UInt64, true),
+            })
+            .collect::<Vec<_>>(),
+    };
+    fields.extend(
+        request
+            .scan
+            .row_id_column
+            .iter()
+            .map(|name| Field::new(name, DataType::UInt64, false)),
+    );
+    Schema::new(fields)
 }
 async fn schemas(fixture: &Fixture, original: SchemaRef, next: Option<(Uuid, SchemaRef)>) {
     // The public SDK narrows the same caller into a ScanDAL capability. This is not an
@@ -119,6 +146,7 @@ async fn schemas(fixture: &Fixture, original: SchemaRef, next: Option<(Uuid, Sch
                 assert_eq!(request.scan.table.version_id, *version);
                 schema
             };
+            let schema = &output_schema(schema, &request);
             ResponseTemplate::new(200).set_body_json(ScanPlan {
                 scan_id: None,
                 info: ScanInfo {
@@ -820,12 +848,14 @@ async fn log_search_returns_retained_mapping_and_validates_selected_schema_witho
         "search uses its projected schema, not another schema scan"
     );
     let plan: PlanScanRequest = serde_json::from_slice(&plans[0].body).unwrap();
-    assert_eq!(plan.scan.limit.map(u64::from), Some(2));
+    assert!(plan.scan.limit.is_none());
+    assert!(matches!(&plan.scan.emit, Some(Emit::TopK(top_k)) if top_k.k == 2));
     assert!(
         plan.scan
-            .columns
+            .projection
             .unwrap()
-            .contains(&"attr_environment".into())
+            .iter()
+            .any(|output| output.name == "attr_environment")
     );
 }
 
