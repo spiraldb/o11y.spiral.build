@@ -883,7 +883,15 @@ async fn rejected_application_credentials_never_fall_back_to_database_or_persona
         assert!(matches!(result, Err(RuntimeError::Platform)));
     }
     assert_eq!(observed.load(Ordering::SeqCst), 1);
-    assert_eq!(server.received_requests().await.unwrap().len(), 2);
+    // One token request per build; token endpoint discovery is cached across builds.
+    let token_requests = server
+        .received_requests()
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|request| request.url.path() == "/oauth/token")
+        .count();
+    assert_eq!(token_requests, 2);
 }
 
 #[test]
