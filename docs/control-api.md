@@ -182,13 +182,14 @@ Search uses the delegated `SpiralLogsSearcher`, including native Sink ID filteri
 inclusive start/exclusive end nanoseconds, exact service, inclusive minimum severity
 and literal case-sensitive body substring. The API defaults to 200 rows when omitted
 and accepts up to 2,000. The Logs Explorer requests 2,000 rows by default.
-The result identifies the pinned Catalog commit, exact Table version, and stored ordering.
+The result identifies the pinned Catalog commit and exact Table version, with rows newest
+first by the time each matched the window.
 Each row includes its stable RowID as a decimal string. The result reports row or
 response-byte truncation, preserves unsigned timestamps as the generated decimal-string
 wire type, and renders correlation IDs as lowercase hex. The internal conservative
 4 MiB response budget is followed by an actual generated-object serialization size
 check; the wire response also stays below 4 MiB and stops before an oversized next row.
-There is no total count, newest-first promise, cursor/tail/cache or hard scan-byte ceiling.
+There is no total count, cursor/tail/cache or hard scan-byte ceiling.
 
 The public error mapping is 401 for invalid credentials, concealed 404 for missing or
 denied resources, 409 for CAS/conflicts, 400 for supplied validation errors, 503 for

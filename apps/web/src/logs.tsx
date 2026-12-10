@@ -1036,7 +1036,7 @@ export function LogsExplorer({
                   {data.rows.length === 1 ? "row" : "rows"} returned
                 </strong>
                 <span>Limit {selection.request.limit?.toLocaleString()}</span>
-                {data.order === "stored" ? <span>Stored order</span> : null}
+                {data.order === "newest_first" ? <span>Newest first</span> : null}
                 {results.isFetching ? <span>Refreshing…</span> : null}
                 {data.truncation ? (
                   <span className="log-result-limit">
@@ -1060,7 +1060,7 @@ export function LogsExplorer({
                   ]}
                 />
               </Toolbar>
-              {data.order !== "stored" ? (
+              {data.order !== "newest_first" ? (
                 <Callout title="Result ordering">
                   The server reported an unrecognized ordering. No newest-first
                   order is implied.
@@ -1085,8 +1085,8 @@ export function LogsExplorer({
                   rows={data.rows}
                   lines={lines}
                   caption={
-                    data.order === "stored"
-                      ? "Log results. Rows use stored order from one committed snapshot."
+                    data.order === "newest_first"
+                      ? "Log results. Newest first from one committed snapshot."
                       : "Log results. Rows come from one committed snapshot."
                   }
                   inspected={inspectedIndex}

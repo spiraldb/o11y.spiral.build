@@ -1926,18 +1926,19 @@ impl<'de> DeserializeStrict<'de> for LogFacetValue {
     }
 }
 
-/// LogOrder contract value.
+/// newest_first orders rows by the time their window match used, latest first; equal times keep
+/// stored order.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LogOrder {
     /// A known contract value.
-    Stored,
+    NewestFirst,
     /// A value introduced by a newer server.
     Unknown(String),
 }
 impl Serialize for LogOrder {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.serialize_str(match self {
-            Self::Stored => "stored",
+            Self::NewestFirst => "newest_first",
             Self::Unknown(value) => value,
         })
     }
@@ -1945,7 +1946,7 @@ impl Serialize for LogOrder {
 impl<'de> Deserialize<'de> for LogOrder {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         Ok(match String::deserialize(deserializer)?.as_str() {
-            "stored" => Self::Stored,
+            "newest_first" => Self::NewestFirst,
             value => Self::Unknown(value.to_owned()),
         })
     }
@@ -1954,11 +1955,11 @@ impl<'de> DeserializeStrict<'de> for LogOrder {
     fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         #[derive(Deserialize)]
         enum __Known {
-            #[serde(rename = "stored")]
-            Stored,
+            #[serde(rename = "newest_first")]
+            NewestFirst,
         }
         Ok(match __Known::deserialize(deserializer)? {
-            __Known::Stored => Self::Stored,
+            __Known::NewestFirst => Self::NewestFirst,
         })
     }
 }
@@ -3867,15 +3868,17 @@ impl<'de> DeserializeStrict<'de> for QueryMetricTimeseriesResponse {
 }
 
 /// Search an inclusive start and exclusive end window using event time when nonzero, otherwise
-/// observed time, otherwise app ingestion time. Records with all three times zero are outside
-/// time-window searches; original timestamp fields are preserved. Text matching is literal and case
-/// sensitive. Optional traceId and spanId are exact nonzero hexadecimal IDs of 16 and 8 bytes;
-/// spanId requires traceId. An omitted serviceName is unconstrained, while an explicit empty string
-/// matches the present empty service name. The optional resourceFilters list accepts at most
-/// sixteen distinct configured column names and exact values of at most 1024 UTF8 bytes each.
-/// attributeFilters (at most eight) are typed comparisons on OTLP attributes read from the stored
-/// record. attributeColumns (at most sixteen distinct references) are returned in each row's
-/// attributeValues, in request order. All filters precede result limits. Rows use stored order.
+/// observed time, otherwise app ingestion time. Records with all three times zero, and records
+/// stored before this time was recorded with them, are outside time-window searches; original
+/// timestamp fields are preserved. Text matching is literal and case sensitive. Optional traceId
+/// and spanId are exact nonzero hexadecimal IDs of 16 and 8 bytes; spanId requires traceId. An
+/// omitted serviceName is unconstrained, while an explicit empty string matches the present empty
+/// service name. The optional resourceFilters list accepts at most sixteen distinct configured
+/// column names and exact values of at most 1024 UTF8 bytes each. attributeFilters (at most eight)
+/// are typed comparisons on OTLP attributes read from the stored record. attributeColumns (at most
+/// sixteen distinct references) are returned in each row's attributeValues, in request order. All
+/// filters precede result limits. Rows are newest first by the time their window match used; equal
+/// times keep stored order.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SearchLogsRequest {
     /// Contract field attributeColumns.
@@ -3978,7 +3981,7 @@ impl<'de> DeserializeStrict<'de> for SearchLogsRequest {
 /// One exact Catalog commit and immutable Table version, with one retained sink mapping revision.
 /// Resource columns describe the configured native names returned in every row, not historical
 /// backfill coverage or the provenance of adopted existing values. Truncation describes rows
-/// omitted by result bounds; no total count or newest-first order is implied.
+/// omitted by result bounds, which are no newer than any returned row; no total count is implied.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SearchLogsResponse {
     /// Contract field commitId.

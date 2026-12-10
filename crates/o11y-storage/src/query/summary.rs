@@ -1,11 +1,12 @@
 //! Log counts for the explorer's volume chart and value facets. Each grouped scan applies
 //! native search predicates to the same authorized Table version. In the explorer, a field's
 //! own selection is omitted from its counts so alternative values remain visible.
-use arrow_array::{BooleanArray, StringViewArray, UInt8Array};
+use arrow_array::{BooleanArray, Int64Array, StringViewArray, UInt8Array};
 use spiral::Table;
 use spiral::emit::{Aggregate, Emit, OTHER_COLUMN, ROWS_COLUMN};
+use vortex_array::dtype::{DType, Nullability, PType};
 use vortex_array::expr::{
-    Expression as VortexExpression, binary, lt_eq, nested_case_when as case_when,
+    Expression as VortexExpression, binary, cast, lt_eq, nested_case_when as case_when,
 };
 use vortex_array::scalar_fn::fns::operators::Operator;
 
@@ -187,11 +188,27 @@ impl SpiralLogsSearcher {
             }
             Ok::<_, DomainError>(facets)
         };
-        let ((buckets, severities, matched_rows), services, resources) = tokio::try_join!(
+        let counted = tokio::try_join!(
             volume(&table, &request, &sink),
             facet(&table, &request, &sink, "service_name", false),
             resources,
-        )?;
+        );
+        let ((buckets, severities, matched_rows), services, resources) = match counted {
+            Ok(counted) => counted,
+            Err(_) if lacks_log_timestamp(&table).await => (
+                (
+                    vec![LogSeverityCounts::default(); request.buckets()],
+                    LogSeverityCounts::default(),
+                    0,
+                ),
+                LogFacetCounts::default(),
+                self.resource_promotions
+                    .iter()
+                    .map(|promotion| (promotion.column_name.clone(), LogFacetCounts::default()))
+                    .collect(),
+            ),
+            Err(error) => return Err(error),
+        };
         Ok(LogSummary {
             table_id: self.table_id.clone(),
             version_id: VersionId(identity.version_id),
@@ -259,19 +276,13 @@ fn volume_scan_options(
     })
 }
 
-/// The record's bucket: the log time used for window filtering (nonzero event time, then
-/// observed time, then ingestion time), as whole bucket widths from the window start.
+/// The record's bucket: its log timestamp as whole bucket widths from the window start.
 fn bucket_index(request: &SummarizeLogsRequest) -> Result<VortexExpression, DomainError> {
-    let start = request.start_time_unix_nanos;
-    let time = case_when(
-        vec![
-            (gt(col("time_unix_nano"), lit(0_u64)), col("time_unix_nano")),
-            (
-                gt(col("observed_time_unix_nano"), lit(0_u64)),
-                col("observed_time_unix_nano"),
-            ),
-        ],
-        Some(col("ingested_at_unix_nano")),
+    let start = i64::try_from(request.start_time_unix_nanos).unwrap_or(i64::MAX);
+    let width = i64::try_from(request.bucket_width()).map_err(|_| DomainError::Invalid)?;
+    let time = cast(
+        col(LOG_TIMESTAMP_COLUMN),
+        DType::Primitive(PType::I64, Nullability::Nullable),
     );
     // The filter admits only records in the window. Clamping keeps the subtraction defined
     // for any row the projection might see before the filter applies.
@@ -279,7 +290,7 @@ fn bucket_index(request: &SummarizeLogsRequest) -> Result<VortexExpression, Doma
     Ok(binary(
         Operator::Div,
         binary(Operator::Sub, from_start, lit(start)),
-        lit(request.bucket_width()),
+        lit(width),
     ))
 }
 
@@ -302,7 +313,7 @@ fn volume_counts(
     result: &RecordBatch,
     buckets: usize,
 ) -> Result<(Vec<LogSeverityCounts>, LogSeverityCounts, u64), DomainError> {
-    let bucket: &UInt64Array = column(result, BUCKET)?;
+    let bucket: &Int64Array = column(result, BUCKET)?;
     let band: &UInt8Array = column(result, BAND)?;
     let rows: &UInt64Array = column(result, ROWS_COLUMN)?;
     let other: &BooleanArray = column(result, OTHER_COLUMN)?;

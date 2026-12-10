@@ -1,15 +1,17 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use arrow_array::ArrayRef;
+use arrow_array::{ArrayRef, TimestampNanosecondArray};
 use arrow_schema::Field;
 use uuid::Uuid;
 use vortex_array::arrays::bool::BoolArrayExt;
 use vortex_array::arrays::{BoolArray, PrimitiveArray, StructArray, VarBinArray};
-use vortex_array::{IntoArray, VortexSessionExecute};
+use vortex_array::{ArrayRef as VortexArrayRef, IntoArray, VortexSessionExecute};
+use vortex_arrow::ArrowSessionExt;
 use vortex_session::VortexSession;
 
 use crate::expression::DecodeVortex;
+use crate::log_timestamp;
 
 use super::*;
 
@@ -34,6 +36,20 @@ fn request() -> SummarizeLogsRequest {
     }
 }
 
+/// The stored log timestamp column for these values, as a scan reads it.
+fn timestamps(values: impl IntoIterator<Item = Option<i64>>) -> VortexArrayRef {
+    let session = VortexSession::empty();
+    let column = TimestampNanosecondArray::from_iter(values).with_timezone("UTC");
+    let batch =
+        RecordBatch::try_from_iter([(LOG_TIMESTAMP_COLUMN, Arc::new(column) as ArrayRef)]).unwrap();
+    session
+        .arrow()
+        .from_arrow_record_batch(batch.clone(), batch.schema().as_ref())
+        .unwrap()
+        .apply(&col(LOG_TIMESTAMP_COLUMN))
+        .unwrap()
+}
+
 /// Evaluate a projection over rows of (event, observed, ingested, severity), as the scan would.
 fn project(expression: &Expression, rows: &[(u64, u64, u64, i32)]) -> PrimitiveArray {
     let u64s = |f: fn(&(u64, u64, u64, i32)) -> u64| {
@@ -46,6 +62,10 @@ fn project(expression: &Expression, rows: &[(u64, u64, u64, i32)]) -> PrimitiveA
         (
             "severity_number",
             PrimitiveArray::from_iter(rows.iter().map(|r| r.3)).into_array(),
+        ),
+        (
+            LOG_TIMESTAMP_COLUMN,
+            timestamps(rows.iter().map(|r| log_timestamp(r.0, r.1, r.2))),
         ),
     ])
     .unwrap()
@@ -161,6 +181,10 @@ fn explorer_counts_ignore_only_the_filter_on_the_grouped_field() {
             PrimitiveArray::from_iter([17_i32, 9, 17, 17, 17, 17, 17]).into_array(),
         ),
         (
+            LOG_TIMESTAMP_COLUMN,
+            timestamps([150, 150, 150, 150, 150, 150, 200].map(Some)),
+        ),
+        (
             "service_name",
             VarBinArray::from(vec!["api", "api", "worker", "api", "api", "api", "api"])
                 .into_array(),
@@ -228,7 +252,7 @@ fn explorer_counts_ignore_only_the_filter_on_the_grouped_field() {
 }
 
 #[test]
-fn records_count_in_the_bucket_of_the_clock_used_for_window_filtering() {
+fn records_count_in_the_bucket_of_their_log_timestamp() {
     let options = volume_scan_options(&request(), &sink()).unwrap();
     let buckets = project(
         &projection(&options, BUCKET),
@@ -245,7 +269,7 @@ fn records_count_in_the_bucket_of_the_clock_used_for_window_filtering() {
             (0, 0, 7, 9),
         ],
     );
-    assert_eq!(buckets.as_slice::<u64>(), [0, 1, 3, 0, 1, 0]);
+    assert_eq!(buckets.as_slice::<i64>(), [0, 1, 3, 0, 1, 0]);
 }
 
 #[test]
@@ -267,14 +291,14 @@ fn uneven_windows_end_with_a_narrower_final_bucket() {
     assert_eq!(request.buckets(), 5);
     let options = volume_scan_options(&request, &sink()).unwrap();
     let buckets = project(&projection(&options, BUCKET), &[(109, 0, 0, 9)]);
-    assert_eq!(buckets.as_slice::<u64>(), [4]);
+    assert_eq!(buckets.as_slice::<i64>(), [4]);
 }
 
 #[test]
 fn volume_groups_become_bucket_and_severity_totals() {
-    let groups = |buckets: Vec<Option<u64>>, bands: Vec<Option<u8>>| {
+    let groups = |buckets: Vec<Option<i64>>, bands: Vec<Option<u8>>| {
         vec![
-            (BUCKET, Arc::new(UInt64Array::from(buckets)) as ArrayRef),
+            (BUCKET, Arc::new(Int64Array::from(buckets)) as ArrayRef),
             (BAND, Arc::new(UInt8Array::from(bands))),
         ]
     };

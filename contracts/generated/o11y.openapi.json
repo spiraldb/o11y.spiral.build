@@ -1367,8 +1367,9 @@
         "x-spiral-kind": "object"
       },
       "o11y.LogOrder": {
+        "description": "newest_first orders rows by the time their window match used, latest first; equal times keep stored order.",
         "enum": [
-          "stored"
+          "newest_first"
         ],
         "type": "string",
         "x-spiral-kind": "enum"
@@ -3000,7 +3001,7 @@
       },
       "o11y.SearchLogsRequest": {
         "additionalProperties": false,
-        "description": "Search an inclusive start and exclusive end window using event time when nonzero, otherwise observed time, otherwise app ingestion time. Records with all three times zero are outside time-window searches; original timestamp fields are preserved. Text matching is literal and case sensitive. Optional traceId and spanId are exact nonzero hexadecimal IDs of 16 and 8 bytes; spanId requires traceId. An omitted serviceName is unconstrained, while an explicit empty string matches the present empty service name. The optional resourceFilters list accepts at most sixteen distinct configured column names and exact values of at most 1024 UTF8 bytes each. attributeFilters (at most eight) are typed comparisons on OTLP attributes read from the stored record. attributeColumns (at most sixteen distinct references) are returned in each row's attributeValues, in request order. All filters precede result limits. Rows use stored order.",
+        "description": "Search an inclusive start and exclusive end window using event time when nonzero, otherwise observed time, otherwise app ingestion time. Records with all three times zero, and records stored before this time was recorded with them, are outside time-window searches; original timestamp fields are preserved. Text matching is literal and case sensitive. Optional traceId and spanId are exact nonzero hexadecimal IDs of 16 and 8 bytes; spanId requires traceId. An omitted serviceName is unconstrained, while an explicit empty string matches the present empty service name. The optional resourceFilters list accepts at most sixteen distinct configured column names and exact values of at most 1024 UTF8 bytes each. attributeFilters (at most eight) are typed comparisons on OTLP attributes read from the stored record. attributeColumns (at most sixteen distinct references) are returned in each row's attributeValues, in request order. All filters precede result limits. Rows are newest first by the time their window match used; equal times keep stored order.",
         "properties": {
           "attributeColumns": {
             "anyOf": [
@@ -3149,7 +3150,7 @@
       },
       "o11y.SearchLogsResponse": {
         "additionalProperties": false,
-        "description": "One exact Catalog commit and immutable Table version, with one retained sink mapping revision. Resource columns describe the configured native names returned in every row, not historical backfill coverage or the provenance of adopted existing values. Truncation describes rows omitted by result bounds; no total count or newest-first order is implied.",
+        "description": "One exact Catalog commit and immutable Table version, with one retained sink mapping revision. Resource columns describe the configured native names returned in every row, not historical backfill coverage or the provenance of adopted existing values. Truncation describes rows omitted by result bounds, which are no newer than any returned row; no total count is implied.",
         "properties": {
           "commitId": {
             "format": "uuid",

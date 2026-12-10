@@ -96,6 +96,7 @@ impl SpiralTracesWriter {
                         branch: self.branch.clone(),
                         path: self.path.clone(),
                     },
+                    None,
                     batch,
                     size,
                     |batch, schema| crate::append_schema::align_batch(batch, Arc::clone(schema)),

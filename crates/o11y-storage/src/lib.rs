@@ -41,7 +41,10 @@ mod traces_query;
 use log_write::log_writes_size;
 pub use log_write::{LogWrite, LogWriteSize, MAX_LOG_WRITES, WriteSize, log_write_size};
 use projection::project_log_writes;
-pub use projection::{logs_schema, project_logs};
+pub use projection::{
+    LOG_TIMESTAMP_COLUMN, log_timestamp, log_timestamp_field, log_timestamp_type, logs_schema,
+    project_logs,
+};
 pub use query::*;
 pub use traces::SpiralTracesWriter;
 pub use traces_projection::{project_traces, traces_schema};
@@ -51,14 +54,14 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use arrow_array::RecordBatch;
-use arrow_schema::SchemaRef;
+use arrow_schema::{Field, SchemaRef};
 use o11y_model::{
     InstallationScope, ResourceStringPromotion, Signal, SinkSnapshot, TableId,
     validate_resource_string_promotions,
 };
 use o11y_telemetry::Logs;
 use spiral::api::scandal::objects::ScandalError;
-use spiral::{BranchHead, Error as SdkError, Project, PublishError, Table};
+use spiral::{BranchHead, Error as SdkError, Project, PublishError, SchemaChange, Table};
 use spiral_contract::call::CallError;
 
 /// Opaque failures safe for an intake adapter to map without logging upstream payloads.
@@ -142,11 +145,13 @@ impl IngestTable {
         self.held.lock().map_err(|_| StorageError::Unavailable)
     }
 
-    /// Resolve a binding, align its batch and await durable grouped segment acceptance.
+    /// Resolve a binding, align its batch and await durable grouped segment acceptance. A
+    /// Table that lacks `added` gains it first.
     async fn write(
         &self,
         project: &Project,
         binding: IngestBinding,
+        added: Option<&Field>,
         batch: RecordBatch,
         size: WriteSize,
         project_batch: impl FnOnce(RecordBatch, &SchemaRef) -> Result<RecordBatch, StorageError>,
@@ -155,22 +160,8 @@ impl IngestTable {
         let (table, schema) = match self.fresh(&binding, Instant::now())? {
             Some(held) => held,
             None => {
-                let table = async {
-                    let head = project
-                        .branch(&binding.branch)
-                        .await
-                        .map_err(storage_error)?;
-                    head.table(&binding.path).await.map_err(storage_error)
-                }
-                .instrument(tracing::info_span!(target: "o11y::self_trace", "o11y.logs.metadata"))
-                .await?;
-                if table.identity().resource_id != self.id.0 {
-                    return Err(StorageError::NotFound);
-                }
-                let schema = input_schema(&table)
-                    .instrument(tracing::info_span!(target: "o11y::self_trace", "o11y.logs.schema"))
-                    .await
-                    .map_err(storage_error)?;
+                let (_, table, schema) =
+                    resolve_table(project, &binding.branch, &binding.path, &self.id, added).await?;
                 let table =
                     self.hold(binding.clone(), table, Arc::clone(&schema), Instant::now())?;
                 (table, schema)
@@ -364,11 +355,14 @@ impl SpiralLogsWriter {
         if let Some(ingest) = &self.ingest {
             return self.ingest_batch(ingest, writes, batch).await;
         }
-        let (head, table) = self.resolve().await?;
-        let target_schema = input_schema(&table)
-            .instrument(tracing::info_span!(target: "o11y::self_trace", "o11y.logs.schema"))
-            .await
-            .map_err(storage_error)?;
+        let (head, table, target_schema) = resolve_table(
+            &self.project,
+            &self.branch,
+            &self.path,
+            &self.table_id,
+            Some(&log_timestamp_field()),
+        )
+        .await?;
         let batch = self.project_resources(writes, batch, &target_schema)?;
         let next = table.append(batch).await.map_err(storage_error)?;
         let mut commit = head.commit();
@@ -396,6 +390,7 @@ impl SpiralLogsWriter {
             .write(
                 &self.project,
                 self.ingest_binding(),
+                Some(&log_timestamp_field()),
                 batch,
                 log_writes_size(writes)?,
                 |batch, schema| self.project_resources(writes, batch, schema),
@@ -410,21 +405,6 @@ impl SpiralLogsWriter {
             branch: self.branch.clone(),
             path: self.path.clone(),
         }
-    }
-
-    /// The branch head and this writer's Table on it, once its stable ID matches the target.
-    #[tracing::instrument(target = "o11y::self_trace", name = "o11y.logs.metadata", skip_all)]
-    async fn resolve(&self) -> Result<(BranchHead, Table), StorageError> {
-        let head = self
-            .project
-            .branch(&self.branch)
-            .await
-            .map_err(storage_error)?;
-        let table = head.table(&self.path).await.map_err(storage_error)?;
-        if table.identity().resource_id != self.table_id.0 {
-            return Err(StorageError::NotFound);
-        }
-        Ok((head, table))
     }
 
     fn project_resources(
@@ -474,6 +454,64 @@ fn storage_error(error: SdkError) -> StorageError {
         ) => StorageError::NotFound,
         _ => StorageError::Unavailable,
     }
+}
+
+/// The branch head, the Table at `path` on it and the Table's input schema, once its stable ID
+/// matches `id`. A Table that lacks `added`, such as a log Table created before
+/// [`LOG_TIMESTAMP_COLUMN`] existed, gains it first, null in its earlier rows. When writers
+/// race to add it, the losers read the winner's. A writer that cannot add it, such as an
+/// installation without Catalog write authority, keeps writing without it.
+async fn resolve_table(
+    project: &Project,
+    branch: &str,
+    path: &str,
+    id: &TableId,
+    added: Option<&Field>,
+) -> Result<(BranchHead, Table, SchemaRef), StorageError> {
+    let resolve = || async {
+        let resolved = async {
+            let head = project.branch(branch).await.map_err(storage_error)?;
+            let table = head.table(path).await.map_err(storage_error)?;
+            if table.identity().resource_id != id.0 {
+                return Err(StorageError::NotFound);
+            }
+            Ok((head, table))
+        }
+        .instrument(tracing::info_span!(target: "o11y::self_trace", "o11y.logs.metadata"))
+        .await?;
+        let schema = input_schema(&resolved.1)
+            .instrument(tracing::info_span!(target: "o11y::self_trace", "o11y.logs.schema"))
+            .await
+            .map_err(storage_error)?;
+        Ok::<_, StorageError>((resolved.0, resolved.1, schema))
+    };
+    let (head, table, schema) = resolve().await?;
+    let Some(added) = added.filter(|field| schema.field_with_name(field.name()).is_err()) else {
+        return Ok((head, table, schema));
+    };
+    let altered = table
+        .alter_schema([SchemaChange::AddColumn {
+            field: Arc::new(added.clone()),
+            after: None,
+        }])
+        .await;
+    let next = match altered {
+        Ok(next) => next,
+        Err(error) => {
+            tracing::warn!(%error, column = added.name(), "could not add a column before writing");
+            return Ok((head, table, schema));
+        }
+    };
+    let mut commit = head.commit();
+    if commit.update_table(&next).is_err() {
+        return Ok((head, table, schema));
+    }
+    // A failed or ambiguous publication may be another writer's addition winning, so the
+    // Table read afterwards decides which schema this write uses.
+    if let Err(error) = commit.publish().await {
+        tracing::warn!(%error, column = added.name(), "could not publish an added column");
+    }
+    resolve().await
 }
 
 /// Store `batches`, which share one schema, as the next segment of `table`'s ingest writer.

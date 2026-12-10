@@ -84,8 +84,8 @@ function useWidth<T extends HTMLElement>() {
 }
 
 /**
- * The returned rows in a virtualized `TableView`. Rows keep the server's stored
- * order and are never re-sorted, so the table cannot imply a newest-first order.
+ * The returned rows in a virtualized `TableView`, in the server's order; they are never
+ * re-sorted here.
  */
 export function LogTable({
   rows,

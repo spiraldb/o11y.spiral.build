@@ -121,8 +121,8 @@ Keep an existing qualified queue/retry policy for outage and restart tolerance; 
 [Collector persistent-queue reference](../../deploy/local/collector-qualification.md).
 
 Log searches default to the last hour and use inclusive start/exclusive end event time.
-Service and body filters are literal and case sensitive. Rows keep stored order from
-one committed Table version; they are not claimed to be newest-first or a live tail.
+Service and body filters are literal and case sensitive. Rows are newest first from
+one committed Table version; they are not a live tail.
 The client reports row/response-byte truncation and preserves nanosecond timestamp
 fractions with integer arithmetic. Only string bodies appear in this first table view.
 No sample production data or successful empty fallback is supplied when a service fails.

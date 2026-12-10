@@ -2,14 +2,38 @@ use std::iter::repeat_n;
 use std::sync::Arc;
 
 use arrow_array::{
-    ArrayRef, BinaryArray, Int32Array, RecordBatch, StringArray, UInt32Array, UInt64Array,
+    ArrayRef, BinaryArray, Int32Array, RecordBatch, StringArray, TimestampNanosecondArray,
+    UInt32Array, UInt64Array,
 };
-use arrow_schema::{DataType, Field, Schema, SchemaRef};
+use arrow_schema::{DataType, Field, Schema, SchemaRef, TimeUnit};
 use o11y_model::{Signal, SinkSnapshot};
 use o11y_telemetry::{Logs, otlp::common::v1::any_value::Value};
 use prost::Message;
 
 use crate::{LogWrite, MAX_LOG_WRITES, StorageError, log_writes_size};
+
+/// A log's time: nonzero event time, otherwise nonzero observed time, otherwise ingestion time.
+/// Search, the volume histogram and their order all use it. Null when every clock is zero or
+/// past the largest timestamp, and in rows written before the column existed.
+pub const LOG_TIMESTAMP_COLUMN: &str = "timestamp";
+
+/// The type of [`LOG_TIMESTAMP_COLUMN`].
+pub fn log_timestamp_type() -> DataType {
+    DataType::Timestamp(TimeUnit::Nanosecond, Some("UTC".into()))
+}
+
+/// The stored [`LOG_TIMESTAMP_COLUMN`] field.
+pub fn log_timestamp_field() -> Field {
+    Field::new(LOG_TIMESTAMP_COLUMN, log_timestamp_type(), true)
+}
+
+/// The value of [`LOG_TIMESTAMP_COLUMN`] for a record's three clocks.
+pub fn log_timestamp(time: u64, observed: u64, ingested: u64) -> Option<i64> {
+    [time, observed, ingested]
+        .into_iter()
+        .find(|clock| *clock > 0)
+        .and_then(|clock| i64::try_from(clock).ok())
+}
 
 /// Fixed V1 schema for creating an empty stable Table before its ID exists.
 /// All columns are nullable to permit subsequent compatible column evolution.
@@ -38,6 +62,7 @@ pub fn logs_schema() -> SchemaRef {
     ]
     .into_iter()
     .map(|(name, dtype)| Field::new(name, dtype, true))
+    .chain([log_timestamp_field()])
     .collect::<Vec<_>>();
     Arc::new(Schema::new(fields))
 }
@@ -230,6 +255,15 @@ pub(crate) fn project_log_writes(
                 processor_revision.as_str(),
                 count,
             ))),
+        ),
+        (
+            LOG_TIMESTAMP_COLUMN,
+            Arc::new(
+                TimestampNanosecondArray::from_iter(records.iter().map(|(_, r, accepted_at)| {
+                    log_timestamp(r.time_unix_nano, r.observed_time_unix_nano, *accepted_at)
+                }))
+                .with_timezone("UTC"),
+            ),
         ),
     ];
     let schema = logs_schema();

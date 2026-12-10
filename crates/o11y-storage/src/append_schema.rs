@@ -7,7 +7,7 @@ use arrow_array::{RecordBatch, new_null_array};
 use arrow_schema::{DataType, Field, SchemaRef};
 use spiral::{Error as SdkError, Table};
 
-use crate::{StorageError, storage_error};
+use crate::{LOG_TIMESTAMP_COLUMN, StorageError, storage_error};
 
 const MAX_FIELDS: usize = 256;
 const MAX_DEPTH: usize = 8;
@@ -66,10 +66,12 @@ pub(crate) fn align_batch(
                 .ok_or(StorageError::Unavailable)?;
         }
     }
+    // A Table created before the log timestamp existed gains it before its next write; until
+    // then, its writes leave the column out rather than fail.
     if canonical
         .fields()
         .iter()
-        .any(|field| !names.contains(field.name()))
+        .any(|field| !names.contains(field.name()) && field.name().as_str() != LOG_TIMESTAMP_COLUMN)
     {
         return Err(StorageError::Unavailable);
     }
@@ -170,7 +172,7 @@ fn scalar_bytes(dtype: &DataType) -> Result<usize, StorageError> {
         DataType::Boolean | DataType::Int8 | DataType::UInt8 => Ok(1),
         DataType::Int16 | DataType::UInt16 | DataType::Float16 => Ok(2),
         DataType::Int32 | DataType::UInt32 | DataType::Float32 => Ok(4),
-        DataType::Int64 | DataType::UInt64 | DataType::Float64 => Ok(8),
+        DataType::Int64 | DataType::UInt64 | DataType::Float64 | DataType::Timestamp(..) => Ok(8),
         // Empty binary/string buffers contain offsets only; include the final offset separately.
         DataType::Utf8 | DataType::LargeUtf8 | DataType::Binary | DataType::LargeBinary => Ok(16),
         _ => Err(StorageError::Unavailable),

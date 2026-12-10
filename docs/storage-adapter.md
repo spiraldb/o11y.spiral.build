@@ -153,17 +153,24 @@ unsigned nanosecond interval `[start_time_unix_nanos, end_time_unix_nanos)`, row
 response budgets and an absolute monotonic deadline. The window uses nonzero event time,
 otherwise nonzero observed time, otherwise nonzero app ingestion time. Event/observed priority
 follows the [OpenTelemetry log model](https://opentelemetry.io/docs/specs/otel/logs/data-model/#field-observedtimestamp);
-ingestion fallback is the app's policy. All-zero times are unknown and cannot match a window.
-Three guarded native branches implement this priority before result limits: a higher-priority
-time outside the window cannot fall back to a lower-priority one inside it. No stored timestamp,
-protobuf, schema or response field is rewritten. Optional `service_name` is exact
+ingestion fallback is the app's policy. Ingest stores the chosen time in the nullable
+`timestamp` column (`Timestamp(ns, UTC)`), so a higher-priority time outside the window cannot
+fall back to a lower-priority one inside it, and the window is one native range predicate on
+a stored column that file and zone statistics can prune. All-zero times, and times past the
+largest timestamp, store null and cannot match a window. A log Table created before the column
+existed gains it, null in its earlier rows, before its next write, so those rows are outside
+every window; until that write, search and summary find nothing. Adding it publishes a Catalog
+commit with the installation's credential. An installation without Catalog write authority
+keeps writing without the column, and those logs stay outside every window until a writer
+that can add it does. No original clock,
+protobuf or response field is rewritten. Optional `service_name` is exact
 and case-sensitive: `None` is unconstrained, while `Some("")` matches only present empty
 service names, preserving the distinction from null. `minimum_severity` is inclusive
 (standard OTLP values 0–24); `body_contains` is a literal case-sensitive substring of string
 bodies. Non-string or absent bodies have null `body_text` and do not match a body filter.
 Over-1024-byte filters, empty body filters, empty/reversed intervals and invalid budgets
 are rejected before I/O. Optional fixed-width binary trace/span IDs are nonzero; a span ID
-requires its trace ID. Their native equality predicates run before the same N+1 limit.
+requires its trace ID. Their native equality predicates run before the same N+1 top-k.
 
 `resource_filters` accepts at most sixteen distinct configured native column names and
 exact string values of at most 1,024 UTF-8 bytes. Empty and whitespace-only strings remain
@@ -175,7 +182,7 @@ disclose an inaccessible sink. Valid unknown names return 400 only for a visible
 All configured native columns are projected, even when no resource filter is set. The scan's
 returned schema must contain each as nullable UTF8 before streaming; missing or incompatible
 columns return unavailable, including empty scans. There is no additional schema RPC and no
-unfiltered fallback. Native resource predicates precede N+1 like the canonical predicates.
+unfiltered fallback. Native resource predicates precede the N+1 top-k like the canonical predicates.
 Prepared typed Arrow arrays stay borrowed per batch; row JSON strings are copied only after
 checked conservative byte accounting includes dynamic names, null markers and escaped values.
 The host also reserves the actual serialized definition metadata and checks the complete wire
@@ -203,10 +210,13 @@ Every search freshly pins the delegated Project branch, resolves the path, verif
 its Table ID against the sink and resolved target, and records the exact immutable
 Table `VersionId`. A native `sink_id` predicate also restricts rows to the checked snapshot's Sink ID,
 including when multiple sinks share one Table. All predicates are in
-`ScanOptions.filter`, followed by a native
-`max_rows + 1` limit. Returned rows are in **stored order**, not latest-first or global
-event-time order. The extra matching row distinguishes an exactly-full complete result
-from row truncation. A successful result with `truncation: None` means the matching
+`ScanOptions.filter`, followed by a ScanDAL top-k of `max_rows + 1` rows. Its key is the stored
+`timestamp`, descending with nulls last, so returned rows are **newest first** and rows with
+equal times keep stored order. The scan passes `timestamp` through unchanged, so the top-k
+reads the most promising split first and skips splits whose statistics show they cannot hold
+a winner. The
+extra matching row distinguishes an exactly-full complete result from row truncation, and
+every truncated row is no newer than the returned ones. A successful result with `truncation: None` means the matching
 scan completed at that Table version; it does not establish event-time completeness,
 latest freshness or completeness across other resources.
 

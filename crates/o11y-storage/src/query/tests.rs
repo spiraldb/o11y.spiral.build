@@ -1,8 +1,9 @@
+use std::cmp::Reverse;
 use std::time::Duration;
 
 use arrow_array::{
     ArrayRef, BinaryArray, BooleanArray, Float64Array, Int32Array, Int64Array, StringArray,
-    StructArray as ArrowStructArray, UInt32Array, UInt64Array,
+    StructArray as ArrowStructArray, TimestampNanosecondArray, UInt32Array, UInt64Array,
 };
 use arrow_buffer::NullBuffer;
 use arrow_schema::{DataType, Field, Schema};
@@ -15,7 +16,7 @@ use spiral::Client;
 use std::sync::Arc;
 use uuid::Uuid;
 use vortex_array::arrays::bool::BoolArrayExt;
-use vortex_array::arrays::{BoolArray, PrimitiveArray, StructArray, VarBinArray};
+use vortex_array::arrays::{BoolArray, PrimitiveArray};
 use vortex_array::expr::proto::ExprSerializeProtoExt;
 use vortex_array::proto::expr::Expr;
 use vortex_array::{IntoArray, VortexSessionExecute};
@@ -23,6 +24,7 @@ use vortex_arrow::ArrowSessionExt;
 use vortex_session::VortexSession;
 
 use crate::expression::DecodeVortex;
+use crate::{log_timestamp, log_timestamp_type};
 
 use super::*;
 
@@ -87,42 +89,42 @@ fn batch(bodies: Vec<Option<&str>>) -> RecordBatch {
 #[test]
 fn actual_public_expression_kernels_enforce_time_service_and_severity_before_limit() {
     let options = scan_options(&request(), &sink(), &[]).unwrap();
-    assert_eq!(options.limit, Some(3));
+    assert!(options.limit.is_none());
+    assert_eq!(top_k_rows(&options), 3);
     assert_eq!(options.row_id_column.as_deref(), Some(ROW_ID_COLUMN));
     assert!(
         options
-            .columns
+            .projection
             .unwrap()
             .iter()
-            .all(|name| !name.ends_with("_proto"))
+            .all(|output| !output.name.ends_with("_proto"))
     );
-    let array = StructArray::from_fields(&[
+    let columns: Vec<(&str, ArrayRef)> = vec![
         (
             "time_unix_nano",
-            PrimitiveArray::from_iter([9_u64, 10, 19, 20, 11, 11, 11]).into_array(),
+            Arc::new(UInt64Array::from(vec![9_u64, 10, 19, 20, 11, 11, 11])),
         ),
         (
             "observed_time_unix_nano",
-            PrimitiveArray::from_iter([0_u64; 7]).into_array(),
+            Arc::new(UInt64Array::from(vec![0_u64; 7])),
         ),
         (
             "ingested_at_unix_nano",
-            PrimitiveArray::from_iter([0_u64; 7]).into_array(),
+            Arc::new(UInt64Array::from(vec![0_u64; 7])),
         ),
         (
             "severity_number",
-            PrimitiveArray::from_iter([9_i32, 9, 10, 10, 8, 9, 9]).into_array(),
+            Arc::new(Int32Array::from(vec![9, 9, 10, 10, 8, 9, 9])),
         ),
         (
             "service_name",
-            VarBinArray::from(vec![
+            Arc::new(StringArray::from(vec![
                 "checkout", "checkout", "checkout", "checkout", "checkout", "other", "checkout",
-            ])
-            .into_array(),
+            ])),
         ),
         (
             "sink_id",
-            VarBinArray::from(vec![
+            Arc::new(StringArray::from(vec![
                 sink().to_string(),
                 sink().to_string(),
                 sink().to_string(),
@@ -130,13 +132,15 @@ fn actual_public_expression_kernels_enforce_time_service_and_severity_before_lim
                 sink().to_string(),
                 sink().to_string(),
                 "foreign-sink".into(),
-            ])
-            .into_array(),
+            ])),
         ),
-    ])
-    .unwrap()
-    .into_array();
+    ];
+    let batch = with_log_timestamp(&RecordBatch::try_from_iter(columns).unwrap());
     let session = VortexSession::empty();
+    let array = session
+        .arrow()
+        .from_arrow_record_batch(batch.clone(), batch.schema().as_ref())
+        .unwrap();
     let expression = options.filter.unwrap().to_vortex(&session).unwrap();
     let mut ctx = session.create_execution_ctx();
     let actual = array
@@ -366,10 +370,55 @@ fn correlation_batch() -> RecordBatch {
     RecordBatch::try_new(Arc::new(Schema::new(fields)), columns).unwrap()
 }
 
-// Apply the actual public expression, then its native N+1 limit. No residual Rust filter.
+/// `batch` with the log timestamp ingest stores for its clocks. A null clock stands for stored
+/// corruption: the timestamp follows the precedence up to it, then is null.
+fn with_log_timestamp(batch: &RecordBatch) -> RecordBatch {
+    let clock = |name| {
+        batch
+            .column_by_name(name)
+            .unwrap()
+            .as_any()
+            .downcast_ref::<UInt64Array>()
+            .unwrap()
+            .clone()
+    };
+    let (time, observed, ingested) = (
+        clock("time_unix_nano"),
+        clock("observed_time_unix_nano"),
+        clock("ingested_at_unix_nano"),
+    );
+    let timestamps = (0..batch.num_rows()).map(|row| {
+        let clocks = [&time, &observed, &ingested]
+            .map(|clock| clock.is_valid(row).then(|| clock.value(row)));
+        match clocks {
+            [Some(time), Some(observed), Some(ingested)] => log_timestamp(time, observed, ingested),
+            [Some(0), Some(0), None] | [Some(0), None, _] | [None, ..] => None,
+            [Some(0), Some(observed), None] => log_timestamp(0, observed, 0),
+            [Some(time), ..] => log_timestamp(time, 0, 0),
+        }
+    });
+    let mut columns = batch.columns().to_vec();
+    columns.push(Arc::new(
+        TimestampNanosecondArray::from_iter(timestamps).with_timezone("UTC"),
+    ));
+    let mut fields = batch.schema().fields().to_vec();
+    fields.push(Arc::new(Field::new(
+        LOG_TIMESTAMP_COLUMN,
+        log_timestamp_type(),
+        true,
+    )));
+    RecordBatch::try_new(Arc::new(Schema::new(fields)), columns).unwrap()
+}
+
+// Apply the actual public filter, then its top-k: the newest `k` rows by the stored log
+// timestamp, ties in stored order. No residual Rust filter.
 fn correlated_selection(batch: &RecordBatch, request: &SearchLogsRequest) -> RecordBatch {
     let options = scan_options(request, &sink(), &[]).unwrap();
-    assert_eq!(options.batch_rows, Some(128));
+    let Some(Emit::TopK(top_k)) = &options.emit else {
+        panic!("log search is a top-k");
+    };
+    assert_eq!(top_k.keys[0].column, LOG_TIMESTAMP_COLUMN);
+    let stored = with_log_timestamp(batch);
     let session = VortexSession::empty();
     let mut context = session.create_execution_ctx();
     let schema = batch.schema();
@@ -377,23 +426,35 @@ fn correlated_selection(batch: &RecordBatch, request: &SearchLogsRequest) -> Rec
         .arrow()
         .from_arrow_record_batch(batch.clone(), schema.as_ref())
         .unwrap();
+    let with_time = session
+        .arrow()
+        .from_arrow_record_batch(stored.clone(), stored.schema().as_ref())
+        .unwrap();
     let filter = options.filter.unwrap().to_vortex(&session).unwrap();
-    let matches = native
-        .clone()
+    let matches = with_time
         .apply(&filter)
         .unwrap()
         .execute::<BoolArray>(&mut context)
+        .unwrap()
+        .to_mask_fill_null_false(&mut context);
+    let times = stored
+        .column_by_name(LOG_TIMESTAMP_COLUMN)
+        .unwrap()
+        .as_any()
+        .downcast_ref::<TimestampNanosecondArray>()
         .unwrap();
-    let filtered = native
-        .filter(matches.to_mask_fill_null_false(&mut context))
-        .unwrap();
-    let limited = filtered
-        .slice(0..filtered.len().min(options.limit.unwrap() as usize))
+    let mut order = (0..batch.num_rows())
+        .filter(|&row| matches.value(row))
+        .collect::<Vec<_>>();
+    order.sort_by_key(|&row| Reverse(times.value(row)));
+    order.truncate(top_k.k as usize);
+    let selected = native
+        .take(PrimitiveArray::from_iter(order.into_iter().map(|row| row as u64)).into_array())
         .unwrap();
     let target = Field::new("rows", DataType::Struct(schema.fields().clone()), false);
     let arrow = session
         .arrow()
-        .execute_arrow(limited, Some(&target), &mut context)
+        .execute_arrow(selected, Some(&target), &mut context)
         .unwrap();
     let columns = arrow
         .as_any()
@@ -402,6 +463,12 @@ fn correlated_selection(batch: &RecordBatch, request: &SearchLogsRequest) -> Rec
         .columns()
         .to_vec();
     RecordBatch::try_new(schema, columns).unwrap()
+}
+fn top_k_rows(options: &ScanOptions) -> u32 {
+    let Some(Emit::TopK(top_k)) = &options.emit else {
+        panic!("log search is a top-k");
+    };
+    top_k.k
 }
 fn selected_indices(batch: &RecordBatch) -> Vec<u64> {
     let indices = batch
@@ -421,17 +488,17 @@ fn public_binary_trace_and_span_filters_precede_limit_and_keep_all_native_scopes
     request.max_rows = 100;
     assert_eq!(
         selected_indices(&correlated_selection(&batch, &request)),
-        [130, 131, 132, 138, 142, 143, 144]
+        [131, 132, 138, 142, 143, 144, 130] // Times 19, then 11 in stored order, then 10.
     );
     request.span_id = Some([2; 8]);
     assert_eq!(
         selected_indices(&correlated_selection(&batch, &request)),
-        [130, 132, 143, 144]
+        [132, 143, 144, 130]
     );
     request.service_name = Some("checkout".into());
     assert_eq!(
         selected_indices(&correlated_selection(&batch, &request)),
-        [130, 132]
+        [132, 130]
     );
     request.service_name = Some("inventory".into());
     assert!(selected_indices(&correlated_selection(&batch, &request)).is_empty());
@@ -463,13 +530,13 @@ fn correlation_preserves_unfiltered_defaults_and_reports_row_and_byte_truncation
     request.service_name = None;
     assert_eq!(
         selected_indices(&correlated_selection(&batch, &request)),
-        [0, 1, 2]
+        [131, 0, 1]
     );
     request.trace_id = Some([1; 16]);
     request.span_id = Some([2; 8]);
     request.max_rows = 1;
     let selected = correlated_selection(&batch, &request);
-    assert_eq!(selected_indices(&selected), [130, 132]); // Native limit is N+1 after correlation.
+    assert_eq!(selected_indices(&selected), [132, 143]); // Native top-k is N+1 after correlation.
     let mut rows = result();
     let mut bytes = RESPONSE_OVERHEAD;
     assert!(consume_batch(&mut rows, &selected, &request, &mut bytes, &[]).unwrap());
@@ -514,7 +581,16 @@ fn body_and_binary_correlation_are_one_native_conjunction() {
     request.trace_id = Some([1; 16]);
     request.span_id = Some([2; 8]);
     let options = scan_options(&request, &sink(), &[]).unwrap();
-    let proto = Expr::decode(options.filter.unwrap().to_bytes().unwrap().as_slice()).unwrap();
+    let proto = Expr::decode(
+        options
+            .filter
+            .as_ref()
+            .unwrap()
+            .to_bytes()
+            .unwrap()
+            .as_slice(),
+    )
+    .unwrap();
     fn contains<'a>(node: &'a Expr, id: &str, found: &mut Vec<&'a Expr>) {
         if node.id == id {
             found.push(node);
@@ -538,7 +614,7 @@ fn body_and_binary_correlation_are_one_native_conjunction() {
     contains(&proto, &trace_literal.id, &mut literals);
     assert!(literals.contains(&&trace_literal));
     assert!(literals.contains(&&span_literal));
-    assert_eq!(options.limit, Some(3));
+    assert_eq!(top_k_rows(&options), 3);
 }
 
 // Clock triples are a test fixture only; production evaluates typed columns in one native
@@ -592,12 +668,12 @@ fn native_best_available_time_obeys_precedence_and_preserves_raw_clocks() {
     let selected = correlated_selection(&time_batch(&clocks), &request);
     assert_eq!(
         selected_events(&selected),
-        ["row_0", "row_3", "row_4", "row_7", "row_8"]
+        ["row_4", "row_8", "row_0", "row_3", "row_7"] // Newest selected clock first.
     );
     let mut result = result();
     let mut bytes = RESPONSE_OVERHEAD;
     assert!(!consume_batch(&mut result, &selected, &request, &mut bytes, &[]).unwrap());
-    let observed = &result.rows[1];
+    let observed = &result.rows[3];
     assert_eq!(
         (
             observed.time_unix_nanos,
@@ -606,7 +682,7 @@ fn native_best_available_time_obeys_precedence_and_preserves_raw_clocks() {
         ),
         (0, 10, 99)
     );
-    let ingested = &result.rows[3];
+    let ingested = &result.rows[4];
     assert_eq!(
         (
             ingested.time_unix_nanos,
@@ -643,12 +719,12 @@ fn unknown_clocks_and_uint64_upper_bound_do_not_become_false_matches() {
         (Some(0), Some(0), Some(u64::MAX - 1)),
         (Some(0), Some(0), Some(u64::MAX)),
     ]);
+    // Times past the largest timestamp store none, so no window holds them.
     request.start_time_unix_nanos = u64::MAX - 1;
     request.end_time_unix_nanos = u64::MAX;
-    assert_eq!(
-        selected_events(&correlated_selection(&upper, &request)),
-        ["row_0", "row_2", "row_4"]
-    );
+    assert!(selected_events(&correlated_selection(&upper, &request)).is_empty());
+    request.start_time_unix_nanos = 0;
+    assert!(selected_events(&correlated_selection(&upper, &request)).is_empty());
 }
 #[test]
 fn native_time_fallback_precedes_sparse_trace_span_limit() {
@@ -669,11 +745,11 @@ fn native_time_fallback_precedes_sparse_trace_span_limit() {
     request.span_id = Some([2; 8]);
     request.max_rows = 1;
     let selected = correlated_selection(&batch, &request);
-    assert_eq!(selected_events(&selected), ["row_130", "row_131"]); // Both qualifying rows are after >128 noise.
+    assert_eq!(selected_events(&selected), ["row_131", "row_130"]); // Both qualifying rows are after >128 noise.
     let mut truncated = result();
     let mut bytes = RESPONSE_OVERHEAD;
     assert!(consume_batch(&mut truncated, &selected, &request, &mut bytes, &[]).unwrap());
-    assert_eq!(truncated.rows[0].event_name, "row_130");
+    assert_eq!(truncated.rows[0].event_name, "row_131");
     assert_eq!(truncated.rows[0].time_unix_nanos, 0);
     assert_eq!(truncated.truncation, Some(LogSearchLimit::Rows));
     request.max_rows = 2;
@@ -751,7 +827,13 @@ fn resource_filters_are_native_before_sparse_limit_and_empty_excludes_null() {
     let selected = correlated_selection(&source, &request);
     assert_eq!(selected_events(&selected), ["row_131", "row_132"]);
     let options = scan_options(&request, &sink(), &promotions()).unwrap();
-    assert!(options.columns.unwrap().contains(&"attr_zone".into()));
+    assert!(
+        options
+            .projection
+            .unwrap()
+            .iter()
+            .any(|output| output.name == "attr_zone")
+    );
     let mut output = result();
     let mut bytes = RESPONSE_OVERHEAD;
     assert!(consume_batch(&mut output, &selected, &request, &mut bytes, &promotions()).unwrap());
@@ -876,16 +958,20 @@ fn attribute_columns_project_one_decode_per_payload_and_filters_precede_the_limi
     request.validate().unwrap();
     let options = scan_options(&request, &sink(), &[]).unwrap();
     assert_eq!(options.columns, None);
-    assert_eq!(options.limit, Some(3));
+    assert_eq!(top_k_rows(&options), 3);
     let projection = options.projection.unwrap();
     let names: Vec<_> = projection.iter().map(|v| v.name.as_str()).collect();
     assert_eq!(names[..COLUMNS.len()], COLUMNS);
     assert_eq!(
         names[COLUMNS.len()..],
-        ["__o11y_record_attributes", "__o11y_resource_attributes"]
+        [
+            LOG_TIMESTAMP_COLUMN,
+            "__o11y_record_attributes",
+            "__o11y_resource_attributes",
+        ]
     );
     let decode = Expr::decode(
-        projection[COLUMNS.len()]
+        projection[COLUMNS.len() + 1]
             .expression
             .to_bytes()
             .unwrap()

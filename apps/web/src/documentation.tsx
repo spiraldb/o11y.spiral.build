@@ -193,8 +193,8 @@ export function Documentation() {
             filter resource columns or lower the default limit of 2,000 rows.
             When traces are enabled, a record with a trace ID can open the
             matching trace.
-            Results follow the stored order from one committed Table version.
-            A limit message means more rows may match.
+            Results are newest first from one committed Table version.
+            A limit message means more, older rows may match.
           </p>
           <h3>Traces</h3>
           <p>
