@@ -28,6 +28,7 @@ import {
 
 import type { BrowserRuntime } from "./auth.ts";
 import { errorMessage } from "./errors.ts";
+import { usePendingIndicator } from "./pending.ts";
 import { ExplorationVisibility, useScopedQuery } from "./queries.ts";
 import {
   sinkPath,
@@ -96,6 +97,8 @@ export function SinkWorkspace({
     cache.setQueryData([...scope.key, "o11y", "sink", sink.id], sink);
     void cache.invalidateQueries({ queryKey: listKey });
   };
+  const showsListLoading = usePendingIndicator(route.kind === "home" && list.isPending);
+  const showsSinkLoading = usePendingIndicator(route.kind === "sink" && selected.isPending);
   if (route.kind === "home" && list.isSuccess) {
     const firstSink = sinks[0];
     return (
@@ -231,9 +234,7 @@ export function SinkWorkspace({
                 <Button onClick={() => void list.refetch()}>Retry sink list</Button>
               </Callout>
             ) : null}
-            {route.kind === "home" && list.isPending ? (
-              <p className="pending-reveal" role="status">Loading sinks…</p>
-            ) : null}
+            {showsListLoading ? <p role="status">Loading sinks…</p> : null}
             {route.kind === "setup" ? (
               <CreateSink
                 runtime={runtime}
@@ -249,9 +250,7 @@ export function SinkWorkspace({
                 }
               />
             ) : null}
-            {route.kind === "sink" && selected.isPending ? (
-              <p className="pending-reveal" role="status">Loading sink…</p>
-            ) : null}
+            {showsSinkLoading ? <p role="status">Loading sink…</p> : null}
             {route.kind === "sink" && selected.isError ? (
               <Callout tone="error" title="Could not open sink">
                 <p>{errorMessage(selected.error)}</p>
@@ -275,6 +274,11 @@ export function SinkWorkspace({
       )}
     </ConsoleShell>
   );
+}
+
+/** Shown only if the metric explorer's chunk is still loading after the indicator delay. */
+function MetricExplorerFallback() {
+  return usePendingIndicator(true) ? <p role="status">Loading metric explorer…</p> : null;
 }
 
 function SelectedSink({
@@ -373,13 +377,7 @@ function SelectedSink({
       {view === "Metrics" || visited.has("Metrics") ? (
         <ExplorationPanel isVisible={view === "Metrics"}>
           {sink.metrics ? (
-            <Suspense
-              fallback={
-                <p className="pending-reveal" role="status">
-                  Loading metric explorer…
-                </p>
-              }
-            >
+            <Suspense fallback={<MetricExplorerFallback />}>
               <MetricExplorer key={sink.id} sink={sink} runtime={runtime} />
             </Suspense>
           ) : (

@@ -10,6 +10,7 @@ import type { BrowserRuntime } from "./auth.ts";
 import { errorMessage } from "./errors.ts";
 import { timestamp } from "./log-time.ts";
 import { explicitQueryPolicy, useScopedQuery } from "./queries.ts";
+import { usePendingIndicator } from "./pending.ts";
 import { JsonCode, ValueTree } from "./value-tree.tsx";
 import {
   attributeLabel,
@@ -94,13 +95,13 @@ export function LogRecordPanel({
     : {};
   const attributeEntries = fromOtlpKeyValues(attributes);
   const details = detailEntries(row, extra, otlp ? body : undefined);
+  // Attributes come first, so their place is held while the payload loads.
+  const showsWait = usePendingIndicator(detail.isPending);
   return (
     <div className="log-record-body">
-      {detail.isPending ? (
-        // Attributes come first, so their place is held while the payload loads. The
-        // placeholder fades in only after a short delay, so a fast load shows nothing.
+      {showsWait ? (
         <OtlpSection name="Attributes">
-          <div className="log-otlp-skeleton pending-reveal" role="status" aria-label="Loading attributes">
+          <div className="log-otlp-skeleton" role="status" aria-label="Loading attributes">
             <span />
             <span />
             <span />
@@ -120,7 +121,7 @@ export function LogRecordPanel({
           )}
         </Callout>
       ) : null}
-      {attributeEntries.length ? (
+      {!showsWait && attributeEntries.length ? (
         <OtlpSection name="Attributes" count={attributeEntries.length}>
           <ValueTree
             entries={attributeEntries}

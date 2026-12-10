@@ -9,6 +9,7 @@ import { Link } from "react-router";
 import { RuleEditor } from "./alert-editor.tsx";
 import { sinkPath } from "./routes.ts";
 import { explicitQueryPolicy, useScopedQuery } from "./queries.ts";
+import { usePendingIndicator } from "./pending.ts";
 
 type Rule = Objects.O11yAlertRule;
 
@@ -100,6 +101,7 @@ function RuleWorkspace({
     setConfirmed(
       (rules ?? []).map((value) => (value.id === rule.id ? rule : value)),
     );
+  const showsLoading = usePendingIndicator(list.isPending && !confirmed);
   return (
     <div className="alert-workspace">
       <div className="inline-actions">
@@ -114,9 +116,9 @@ function RuleWorkspace({
           New alert rule
         </Button>
       </div>
-      {list.isPending && !confirmed ? (
-        <p className="pending-reveal" role="status">Loading alert rules…</p>
-      ) : list.isError && !confirmed ? (
+      {showsLoading ? (
+        <p role="status">Loading alert rules…</p>
+      ) : list.isPending && !confirmed ? null : list.isError && !confirmed ? (
         <Callout tone="error" title="Could not load alert rules">
           {errorMessage(list.error)}
         </Callout>
@@ -214,13 +216,15 @@ function RuleLoader({
     explicitQueryPolicy,
   );
   const rule = confirmed ?? detail.data;
+  const showsLoading = usePendingIndicator(!rule && !detail.isError);
   if (detail.isError && !confirmed)
     return (
       <Callout tone="error" title="Could not open alert rule">
         {errorMessage(detail.error)}
       </Callout>
     );
-  if (!rule) return <p className="pending-reveal" role="status">Loading alert rule…</p>;
+  if (showsLoading) return <p role="status">Loading alert rule…</p>;
+  if (!rule) return null;
   if (rule.id !== ruleId || rule.sinkId !== sink.id)
     return (
       <Callout tone="error" title="Alert rule unavailable">

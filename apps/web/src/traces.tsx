@@ -15,6 +15,7 @@ import { errorMessage } from "./errors.ts";
 import { timestamp } from "./logs.tsx";
 import { compactTime } from "./log-table.tsx";
 import { explicitQueryPolicy, useScopedQuery } from "./queries.ts";
+import { usePendingIndicator } from "./pending.ts";
 import { TraceWaterfall } from "./trace-waterfall.tsx";
 import {
   logsForSpan,
@@ -299,12 +300,14 @@ function QueryState({
   failure: string;
   retry: string;
 }) {
-  if (query.isPending)
+  const showsWait = usePendingIndicator(query.isPending);
+  if (showsWait)
     return (
-      <p className="trace-pane-status pending-reveal" role="status">
+      <p className="trace-pane-status" role="status">
         {pending}
       </p>
     );
+  if (query.isPending) return null;
   if (query.isError)
     return (
       <div className="trace-pane-status">

@@ -105,6 +105,7 @@ import {
   useScopedQueries,
   useScopedQuery,
 } from "./queries.ts";
+import { usePendingIndicator } from "./pending.ts";
 import "./metrics-explorer.css";
 
 const LIVE_INTERVAL_MS = 30_000;
@@ -349,6 +350,7 @@ export function MetricExplorer({
       : [],
   );
   const hasMetric = state.queries.some((query) => query.metric !== "");
+  const showsChartWait = usePendingIndicator(hasMetric && !chart.frame && !queryErrors.length);
   const isFetching = timeseries.some((result) => result.isFetching);
 
   return (
@@ -465,9 +467,9 @@ export function MetricExplorer({
             title="Choose a metric to graph"
             description="Pick a metric name, then narrow it with tag filters and split it with group by. Choices come from the series seen in the selected time range."
           />
-        ) : !chart.frame ? (
-          queryErrors.length ? null : <EmptyState className="pending-reveal" title="Loading metric…" loading compact />
-        ) : (
+        ) : showsChartWait ? (
+          <EmptyState title="Loading metric…" loading compact />
+        ) : !chart.frame ? null : (
           <div className="mx-result" data-updating={isFetching || undefined}>
             <div className="log-toolbar mx-summary">
               <strong role="status">

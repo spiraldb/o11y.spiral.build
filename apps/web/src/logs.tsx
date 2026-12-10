@@ -64,6 +64,7 @@ import {
   useScopedQuery,
   useKept,
 } from "./queries.ts";
+import { usePendingIndicator } from "./pending.ts";
 import {
   correlationIds,
   type LogCorrelationSelection,
@@ -575,6 +576,13 @@ export function LogsExplorer({
   const shownSelection = shownRead?.selection;
   const shownData = shownRead?.data;
   const showsStaleRead = shownRead !== undefined && shownRead !== currentRead;
+  // The first search has no read to keep; skeletons have the results' shape, so arriving rows
+  // replace them at once.
+  const isFirstSearchPending =
+    shownRead === undefined &&
+    !searchFailed &&
+    (selection !== undefined || autoSearch !== undefined);
+  const showsSearchSkeleton = usePendingIndicator(isFirstSearchPending) && isFirstSearchPending;
   const currentSummary = useMemo(
     () => (selection && summaryData ? { request: selection.request, summary: summaryData } : undefined),
     [selection, summaryData],
@@ -965,7 +973,7 @@ export function LogsExplorer({
       {!shownSummary && !selection && autoSearch !== undefined ? (
         <section className="log-volume" aria-hidden="true">
           <div className="log-volume-head">
-            <Skeleton className="pending-reveal" width="8rem" />
+            {showsSearchSkeleton ? <Skeleton width="8rem" /> : null}
           </div>
           <div className="log-volume-bars" />
           <div className="log-volume-axis" />
@@ -1122,7 +1130,7 @@ export function LogsExplorer({
                 />
               )}
             </>
-          ) : selection || autoSearch !== undefined ? (
+          ) : showsSearchSkeleton ? (
             <LogResultsSkeleton />
           ) : null}
         </div>
@@ -1312,7 +1320,7 @@ function windowBound(unixNano: string): string {
 /** Placeholder rows while a search runs, shaped like the results table. */
 function LogResultsSkeleton() {
   return (
-    <div className="log-skeleton pending-reveal" role="status">
+    <div className="log-skeleton" role="status">
       <VisuallyHidden>Searching committed logs…</VisuallyHidden>
       <Toolbar className="log-toolbar" aria-hidden="true">
         <Skeleton width="9rem" />

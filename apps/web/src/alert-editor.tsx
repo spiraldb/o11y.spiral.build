@@ -17,6 +17,7 @@ import { useSpiralQueryScope } from "@spiraldb/react/spiral";
 
 import type { BrowserRuntime } from "./auth.ts";
 import { errorMessage } from "./errors.ts";
+import { usePendingIndicator } from "./pending.ts";
 import {
   AlertEvaluation,
   InstantVector,
@@ -358,6 +359,9 @@ export function RuleEditor({
     );
   };
   const locked = save.busy || needsRefresh || Boolean(attempt);
+  // A preview or status read keeps the last result on screen until its indicator is due.
+  const showsPreviewWait = usePendingIndicator(previewOperation.busy);
+  const showsStatusWait = usePendingIndicator(status.busy);
   return (
     <section
       className="alert-editor"
@@ -567,8 +571,8 @@ export function RuleEditor({
           Previews do not save rules, advance pending timers or change
           background evaluation state. Disabled rules can be previewed.
         </p>
-        {previewOperation.busy ? (
-          <p className="pending-reveal" role="status">Evaluating preview…</p>
+        {showsPreviewWait ? (
+          <p role="status">Evaluating preview…</p>
         ) : previewOperation.error ? (
           <Callout tone="error" title="Preview unavailable">
             {previewOperation.error}
@@ -590,8 +594,8 @@ export function RuleEditor({
             Manual refresh only. This reads the saved worker state; it does not
             trigger evaluation.
           </p>
-          {status.busy ? (
-            <p className="pending-reveal" role="status">Loading evaluation status…</p>
+          {showsStatusWait ? (
+            <p role="status">Loading evaluation status…</p>
           ) : status.error ? (
             <Callout tone="error" title="Evaluation status unavailable">
               {status.error}
@@ -601,7 +605,7 @@ export function RuleEditor({
               response={evaluation}
               isEnabled={rule.spec.isEnabled}
             />
-          ) : (
+          ) : status.busy ? null : (
             <p>Evaluation status has not been loaded.</p>
           )}
         </section>

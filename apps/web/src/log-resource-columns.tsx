@@ -7,6 +7,7 @@ import type { BrowserRuntime } from "./auth.ts";
 import { errorMessage } from "./errors.ts";
 import { validateResourceColumn } from "./log-resource-column-policy.ts";
 import { explicitQueryPolicy, useScopedQuery } from "./queries.ts";
+import { usePendingIndicator } from "./pending.ts";
 
 export function LogResourceColumns({
   sink,
@@ -137,6 +138,7 @@ function ColumnEditor({
       if (!controller.signal.aborted) setBusy(false);
     }
   };
+  const showsLoading = usePendingIndicator(list.isPending && !confirmed);
   return (
     <>
       <p className="hint">
@@ -144,9 +146,9 @@ function ColumnEditor({
         Original OTLP fields remain retained. In-flight requests can still use
         an earlier revision.
       </p>
-      {list.isPending && !confirmed ? (
-        <p className="pending-reveal" role="status">Loading resource columns…</p>
-      ) : list.isError && !confirmed ? (
+      {showsLoading ? (
+        <p role="status">Loading resource columns…</p>
+      ) : list.isPending && !confirmed ? null : list.isError && !confirmed ? (
         <Callout tone="error" title="Could not load resource columns">
           <p>{errorMessage(list.error)}</p>
           <Button onClick={refresh}>Refresh columns</Button>
