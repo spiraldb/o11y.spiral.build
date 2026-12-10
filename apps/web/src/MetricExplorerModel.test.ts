@@ -12,6 +12,7 @@ import {
   parseExplorerParams,
   seriesRequest,
   familyDefault,
+  spaceDefault,
   timeAggregationLabel,
   timeAggregationsFor,
   timeseriesRequest,
@@ -156,11 +157,13 @@ describe("requests", () => {
         "increase",
         "avg",
         "sum",
-        "count",
       ]);
     expect(familyDefault({ ...counter, isMonotonic: false })).toBe("avg");
     expect(familyDefault({ family: "summary" })).toBe("rate");
     expect(timeAggregationLabel("avg", "histogram")).toBe("mean observation");
+    expect(timeAggregationLabel("sum", "histogram")).toBe("observation sum");
+    expect(spaceDefault({ family: "gauge" })).toBe("avg");
+    expect(spaceDefault({ family: "histogram" })).toBe("sum");
     expect(timeAggregationLabel("rate", "sum")).toBe("as rate");
   });
 });

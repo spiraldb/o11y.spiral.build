@@ -53,6 +53,7 @@ import {
   encodeFilter,
   explorerSearch,
   familyDefault,
+  spaceDefault,
   parseExplorerParams,
   sameTag,
   seriesRequest,
@@ -247,7 +248,12 @@ export function MetricExplorer({
         <AggregationSelect
           label="Space aggregation"
           value={query.spaceAggregation}
-          resolved={data?.spaceAggregation ?? undefined}
+          // The default item names what the server applies without a choice, not the current one.
+          resolved={
+            query.spaceAggregation
+              ? spaceDefault(shape ?? undefined)
+              : (data?.spaceAggregation ?? spaceDefault(shape ?? undefined))
+          }
           options={["avg", "min", "max", "sum"]}
           optionLabel={(option) => option}
           onChange={(spaceAggregation) =>
@@ -262,7 +268,11 @@ export function MetricExplorer({
         <AggregationSelect
           label="Time aggregation"
           value={query.timeAggregation}
-          resolved={data?.timeAggregation ?? familyDefault(shape ?? undefined)}
+          resolved={
+            query.timeAggregation
+              ? familyDefault(shape ?? undefined)
+              : (data?.timeAggregation ?? familyDefault(shape ?? undefined))
+          }
           options={timeAggregationsFor(shape ?? undefined)}
           optionLabel={(option) => timeAggregationLabel(option as TimeAggregation, shape?.family)}
           onChange={(timeAggregation) =>
@@ -272,12 +282,14 @@ export function MetricExplorer({
             }))
           }
         />
-        <span className="mx-word">every</span>
-        <IntervalSelect
-          value={query.intervalSeconds}
-          resolvedNanos={data?.intervalNanos}
-          onChange={(intervalSeconds) => update((current) => ({ ...current, intervalSeconds }))}
-        />
+        <span className="mx-clause">
+          <span className="mx-word">every</span>
+          <IntervalSelect
+            value={query.intervalSeconds}
+            resolvedNanos={data?.intervalNanos}
+            onChange={(intervalSeconds) => update((current) => ({ ...current, intervalSeconds }))}
+          />
+        </span>
       </div>
       <div className="mx-results" role="region" aria-label="Metric chart" tabIndex={0}>
         {!query.metric ? (

@@ -305,7 +305,8 @@ function isCounter(shape: MetricShape): boolean {
  */
 export function timeAggregationsFor(shape: MetricShape | undefined): TimeAggregation[] {
   if (!shape) return [...TIME_AGGREGATIONS];
-  if (isDistribution(shape.family)) return isCounter(shape) ? ["rate", "increase", "avg", "sum", "count"] : [];
+  // A distribution's count is its observation count, the same as its increase.
+  if (isDistribution(shape.family)) return isCounter(shape) ? ["rate", "increase", "avg", "sum"] : [];
   const values: TimeAggregation[] = ["avg", "min", "max", "sum", "count"];
   return isCounter(shape) ? ["rate", "increase", ...values] : values;
 }
@@ -329,6 +330,7 @@ export function timeAggregationLabel(aggregation: TimeAggregation, family: strin
     if (aggregation === "rate") return "observations per second";
     if (aggregation === "increase") return "observation count";
     if (aggregation === "avg") return "mean observation";
+    if (aggregation === "sum") return "observation sum";
   }
   return TIME_AGGREGATION_LABELS[aggregation];
 }
@@ -336,6 +338,12 @@ export function timeAggregationLabel(aggregation: TimeAggregation, family: strin
 /** The server's default time aggregation for a shape: rate for counters, avg otherwise. */
 export function familyDefault(shape: MetricShape | undefined): TimeAggregation {
   return shape && isCounter(shape) ? "rate" : "avg";
+}
+
+/** The server's default space aggregation for a shape: avg for gauges, sum otherwise. */
+export function spaceDefault(shape: MetricShape | undefined): SpaceAggregation | undefined {
+  if (!shape) return undefined;
+  return shape.family === "gauge" ? "avg" : "sum";
 }
 
 /** How a chart writes one value of a metric, after its time aggregation. */
