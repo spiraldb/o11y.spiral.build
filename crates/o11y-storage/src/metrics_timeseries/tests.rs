@@ -92,13 +92,16 @@ fn plan() -> BucketPlan {
 
 #[test]
 fn intervals_are_round_aligned_and_bounded() {
-    // One hour: 10s gives 360 buckets, so the server picks 30s.
-    let auto = BucketPlan::new(3_605 * S, 7_205 * S, None).unwrap();
-    assert_eq!(auto.interval, 30 * S);
+    // Six hours: 1m gives 361 buckets after alignment, so the server picks 2m.
+    let auto = BucketPlan::new(3_605 * S, 25_205 * S, None).unwrap();
+    assert_eq!(auto.interval, 120 * S);
     assert_eq!(auto.start, 3_600 * S);
     // Alignment can add a bucket.
-    assert_eq!(auto.buckets, 121);
-    assert_eq!((auto.lead, auto.scan_start()), (1, 3_570 * S));
+    assert_eq!(auto.buckets, 181);
+    assert_eq!((auto.lead, auto.scan_start()), (1, 3_480 * S));
+    // Automatic buckets are never finer than the 60s default export interval.
+    let short = BucketPlan::new(0, 900 * S, None).unwrap();
+    assert_eq!((short.interval, short.buckets), (60 * S, 15));
     // Seven days fit in 1h buckets (168).
     let week = BucketPlan::new(0, 7 * 86_400 * S, None).unwrap();
     assert_eq!((week.interval, week.buckets), (3_600 * S, 168));
@@ -291,8 +294,9 @@ fn cumulative_counters_handle_resets_gaps_and_the_lead_bucket() {
     ]);
     let increase = time_aggregate(&buckets, shape, TimeAggregation::Increase, &plan);
     assert_eq!(increase, [(0, 3.0), (2, 2.0), (3, 4.0)]);
+    // After the empty bucket 2, the increase spreads over the 20s since bucket 1.
     let rate = time_aggregate(&buckets, shape, TimeAggregation::Rate, &plan);
-    assert_eq!(rate, [(0, 0.3), (2, 0.2), (3, 0.4)]);
+    assert_eq!(rate, [(0, 0.3), (2, 0.1), (3, 0.4)]);
     // Without a predecessor the first bucket has no increase.
     let first = BTreeMap::from([(1, stats(8.0)), (2, stats(9.0))]);
     assert_eq!(

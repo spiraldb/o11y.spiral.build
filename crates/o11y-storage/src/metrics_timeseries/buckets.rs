@@ -8,10 +8,9 @@ use o11y_model::DomainError;
 use super::{MetricSeriesError, SpaceAggregation, TimeAggregation};
 
 const SECOND: u64 = 1_000_000_000;
-/// Round intervals the server chooses from, smallest first.
-const AUTO_INTERVALS: [u64; 14] = [
-    10 * SECOND,
-    30 * SECOND,
+/// Round intervals the server chooses from, smallest first. They start at the OTel SDKs'
+/// default 60 s export interval: finer automatic buckets would mostly be empty.
+const AUTO_INTERVALS: [u64; 12] = [
     60 * SECOND,
     120 * SECOND,
     300 * SECOND,
@@ -193,9 +192,9 @@ pub fn time_aggregate(
     plan: &BucketPlan,
 ) -> Vec<(u32, f64)> {
     let mut out = Vec::new();
-    let mut previous: Option<&BucketStats> = None;
+    let mut previous: Option<(u64, &BucketStats)> = None;
     for (scan_bucket, stats) in buckets {
-        let value = bucket_value(stats, previous, shape, aggregation, plan);
+        let value = bucket_value(stats, previous, *scan_bucket, shape, aggregation, plan);
         if let (Some(bucket), Some(value)) = (plan.output(*scan_bucket), value)
             && value.is_finite()
         {
@@ -203,7 +202,7 @@ pub fn time_aggregate(
         }
         // A counter's predecessor is the latest earlier bucket holding its points.
         if present(stats, shape) {
-            previous = Some(stats);
+            previous = Some((*scan_bucket, stats));
         }
     }
     out
@@ -218,7 +217,8 @@ fn present(stats: &BucketStats, shape: SeriesShape) -> bool {
 
 fn bucket_value(
     stats: &BucketStats,
-    previous: Option<&BucketStats>,
+    previous: Option<(u64, &BucketStats)>,
+    scan_bucket: u64,
     shape: SeriesShape,
     aggregation: TimeAggregation,
     plan: &BucketPlan,
@@ -226,6 +226,15 @@ fn bucket_value(
     if !present(stats, shape) {
         return None;
     }
+    // A cumulative increase covers the time since the predecessor's bucket, which is more
+    // than one interval when the buckets between hold no points; a delta covers its own bucket.
+    let rate_seconds = |temporality: Temporality| match (temporality, previous) {
+        (Temporality::Cumulative, Some((before, _))) => {
+            plan.seconds() * (scan_bucket - before) as f64
+        }
+        _ => plan.seconds(),
+    };
+    let previous = previous.map(|(_, stats)| stats);
     match shape {
         SeriesShape::Gauge | SeriesShape::Sum { .. } => {
             let temporality = match shape {
@@ -240,7 +249,7 @@ fn bucket_value(
                 TimeAggregation::Count => Some(stats.values as f64),
                 TimeAggregation::Increase => number_increase(stats, previous, temporality),
                 TimeAggregation::Rate => {
-                    Some(number_increase(stats, previous, temporality)? / plan.seconds())
+                    Some(number_increase(stats, previous, temporality)? / rate_seconds(temporality))
                 }
             }
         }
@@ -248,7 +257,7 @@ fn bucket_value(
             let (count, sum) = distribution_increase(stats, previous, temporality)?;
             match aggregation {
                 TimeAggregation::Count | TimeAggregation::Increase => Some(count),
-                TimeAggregation::Rate => Some(count / plan.seconds()),
+                TimeAggregation::Rate => Some(count / rate_seconds(temporality)),
                 TimeAggregation::Sum => sum,
                 TimeAggregation::Avg if count == 0.0 => None,
                 TimeAggregation::Avg => Some(sum? / count),

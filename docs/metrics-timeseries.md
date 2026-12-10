@@ -36,7 +36,7 @@ of the matched series its sorted values, at most 100 per key with `valuesTruncat
 
 `POST /api/sinks/{id}/metrics/timeseries` returns one line per group with sparse buckets.
 
-**Buckets.** Without `intervalNanos` the server picks the smallest of 10s, 30s, 1m, 2m, 5m, 10m,
+**Buckets.** Without `intervalNanos` the server picks the smallest of 1m, 2m, 5m, 10m,
 15m, 30m, 1h, 2h, 4h, 6h, 12h and 1d giving at most 300 buckets. A requested interval must be at
 least 1s and give at most 1,000 buckets. The first bucket starts at the window start rounded
 down to a multiple of the interval since the Unix epoch, so refreshes of a moving window keep
@@ -62,7 +62,7 @@ double or integer value.
 |---|---|---|
 | `avg`, `min`, `max`, `sum`, `count` | of the point values | `avg` is the mean observation (sum ÷ count); `sum` and `count` are the observation sum and count added in the bucket; `min`, `max` unsupported |
 | `increase` | monotonic sums only | observation count added in the bucket |
-| `rate` | `increase` ÷ interval seconds | `increase` ÷ interval seconds |
+| `rate` | `increase` per second: since the predecessor's bucket when cumulative, over the bucket when delta | the same, for the observation count |
 
 Cumulative series take a bucket's last value as its maximum (ScanDAL has no last-value
 aggregate here). The increase is that value less the latest earlier bucket's, or the value
