@@ -161,7 +161,7 @@ export type O11yQueryMetricRangeResponse = { engine: string; infos: Array<string
 
 export type O11yQueryMetricTimeseriesRequest = { endTimeUnixNano: string; filters: Array<O11yMetricTagFilter>; groupBy: Array<O11yMetricTagRef>; intervalNanos?: (string) | (null); metricName: string; serviceName?: (string) | (null); spaceAggregation?: (O11yMetricSpaceAggregation) | (null); startTimeUnixNano: string; timeAggregation?: (O11yMetricTimeAggregation) | (null); };
 
-export type O11yQueryMetricTimeseriesResponse = { bucketCount: number; definition: O11yMetricNameDescriptor; intervalNanos: string; matchedSeries: number; series: Array<O11yMetricTimeseries>; spaceAggregation: O11yMetricSpaceAggregation; startTimeUnixNano: string; tableId: string; timeAggregation: O11yMetricTimeAggregation; versionId: string; };
+export type O11yQueryMetricTimeseriesResponse = { bucketCount: number; definition?: (O11yMetricNameDescriptor) | (null); intervalNanos: string; matchedSeries: number; series: Array<O11yMetricTimeseries>; spaceAggregation?: (O11yMetricSpaceAggregation) | (null); startTimeUnixNano: string; tableId: string; timeAggregation?: (O11yMetricTimeAggregation) | (null); versionId: string; };
 
 export type O11ySearchLogsRequest = { attributeColumns?: (Array<O11yLogAttributeRef>) | (null); attributeFilters?: (Array<O11yLogAttributeFilter>) | (null); bodyContains?: (string) | (null); endTimeUnixNano: string; limit?: (number) | (null); minimumSeverity?: (number) | (null); resourceFilters?: (Array<O11yLogResourceFilter>) | (null); serviceName?: (string) | (null); spanId?: (string) | (null); startTimeUnixNano: string; traceId?: (string) | (null); };
 

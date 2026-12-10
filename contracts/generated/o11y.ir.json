@@ -2932,7 +2932,7 @@
     },
     "o11y.QueryMetricTimeseriesResponse": {
       "additionalProperties": false,
-      "description": "Bucket i covers [startTimeUnixNano + i * intervalNanos, + intervalNanos). The resolved aggregations are the ones applied, after family defaults. unit is the metric's OTLP unit; a rate is that unit per second.",
+      "description": "Bucket i covers [startTimeUnixNano + i * intervalNanos, + intervalNanos). The resolved aggregations are the ones applied, after family defaults. definition and both aggregations are absent when the metric has no series in the window, which is a successful empty result. unit is the metric's OTLP unit; a rate is that unit per second.",
       "properties": {
         "bucketCount": {
           "format": "uint32",
@@ -2941,7 +2941,14 @@
           "type": "integer"
         },
         "definition": {
-          "$ref": "#/components/schemas/o11y.MetricNameDescriptor"
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/o11y.MetricNameDescriptor"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "intervalNanos": {
           "anyOf": [
@@ -2972,7 +2979,14 @@
           "type": "array"
         },
         "spaceAggregation": {
-          "$ref": "#/components/schemas/o11y.MetricSpaceAggregation"
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/o11y.MetricSpaceAggregation"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "startTimeUnixNano": {
           "anyOf": [
@@ -2995,7 +3009,14 @@
           "type": "string"
         },
         "timeAggregation": {
-          "$ref": "#/components/schemas/o11y.MetricTimeAggregation"
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/o11y.MetricTimeAggregation"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "versionId": {
           "format": "uuid",
@@ -3004,14 +3025,11 @@
       },
       "required": [
         "bucketCount",
-        "definition",
         "intervalNanos",
         "matchedSeries",
         "series",
-        "spaceAggregation",
         "startTimeUnixNano",
         "tableId",
-        "timeAggregation",
         "versionId"
       ],
       "type": "object",

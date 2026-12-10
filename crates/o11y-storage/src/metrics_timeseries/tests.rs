@@ -615,11 +615,15 @@ fn series_group_by_tags_and_share_one_descriptor() {
     }];
     let id = || TableId(Uuid::nil());
     let version = || VersionId(Uuid::nil());
+    // A window without series is an empty success, not a missing resource.
+    let empty = assemble(&[], &request, plan, id(), version()).unwrap();
+    assert_eq!((empty.resolved, empty.lines.len()), (None, 0));
     let result = assemble(&all, &request, plan, id(), version()).unwrap();
     assert_eq!(result.matched_series, 3);
-    assert_eq!(result.time_aggregation, TimeAggregation::Rate);
-    assert_eq!(result.space_aggregation, SpaceAggregation::Sum);
-    assert_eq!(result.definition.family, MetricFamily::Sum);
+    let resolved = result.resolved.as_ref().expect("series in the window");
+    assert_eq!(resolved.time_aggregation, TimeAggregation::Rate);
+    assert_eq!(resolved.space_aggregation, SpaceAggregation::Sum);
+    assert_eq!(resolved.definition.family, MetricFamily::Sum);
     let lines: Vec<_> = result
         .lines
         .iter()

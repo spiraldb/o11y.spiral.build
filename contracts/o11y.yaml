@@ -512,16 +512,16 @@ types:
       seriesCount: uint32
       points: list<MetricTimeseriesPoint>
   QueryMetricTimeseriesResponse:
-    docs: Bucket i covers [startTimeUnixNano + i * intervalNanos, + intervalNanos). The resolved aggregations are the ones applied, after family defaults. unit is the metric's OTLP unit; a rate is that unit per second.
+    docs: Bucket i covers [startTimeUnixNano + i * intervalNanos, + intervalNanos). The resolved aggregations are the ones applied, after family defaults. definition and both aggregations are absent when the metric has no series in the window, which is a successful empty result. unit is the metric's OTLP unit; a rate is that unit per second.
     fields:
       tableId: uuid
       versionId: uuid
       startTimeUnixNano: uint64
       intervalNanos: uint64
       bucketCount: uint32
-      definition: MetricNameDescriptor
-      timeAggregation: MetricTimeAggregation
-      spaceAggregation: MetricSpaceAggregation
+      definition: optional<MetricNameDescriptor>
+      timeAggregation: optional<MetricTimeAggregation>
+      spaceAggregation: optional<MetricSpaceAggregation>
       matchedSeries: uint32
       series: list<MetricTimeseries>
   QueryMetricInstantRequest:

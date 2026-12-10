@@ -237,9 +237,18 @@ fn timeseries_response(result: TimeseriesResult) -> ControlResult<QueryMetricTim
         start_time_unix_nano: result.plan.start.into(),
         interval_nanos: result.plan.interval.into(),
         bucket_count: u32::try_from(result.plan.buckets).map_err(|_| unavailable())?,
-        definition: descriptor(result.definition),
-        time_aggregation: wire_time_aggregation(result.time_aggregation),
-        space_aggregation: wire_space_aggregation(result.space_aggregation),
+        definition: result
+            .resolved
+            .as_ref()
+            .map(|r| descriptor(r.definition.clone())),
+        time_aggregation: result
+            .resolved
+            .as_ref()
+            .map(|r| wire_time_aggregation(r.time_aggregation)),
+        space_aggregation: result
+            .resolved
+            .as_ref()
+            .map(|r| wire_space_aggregation(r.space_aggregation)),
         matched_series: count(result.matched_series)?,
         series: result
             .lines

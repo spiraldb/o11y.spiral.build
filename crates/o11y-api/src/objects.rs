@@ -3782,8 +3782,9 @@ impl<'de> DeserializeStrict<'de> for QueryMetricTimeseriesRequest {
 }
 
 /// Bucket i covers [startTimeUnixNano + i * intervalNanos, + intervalNanos). The resolved
-/// aggregations are the ones applied, after family defaults. unit is the metric's OTLP unit; a rate
-/// is that unit per second.
+/// aggregations are the ones applied, after family defaults. definition and both aggregations are
+/// absent when the metric has no series in the window, which is a successful empty result. unit is
+/// the metric's OTLP unit; a rate is that unit per second.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct QueryMetricTimeseriesResponse {
     /// Contract field bucketCount.
@@ -3791,7 +3792,8 @@ pub struct QueryMetricTimeseriesResponse {
     pub bucket_count: u32,
     /// Contract field definition.
     #[serde(rename = "definition")]
-    pub definition: MetricNameDescriptor,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub definition: Option<MetricNameDescriptor>,
     /// Contract field intervalNanos.
     #[serde(rename = "intervalNanos")]
     pub interval_nanos: SafeUnsignedLong,
@@ -3803,7 +3805,8 @@ pub struct QueryMetricTimeseriesResponse {
     pub series: Vec<MetricTimeseries>,
     /// Contract field spaceAggregation.
     #[serde(rename = "spaceAggregation")]
-    pub space_aggregation: MetricSpaceAggregation,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub space_aggregation: Option<MetricSpaceAggregation>,
     /// Contract field startTimeUnixNano.
     #[serde(rename = "startTimeUnixNano")]
     pub start_time_unix_nano: SafeUnsignedLong,
@@ -3812,7 +3815,8 @@ pub struct QueryMetricTimeseriesResponse {
     pub table_id: Uuid,
     /// Contract field timeAggregation.
     #[serde(rename = "timeAggregation")]
-    pub time_aggregation: MetricTimeAggregation,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time_aggregation: Option<MetricTimeAggregation>,
     /// Contract field versionId.
     #[serde(rename = "versionId")]
     pub version_id: Uuid,
@@ -3825,7 +3829,8 @@ impl<'de> DeserializeStrict<'de> for QueryMetricTimeseriesResponse {
             #[serde(rename = "bucketCount")]
             bucket_count: Strict<u32>,
             #[serde(rename = "definition")]
-            definition: Strict<MetricNameDescriptor>,
+            #[serde(default)]
+            definition: Strict<Option<MetricNameDescriptor>>,
             #[serde(rename = "intervalNanos")]
             interval_nanos: Strict<SafeUnsignedLong>,
             #[serde(rename = "matchedSeries")]
@@ -3833,13 +3838,15 @@ impl<'de> DeserializeStrict<'de> for QueryMetricTimeseriesResponse {
             #[serde(rename = "series")]
             series: Strict<Vec<MetricTimeseries>>,
             #[serde(rename = "spaceAggregation")]
-            space_aggregation: Strict<MetricSpaceAggregation>,
+            #[serde(default)]
+            space_aggregation: Strict<Option<MetricSpaceAggregation>>,
             #[serde(rename = "startTimeUnixNano")]
             start_time_unix_nano: Strict<SafeUnsignedLong>,
             #[serde(rename = "tableId")]
             table_id: Strict<Uuid>,
             #[serde(rename = "timeAggregation")]
-            time_aggregation: Strict<MetricTimeAggregation>,
+            #[serde(default)]
+            time_aggregation: Strict<Option<MetricTimeAggregation>>,
             #[serde(rename = "versionId")]
             version_id: Strict<Uuid>,
         }

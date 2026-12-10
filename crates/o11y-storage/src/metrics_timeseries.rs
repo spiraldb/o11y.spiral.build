@@ -333,12 +333,18 @@ pub struct TimeseriesResult {
     pub table_id: TableId,
     pub version_id: VersionId,
     pub plan: BucketPlan,
-    pub definition: MetricDefinitionRow,
-    pub time_aggregation: TimeAggregation,
-    pub space_aggregation: SpaceAggregation,
+    /// The metric's definition and the aggregations applied; `None` without series.
+    pub resolved: Option<ResolvedTimeseries>,
     pub matched_series: usize,
     /// Sorted by group values.
     pub lines: Vec<TimeseriesLine>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ResolvedTimeseries {
+    pub definition: MetricDefinitionRow,
+    pub time_aggregation: TimeAggregation,
+    pub space_aggregation: SpaceAggregation,
 }
 
 /// Supply the SAME currently admitted delegated user Project. Scope/IDs are host consistency
@@ -446,8 +452,7 @@ impl SpiralMetricSeries {
                 .map(|(key, _)| key)
                 .collect();
             if matched.is_empty() {
-                let definition = single_definition(all.values())?
-                    .ok_or(MetricSeriesError::Domain(DomainError::NotFound))?;
+                let definition = single_definition(all.values())?;
                 return empty_result(self.table_id.clone(), version_id, plan, definition, request);
             }
             let pushed = (matched.len() < all.len() && matched.len() <= MAX_PUSHED_SERIES)
@@ -755,9 +760,10 @@ fn assemble(
         .collect();
     let (definition, shape) = match single_definition(matched.iter().map(|(info, _)| info))? {
         Some(definition) => definition,
-        // No series in the window: describe the metric by the series of the lead bucket.
+        // No series in the window: describe the metric by the series of the lead bucket, if any.
         None => {
-            single_definition(series.iter().map(|(info, _)| info))?.ok_or(DomainError::NotFound)?
+            let definition = single_definition(series.iter().map(|(info, _)| info))?;
+            return empty_result(table_id, version_id, plan, definition, request);
         }
     };
     let (time_aggregation, space_aggregation) = resolve(shape, request)?;
@@ -787,9 +793,11 @@ fn assemble(
         table_id,
         version_id,
         plan,
-        definition,
-        time_aggregation,
-        space_aggregation,
+        resolved: Some(ResolvedTimeseries {
+            definition,
+            time_aggregation,
+            space_aggregation,
+        }),
         matched_series: matched.len(),
         lines,
     })
@@ -809,17 +817,24 @@ fn empty_result(
     table_id: TableId,
     version_id: VersionId,
     plan: BucketPlan,
-    definition: (MetricDefinitionRow, SeriesShape),
+    definition: Option<(MetricDefinitionRow, SeriesShape)>,
     request: &TimeseriesRequest,
 ) -> Result<TimeseriesResult, MetricSeriesError> {
-    let (time_aggregation, space_aggregation) = resolve(definition.1, request)?;
+    let resolved = definition
+        .map(|(definition, shape)| {
+            let (time_aggregation, space_aggregation) = resolve(shape, request)?;
+            Ok::<_, MetricSeriesError>(ResolvedTimeseries {
+                definition,
+                time_aggregation,
+                space_aggregation,
+            })
+        })
+        .transpose()?;
     Ok(TimeseriesResult {
         table_id,
         version_id,
         plan,
-        definition: definition.0,
-        time_aggregation,
-        space_aggregation,
+        resolved,
         matched_series: 0,
         lines: Vec::new(),
     })
