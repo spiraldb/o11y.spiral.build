@@ -49,9 +49,9 @@ No claim of preserving unknown future protobuf fields in Tables follows from int
 
 Empty exports complete as an authenticated no-op. Each nonempty export waits for
 durable acceptance of the full request. The synchronous path awaits Catalog
-publication. For the configured logs Table on `main`, the SDK confirms durable
+publication. For a Table on `main` with a recorded fold, the SDK confirms durable
 segment acceptance. A platform fold later publishes the rows for search.
-See the [canary runtime configuration](runtime.md#buffered-logs-canary).
+See [buffered ingestion](runtime.md#buffered-ingestion).
 
 ## Bounds and outcomes
 

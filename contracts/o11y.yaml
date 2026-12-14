@@ -73,6 +73,31 @@ types:
       traces: optional<TraceDestination>
       metrics: optional<MetricsDestination>
       allowedProducerIds: list<string>
+  IngestRequestStatus:
+    docs: A Spiral Action request's state. Rejected covers a request the user declined, that expired, failed, or that Spiral no longer retains.
+    enum: [pending, completed, rejected]
+  IngestRequest:
+    docs: A Spiral Action request that proposes fold and maintenance Automations for some of a sink's Tables.
+    fields:
+      id: uuid
+      status: IngestRequestStatus
+  TableFold:
+    docs: A Table's fold and maintenance Automations, as an approved request reported them. Intake writes this Table through ingest segments. recordedAt is Unix milliseconds.
+    fields:
+      tableId: uuid
+      foldTriggerId: uuid
+      maintenanceTriggerId: uuid
+      recordedAt: uint64
+  SinkIngest:
+    docs: The recorded folds of a sink's Tables and its latest Action request. A Table without a fold is written by a direct commit per request.
+    fields:
+      folds: list<TableFold>
+      latestRequest: optional<IngestRequest>
+  IngestProposal:
+    docs: The proposed request and, while it awaits the user, the expiring Studio page where they review it.
+    fields:
+      request: IngestRequest
+      studioUrl: optional<string>
   CreateSinkRequest:
     docs: Create a logs sink and stable customer-owned Table in an approved Project. Reuse the addressed sink ID when retrying.
     fields:
@@ -651,6 +676,9 @@ errors:
     code: FAILED_PRECONDITION
   UnsupportedQuery:
     code: FAILED_PRECONDITION
+  IngestSetupRefused:
+    docs: Spiral refused the proposal. The app's installation must reach the sink's Project and see its Tables.
+    code: FAILED_PRECONDITION
 services:
   o11y:
     auth: bearer
@@ -805,6 +833,23 @@ services:
         response: SearchTracesResponse
         paginationExemption: Bounded span results report truncation; no completeness assertion or cursor is implied.
         errors: [Unauthenticated, NotFound, InvalidArgument, Unavailable, DeadlineExceeded]
+      get_sink_ingest:
+        docs: Read the folds recorded for the sink's Tables after checking current delegated access to the sink, first recording the outcome of a pending Action request.
+        method: GET
+        path: /api/sinks/{sink_id}/ingest
+        pathParameters:
+          sink_id: SinkId
+        response: SinkIngest
+        paginationExemption: At most one fold per signal Table of the sink.
+        errors: [Unauthenticated, NotFound, Unavailable, DeadlineExceeded]
+      propose_sink_ingest:
+        docs: Propose, as a Spiral Action for the user to approve in Studio, the fold and maintenance Automations of every sink Table without a recorded fold, after checking current delegated write access to the sink. A retry returns the same pending request.
+        method: POST
+        path: /api/sinks/{sink_id}/ingest/requests
+        pathParameters:
+          sink_id: SinkId
+        response: IngestProposal
+        errors: [Unauthenticated, NotFound, Conflict, IngestSetupRefused, Unavailable, DeadlineExceeded]
       enable_metrics:
         docs: Enable a stable raw-points Table after checking current delegated write authority to all configured destinations and the newly provisioned Table.
         method: PUT

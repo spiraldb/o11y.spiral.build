@@ -18,6 +18,14 @@
         "status": 504
       },
       {
+        "code": "FAILED_PRECONDITION",
+        "description": "Spiral refused the proposal. The app's installation must reach the sink's Project and see its Tables.",
+        "name": "O11Y:IngestSetupRefused",
+        "parameters": [],
+        "retryable": false,
+        "status": 412
+      },
+      {
         "code": "INVALID_ARGUMENT",
         "name": "O11Y:InvalidArgument",
         "parameters": [],
@@ -936,6 +944,59 @@
     "o11y.HealthStatus": {
       "enum": [
         "alive"
+      ],
+      "type": "string",
+      "x-spiral-kind": "enum"
+    },
+    "o11y.IngestProposal": {
+      "additionalProperties": false,
+      "description": "The proposed request and, while it awaits the user, the expiring Studio page where they review it.",
+      "properties": {
+        "request": {
+          "$ref": "#/components/schemas/o11y.IngestRequest"
+        },
+        "studioUrl": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "request"
+      ],
+      "type": "object",
+      "x-spiral-kind": "object"
+    },
+    "o11y.IngestRequest": {
+      "additionalProperties": false,
+      "description": "A Spiral Action request that proposes fold and maintenance Automations for some of a sink's Tables.",
+      "properties": {
+        "id": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/components/schemas/o11y.IngestRequestStatus"
+        }
+      },
+      "required": [
+        "id",
+        "status"
+      ],
+      "type": "object",
+      "x-spiral-kind": "object"
+    },
+    "o11y.IngestRequestStatus": {
+      "description": "A Spiral Action request's state. Rejected covers a request the user declined, that expired, failed, or that Spiral no longer retains.",
+      "enum": [
+        "pending",
+        "completed",
+        "rejected"
       ],
       "type": "string",
       "x-spiral-kind": "enum"
@@ -3660,6 +3721,33 @@
       "x-spiral-alias": "uuid",
       "x-spiral-kind": "alias"
     },
+    "o11y.SinkIngest": {
+      "additionalProperties": false,
+      "description": "The recorded folds of a sink's Tables and its latest Action request. A Table without a fold is written by a direct commit per request.",
+      "properties": {
+        "folds": {
+          "items": {
+            "$ref": "#/components/schemas/o11y.TableFold"
+          },
+          "type": "array"
+        },
+        "latestRequest": {
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/o11y.IngestRequest"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "folds"
+      ],
+      "type": "object",
+      "x-spiral-kind": "object"
+    },
     "o11y.SinkLifecycle": {
       "enum": [
         "active",
@@ -4078,6 +4166,48 @@
         "sinkRevision",
         "tableId",
         "versionId"
+      ],
+      "type": "object",
+      "x-spiral-kind": "object"
+    },
+    "o11y.TableFold": {
+      "additionalProperties": false,
+      "description": "A Table's fold and maintenance Automations, as an approved request reported them. Intake writes this Table through ingest segments. recordedAt is Unix milliseconds.",
+      "properties": {
+        "foldTriggerId": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "maintenanceTriggerId": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "recordedAt": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9]+$",
+              "type": "string"
+            },
+            {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            }
+          ],
+          "x-spiral-safelong": "uint64",
+          "x-spiral-safelong-output": "string",
+          "x-spiral-wire-type": "uint64"
+        },
+        "tableId": {
+          "format": "uuid",
+          "type": "string"
+        }
+      },
+      "required": [
+        "foldTriggerId",
+        "maintenanceTriggerId",
+        "recordedAt",
+        "tableId"
       ],
       "type": "object",
       "x-spiral-kind": "object"
@@ -4557,6 +4687,31 @@
         },
         {
           "auth": "bearer",
+          "description": "Read the folds recorded for the sink's Tables after checking current delegated access to the sink, first recording the outcome of a pending Action request.",
+          "error": "O11YError",
+          "errors": [
+            "O11Y:Unauthenticated",
+            "O11Y:NotFound",
+            "O11Y:Unavailable",
+            "O11Y:DeadlineExceeded"
+          ],
+          "method": "GET",
+          "name": "get_sink_ingest",
+          "paginationExemption": "At most one fold per signal Table of the sink.",
+          "path": "/api/sinks/{sink_id}/ingest",
+          "pathParameters": [
+            {
+              "name": "sink_id",
+              "type": "SinkId"
+            }
+          ],
+          "request": null,
+          "requestBody": "json",
+          "response": "SinkIngest",
+          "responseBody": "json"
+        },
+        {
+          "auth": "bearer",
           "description": "List bounded rule definitions after checking current delegated source visibility. Evaluation state is a separate resource read.",
           "error": "O11YError",
           "errors": [
@@ -4682,6 +4837,32 @@
           "request": "PreviewAlertRuleRequest",
           "requestBody": "json",
           "response": "PreviewAlertRuleResponse",
+          "responseBody": "json"
+        },
+        {
+          "auth": "bearer",
+          "description": "Propose, as a Spiral Action for the user to approve in Studio, the fold and maintenance Automations of every sink Table without a recorded fold, after checking current delegated write access to the sink. A retry returns the same pending request.",
+          "error": "O11YError",
+          "errors": [
+            "O11Y:Unauthenticated",
+            "O11Y:NotFound",
+            "O11Y:Conflict",
+            "O11Y:IngestSetupRefused",
+            "O11Y:Unavailable",
+            "O11Y:DeadlineExceeded"
+          ],
+          "method": "POST",
+          "name": "propose_sink_ingest",
+          "path": "/api/sinks/{sink_id}/ingest/requests",
+          "pathParameters": [
+            {
+              "name": "sink_id",
+              "type": "SinkId"
+            }
+          ],
+          "request": null,
+          "requestBody": "json",
+          "response": "IngestProposal",
           "responseBody": "json"
         },
         {

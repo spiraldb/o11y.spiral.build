@@ -20,7 +20,7 @@ use crate::{MIGRATIONS, NamedSink, database_error, decode_row};
 /// No configuration writes, exports, tenant creation or migrations are available here.
 #[derive(Clone)]
 pub struct PostgresSinkDirectory {
-    connections: Connections,
+    pub(crate) connections: Connections,
 }
 
 impl PostgresSinkDirectory {

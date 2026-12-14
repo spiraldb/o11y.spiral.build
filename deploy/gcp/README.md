@@ -29,7 +29,7 @@ o11y configuration and state.
    export appears in Logs. The nginx ingress forwards OTLP HTTP/protobuf to the backend.
 
 Use synchronous writes for the initial hosted smoke. For the US-East logs mirror,
-follow the [Table ingest and Pub/Sub drain procedure](../../docs/runtime.md#buffered-logs-canary).
+follow the [Table ingest and Pub/Sub drain procedure](../../docs/runtime.md#buffered-ingestion).
 
 ### Runtime settings
 

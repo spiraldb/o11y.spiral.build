@@ -33,6 +33,20 @@ export class O11yDeadlineExceededError extends O11yServiceError {
   }
 }
 
+export class O11yIngestSetupRefusedError extends O11yServiceError {
+  readonly kind = "known" as const;
+  readonly errorName = "O11Y:IngestSetupRefused" as const;
+  readonly errorCode = "FAILED_PRECONDITION" as const;
+  readonly retryable = false as const;
+  declare readonly status: 412;
+  readonly parameters: Record<string, never>;
+  constructor(envelope: ErrorEnvelope, parameters: Record<string, never>) {
+    super(412, envelope);
+    this.parameters = parameters;
+    this.name = "O11yIngestSetupRefusedError";
+  }
+}
+
 export class O11yInvalidArgumentError extends O11yServiceError {
   readonly kind = "known" as const;
   readonly errorName = "O11Y:InvalidArgument" as const;
@@ -129,7 +143,7 @@ export class O11yUnknownError extends O11yServiceError {
   }
 }
 
-export type O11yKnownError = O11yConflictError | O11yDeadlineExceededError | O11yInvalidArgumentError | O11yNotFoundError | O11yQueryBudgetExceededError | O11yUnauthenticatedError | O11yUnavailableError | O11yUnsupportedQueryError;
+export type O11yKnownError = O11yConflictError | O11yDeadlineExceededError | O11yIngestSetupRefusedError | O11yInvalidArgumentError | O11yNotFoundError | O11yQueryBudgetExceededError | O11yUnauthenticatedError | O11yUnavailableError | O11yUnsupportedQueryError;
 export type O11yError = O11yKnownError | O11yUnknownError;
 
 /** Decode a O11y error, retaining the original envelope on unknown variants. */
@@ -146,6 +160,12 @@ export function decodeO11yError(status: number, envelope: ErrorEnvelope): O11yEr
       if (status === 504 && envelope.errorCode === "TIMEOUT" && decodeErrorInstanceId(envelope.errorInstanceId) !== undefined) {
         const decoded = decodeErrorParameters(parameters, {  });
         if (decoded !== undefined) return new O11yDeadlineExceededError(envelope, decoded as Record<string, never>);
+      }
+      break;
+    case "O11Y:IngestSetupRefused":
+      if (status === 412 && envelope.errorCode === "FAILED_PRECONDITION" && decodeErrorInstanceId(envelope.errorInstanceId) !== undefined) {
+        const decoded = decodeErrorParameters(parameters, {  });
+        if (decoded !== undefined) return new O11yIngestSetupRefusedError(envelope, decoded as Record<string, never>);
       }
       break;
     case "O11Y:InvalidArgument":
@@ -190,5 +210,5 @@ export function decodeO11yError(status: number, envelope: ErrorEnvelope): O11yEr
 
 /** Narrow a O11y error received through a generic transport. */
 export function classifyO11yError(error: ServiceError): O11yError {
-  return error instanceof O11yUnknownError || error instanceof O11yConflictError || error instanceof O11yDeadlineExceededError || error instanceof O11yInvalidArgumentError || error instanceof O11yNotFoundError || error instanceof O11yQueryBudgetExceededError || error instanceof O11yUnauthenticatedError || error instanceof O11yUnavailableError || error instanceof O11yUnsupportedQueryError ? error : decodeO11yError(error.status, error.envelope);
+  return error instanceof O11yUnknownError || error instanceof O11yConflictError || error instanceof O11yDeadlineExceededError || error instanceof O11yIngestSetupRefusedError || error instanceof O11yInvalidArgumentError || error instanceof O11yNotFoundError || error instanceof O11yQueryBudgetExceededError || error instanceof O11yUnauthenticatedError || error instanceof O11yUnavailableError || error instanceof O11yUnsupportedQueryError ? error : decodeO11yError(error.status, error.envelope);
 }

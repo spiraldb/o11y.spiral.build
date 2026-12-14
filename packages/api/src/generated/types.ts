@@ -63,6 +63,12 @@ export type O11yHealthResponse = { status: O11yHealthStatus; version: string; };
 
 export type O11yHealthStatus = "alive" | (string & {});
 
+export type O11yIngestProposal = { request: O11yIngestRequest; studioUrl?: (string) | (null); };
+
+export type O11yIngestRequest = { id: string; status: O11yIngestRequestStatus; };
+
+export type O11yIngestRequestStatus = "pending" | "completed" | "rejected" | (string & {});
+
 export type O11yListSinksRequest = { pageSize?: (number) | (null); pageToken?: (string) | (null); };
 
 export type O11yLogAttributeFilter = { attribute: O11yLogAttributeRef; operator: O11yLogAttributeOperator; value: O11yLogAttributeLiteral; };
@@ -185,6 +191,8 @@ export type O11ySink = { allowedProducerIds: Array<string>; id: O11ySinkId; life
 
 export type O11ySinkId = string;
 
+export type O11ySinkIngest = { folds: Array<O11yTableFold>; latestRequest?: (O11yIngestRequest) | (null); };
+
 export type O11ySinkLifecycle = "active" | "suspended" | "deleted" | "uninstalled" | (string & {});
 
 export type O11ySinkPage = { nextPageToken?: (string) | (null); sinks: Array<O11ySink>; };
@@ -198,6 +206,8 @@ export type O11ySpanRow = { endTimeUnixNano: string; flags: number; ingestedAtUn
 export type O11ySummarizeLogsRequest = { attributeFilters?: (Array<O11yLogAttributeFilter>) | (null); bodyContains?: (string) | (null); bucketCount?: (number) | (null); endTimeUnixNano: string; excludeOwnFacetFilter?: (boolean) | (null); minimumSeverity?: (number) | (null); resourceFilters?: (Array<O11yLogResourceFilter>) | (null); serviceName?: (string) | (null); spanId?: (string) | (null); startTimeUnixNano: string; traceId?: (string) | (null); };
 
 export type O11ySummarizeLogsResponse = { bucketWidthNanos: string; buckets: Array<O11yLogVolumeBucket>; matchedRows: string; resourceFacets: Array<O11yLogResourceFacet>; services: O11yLogFacet; severities: O11yLogSeverityCounts; sinkRevision: O11ySinkRevision; tableId: string; versionId: string; };
+
+export type O11yTableFold = { foldTriggerId: string; maintenanceTriggerId: string; recordedAt: string; tableId: string; };
 
 export type O11yTraceDestination = { binding: O11yLogsBinding; tableId: string; };
 

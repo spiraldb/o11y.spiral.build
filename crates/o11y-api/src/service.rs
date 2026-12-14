@@ -119,6 +119,13 @@ pub trait O11yApi: Send + Sync + 'static {
         auth_header: AuthHeader,
         sink_id: SinkId,
     ) -> Result<Sink, CallError<O11yError>>;
+    /// Read the folds recorded for the sink's Tables after checking current delegated access to the
+    /// sink, first recording the outcome of a pending Action request.
+    async fn get_sink_ingest(
+        &self,
+        auth_header: AuthHeader,
+        sink_id: SinkId,
+    ) -> Result<SinkIngest, CallError<O11yError>>;
     /// List bounded rule definitions after checking current delegated source visibility. Evaluation
     /// state is a separate resource read.
     async fn list_alert_rules(
@@ -157,6 +164,14 @@ pub trait O11yApi: Send + Sync + 'static {
         rule_id: AlertRuleId,
         request: PreviewAlertRuleRequest,
     ) -> Result<PreviewAlertRuleResponse, CallError<O11yError>>;
+    /// Propose, as a Spiral Action for the user to approve in Studio, the fold and maintenance
+    /// Automations of every sink Table without a recorded fold, after checking current delegated
+    /// write access to the sink. A retry returns the same pending request.
+    async fn propose_sink_ingest(
+        &self,
+        auth_header: AuthHeader,
+        sink_id: SinkId,
+    ) -> Result<IngestProposal, CallError<O11yError>>;
     /// Evaluate a complete bounded instant vector with the same delegated user credential. No
     /// installation fallback or persisted rule state is involved.
     async fn query_metric_instant(

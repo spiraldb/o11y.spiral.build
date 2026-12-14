@@ -15,6 +15,7 @@ import type { BrowserRuntime } from "./auth.ts";
 import { errorMessage } from "./errors.ts";
 import { useScopedQuery } from "./queries.ts";
 import { AlertsExplorer } from "./alerts.tsx";
+import { IngestSetup, IngestSetupPrompt } from "./ingest-setup.tsx";
 import { LogResourceColumns } from "./log-resource-columns.tsx";
 import { sinkPath, type SettingsSection as SettingsPageId } from "./routes.ts";
 import { producerIds, sinkName, useSave } from "./sink-save.ts";
@@ -185,6 +186,13 @@ export function SinkSettings({
               onSaved={onSaved}
               onReload={onReload}
             />
+            <SettingsSection
+              id="ingest"
+              title="Ingest"
+              description="Approve each Table's fold and maintenance Automations in Studio. Spiral runs them: a fold every minute appends accepted telemetry to main, and maintenance keeps the Table compact."
+            >
+              <IngestSetup sink={sink} runtime={runtime} editable={editable} />
+            </SettingsSection>
             {editable ? (
               <GeneralSettings
                 key={sink.revision}
@@ -197,6 +205,12 @@ export function SinkSettings({
             {installationAccess}
           </>
         ) : current.id === "collector" ? (
+          <>
+          <IngestSetupPrompt
+            sink={sink}
+            runtime={runtime}
+            generalPath={sinkPath(sink.id, "Manage")}
+          />
           <CollectorSetup
             sink={sink}
             runtime={runtime}
@@ -204,6 +218,7 @@ export function SinkSettings({
             authUrl={runtime.config.authUrl}
             appAudience={runtime.config.appAudience}
           />
+          </>
         ) : current.id === "columns" ? (
           <LogResourceColumns
             sink={sink}
@@ -290,7 +305,7 @@ function Destinations({
     <SettingsSection
       id="destinations"
       title="Destinations"
-      description="One stable Table per signal in your Project. Table policies own compaction and retention."
+      description="One stable Table per signal in your Project."
     >
       <ul className="settings-list" aria-label="Signal destinations">
         {row("Logs", binding.path, "Always enabled")}

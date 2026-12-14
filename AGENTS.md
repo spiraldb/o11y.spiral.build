@@ -50,10 +50,12 @@ Preserve these instructions in issue/PR handoffs:
   with a mounted Workload RSA PEM for Collector credentials and keep token-file helpers
   confined to historical qualification fixtures. For buffered logs, qualify native
   Spiral segment acceptance on a single Table on main before switching the US-East
-  mirror. The operator owns the fold Automation. Drain already accepted Pub/Sub
-  messages before retiring the previous pilot worker.
-- Table maintenance belongs to Table policies. Do not build an app compaction/maintenance
-  scheduler or give an app first-party Task permissions.
+  mirror. The app proposes its Tables' fold and maintenance Automations through Spiral
+  Actions for the user to approve; Spiral creates them with the user's authority. Drain
+  already accepted Pub/Sub messages before retiring the previous pilot worker.
+- The app proposes its Tables' fold and maintenance Automations through Spiral Actions for
+  the user to approve. It still runs no compaction/maintenance scheduler and holds no
+  first-party Task permissions.
 - Schema evolution and cheap column appends are first-class. Enrichments use additional Tables
   and aligned column access. Qualify supported public APIs rather than replacing these with
   raw-data rewrites or silently claiming a generic join is the aligned path.

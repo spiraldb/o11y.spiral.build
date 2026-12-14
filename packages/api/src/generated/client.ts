@@ -89,6 +89,11 @@ export class O11yClient extends RawClient {
     return this.request<Types.O11ySink>("GET", `/api/sinks/${encodePathSegment(String(sinkId))}`, undefined, { ...options, authenticated: true });
   }
 
+  /** GET /api/sinks/{sink_id}/ingest. */
+  getSinkIngest(sinkId: Types.O11ySinkId, options: CallOptions = {}): Promise<Types.O11ySinkIngest> {
+    return this.request<Types.O11ySinkIngest>("GET", `/api/sinks/${encodePathSegment(String(sinkId))}/ingest`, undefined, { ...options, authenticated: true });
+  }
+
   /** GET /api/sinks/{sink_id}/alert-rules. */
   listAlertRules(sinkId: Types.O11ySinkId, options: CallOptions = {}): Promise<Types.O11yAlertRulesResponse> {
     return this.request<Types.O11yAlertRulesResponse>("GET", `/api/sinks/${encodePathSegment(String(sinkId))}/alert-rules`, undefined, { ...options, authenticated: true });
@@ -131,6 +136,11 @@ export class O11yClient extends RawClient {
   /** POST /api/alert-rules/{rule_id}/preview. */
   previewAlertRule(ruleId: Types.O11yAlertRuleId, request: Types.O11yPreviewAlertRuleRequest, options: CallOptions = {}): Promise<Types.O11yPreviewAlertRuleResponse> {
     return this.request<Types.O11yPreviewAlertRuleResponse>("POST", `/api/alert-rules/${encodePathSegment(String(ruleId))}/preview`, request, { ...options, authenticated: true });
+  }
+
+  /** POST /api/sinks/{sink_id}/ingest/requests. */
+  proposeSinkIngest(sinkId: Types.O11ySinkId, options: CallOptions = {}): Promise<Types.O11yIngestProposal> {
+    return this.request<Types.O11yIngestProposal>("POST", `/api/sinks/${encodePathSegment(String(sinkId))}/ingest/requests`, undefined, { ...options, authenticated: true });
   }
 
   /** POST /api/sinks/{sink_id}/metrics/query/instant. */

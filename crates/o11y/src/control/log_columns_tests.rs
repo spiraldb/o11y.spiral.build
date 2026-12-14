@@ -55,6 +55,7 @@ fn description(schema: &Schema) -> TableDescription {
         .collect();
     let described = Schema::new_with_metadata(fields, schema.metadata().clone());
     TableDescription {
+        rollup: None,
         schema: ArrowIpcSchema::from_schema(&described).unwrap(),
         columns: ids
             .into_iter()
