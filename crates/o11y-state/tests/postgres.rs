@@ -1,7 +1,8 @@
 //! Real isolated Docker PostgreSQL qualification; never uses a developer database.
 use o11y_model::*;
 use o11y_state::{
-    LogsBinding, NamedSink, PostgresSinkDatabase, PostgresSinkDirectory, PostgresSinkStore,
+    IngestOutcome, IngestRequestRecord, LogsBinding, NamedSink, PostgresSinkDatabase,
+    PostgresSinkDirectory, PostgresSinkStore, TableFold,
 };
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -251,7 +252,7 @@ async fn upgrades_existing_v1_database_without_losing_history() {
             .await
             .unwrap()
             .get::<_, i64>(0),
-        4
+        5
     );
     let current = store.named(id.clone()).await.unwrap();
     assert_eq!(current.name, "after rename");
@@ -320,7 +321,7 @@ async fn upgrades_existing_v1_database_without_losing_history() {
 
 #[tokio::test]
 async fn rejects_migration_gaps_and_unknown_future_versions() {
-    for versions in [vec![2_i32], vec![1, 2, 3, 4, 5]] {
+    for versions in [vec![2_i32], vec![1, 2, 3, 4, 5, 6]] {
         let db = Database::start().await;
         let client = db.client().await;
         client.batch_execute("CREATE TABLE o11y_state_migrations (version integer PRIMARY KEY, checksum bytea NOT NULL)").await.unwrap();
@@ -334,6 +335,7 @@ async fn rejects_migration_gaps_and_unknown_future_versions() {
                 ))
                 .to_vec(),
                 4 => Sha256::digest(include_bytes!("../migrations/004_alert_rules.sql")).to_vec(),
+                5 => Sha256::digest(include_bytes!("../migrations/005_table_ingest.sql")).to_vec(),
                 _ => vec![0_u8; 32],
             };
             client
@@ -753,3 +755,120 @@ async fn promotion_revisions_roundtrip_restart_and_fail_closed_on_discriminator_
 
 #[path = "postgres_rules/mod.rs"]
 mod rules;
+
+#[tokio::test]
+async fn ingest_requests_record_folds_only_for_proposed_tables_in_scope() {
+    let db = Database::start().await;
+    let owner = scope();
+    let store = db.store(&owner).await;
+    let other = db.store(&scope()).await;
+    let directory = PostgresSinkDirectory::open(db.client().await)
+        .await
+        .unwrap();
+    let named = sink(&owner);
+    store.create(named.clone()).await.unwrap();
+    let id = named.sink.snapshot.reference.id.clone();
+    let tables: Vec<TableId> = named
+        .sink
+        .snapshot
+        .destinations
+        .iter()
+        .map(|destination| destination.table_id.clone())
+        .collect();
+    let request = |tables: &[TableId]| IngestRequestRecord {
+        request_id: Uuid::new_v4(),
+        sink_id: id.clone(),
+        idempotency_key: Uuid::new_v4().to_string(),
+        table_ids: tables.to_vec(),
+        created_at_ms: 1,
+        outcome: None,
+    };
+    let declined = request(&tables);
+    assert!(matches!(
+        other.record_ingest_request(&declined).await,
+        Err(DomainError::NotFound)
+    ));
+    store.record_ingest_request(&declined).await.unwrap();
+    store.record_ingest_request(&declined).await.unwrap();
+    store
+        .reject_ingest_request(declined.request_id)
+        .await
+        .unwrap();
+    let mut reversed = tables.clone();
+    reversed.reverse();
+    assert_eq!(
+        store
+            .rejected_ingest_requests(&id, &reversed)
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        store
+            .rejected_ingest_requests(&id, &tables[..1])
+            .await
+            .unwrap(),
+        0
+    );
+
+    let approved = IngestRequestRecord {
+        created_at_ms: 2,
+        ..request(&tables[..2])
+    };
+    store.record_ingest_request(&approved).await.unwrap();
+    assert_eq!(
+        store
+            .latest_ingest_request(&id)
+            .await
+            .unwrap()
+            .unwrap()
+            .request_id,
+        approved.request_id
+    );
+    let fold = |table: &TableId| TableFold {
+        table_id: table.clone(),
+        request_id: approved.request_id,
+        fold_trigger_id: Uuid::new_v4(),
+        maintenance_trigger_id: Uuid::new_v4(),
+        recorded_at_ms: 3,
+    };
+    // The third Table was not proposed by this request.
+    assert!(matches!(
+        store
+            .complete_ingest_request(approved.request_id, &[fold(&tables[2])])
+            .await,
+        Err(DomainError::Invalid)
+    ));
+    assert!(matches!(
+        other
+            .complete_ingest_request(approved.request_id, &[fold(&tables[0])])
+            .await,
+        Err(DomainError::NotFound)
+    ));
+    let folds = [fold(&tables[0]), fold(&tables[1])];
+    store
+        .complete_ingest_request(approved.request_id, &folds)
+        .await
+        .unwrap();
+    store
+        .complete_ingest_request(approved.request_id, &folds)
+        .await
+        .unwrap();
+    assert_eq!(
+        store
+            .ingest_request(approved.request_id)
+            .await
+            .unwrap()
+            .outcome,
+        Some(IngestOutcome::Completed)
+    );
+    let mut recorded = store.table_folds(&id).await.unwrap();
+    recorded.sort_by_key(|fold| fold.table_id.0);
+    let mut expected = folds.to_vec();
+    expected.sort_by_key(|fold| fold.table_id.0);
+    assert_eq!(recorded, expected);
+    assert!(other.table_folds(&id).await.unwrap().is_empty());
+    for (table, has_fold) in [(&tables[0], true), (&tables[1], true), (&tables[2], false)] {
+        assert_eq!(directory.has_table_fold(table).await.unwrap(), has_fold);
+    }
+}

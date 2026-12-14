@@ -4,7 +4,7 @@
 spans and metric points. Writers open the authorized destination and adapt the
 projection to supported nullable schema additions. Logs can also project configured
 resource strings into native columns. Each request normally waits for Catalog
-publication. The [configured logs Table](runtime.md#buffered-logs-canary) uses
+publication. A Table [with a recorded fold](runtime.md#buffered-ingestion) uses
 durable segment acceptance and a platform fold on `main`.
 
 ## Authority and target resolution

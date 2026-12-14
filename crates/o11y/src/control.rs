@@ -1,7 +1,9 @@
 //! Delegated resource API implementation. Generated contracts own every wire object.
+mod ingest_setup;
 mod log_attributes;
 mod log_columns;
 mod log_summary;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use arrow_array::RecordBatch;
@@ -13,17 +15,17 @@ use o11y_api::objects::{
     DeleteAlertRuleRequest, DescribeMetricRequest, DiscoverMetricNamesRequest,
     DiscoverMetricNamesResponse, EditableSinkLifecycle, EnableMetricsRequest, EnableTracesRequest,
     Float64Bits, GetLogOtlpRequest, GetLogOtlpResponse, HealthResponse, HealthStatus,
-    ListSinksRequest, LogOrder, LogResourceColumn, LogResourceColumnsResponse, LogRow,
-    LogTruncation, LogsBinding as WireLogsBinding, LookupTraceRequest, MetricDefinitionResponse,
-    MetricFamily, MetricOrder, MetricPoint, MetricTruncation, MetricsDestination, O11yError,
-    PreviewAlertRuleRequest, PreviewAlertRuleResponse, QueryMetricInstantRequest,
-    QueryMetricInstantResponse, QueryMetricRangeRequest, QueryMetricRangeResponse,
-    QueryMetricTimeseriesRequest, QueryMetricTimeseriesResponse, SearchLogsRequest,
-    SearchLogsResponse, SearchMetricPointsRequest, SearchMetricPointsResponse,
+    IngestProposal, ListSinksRequest, LogOrder, LogResourceColumn, LogResourceColumnsResponse,
+    LogRow, LogTruncation, LogsBinding as WireLogsBinding, LookupTraceRequest,
+    MetricDefinitionResponse, MetricFamily, MetricOrder, MetricPoint, MetricTruncation,
+    MetricsDestination, O11yError, PreviewAlertRuleRequest, PreviewAlertRuleResponse,
+    QueryMetricInstantRequest, QueryMetricInstantResponse, QueryMetricRangeRequest,
+    QueryMetricRangeResponse, QueryMetricTimeseriesRequest, QueryMetricTimeseriesResponse,
+    SearchLogsRequest, SearchLogsResponse, SearchMetricPointsRequest, SearchMetricPointsResponse,
     SearchMetricSeriesRequest, SearchMetricSeriesResponse, SearchTracesRequest,
-    SearchTracesResponse, Sink, SinkId, SinkLifecycle as WireLifecycle, SinkPage, SpanRow,
-    SummarizeLogsRequest, SummarizeLogsResponse, TraceDestination, TraceOrder, TraceTruncation,
-    UpdateAlertRuleRequest, UpdateSinkRequest,
+    SearchTracesResponse, Sink, SinkId, SinkIngest, SinkLifecycle as WireLifecycle, SinkPage,
+    SpanRow, SummarizeLogsRequest, SummarizeLogsResponse, TraceDestination, TraceOrder,
+    TraceTruncation, UpdateAlertRuleRequest, UpdateSinkRequest,
 };
 use o11y_auth::{DelegatedAuthError, DelegatedAuthenticator, DelegatedContext};
 use o11y_model::{
@@ -49,6 +51,9 @@ use spiral_contract::call::CallError;
 use tokio::time::{timeout, timeout_at};
 use uuid::Uuid;
 
+use ingest_setup::IngestSetup;
+pub use ingest_setup::InstallationActions;
+
 type ApiResult<T> = Result<T, CallError<O11yError>>;
 type ControlResult<T> = Result<T, O11yError>;
 const MAX_SEARCH_BYTES: usize = 4 * 1024 * 1024;
@@ -67,6 +72,7 @@ pub struct ControlPlane {
     authenticator: DelegatedAuthenticator,
     database: PostgresSinkDatabase,
     query_host: Option<QueryHost>,
+    ingest_setup: Option<IngestSetup>,
 }
 impl ControlPlane {
     pub fn new(authenticator: DelegatedAuthenticator, database: PostgresSinkDatabase) -> Self {
@@ -74,7 +80,21 @@ impl ControlPlane {
             authenticator,
             database,
             query_host: None,
+            ingest_setup: None,
         }
+    }
+    /// Propose sink Tables' folds as Spiral Actions through `actions`, returning the user to
+    /// `browser_origin` afterwards. Without this, the ingest setup routes are unavailable.
+    pub fn with_ingest_setup(
+        mut self,
+        actions: Arc<dyn InstallationActions>,
+        browser_origin: String,
+    ) -> Self {
+        self.ingest_setup = Some(IngestSetup {
+            actions,
+            browser_origin,
+        });
+        self
     }
     /// Use one shared bounded host for all interactive metric requests.
     pub fn with_query_host(mut self, host: QueryHost) -> Self {
@@ -1079,6 +1099,16 @@ impl O11yApi for ControlPlane {
             .check_readiness()
             .await
             .map_err(|_| unavailable().into())
+    }
+    async fn get_sink_ingest(&self, auth: AuthHeader, id: SinkId) -> ApiResult<SinkIngest> {
+        self.get_sink_ingest_inner(auth, id)
+            .await
+            .map_err(Into::into)
+    }
+    async fn propose_sink_ingest(&self, auth: AuthHeader, id: SinkId) -> ApiResult<IngestProposal> {
+        self.propose_sink_ingest_inner(auth, id)
+            .await
+            .map_err(Into::into)
     }
     async fn get_sink(&self, auth: AuthHeader, id: SinkId) -> ApiResult<Sink> {
         self.get_sink_inner(auth, id).await.map_err(Into::into)

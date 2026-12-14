@@ -32,6 +32,7 @@ import { MetricChartSkeleton } from "./metrics-skeleton.tsx";
 import { usePendingIndicator } from "./pending.ts";
 import { ExplorationVisibility, useScopedQuery } from "./queries.ts";
 import {
+  ingestReturnSink,
   sinkPath,
   useWorkspaceRoute,
   type SettingsSection,
@@ -68,7 +69,7 @@ export function SinkWorkspace({
   const scope = useSpiralQueryScope();
   const cache = useQueryClient();
   const route = useWorkspaceRoute();
-  const { state } = useLocation();
+  const { state, search } = useLocation();
   const navigate = useNavigate();
   const activeId = route.kind === "sink" ? route.sinkId : undefined;
   const selected = useScopedQuery(
@@ -100,6 +101,11 @@ export function SinkWorkspace({
   };
   const showsListLoading = usePendingIndicator(route.kind === "home" && list.isPending);
   const showsSinkLoading = usePendingIndicator(route.kind === "sink" && selected.isPending);
+  // The sink's settings read the request's outcome from Spiral and record its folds.
+  if (route.kind === "ingestReturn") {
+    const sinkId = ingestReturnSink(search);
+    return <Navigate replace to={sinkId ? sinkPath(sinkId, "Manage") : "/"} />;
+  }
   if (route.kind === "home" && list.isSuccess) {
     const firstSink = sinks[0];
     return (

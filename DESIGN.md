@@ -66,10 +66,17 @@ Customer Tables are not deleted merely because the app is uninstalled.
 
 OTLP intake validates authority, protocol and budgets, then writes through the
 public Spiral SDK. Resolve one sink snapshot for the request. For any signal Table
-configured for buffered ingestion with an operator-owned fold, persist the projected rows with `Table::ingest` before
+whose fold the state database records, persist the projected rows with `Table::ingest` before
 acknowledging. Each segment belongs to the resolved Table and carries the admitted
 revision in its rows. A platform Automation folds accepted segments into `main`.
 Other destinations acknowledge after synchronous Catalog publication.
+
+An installation cannot create Task Triggers. The app proposes each sink Table's fold and
+maintenance Automations as a Spiral Action; the user approves it in Studio, and Spiral creates
+them with the user's authority, named after the Table so that approving again is idempotent.
+The app records the folds an approved request reports. Actions accepts only installation
+callers, so proposing and reading a request is the one interactive use of installation
+authority, made after checking the signed-in user's access to the sink.
 
 The standard customer path is OTel SDKs -> stock Collector -> an OTLP endpoint. Reuse the
 Collector's bounded persistent export queue and retry machinery. Its local queue is not a
@@ -119,9 +126,10 @@ Consume supported public APIs and qualify the installed source/service pair. The
 additional-Table enrichment representation must not be confused with older private-resource
 APIs or silently emulated by a generic join.
 
-Table maintenance belongs to Table policies. Logical expiry, buffer trimming and safe physical
-reclamation are separate. Do not add an app maintenance scheduler or delete objects behind
-Spiral. A visible query cutoff alone does not establish bounded physical storage.
+The app proposes its Tables' fold and maintenance Automations through Spiral Actions for the
+user to approve; it still runs no maintenance scheduler and holds no Task permissions. Logical
+expiry, buffer trimming and safe physical reclamation are separate. Do not delete objects
+behind Spiral. A visible query cutoff alone does not establish bounded physical storage.
 
 ## Vortex physical design
 

@@ -20,6 +20,7 @@ fn user() -> CallerUserIdentity {
 }
 fn verification() -> VerifiedCredentialInfo {
     VerifiedCredentialInfo {
+        actor: None,
         browser_origins: vec![],
         client_id: None,
         caller: VerifiedCaller::User(user()),

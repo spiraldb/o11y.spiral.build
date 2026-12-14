@@ -2,6 +2,7 @@
 mod browser_session;
 mod byte_rates;
 mod rules;
+mod table_folds;
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -19,6 +20,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tracing::Instrument as _;
 
+use async_trait::async_trait;
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::extract::Request;
@@ -50,6 +52,7 @@ use spiral::auth::{
     TokenSource,
 };
 use spiral::http::default_http_client;
+use spiral::resources::actions::{ActionRequest, ActionsError, CreateActionRequest};
 use spiral::{Client, Project};
 use spiral_contract::call::CallError;
 use spiral_contract_axum::json_response;
@@ -58,7 +61,8 @@ use tokio_postgres::config::{Host, SslMode};
 use tokio_postgres::{Config as PostgresConfig, NoTls};
 use url::{Host as UrlHost, Url};
 
-use crate::control::ControlPlane;
+use crate::control::{ControlPlane, InstallationActions};
+use table_folds::TableFolds;
 
 const DEADLINE: Duration = Duration::from_secs(30);
 const CACHE_CAPACITY: usize = 128;
@@ -66,7 +70,7 @@ const API_BODY_LIMIT: usize = 1024 * 1024;
 const MAX_PRIVATE_KEY_BYTES: usize = 64 * 1024;
 const DEFAULT_DATABASE_POOL_SIZE: NonZeroUsize = NonZeroUsize::new(4).unwrap();
 const MAX_DATABASE_POOL_SIZE: usize = 16;
-const RUNTIME_KEYS: [&str; 18] = [
+const RUNTIME_KEYS: [&str; 16] = [
     "O11Y_APP_CLIENT_ID",
     "O11Y_PUBLIC_ORIGIN",
     "O11Y_APP_AUDIENCE",
@@ -83,8 +87,6 @@ const RUNTIME_KEYS: [&str; 18] = [
     "O11Y_SCANDAL_URL",
     "O11Y_PROMETHEUS_WORKER",
     "O11Y_INTAKE_BYTE_RATE_LIMITS",
-    "O11Y_LOGS_INGEST_TABLE_ID",
-    "O11Y_INGEST_TABLE_IDS",
 ];
 
 /// Startup failures deliberately contain no DSN, private key or upstream response body.
@@ -138,33 +140,6 @@ struct RuntimeConfig {
     scandal: Url,
     prometheus_worker: Option<PathBuf>,
     intake_limits: IntakeLimits,
-    ingest_tables: Vec<TableId>,
-}
-/// Explicit operator-owned fold destinations; never infer support from a signal or a name.
-fn ingest_table_ids(values: &HashMap<&str, OsString>) -> Result<Vec<TableId>, RuntimeError> {
-    let mut ids = Vec::new();
-    for name in ["O11Y_LOGS_INGEST_TABLE_ID", "O11Y_INGEST_TABLE_IDS"] {
-        if let Some(value) = values.get(name) {
-            let text = value.to_str().ok_or(RuntimeError::Configuration)?;
-            if text.len() > CACHE_CAPACITY * 37 {
-                return Err(RuntimeError::Configuration);
-            }
-            for id in text.split(',') {
-                let id = uuid::Uuid::parse_str(id.trim())
-                    .ok()
-                    .filter(|id| !id.is_nil())
-                    .map(TableId)
-                    .ok_or(RuntimeError::Configuration)?;
-                if !ids.contains(&id) {
-                    ids.push(id);
-                }
-                if ids.len() > CACHE_CAPACITY {
-                    return Err(RuntimeError::Configuration);
-                }
-            }
-        }
-    }
-    Ok(ids)
 }
 
 impl RuntimeConfig {
@@ -318,7 +293,6 @@ impl RuntimeConfig {
             application_id: ClientId::from(application_id),
             prometheus_worker,
             intake_limits: byte_rates::intake_limits(values.get("O11Y_INTAKE_BYTE_RATE_LIMITS"))?,
-            ingest_tables: ingest_table_ids(&values)?,
             origin,
             app_audience,
             cookie,
@@ -447,9 +421,36 @@ impl InstallationClients {
         Ok(selected)
     }
 }
+#[async_trait]
+impl InstallationActions for InstallationClients {
+    async fn create_action_request(
+        &self,
+        installation: &ClientId,
+        request: CreateActionRequest,
+    ) -> Result<ActionRequest, CallError<ActionsError>> {
+        self.client(installation)
+            .map_err(CallError::transport)?
+            .actions()
+            .create_action_request(request)
+            .await
+    }
+
+    async fn get_action_request(
+        &self,
+        installation: &ClientId,
+        request_id: uuid::Uuid,
+    ) -> Result<ActionRequest, CallError<ActionsError>> {
+        self.client(installation)
+            .map_err(CallError::transport)?
+            .actions()
+            .get_action_request(request_id)
+            .await
+    }
+}
+
 #[derive(Clone)]
 struct DynamicPublisher {
-    ingest_tables: HashMap<uuid::Uuid, Arc<IngestTable>>,
+    folds: Arc<TableFolds>,
     directory: PostgresSinkDirectory,
     clients: Arc<InstallationClients>,
 }
@@ -485,14 +486,17 @@ fn checked_target(
     })
 }
 impl DynamicPublisher {
-    fn ingest_table(
+    /// The ingest Table for a destination on main whose fold is recorded.
+    async fn ingest_table(
         &self,
         sink: &AuthenticatedSink,
         target: &SignalTarget,
-    ) -> Result<Option<&Arc<IngestTable>>, PublishError> {
+    ) -> Result<Option<Arc<IngestTable>>, PublishError> {
         let ingest = self
-            .ingest_tables
-            .get(&target.table_id.0)
+            .folds
+            .ingest_table(&target.table_id)
+            .await
+            .map_err(directory_error)?
             .filter(|table| table.matches(&target.table_id, &target.binding.branch));
         if ingest.is_some() {
             check_ingest_grant(sink.approved_grant(), &target.binding.project_id)?;
@@ -587,12 +591,10 @@ impl LogsPublisher for DynamicPublisher {
                     tracing::info_span!(target: "o11y::self_trace", "o11y.logs.destination"),
                 )
                 .await?;
-            let ingest = self.ingest_table(&sink, &target)?;
+            let ingest = self.ingest_table(&sink, &target).await?;
             let mut writer = logs_writer(snapshot, project, target)?;
             if let Some(table) = ingest {
-                writer = writer
-                    .with_ingest_table(Arc::clone(table))
-                    .map_err(publish_error)?;
+                writer = writer.with_ingest_table(table).map_err(publish_error)?;
             }
             writer.publish(snapshot, &logs).await.map_err(publish_error)
         })
@@ -607,7 +609,7 @@ impl TracesPublisher for DynamicPublisher {
         Box::pin(async move {
             let snapshot = sink.snapshot();
             let (project, target) = self.target(snapshot, Signal::Traces).await?;
-            let ingest = self.ingest_table(&sink, &target)?;
+            let ingest = self.ingest_table(&sink, &target).await?;
             let mut writer = SpiralTracesWriter::new(
                 project,
                 target.binding.branch,
@@ -617,9 +619,7 @@ impl TracesPublisher for DynamicPublisher {
             )
             .map_err(publish_error)?;
             if let Some(table) = ingest {
-                writer = writer
-                    .with_ingest_table(Arc::clone(table))
-                    .map_err(publish_error)?;
+                writer = writer.with_ingest_table(table).map_err(publish_error)?;
             }
             writer
                 .publish(snapshot, &traces)
@@ -637,7 +637,7 @@ impl MetricsPublisher for DynamicPublisher {
         Box::pin(async move {
             let snapshot = sink.snapshot();
             let (project, target) = self.target(snapshot, Signal::Metrics).await?;
-            let ingest = self.ingest_table(&sink, &target)?;
+            let ingest = self.ingest_table(&sink, &target).await?;
             let mut writer = SpiralMetricsWriter::new(
                 project,
                 target.binding.branch,
@@ -647,9 +647,7 @@ impl MetricsPublisher for DynamicPublisher {
             )
             .map_err(publish_error)?;
             if let Some(table) = ingest {
-                writer = writer
-                    .with_ingest_table(Arc::clone(table))
-                    .map_err(publish_error)?;
+                writer = writer.with_ingest_table(table).map_err(publish_error)?;
             }
             writer
                 .publish(snapshot, &metrics)
@@ -816,7 +814,8 @@ async fn build_with_http(
         ))
     })
     .map_err(|_| RuntimeError::Configuration)?;
-    let mut control = ControlPlane::new(delegated, database);
+    let mut control =
+        ControlPlane::new(delegated, database).with_ingest_setup(clients.clone(), origin.clone());
     if let Some(path) = config.prometheus_worker {
         control =
             control.with_query_host(QueryHost::new(path).map_err(|_| RuntimeError::Configuration)?);
@@ -824,13 +823,9 @@ async fn build_with_http(
     let api = api_router(Arc::new(control));
     let api = bounded_api(browser.router(api));
     let publisher = DynamicPublisher {
+        folds: Arc::new(TableFolds::new(Arc::new(directory.clone()))),
         directory,
         clients,
-        ingest_tables: config
-            .ingest_tables
-            .into_iter()
-            .map(|id| (id.0, Arc::new(IngestTable::new(id))))
-            .collect(),
     };
     let intake = intake_router(
         producer,

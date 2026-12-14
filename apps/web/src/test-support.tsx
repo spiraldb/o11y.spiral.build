@@ -139,6 +139,8 @@ export async function platformResponse(
     });
   if (String(input).includes("/api/sinks/list"))
     return Response.json({ sinks: [] });
+  if (/^\/api\/sinks\/[^/]+\/ingest$/.test(new URL(String(input)).pathname))
+    return Response.json({ folds: [] });
   return Response.json({ status: "alive", version: "test" });
 }
 export function fixture(

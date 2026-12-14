@@ -67,6 +67,10 @@ pub fn router<S: O11yApi + ?Sized>(service: Arc<S>) -> Router {
         .route("/api/readiness", get(handle_get_readiness::<S>))
         .route("/api/sinks/{sink_id}", get(handle_get_sink::<S>))
         .route(
+            "/api/sinks/{sink_id}/ingest",
+            get(handle_get_sink_ingest::<S>),
+        )
+        .route(
             "/api/sinks/{sink_id}/alert-rules",
             get(handle_list_alert_rules::<S>),
         )
@@ -82,6 +86,10 @@ pub fn router<S: O11yApi + ?Sized>(service: Arc<S>) -> Router {
         .route(
             "/api/alert-rules/{rule_id}/preview",
             post(handle_preview_alert_rule::<S>),
+        )
+        .route(
+            "/api/sinks/{sink_id}/ingest/requests",
+            post(handle_propose_sink_ingest::<S>),
         )
         .route(
             "/api/sinks/{sink_id}/metrics/query/instant",
@@ -290,6 +298,16 @@ async fn handle_get_sink<S: O11yApi + ?Sized>(
     Ok(json_response(result))
 }
 
+async fn handle_get_sink_ingest<S: O11yApi + ?Sized>(
+    State(service): State<Arc<S>>,
+    Authorization(auth_header): Authorization,
+    ContractPath((sink_id,)): ContractPath<(SinkId,)>,
+    _: EmptyRequest,
+) -> Result<Response, RequestError> {
+    let result = service.get_sink_ingest(auth_header, sink_id).await;
+    Ok(json_response(result))
+}
+
 async fn handle_list_alert_rules<S: O11yApi + ?Sized>(
     State(service): State<Arc<S>>,
     Authorization(auth_header): Authorization,
@@ -340,6 +358,16 @@ async fn handle_preview_alert_rule<S: O11yApi + ?Sized>(
     let result = service
         .preview_alert_rule(auth_header, rule_id, request)
         .await;
+    Ok(json_response(result))
+}
+
+async fn handle_propose_sink_ingest<S: O11yApi + ?Sized>(
+    State(service): State<Arc<S>>,
+    Authorization(auth_header): Authorization,
+    ContractPath((sink_id,)): ContractPath<(SinkId,)>,
+    _: EmptyRequest,
+) -> Result<Response, RequestError> {
+    let result = service.propose_sink_ingest(auth_header, sink_id).await;
     Ok(json_response(result))
 }
 

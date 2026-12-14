@@ -62,22 +62,45 @@ under a database lock. Set it to `verify` for rolling deployments after the data
 been initialized. Verification requires the complete migration ledger to match and makes
 no schema changes at startup. See the [Cloud Run deployment guide](../deploy/gcp/README.md).
 
-## Buffered logs canary
+## Buffered ingestion
 
-All three signals support buffered ingestion. Set `O11Y_INGEST_TABLE_IDS` to a
-comma-separated list of stable Table UUIDs with operator-configured folds on `main`.
-The list is bounded to 128 distinct Tables. `O11Y_LOGS_INGEST_TABLE_ID` remains a
-compatible additive setting for existing deployments; duplicates are ignored.
-The authenticated sink snapshot still selects the destination and its resource
-columns. These UUIDs select the write mode only, never authority or routing.
-Unlisted Tables and other branches retain synchronous Catalog publication until
-an operator has qualified their folds and switches them too.
+All three signals support buffered ingestion. A sink's Tables take telemetry as ingest
+segments once the user approves their fold and maintenance Automations through
+Spiral Actions. In the sink's
+Settings, **Set up ingest** proposes one Action request with a `scheduleTableIngest`
+step for each of the sink's Tables without a recorded fold. The user reviews it in
+Studio and chooses the maintenance interval. Spiral then creates, with the user's own
+credential, a fold every 60 seconds named `table-fold:<tableId>` and a maintenance
+Automation named `table-maintenance:<tableId>`. Approving a Table again keeps the
+Automations it already has. Studio offers a link back to `/ingest-setup`, which opens
+the sink's Settings; they read the request's outcome and record each reported fold in
+the state database (`o11y_state_table_folds`).
+
+An installation cannot create Task Triggers, so the app proposes and the user approves.
+The app runs no scheduler and holds no Task permissions. Actions accepts only an
+installation caller, so proposing and reading a request use the installation's
+credential after the app checks the signed-in user's current access to the sink (write
+access to propose). Proposing needs no scope beyond the installation's `tables:read`,
+and the installation must reach the sink's Project.
+
+Intake writes a Table through segments exactly when a fold is recorded for it and its
+binding is on `main`. The authenticated sink snapshot still selects the destination and
+its resource columns; a recorded fold selects the write mode only, never authority or
+routing. A recorded fold routes its Table for the process lifetime. A Table without one
+is looked up again after 60 seconds, so a new approval reaches every instance within a
+minute. Until then, and for Tables without a fold, each request publishes synchronously.
+
+Deployments that set `O11Y_INGEST_TABLE_IDS` or `O11Y_LOGS_INGEST_TABLE_ID` should remove
+them: the runtime no longer reads them. Their Tables publish synchronously until someone
+presses **Set up ingest** for each sink once. Folds an operator created by hand have other
+names, so approval adds `table-fold:<tableId>` beside them. Delete the old Automations
+afterwards so each Table has one fold.
 
 Logs, traces and metric points share the same Table handle reuse, schema refresh,
 bounded request grouping and segment acceptance implementation. Every signal checks
 the current installation grant for `catalog:read`, `tables:read` and `tables:write`
 in the destination Project before using the held Table.
-For each selected Table, a successful nonempty OTLP response means Spiral stored the projected
+For each Table with a recorded fold, a successful nonempty OTLP response means Spiral stored the projected
 rows in a durable segment. Search sees them after a fold publishes to `main`.
 An instance writes one segment at a time per Table. Requests of one installation that arrive
 during a write are stored together as the next segment, up to the row, byte and request
@@ -92,12 +115,9 @@ queue and retry limits apply.
    active or autoscaling [Worker capacity](https://docs.spiraldb.com/docs/services/worker-pools)
    that advertises `spiral.table.fold@1`. A submitted fold stays ready until a
    compatible Worker claims it.
-2. As a Project editor, configure an interval Automation for `spiral.table.fold@1`,
-   with `tableResourceId` set to the stable Table UUID and `readTarget` set to
-   `latestOnBranch` with the Project's **main branch ID**. The shortest supported
-   interval is 60 seconds. The Application does not own the schedule. See
-   [accept rows for a later fold](https://docs.spiraldb.com/docs/services/tables/write-rows#accept-rows-for-a-later-fold)
-   and [create an interval Automation](https://docs.spiraldb.com/docs/services/tasks/automations#create-an-interval-automation).
+2. Press **Set up ingest** in the sink's Settings and approve the request in Studio
+   as a user who can create the Project's Automations. See
+   [accept rows for a later fold](https://docs.spiraldb.com/docs/services/tables/write-rows#accept-rows-for-a-later-fold).
 3. On an isolated Table, send a uniquely marked record through the stock Collector,
    verify OTLP success and read the marker independently after the fold. Measure
    acknowledgment-to-visibility time. Check Automation runs and rejected segments
@@ -105,15 +125,16 @@ queue and retry limits apply.
    segments after an incompatible schema change, so drain pending segments before
    dropping, renaming or retyping columns.
 4. To move a live Pub/Sub sink, stop new publishes to the topic (route new requests to
-   synchronous publication on the updated intake by leaving the UUID unset). Keep
+   synchronous publication on the updated intake by not yet approving its ingest setup). Keep
    the pinned old worker running until in-flight deliveries finish and the subscription
    backlog and oldest unacknowledged age are zero. Drain **before the first fold on
    that Table**, since the old worker may use an incompatible SDK. Verify the last
-   committed rows, remove the old Pub/Sub intake settings and enable the fold and UUID
-   for the mirror. Retire the drained worker. The new backend image has no
+   committed rows, remove the old Pub/Sub intake settings and approve the mirror's
+   ingest setup. Retire the drained worker. The new backend image has no
    `logs-worker` command.
-5. To return a Table to synchronous publication, remove its UUID from both settings on the intake.
-   Keep the Automation running until already accepted segments are folded.
+5. The app never removes a recorded fold. To return a Table to synchronous publication,
+   delete its `o11y_state_table_folds` row and restart the intake instances. Keep the
+   Automations running until already accepted segments are folded.
    Continue using a feature-3-compatible reader and writer after rollback.
 
 ## Intake concurrency
@@ -306,11 +327,10 @@ setting is introduced into the product runtime.
 
 ## Qualify all signals before switching
 
-Configure the fold Automation and compatible Worker capacity for each stable logs,
-spans and metric-points Table, then add all their IDs to `O11Y_INGEST_TABLE_IDS`.
-Do not switch a Table merely because its signal supports ingestion. Keep the old
-logs ID during rollout or include it in the new list. The app never creates fold
-schedules or grants itself Task permissions.
+Verify compatible Worker capacity for the Project before approving a sink's ingest
+setup; approval switches its logs, spans and metric-points Tables together. The app
+proposes fold schedules for the user to approve; it never creates them itself or holds
+Task permissions.
 
 The bounded operator qualification exercises the real writers against uniquely
 named temporary Tables in an explicitly selected test Project, checks two deliveries

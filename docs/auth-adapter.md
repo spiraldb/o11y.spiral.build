@@ -43,12 +43,13 @@ NotFound response. Transport and protocol failures, throttling and server
 errors return Unavailable with no upstream diagnostic text. Project and Table
 operations use the installation's own credentials.
 
-This check gates producer admission on both write paths. For the configured ingest Table,
+This check gates producer admission on both write paths. For a Table with a recorded fold,
 the intake checks that the installation's approved grant covers the destination Project
 and the `catalog:read`, `tables:read` and `tables:write` scopes. The installation
 credential resolves the current Table and writes the projected segment. OTLP succeeds
-after Spiral confirms durable acceptance. A Project operator configures the platform
-fold Automation under separate authority.
+after Spiral confirms durable acceptance. The user approves the platform fold
+Automation in Studio, where Spiral creates it with the user's authority
+([buffered ingestion](runtime.md#buffered-ingestion)).
 
 The permit has a five-second immediate-use freshness window from completion of
 the installation check. It records recent admission, not a promise that credentials

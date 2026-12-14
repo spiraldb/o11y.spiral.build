@@ -1141,6 +1141,118 @@ impl<'de> DeserializeStrict<'de> for HealthStatus {
     }
 }
 
+/// The proposed request and, while it awaits the user, the expiring Studio page where they review
+/// it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IngestProposal {
+    /// Contract field request.
+    #[serde(rename = "request")]
+    pub request: IngestRequest,
+    /// Contract field studioUrl.
+    #[serde(rename = "studioUrl")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub studio_url: Option<String>,
+}
+impl<'de> DeserializeStrict<'de> for IngestProposal {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "request")]
+            request: Strict<IngestRequest>,
+            #[serde(rename = "studioUrl")]
+            #[serde(default)]
+            studio_url: Strict<Option<String>>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            request: wire.request.0,
+            studio_url: wire.studio_url.0,
+        })
+    }
+}
+
+/// A Spiral Action request that proposes fold and maintenance Automations for some of a sink's
+/// Tables.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IngestRequest {
+    /// Contract field id.
+    #[serde(rename = "id")]
+    pub id: Uuid,
+    /// Contract field status.
+    #[serde(rename = "status")]
+    pub status: IngestRequestStatus,
+}
+impl<'de> DeserializeStrict<'de> for IngestRequest {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "id")]
+            id: Strict<Uuid>,
+            #[serde(rename = "status")]
+            status: Strict<IngestRequestStatus>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            id: wire.id.0,
+            status: wire.status.0,
+        })
+    }
+}
+
+/// A Spiral Action request's state. Rejected covers a request the user declined, that expired,
+/// failed, or that Spiral no longer retains.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum IngestRequestStatus {
+    /// A known contract value.
+    Pending,
+    /// A known contract value.
+    Completed,
+    /// A known contract value.
+    Rejected,
+    /// A value introduced by a newer server.
+    Unknown(String),
+}
+impl Serialize for IngestRequestStatus {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(match self {
+            Self::Pending => "pending",
+            Self::Completed => "completed",
+            Self::Rejected => "rejected",
+            Self::Unknown(value) => value,
+        })
+    }
+}
+impl<'de> Deserialize<'de> for IngestRequestStatus {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(match String::deserialize(deserializer)?.as_str() {
+            "pending" => Self::Pending,
+            "completed" => Self::Completed,
+            "rejected" => Self::Rejected,
+            value => Self::Unknown(value.to_owned()),
+        })
+    }
+}
+impl<'de> DeserializeStrict<'de> for IngestRequestStatus {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        enum __Known {
+            #[serde(rename = "pending")]
+            Pending,
+            #[serde(rename = "completed")]
+            Completed,
+            #[serde(rename = "rejected")]
+            Rejected,
+        }
+        Ok(match __Known::deserialize(deserializer)? {
+            __Known::Pending => Self::Pending,
+            __Known::Completed => Self::Completed,
+            __Known::Rejected => Self::Rejected,
+        })
+    }
+}
+
 /// ListSinksRequest contract value.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ListSinksRequest {
@@ -4482,6 +4594,37 @@ impl<'de> DeserializeStrict<'de> for SinkId {
     }
 }
 
+/// The recorded folds of a sink's Tables and its latest Action request. A Table without a fold is
+/// written by a direct commit per request.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SinkIngest {
+    /// Contract field folds.
+    #[serde(rename = "folds")]
+    pub folds: Vec<TableFold>,
+    /// Contract field latestRequest.
+    #[serde(rename = "latestRequest")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latest_request: Option<IngestRequest>,
+}
+impl<'de> DeserializeStrict<'de> for SinkIngest {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "folds")]
+            folds: Strict<Vec<TableFold>>,
+            #[serde(rename = "latestRequest")]
+            #[serde(default)]
+            latest_request: Strict<Option<IngestRequest>>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            folds: wire.folds.0,
+            latest_request: wire.latest_request.0,
+        })
+    }
+}
+
 /// SinkLifecycle contract value.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SinkLifecycle {
@@ -4889,6 +5032,47 @@ impl<'de> DeserializeStrict<'de> for SummarizeLogsResponse {
     }
 }
 
+/// A Table's fold and maintenance Automations, as an approved request reported them. Intake writes
+/// this Table through ingest segments. recordedAt is Unix milliseconds.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TableFold {
+    /// Contract field foldTriggerId.
+    #[serde(rename = "foldTriggerId")]
+    pub fold_trigger_id: Uuid,
+    /// Contract field maintenanceTriggerId.
+    #[serde(rename = "maintenanceTriggerId")]
+    pub maintenance_trigger_id: Uuid,
+    /// Contract field recordedAt.
+    #[serde(rename = "recordedAt")]
+    pub recorded_at: SafeUnsignedLong,
+    /// Contract field tableId.
+    #[serde(rename = "tableId")]
+    pub table_id: Uuid,
+}
+impl<'de> DeserializeStrict<'de> for TableFold {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "foldTriggerId")]
+            fold_trigger_id: Strict<Uuid>,
+            #[serde(rename = "maintenanceTriggerId")]
+            maintenance_trigger_id: Strict<Uuid>,
+            #[serde(rename = "recordedAt")]
+            recorded_at: Strict<SafeUnsignedLong>,
+            #[serde(rename = "tableId")]
+            table_id: Strict<Uuid>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            fold_trigger_id: wire.fold_trigger_id.0,
+            maintenance_trigger_id: wire.maintenance_trigger_id.0,
+            recorded_at: wire.recorded_at.0,
+            table_id: wire.table_id.0,
+        })
+    }
+}
+
 /// Stable spans Table and operational namespace binding; the binding is not an authorization claim.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TraceDestination {
@@ -5075,6 +5259,8 @@ pub enum O11yError {
     Conflict {},
     /// O11Y:DeadlineExceeded.
     DeadlineExceeded {},
+    /// O11Y:IngestSetupRefused.
+    IngestSetupRefused {},
     /// O11Y:InvalidArgument.
     InvalidArgument {},
     /// O11Y:NotFound.
@@ -5094,6 +5280,7 @@ impl O11yError {
         match self {
             Self::Conflict { .. } => 409,
             Self::DeadlineExceeded { .. } => 504,
+            Self::IngestSetupRefused { .. } => 412,
             Self::InvalidArgument { .. } => 400,
             Self::NotFound { .. } => 404,
             Self::QueryBudgetExceeded { .. } => 412,
@@ -5108,6 +5295,9 @@ impl O11yError {
             Self::Conflict {} => ErrorEnvelope::new("CONFLICT", "O11Y:Conflict", instance),
             Self::DeadlineExceeded {} => {
                 ErrorEnvelope::new("TIMEOUT", "O11Y:DeadlineExceeded", instance)
+            }
+            Self::IngestSetupRefused {} => {
+                ErrorEnvelope::new("FAILED_PRECONDITION", "O11Y:IngestSetupRefused", instance)
             }
             Self::InvalidArgument {} => {
                 ErrorEnvelope::new("INVALID_ARGUMENT", "O11Y:InvalidArgument", instance)
@@ -5144,6 +5334,12 @@ impl O11yError {
                     return None;
                 }
                 Some(Self::DeadlineExceeded {})
+            }
+            "O11Y:IngestSetupRefused" => {
+                if envelope.error_code != "FAILED_PRECONDITION" {
+                    return None;
+                }
+                Some(Self::IngestSetupRefused {})
             }
             "O11Y:InvalidArgument" => {
                 if envelope.error_code != "INVALID_ARGUMENT" {
@@ -5190,6 +5386,7 @@ impl Display for O11yError {
         match self {
             Self::Conflict {} => formatter.write_str("O11Y:Conflict"),
             Self::DeadlineExceeded {} => formatter.write_str("O11Y:DeadlineExceeded"),
+            Self::IngestSetupRefused {} => formatter.write_str("O11Y:IngestSetupRefused"),
             Self::InvalidArgument {} => formatter.write_str("O11Y:InvalidArgument"),
             Self::NotFound {} => formatter.write_str("O11Y:NotFound"),
             Self::QueryBudgetExceeded {} => formatter.write_str("O11Y:QueryBudgetExceeded"),

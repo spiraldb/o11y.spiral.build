@@ -14,6 +14,8 @@ export type SettingsSection = (typeof settingsSections)[number];
 type WorkspaceRoute =
   | { kind: "home" }
   | { kind: "setup" }
+  /** Studio's return after an ingest setup request; `state` names the sink. */
+  | { kind: "ingestReturn" }
   | { kind: "sink"; sinkId: string; view: SinkView; section?: SettingsSection }
   | { kind: "unknown" };
 
@@ -37,6 +39,9 @@ export function workspaceRoute(pathname: string): WorkspaceRoute {
   if (pathname === "/") return { kind: "home" };
   if (matchPath({ path: "/setup", caseSensitive: true }, pathname)) {
     return { kind: "setup" };
+  }
+  if (matchPath({ path: "/ingest-setup", caseSensitive: true }, pathname)) {
+    return { kind: "ingestReturn" };
   }
   const settings = matchPath(
     { path: settingsRoute, caseSensitive: true },
@@ -62,6 +67,12 @@ export function workspaceRoute(pathname: string): WorkspaceRoute {
     return { kind: "sink", sinkId: params.sinkId.toLowerCase(), view };
   }
   return { kind: "unknown" };
+}
+
+/** The sink Studio's ingest setup return names, if its `state` is a sink ID. */
+export function ingestReturnSink(search: string): string | undefined {
+  const sinkId = new URLSearchParams(search).get("state");
+  return sinkId && sinkIdPattern.test(sinkId) ? sinkId.toLowerCase() : undefined;
 }
 
 export function useWorkspaceRoute(): WorkspaceRoute {

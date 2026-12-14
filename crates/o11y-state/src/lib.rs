@@ -5,6 +5,7 @@
 //! All immutable revisions are retained indefinitely; lifecycle changes never delete Tables.
 mod codec;
 mod directory;
+mod ingest;
 mod rules;
 mod session;
 
@@ -13,6 +14,7 @@ mod session;
 mod test_database;
 
 pub use directory::PostgresSinkDirectory;
+pub use ingest::{IngestOutcome, IngestRequestRecord, TableFold};
 pub use rules::{PostgresRuleDirectory, PostgresRuleStore, RuleClaim, RuleStatus};
 
 use std::collections::BTreeMap;
@@ -125,6 +127,7 @@ const MIGRATIONS: &[(i32, &str)] = &[
         include_str!("../migrations/003_log_resource_columns_codec.sql"),
     ),
     (4, include_str!("../migrations/004_alert_rules.sql")),
+    (5, include_str!("../migrations/005_table_ingest.sql")),
 ];
 
 fn database_error(error: tokio_postgres::Error) -> DomainError {

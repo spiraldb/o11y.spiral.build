@@ -57,6 +57,7 @@ struct Fixture {
     platform: MockServer,
     db: PostgresSinkDatabase,
     backend: Arc<ControlPlane>,
+    actions: Arc<FakeActions>,
     client: O11yClient,
     server: JoinHandle<()>,
     named: Vec<NamedSink>,
@@ -89,6 +90,7 @@ impl Fixture {
                 .and(header("authorization", format!("Bearer {token}")))
                 .respond_with(
                     ResponseTemplate::new(200).set_body_json(VerifiedCredentialInfo {
+                        actor: None,
                         browser_origins: vec![],
                         client_id: None,
                         caller: VerifiedCaller::User(identity(token)),
@@ -264,7 +266,11 @@ impl Fixture {
         .unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
-        let backend = Arc::new(ControlPlane::new(authenticator, db.clone()));
+        let actions = Arc::new(FakeActions::default());
+        let backend = Arc::new(
+            ControlPlane::new(authenticator, db.clone())
+                .with_ingest_setup(actions.clone(), "https://o11y.example".into()),
+        );
         let service = backend.clone();
         let server = tokio::spawn(async move {
             axum::serve(listener, server::router(service))
@@ -276,6 +282,7 @@ impl Fixture {
             platform,
             db,
             backend,
+            actions,
             client: O11yClient::new(&format!("http://{address}")).unwrap(),
             server,
             named,
@@ -1100,3 +1107,7 @@ mod alert_rules_tests;
 
 #[path = "log_otlp_tests.rs"]
 mod log_otlp_tests;
+
+#[path = "ingest_setup_tests.rs"]
+mod ingest_setup_tests;
+pub(super) use ingest_setup_tests::FakeActions;

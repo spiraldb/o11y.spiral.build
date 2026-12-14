@@ -14,14 +14,15 @@ use o11y_api::objects::{
     ConfigureLogResourceColumnRequest, CreateAlertRuleRequest, CreateSinkRequest,
     DeleteAlertRuleRequest, DescribeMetricRequest, DiscoverMetricNamesRequest,
     DiscoverMetricNamesResponse, EnableMetricsRequest, EnableTracesRequest, GetLogOtlpRequest,
-    GetLogOtlpResponse, HealthResponse, HealthStatus, ListSinksRequest, LogResourceColumnsResponse,
-    LookupTraceRequest, MetricDefinitionResponse, O11yError, PreviewAlertRuleRequest,
-    PreviewAlertRuleResponse, QueryMetricInstantRequest, QueryMetricInstantResponse,
-    QueryMetricRangeRequest, QueryMetricRangeResponse, QueryMetricTimeseriesRequest,
-    QueryMetricTimeseriesResponse, SearchLogsRequest, SearchLogsResponse,
-    SearchMetricPointsRequest, SearchMetricPointsResponse, SearchMetricSeriesRequest,
-    SearchMetricSeriesResponse, SearchTracesRequest, SearchTracesResponse, Sink, SinkId, SinkPage,
-    SummarizeLogsRequest, SummarizeLogsResponse, UpdateAlertRuleRequest, UpdateSinkRequest,
+    GetLogOtlpResponse, HealthResponse, HealthStatus, IngestProposal, ListSinksRequest,
+    LogResourceColumnsResponse, LookupTraceRequest, MetricDefinitionResponse, O11yError,
+    PreviewAlertRuleRequest, PreviewAlertRuleResponse, QueryMetricInstantRequest,
+    QueryMetricInstantResponse, QueryMetricRangeRequest, QueryMetricRangeResponse,
+    QueryMetricTimeseriesRequest, QueryMetricTimeseriesResponse, SearchLogsRequest,
+    SearchLogsResponse, SearchMetricPointsRequest, SearchMetricPointsResponse,
+    SearchMetricSeriesRequest, SearchMetricSeriesResponse, SearchTracesRequest,
+    SearchTracesResponse, Sink, SinkId, SinkIngest, SinkPage, SummarizeLogsRequest,
+    SummarizeLogsResponse, UpdateAlertRuleRequest, UpdateSinkRequest,
 };
 use o11y_api::server;
 use spiral_contract::auth::AuthHeader;
@@ -106,6 +107,20 @@ impl O11yApi for Application {
         _: SinkId,
         _: QueryMetricInstantRequest,
     ) -> Result<QueryMetricInstantResponse, CallError<O11yError>> {
+        Err(O11yError::Unavailable {}.into())
+    }
+    async fn get_sink_ingest(
+        &self,
+        _: AuthHeader,
+        _: SinkId,
+    ) -> Result<SinkIngest, CallError<O11yError>> {
+        Err(O11yError::Unavailable {}.into())
+    }
+    async fn propose_sink_ingest(
+        &self,
+        _: AuthHeader,
+        _: SinkId,
+    ) -> Result<IngestProposal, CallError<O11yError>> {
         Err(O11yError::Unavailable {}.into())
     }
     async fn list_log_resource_columns(

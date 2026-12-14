@@ -48,10 +48,13 @@ use an explicit installation fixture. A separate hosted test verified browser si
 delegated sink creation, and signed-in search for a log sent by a stock Collector.
 [Hosted smoke and release evidence](https://github.com/spiraldb/o11y.spiral.build/issues/22)
 
-For configured logs, traces and metrics Tables with fold Automations, the intake acknowledges after Spiral durably
-accepts the batch through `Table::ingest`. Search sees the rows after
-`spiral.table.fold@1` publishes them on `main`. Concurrent requests share bounded segments through the same writer for all three signals.
-Destinations not yet configured for ingest publish synchronously. See [buffered logs setup and migration](docs/runtime.md#buffered-logs-canary).
+A sink's **Set up ingest** button proposes its Tables' fold and maintenance Automations as a
+Spiral Action, which the user approves in Studio. Once a Table's fold is recorded, the intake
+acknowledges logs, traces and metrics after Spiral durably accepts the batch through
+`Table::ingest`. Search sees the rows after `spiral.table.fold@1` publishes them on `main`.
+Concurrent requests share bounded segments through the same writer for all three signals.
+Tables without a recorded fold publish each request synchronously. See
+[buffered ingestion](docs/runtime.md#buffered-ingestion).
 
 The sink's [resource string column editor](docs/log-resource-columns-ui.md) configures exact
 resource attributes as native nullable columns for future accepted log requests. Definitions

@@ -646,3 +646,11 @@ async fn renewal_retires_a_grant_when_its_rotation_outcome_is_unknown() {
         );
     }
 }
+
+#[test]
+fn sign_in_keeps_the_studio_return_from_ingest_setup() {
+    let origin = "https://o11y.example";
+    let ingest = "/ingest-setup?request_id=00000000-0000-4000-8000-000000000001&state=x";
+    assert_eq!(return_path(origin, ingest), ingest);
+    assert_eq!(return_path(origin, "/ingest-setup/other"), "/");
+}

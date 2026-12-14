@@ -555,6 +555,36 @@ impl O11yClient {
         serde_json::from_slice(&bytes)
             .map_err(|_| CallError::protocol_response(status, "invalid JSON response"))
     }
+    /// Read the folds recorded for the sink's Tables after checking current delegated access to the
+    /// sink, first recording the outcome of a pending Action request.
+    pub async fn get_sink_ingest_http(
+        &self,
+        auth_header: AuthHeader,
+        sink_id: SinkId,
+    ) -> Result<SinkIngest, CallError<O11yError>> {
+        let mut url = self.base.clone();
+        {
+            let mut path = url.path_segments_mut().map_err(|_| {
+                CallError::<O11yError>::protocol("base URL cannot contain path segments")
+            })?;
+            path.pop_if_empty();
+            path.push("api");
+            path.push("sinks");
+            let segment = sink_id.to_string();
+            if matches!(segment.as_str(), "." | "..") {
+                return Err(CallError::<O11yError>::protocol("dot path segment"));
+            }
+            path.push(&segment);
+            path.push("ingest");
+        }
+        let builder = self.http.get(url).header("accept", "application/json");
+        let builder = builder.header("authorization", auth_header.as_str());
+        let response = self.send(builder, "application/json").await?;
+        let status = response.status().as_u16();
+        let bytes = bounded_body(response, 8 * 1024 * 1024).await?;
+        serde_json::from_slice(&bytes)
+            .map_err(|_| CallError::protocol_response(status, "invalid JSON response"))
+    }
     /// List bounded rule definitions after checking current delegated source visibility. Evaluation
     /// state is a separate resource read.
     pub async fn list_alert_rules_http(
@@ -744,6 +774,38 @@ impl O11yClient {
         let builder = builder
             .header("content-type", "application/json")
             .json(&request);
+        let response = self.send(builder, "application/json").await?;
+        let status = response.status().as_u16();
+        let bytes = bounded_body(response, 8 * 1024 * 1024).await?;
+        serde_json::from_slice(&bytes)
+            .map_err(|_| CallError::protocol_response(status, "invalid JSON response"))
+    }
+    /// Propose, as a Spiral Action for the user to approve in Studio, the fold and maintenance
+    /// Automations of every sink Table without a recorded fold, after checking current delegated
+    /// write access to the sink. A retry returns the same pending request.
+    pub async fn propose_sink_ingest_http(
+        &self,
+        auth_header: AuthHeader,
+        sink_id: SinkId,
+    ) -> Result<IngestProposal, CallError<O11yError>> {
+        let mut url = self.base.clone();
+        {
+            let mut path = url.path_segments_mut().map_err(|_| {
+                CallError::<O11yError>::protocol("base URL cannot contain path segments")
+            })?;
+            path.pop_if_empty();
+            path.push("api");
+            path.push("sinks");
+            let segment = sink_id.to_string();
+            if matches!(segment.as_str(), "." | "..") {
+                return Err(CallError::<O11yError>::protocol("dot path segment"));
+            }
+            path.push(&segment);
+            path.push("ingest");
+            path.push("requests");
+        }
+        let builder = self.http.post(url).header("accept", "application/json");
+        let builder = builder.header("authorization", auth_header.as_str());
         let response = self.send(builder, "application/json").await?;
         let status = response.status().as_u16();
         let bytes = bounded_body(response, 8 * 1024 * 1024).await?;
@@ -1316,6 +1378,14 @@ impl O11yApi for O11yClient {
         let response = Self::get_sink_http(self, auth_header, sink_id).await?;
         Ok(response)
     }
+    async fn get_sink_ingest(
+        &self,
+        auth_header: AuthHeader,
+        sink_id: SinkId,
+    ) -> Result<SinkIngest, CallError<O11yError>> {
+        let response = Self::get_sink_ingest_http(self, auth_header, sink_id).await?;
+        Ok(response)
+    }
     async fn list_alert_rules(
         &self,
         auth_header: AuthHeader,
@@ -1356,6 +1426,14 @@ impl O11yApi for O11yClient {
         request: PreviewAlertRuleRequest,
     ) -> Result<PreviewAlertRuleResponse, CallError<O11yError>> {
         let response = Self::preview_alert_rule_http(self, auth_header, rule_id, request).await?;
+        Ok(response)
+    }
+    async fn propose_sink_ingest(
+        &self,
+        auth_header: AuthHeader,
+        sink_id: SinkId,
+    ) -> Result<IngestProposal, CallError<O11yError>> {
+        let response = Self::propose_sink_ingest_http(self, auth_header, sink_id).await?;
         Ok(response)
     }
     async fn query_metric_instant(

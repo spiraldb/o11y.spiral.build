@@ -84,7 +84,7 @@ const HELD_TABLE_REUSE: Duration = Duration::from_secs(60);
 /// Compatibility name for callers that previously configured logs only.
 pub type LogsIngestTable = IngestTable;
 
-/// One main-branch Table with an operator-configured fold. It holds the Table one sink binding
+/// One main-branch Table with a recorded fold. It holds the Table one sink binding
 /// resolved and that Table's schema for [`HELD_TABLE_REUSE`], so a segment write in between
 /// costs only the SDK's storage binding and the write itself. Requests that arrive while a
 /// segment is being written are written together as the next segment.
