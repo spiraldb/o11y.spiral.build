@@ -167,7 +167,8 @@ fn return_path(origin: &str, requested: &str) -> String {
         return "/".into();
     };
     if url.origin().ascii_serialization() == origin
-        && (matches!(url.path(), "/" | "/setup") || url.path().starts_with("/explore/"))
+        && (matches!(url.path(), "/" | "/setup" | "/ingest-setup")
+            || url.path().starts_with("/explore/"))
     {
         return url[url::Position::BeforePath..].to_owned();
     }

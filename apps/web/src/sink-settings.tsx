@@ -206,18 +206,18 @@ export function SinkSettings({
           </>
         ) : current.id === "collector" ? (
           <>
-          <IngestSetupPrompt
-            sink={sink}
-            runtime={runtime}
-            generalPath={sinkPath(sink.id, "Manage")}
-          />
-          <CollectorSetup
-            sink={sink}
-            runtime={runtime}
-            origin={runtime.config.o11yOrigin}
-            authUrl={runtime.config.authUrl}
-            appAudience={runtime.config.appAudience}
-          />
+            <IngestSetupPrompt
+              sink={sink}
+              runtime={runtime}
+              generalPath={sinkPath(sink.id, "Manage")}
+            />
+            <CollectorSetup
+              sink={sink}
+              runtime={runtime}
+              origin={runtime.config.o11yOrigin}
+              authUrl={runtime.config.authUrl}
+              appAudience={runtime.config.appAudience}
+            />
           </>
         ) : current.id === "columns" ? (
           <LogResourceColumns

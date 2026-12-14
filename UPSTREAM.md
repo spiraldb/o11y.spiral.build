@@ -30,6 +30,7 @@ scheduler or claim the draft contract is deployed.
 | Installation-associated configuration | [#9825](https://github.com/spiraldb/spiraldb/issues/9825) |
 | Guided privileged Project/Workload setup | [#9826](https://github.com/spiraldb/spiraldb/issues/9826) |
 | Public Table layout and write ordering | [#9780](https://github.com/spiraldb/spiraldb/issues/9780) |
+| App-proposed Table ingest Automations (Actions) | [#11661](https://github.com/spiraldb/spiraldb/pull/11661) |
 | Durable ingestion/publication | [#8637](https://github.com/spiraldb/spiraldb/issues/8637), [#8638](https://github.com/spiraldb/spiraldb/issues/8638), [#9718](https://github.com/spiraldb/spiraldb/issues/9718), [#9719](https://github.com/spiraldb/spiraldb/issues/9719) |
 | Safe physical reclamation | [#9547](https://github.com/spiraldb/spiraldb/issues/9547), [#9720](https://github.com/spiraldb/spiraldb/issues/9720), [#9721](https://github.com/spiraldb/spiraldb/issues/9721) |
 | Additional-Table enrichment contract/lifecycle/maintenance | [#8739](https://github.com/spiraldb/spiraldb/issues/8739), [#9531](https://github.com/spiraldb/spiraldb/issues/9531), [#8740](https://github.com/spiraldb/spiraldb/issues/8740), [#8741](https://github.com/spiraldb/spiraldb/issues/8741) |

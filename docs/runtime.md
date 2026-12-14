@@ -66,7 +66,7 @@ no schema changes at startup. See the [Cloud Run deployment guide](../deploy/gcp
 
 All three signals support buffered ingestion. A sink's Tables take telemetry as ingest
 segments once the user approves their fold and maintenance Automations through
-[Spiral Actions](https://github.com/spiraldb/spiraldb/pull/11661). In the sink's
+Spiral Actions. In the sink's
 Settings, **Set up ingest** proposes one Action request with a `scheduleTableIngest`
 step for each of the sink's Tables without a recorded fold. The user reviews it in
 Studio and chooses the maintenance interval. Spiral then creates, with the user's own
