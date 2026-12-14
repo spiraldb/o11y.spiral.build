@@ -18,7 +18,7 @@ use spiral::emit::{Emit, SortKey, TopK};
 use spiral::{Error as SdkError, Expression, NamedExpression, Project, ScanOptions, Table};
 use tokio::time::timeout_at;
 use vortex_array::scalar::Scalar;
-use vortex_expr::{Expression as VortexExpression, and, col, eq, gt_eq, lit, lt};
+use vortex_expr::{Expression as VortexExpression, and, col, eq, gt_eq, is_not_null, lit, lt};
 use vortex_temporal::datetime::{TimeUnit, Timestamp, TimestampOptions};
 
 use crate::{LOG_TIMESTAMP_COLUMN, StorageError, input_schema, storage_error};
@@ -407,15 +407,19 @@ fn log_timestamp_literal(nanos: u64) -> VortexExpression {
 /// Native predicates shared by search and summary, so both select exactly the same records.
 fn log_filter(request: &SearchLogsRequest, sink: &SinkId) -> Result<Expression, DomainError> {
     // Rows without a timestamp, written before the column existed or with every clock zero,
-    // are outside every window.
+    // are outside every window. The comparisons alone exclude them, but stating it lets
+    // planning rule out whole fragments written before the column, which read as all null.
     let in_window = and(
-        gt_eq(
-            col(LOG_TIMESTAMP_COLUMN),
-            log_timestamp_literal(request.start_time_unix_nanos),
-        ),
-        lt(
-            col(LOG_TIMESTAMP_COLUMN),
-            log_timestamp_literal(request.end_time_unix_nanos),
+        is_not_null(col(LOG_TIMESTAMP_COLUMN)),
+        and(
+            gt_eq(
+                col(LOG_TIMESTAMP_COLUMN),
+                log_timestamp_literal(request.start_time_unix_nanos),
+            ),
+            lt(
+                col(LOG_TIMESTAMP_COLUMN),
+                log_timestamp_literal(request.end_time_unix_nanos),
+            ),
         ),
     );
     let mut filter = to_wire(in_window).map_err(|_| DomainError::Invalid)?;
