@@ -2,7 +2,7 @@
 
 This is the accepted target architecture for the clean-sheet application. It describes
 boundaries and invariants, not shipped capability. Implemented behavior is recorded in
-README.md and source. Delivery of the move to the Collector exporter and
+README.md and source. Delivery of the move to the hosted o11y collector and
 backend-for-frontend is [Epic #156](https://github.com/spiraldb/o11y.spiral.build/issues/156).
 
 ## Platform and application
@@ -13,16 +13,17 @@ policy, observability queries, rules and the operating experience.
 
 The application has three parts, each on public packages:
 
-- **The Spiral exporter** for the OpenTelemetry Collector, in Go on the public Go SDK. It maps
-  OTLP to the sink Tables' rows and writes them through hosted ScanDAL. The app ships it as a
-  Collector distribution and as a module for custom Collector builds.
+- **The o11y collector**, an OpenTelemetry Collector build in Go on the public Go SDK. Its
+  Spiral exporter maps OTLP to the sink Tables' rows and writes them through hosted ScanDAL.
+  o11y hosts one as the sink endpoint that customers' stock Collectors send to; it holds no
+  state or credentials of its own. Customers may also run the build themselves.
 - **The web app**, in TypeScript/React on `@spiraldb/sdk`, `@spiraldb/react` and
   `@spiraldb/appkit`. It reads telemetry from the browser with the signed-in user's authority.
 - **A backend-for-frontend**, in TypeScript, that holds the session and the installation
   credential. It signs users in and makes the calls that need installation authority.
 
-The application runs no ingest service: telemetry goes from the customer's Collector to
-Spiral, and the app is not in that path. Rules, alerts and PromQL evaluation, which need an
+The hosted collector is the only part in the data path. It keeps no queue: a stock
+Collector's queue and retries are the buffer. Rules, alerts and PromQL evaluation, which need an
 always-running evaluator, return as a worker when the metrics Feature needs them.
 
 The goal is a useful production-grade application that demonstrates Spiral, with conventional
@@ -33,17 +34,21 @@ product need justifies their cost.
 ## Installation and sinks
 
 One app is installed once per customer Organization. It may configure multiple named sinks in
-approved Projects. A sink is a set of signal Tables in one Project, the Workload that writes
-them and the Automations that fold and maintain them.
+approved Projects. A sink is a set of signal Tables in one Project, the producer Workload that
+writes them and the Automations that fold and maintain them.
 
 Sources and destinations are distinct. Customers configure telemetry behavior rather than
 cloud topics, object paths or worker instances. Destination Tables remain customer-owned and
 usable by independently authorized SDK clients, other apps and forks.
 
-Spiral holds a sink's state. Approved Actions create its Tables, Automations and producer
-Workload, and the Catalog names them, so the app keeps no configuration store of its own. Setup
-ends with the exporter configuration for the customer's Collector: the Project, the Tables and
-the Workload. Secret values are references, never exported configuration fields.
+Spiral holds a sink's state. One approved Action creates its Tables, Automations and producer
+Workload, and the Catalog names them, so the app keeps no configuration store of its own.
+
+Setup asks where the customer's Collector runs, such as a GCP service account, a Kubernetes
+service account or a GitHub Actions workflow, and fills in the Workload's trust policy from
+that: the platform's OIDC issuer, the claims that identify the Collector and the audience. The
+Action shows that identity and the Tables it may write. Setup ends with a stock Collector
+configuration for that platform. No key or secret is created.
 
 ## Authority
 
@@ -56,10 +61,25 @@ Interactive reads use delegated user authority intersected with the active insta
 browser obtains short-lived delegated credentials from the backend-for-frontend; it never
 holds the rotating grant or any installation credential.
 
-The exporter writes with a Workload in the sink's Project whose role allows writing that
-sink's Tables and nothing else. The customer approves that Workload and its grant in Studio
-with the sink's other Actions. Installation credentials stay in the backend-for-frontend,
-which uses them only to propose and read Actions, after checking the signed-in user's access.
+A sink's producer Workload may write that sink's Tables and nothing else. It trusts the
+customer's platform identity, so Collectors authenticate keylessly. Its endpoint accepts two
+credential forms, chosen by the endpoint path rather than by inspecting the token:
+
+- **Platform token (default).** The stock Collector attaches its platform's OIDC token
+  (`googleclientauth` with `token_type: id_token`, or `bearertokenauth` reading a projected
+  token file). The hosted collector exchanges it at Spiral's token endpoint with the JWT-bearer
+  grant for the sink's Workload, caches the result until near expiry, and writes with it. It
+  never decodes the platform token; Spiral verifies it.
+- **Spiral token (alternative).** The Collector obtains a Spiral token itself with
+  `oauth2client` and a registered private key, and the hosted collector writes with it
+  unchanged. This suits Collectors with no platform identity.
+
+The hosted collector therefore receives credentials Spiral would honour directly. That is why
+each producer Workload is dedicated to one sink and may only write its Tables: whoever operates
+the endpoint, including a fork's operator, can at most write that sink's telemetry.
+
+Installation credentials stay in the backend-for-frontend, which uses them only to propose and
+read Actions, after checking the signed-in user's access.
 
 These authorities are not interchangeable. A producer Workload grants no query access.
 Checking a user's identity does not authorize serving their request with broader installation
@@ -71,11 +91,14 @@ Tables are customer resources: uninstalling does not revoke or delete them.
 
 ## Ingestion and publication
 
-The standard customer path is OTel SDKs -> a Collector with the Spiral exporter -> Spiral. The
-exporter projects each batch into the sink's signal Tables' rows and persists them with
-`Table::ingest` before acknowledging. A platform Automation folds accepted segments into
-`main`. The Collector's persistent export queue and retry machinery are the buffer; a
-customer who needs durability across hosts configures its file storage.
+The standard customer path is OTel SDKs -> a stock Collector -> the hosted o11y collector ->
+Spiral. The Spiral exporter projects each request into the sink's signal Tables' rows and
+persists them with `Table::ingest` before the hosted collector responds. Its pipeline is
+synchronous, with no sending queue or cross-request batching, and takes the destination and
+credential from each request, so one tenant's data and credential never mix with another's.
+A platform Automation folds accepted segments into `main`. The customer Collector's persistent
+export queue and retry machinery are the buffer; a customer who needs durability across hosts
+configures its file storage.
 
 The app proposes each sink Table's fold and maintenance Automations as a Spiral Action; the
 user approves it in Studio, and Spiral creates them with the user's authority, named after the
@@ -183,8 +206,8 @@ before billing.
 ## Portability and validation
 
 A fork registers its own app, origins and identities and runs on public Spiral interfaces.
-No original operator IDs or private service privileges are required, and the exporter runs in
-the stock Collector distribution or any custom Collector build.
+No original operator IDs or private service privileges are required. Customers run the stock
+contrib Collector; the o11y collector build is open for anyone to host or run.
 Every part builds from public packages: the Go SDK, the npm packages and, for the evaluator
 worker, crates.io. No part needs a Spiral source checkout.
 
