@@ -32,7 +32,7 @@ vortex-temporal = { git = "https://github.com/vortex-data/vortex.git", rev = "9a
 [dev-dependencies]
 arrow-buffer = "60.1"
 wiremock = "0.6"
-vortex-arrow = { git = "https://github.com/vortex-data/vortex.git", rev = "9a724cac6d3d57f543846a739d51baf595ba6b6b" }
+vortex-arrow = { git = "https://github.com/vortex-data/vortex.git", rev = "a3027ff649869ce29007231137d755d3df1588b1" }
 vortex-session = { git = "https://github.com/vortex-data/vortex.git", rev = "9a724cac6d3d57f543846a739d51baf595ba6b6b" }
 uuid.workspace = true
 serde.workspace = true
