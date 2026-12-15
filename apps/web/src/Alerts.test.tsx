@@ -202,8 +202,8 @@ it("loads rules once with Settings and uses explicit status/preview actions with
     screen.getByRole("button", { name: "Load evaluation status" }),
   );
   await screen.findByText("Evaluation health: Error");
-  expect(screen.getByText(/Failure: deadline_exceeded/)).toBeTruthy();
-  const table = screen.getByRole("table", { name: "Saved alert instances" });
+  expect(await screen.findByText(/Failure: deadline_exceeded/)).toBeTruthy();
+  const table = await screen.findByRole("table", { name: "Saved alert instances" });
   for (const text of ["firing", "pending", "resolved", "0", "-0", "NaN"])
     expect(within(table).getByText(text)).toBeTruthy();
   expect(screen.getByText("9007199254740993")).toBeTruthy();
@@ -255,9 +255,10 @@ it("previews an unsaved draft then retries creation with one ID and frozen exact
   });
   expect(new Headers(preview[1]?.headers).get("x-o11y-session")).toBe("test-binding");
   expect(puts).toBe(0);
+  // The heading shows while the preview loads; its samples follow.
   expect(
     within(
-      screen.getByRole("table", { name: "Instant preview samples" }),
+      await screen.findByRole("table", { name: "Instant preview samples" }),
     ).getByText("-0"),
   ).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Create alert rule" }));
