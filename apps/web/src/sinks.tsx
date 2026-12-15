@@ -28,6 +28,7 @@ import { usePendingIndicator } from "./pending.ts";
 import { ExplorationVisibility, useScopedQuery } from "./queries.ts";
 import {
   ingestReturnSink,
+  projectSinkPath,
   sinkPath,
   useWorkspaceRoute,
   type SettingsSection,
@@ -37,6 +38,7 @@ import { ConsoleShell, SinkSwitcher, type ConsoleAccount } from "./shell.tsx";
 import { TracesExplorer } from "./traces.tsx";
 import { LogsExplorer } from "./logs.tsx";
 import { IntakeStatus, SetupProgress, SinkSettings } from "./sink-settings.tsx";
+import { ProjectSinkPage, ProjectSinkSetup } from "./project-sink-setup.tsx";
 import { sinkName, useSave } from "./sink-save.ts";
 import type { LogCorrelationSelection } from "./log-correlation.ts";
 import "./workspace.css";
@@ -90,6 +92,14 @@ export function SinkWorkspace({
       continuationToken(page.nextPageToken, previous),
   });
   const sinks = list.data?.pages.flatMap((page) => page.sinks) ?? [];
+  // Sinks on the hosted collector are Projects the Catalog names, not app database rows.
+  const usesCollector = Boolean(runtime.config.collectorUrl);
+  const projectSinks = useScopedQuery(
+    ["project-sinks"],
+    (signal) => runtime.api.listProjectSinks({ pageSize: 50 }, { signal }),
+    usesCollector && route.kind !== "unknown",
+  );
+  const projectSinkChoices = projectSinks.data?.sinks ?? [];
   const saved = (sink: Sink) => {
     cache.setQueryData([...scope.key, "o11y", "sink", sink.id], sink);
     void cache.invalidateQueries({ queryKey: listKey });
@@ -101,12 +111,19 @@ export function SinkWorkspace({
     const sinkId = ingestReturnSink(search);
     return <Navigate replace to={sinkId ? sinkPath(sinkId, "Manage", "collector") : "/"} />;
   }
-  if (route.kind === "home" && list.isSuccess) {
+  if (route.kind === "home" && list.isSuccess && (!usesCollector || !projectSinks.isPending)) {
     const firstSink = sinks[0];
+    const firstProjectSink = projectSinkChoices[0];
     return (
       <Navigate
         replace
-        to={firstSink ? sinkPath(firstSink.id, "Logs") : "/setup"}
+        to={
+          firstSink
+            ? sinkPath(firstSink.id, "Logs")
+            : firstProjectSink
+              ? projectSinkPath(firstProjectSink.projectId)
+              : "/setup"
+        }
       />
     );
   }
@@ -143,8 +160,12 @@ export function SinkWorkspace({
         ? "Settings"
         : route.view
       : route.kind === "setup"
-        ? "Create a logs sink"
-        : "Observability";
+        ? usesCollector
+          ? "Create a sink"
+          : "Create a logs sink"
+        : route.kind === "projectSink"
+          ? "Sink"
+          : "Observability";
   // Settings carries its own sink heading and intake status.
   const meta =
     route.kind === "sink" && route.view !== "Manage" && currentSink ? (
@@ -161,33 +182,57 @@ export function SinkWorkspace({
     navigate("/setup", {
       state: { setupOpenedFromSink: route.kind === "sink" },
     });
+  const projectChoice = (projectId: string) => `project:${projectId}`;
+  const switcherChoices = [
+    ...choices.map((sink) => ({
+      id: sink.id,
+      name: sink.id === currentSink?.id ? currentSink.name : sink.name,
+      detail: `${sink.logsBinding.projectId} / ${sink.logsBinding.branch}`,
+    })),
+    ...projectSinkChoices.map((sink) => ({
+      id: projectChoice(sink.projectId),
+      name: sink.projectId,
+      detail: "Hosted collector",
+    })),
+  ];
   const sinkSwitcher =
-    route.kind === "sink" || (route.kind === "setup" && choices.length) ? (
+    route.kind === "sink" ||
+    route.kind === "projectSink" ||
+    (route.kind === "setup" && switcherChoices.length) ? (
       <SinkSwitcher
         name={
           route.kind === "setup"
             ? "New sink"
-            : (currentSink?.name ??
-              (selected.isPending ? "Loading sink…" : "Selected sink unavailable"))
+            : route.kind === "projectSink"
+              ? route.projectId
+              : (currentSink?.name ??
+                (selected.isPending ? "Loading sink…" : "Selected sink unavailable"))
         }
         detail={
           route.kind === "sink" && currentSink
             ? `${currentSink.logsBinding.projectId} / ${currentSink.logsBinding.branch}`
             : undefined
         }
-        sinks={choices.map((sink) => ({
-          id: sink.id,
-          name: sink.id === currentSink?.id ? currentSink.name : sink.name,
-          detail: `${sink.logsBinding.projectId} / ${sink.logsBinding.branch}`,
-        }))}
-        currentId={route.kind === "sink" && hasActiveChoice ? activeId : undefined}
-        onSelect={(sinkId) =>
-          navigate(
-            route.kind === "sink"
-              ? sinkPath(sinkId, route.view, route.section)
-              : sinkPath(sinkId, "Logs"),
-          )
+        sinks={switcherChoices}
+        currentId={
+          route.kind === "sink" && hasActiveChoice
+            ? activeId
+            : route.kind === "projectSink"
+              ? projectChoice(route.projectId)
+              : undefined
         }
+        onSelect={(sinkId) => {
+          const projectSink = projectSinkChoices.find(
+            (sink) => projectChoice(sink.projectId) === sinkId,
+          );
+          navigate(
+            projectSink
+              ? projectSinkPath(projectSink.projectId)
+              : route.kind === "sink"
+                ? sinkPath(sinkId, route.view, route.section)
+                : sinkPath(sinkId, "Logs"),
+          );
+        }}
         onNewSink={newSink}
         onLoadMore={list.hasNextPage ? () => void list.fetchNextPage() : undefined}
         loadingMore={list.isFetchingNextPage}
@@ -249,7 +294,26 @@ export function SinkWorkspace({
               </Callout>
             ) : null}
             {showsListLoading ? <p role="status">Loading sinks…</p> : null}
-            {route.kind === "setup" ? (
+            {route.kind === "projectSink" ? (
+              <ProjectSinkPage
+                key={route.projectId}
+                runtime={runtime}
+                projectId={route.projectId}
+                installationAccess={installationAccess}
+              />
+            ) : null}
+            {route.kind === "setup" && usesCollector ? (
+              <ProjectSinkSetup
+                runtime={runtime}
+                installationAccess={installationAccess}
+                onCancel={
+                  setupOpenedFromSink || sinks.length > 0 || projectSinkChoices.length > 0
+                    ? cancelSetup
+                    : undefined
+                }
+              />
+            ) : null}
+            {route.kind === "setup" && !usesCollector ? (
               <CreateSink
                 runtime={runtime}
                 installationAccess={installationAccess}

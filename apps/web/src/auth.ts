@@ -9,6 +9,7 @@ export interface WebEnvironment {
   VITE_SPIRAL_AUTH_URL?: string;
   VITE_O11Y_ORIGIN?: string;
   VITE_O11Y_APP_AUDIENCE?: string;
+  VITE_O11Y_COLLECTOR_URL?: string;
 }
 
 export interface BrowserConfiguration {
@@ -17,6 +18,11 @@ export interface BrowserConfiguration {
   o11yOrigin: string;
   /** The audience Spiral assigns this app, `<stack API>/apps/<app_id>`, for Collector tokens. */
   appAudience: string;
+  /**
+   * The hosted o11y collector. When set, new sinks are Projects that a stock Collector writes
+   * keylessly through it; otherwise new sinks use the app's own intake.
+   */
+  collectorUrl?: string;
   origin: string;
 }
 
@@ -63,6 +69,9 @@ export function configuration(
         `https://api.spiraldb.dev/apps/${clientId}`,
       "VITE_O11Y_APP_AUDIENCE",
     ),
+    collectorUrl: environment.VITE_O11Y_COLLECTOR_URL?.trim()
+      ? endpoint(environment.VITE_O11Y_COLLECTOR_URL, "VITE_O11Y_COLLECTOR_URL", true)
+      : undefined,
   };
 }
 

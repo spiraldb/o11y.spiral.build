@@ -17,6 +17,8 @@ type WorkspaceRoute =
   /** Studio's return after an ingest setup request; `state` names the sink. */
   | { kind: "ingestReturn" }
   | { kind: "sink"; sinkId: string; view: SinkView; section?: SettingsSection }
+  /** A sink on the hosted collector, addressed by its Project. */
+  | { kind: "projectSink"; projectId: string }
   | { kind: "unknown" };
 
 // /sinks/ is reserved for the Collector-facing OTLP endpoints.
@@ -35,6 +37,12 @@ export function sinkPath(
     : path;
 }
 
+const projectSinkRoute = "/project-sinks/:projectId";
+
+export function projectSinkPath(projectId: string): string {
+  return `/project-sinks/${encodeURIComponent(projectId)}`;
+}
+
 export function workspaceRoute(pathname: string): WorkspaceRoute {
   if (pathname === "/") return { kind: "home" };
   if (matchPath({ path: "/setup", caseSensitive: true }, pathname)) {
@@ -43,6 +51,11 @@ export function workspaceRoute(pathname: string): WorkspaceRoute {
   if (matchPath({ path: "/ingest-setup", caseSensitive: true }, pathname)) {
     return { kind: "ingestReturn" };
   }
+  const projectSink = matchPath(
+    { path: projectSinkRoute, caseSensitive: true },
+    pathname,
+  )?.params.projectId;
+  if (projectSink) return { kind: "projectSink", projectId: projectSink };
   const settings = matchPath(
     { path: settingsRoute, caseSensitive: true },
     pathname,
