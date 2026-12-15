@@ -180,3 +180,10 @@ The hosted service uses the [Cloud Run release workflow](deploy/gcp/README.md).
 
 [Bounded reference metric evaluation](docs/metrics-evaluation.md) uses complete native reads
 from one immutable version and an explicitly configured credentialless official evaluator.
+
+## License
+
+Copyright 2026 Spiral
+
+Spiral licenses the source code in this repository under the [Apache License 2.0](LICENSE).
+Third-party dependencies and the separately obtained Spiral source retain their own licenses.

@@ -2,6 +2,7 @@
 name = "otel-schema"
 version = "0.0.0"
 description = "OpenTelemetry resource convention and OTLP-to-Arrow flatteners shared by the o11y apps."
+license = "Apache-2.0"
 requires-python = ">=3.12"
 dependencies = [
     "pyarrow>=19",
