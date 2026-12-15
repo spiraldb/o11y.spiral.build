@@ -61,7 +61,7 @@ use tokio_postgres::config::{Host, SslMode};
 use tokio_postgres::{Config as PostgresConfig, NoTls};
 use url::{Host as UrlHost, Url};
 
-use crate::control::{ControlPlane, InstallationActions};
+use crate::control::{ControlPlane, InstallationActions, QueryCredentials};
 use table_folds::TableFolds;
 
 const DEADLINE: Duration = Duration::from_secs(30);
@@ -814,8 +814,20 @@ async fn build_with_http(
         ))
     })
     .map_err(|_| RuntimeError::Configuration)?;
-    let mut control =
-        ControlPlane::new(delegated, database).with_ingest_setup(clients.clone(), origin.clone());
+    let credential_http = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(4))
+        .timeout(Duration::from_secs(8))
+        .build()
+        .map_err(|_| RuntimeError::Configuration)?;
+    let mut control = ControlPlane::new(delegated, database)
+        .with_ingest_setup(clients.clone(), origin.clone())
+        .with_query_credentials(QueryCredentials::new(
+            credential_http,
+            &config.oauth_issuer,
+            config.api.as_str(),
+            config.scandal.as_str(),
+        ));
     if let Some(path) = config.prometheus_worker {
         control =
             control.with_query_host(QueryHost::new(path).map_err(|_| RuntimeError::Configuration)?);

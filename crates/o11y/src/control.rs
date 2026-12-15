@@ -3,6 +3,7 @@ mod ingest_setup;
 mod log_attributes;
 mod log_columns;
 mod log_summary;
+mod query_credentials;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -18,6 +19,7 @@ use o11y_api::objects::{
     LogRow, LogTruncation, LogsBinding as WireLogsBinding, LookupTraceRequest,
     MetricDefinitionResponse, MetricFamily, MetricOrder, MetricPoint, MetricTruncation,
     MetricsDestination, O11yError, PreviewAlertRuleRequest, PreviewAlertRuleResponse,
+    QueryCredential,
     QueryMetricInstantRequest, QueryMetricInstantResponse, QueryMetricRangeRequest,
     QueryMetricRangeResponse, QueryMetricTimeseriesRequest, QueryMetricTimeseriesResponse,
     SearchLogsRequest, SearchLogsResponse, SearchMetricPointsRequest, SearchMetricPointsResponse,
@@ -51,6 +53,7 @@ use uuid::Uuid;
 
 use ingest_setup::IngestSetup;
 pub use ingest_setup::InstallationActions;
+pub use query_credentials::{QUERY_CREDENTIAL_LIFETIME, QueryCredentials};
 
 type ApiResult<T> = Result<T, CallError<O11yError>>;
 type ControlResult<T> = Result<T, O11yError>;
@@ -71,6 +74,7 @@ pub struct ControlPlane {
     database: PostgresSinkDatabase,
     query_host: Option<QueryHost>,
     ingest_setup: Option<IngestSetup>,
+    query_credentials: Option<QueryCredentials>,
 }
 impl ControlPlane {
     pub fn new(authenticator: DelegatedAuthenticator, database: PostgresSinkDatabase) -> Self {
@@ -79,6 +83,7 @@ impl ControlPlane {
             database,
             query_host: None,
             ingest_setup: None,
+            query_credentials: None,
         }
     }
     /// Propose sink Tables' folds as Spiral Actions through `actions`, returning the user to
@@ -92,6 +97,12 @@ impl ControlPlane {
             actions,
             browser_origin,
         });
+        self
+    }
+    /// Mint browser read credentials through `credentials`. Without this, the
+    /// query-credential route is unavailable.
+    pub fn with_query_credentials(mut self, credentials: QueryCredentials) -> Self {
+        self.query_credentials = Some(credentials);
         self
     }
     /// Use one shared bounded host for all interactive metric requests.
@@ -627,6 +638,19 @@ impl ControlPlane {
         }
         Ok(response)
     }
+    async fn create_query_credential_inner(
+        &self,
+        auth: AuthHeader,
+        id: SinkId,
+    ) -> ControlResult<QueryCredential> {
+        let credentials = self.query_credentials.as_ref().ok_or_else(unavailable)?;
+        let context = self.context(&auth).await?;
+        // Every configured signal Table must be visible to this user before any credential
+        // is issued, so a hidden sink and a missing one answer alike.
+        let (named, _) = self.load(&context, id).await?;
+        let (binding, _) = configuration(&named, Signal::Logs)?;
+        credentials.issue(&auth, &binding.project_id).await
+    }
     async fn get_log_otlp_inner(
         &self,
         auth: AuthHeader,
@@ -1143,6 +1167,15 @@ impl O11yApi for ControlPlane {
         request: GetLogOtlpRequest,
     ) -> ApiResult<GetLogOtlpResponse> {
         self.get_log_otlp_inner(auth, id, request)
+            .await
+            .map_err(Into::into)
+    }
+    async fn create_query_credential(
+        &self,
+        auth: AuthHeader,
+        id: SinkId,
+    ) -> ApiResult<QueryCredential> {
+        self.create_query_credential_inner(auth, id)
             .await
             .map_err(Into::into)
     }

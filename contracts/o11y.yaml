@@ -10,6 +10,19 @@ types:
       userId: string
       organizationId: string
       expiresAt: uint64
+  QueryCredential:
+    docs: >-
+      A short-lived delegated access token that reads one sink's Tables through ScanDAL from
+      the browser. Spiral issues it by RFC 8693 exchange of the session's access token: it is
+      for the stack API and ScanDAL only, carries only catalog:read and tables:read, is
+      restricted to the sink's Project and expires within ten minutes. The session's rotating
+      grant and the app's installation credentials are never returned. Request another before
+      expiresInSeconds elapse.
+    fields:
+      accessToken: string
+      expiresInSeconds: uint32
+      apiUrl: string
+      scandalUrl: string
   SinkId:
     docs: Globally unique sink identity; addressed requests derive its installation and destination.
     alias: uuid
@@ -781,6 +794,14 @@ services:
         response: LogResourceColumnsResponse
         paginationExemption: At most sixteen configured resource-string columns.
         errors: [Unauthenticated, NotFound, InvalidArgument, Conflict, Unavailable, DeadlineExceeded]
+      create_query_credential:
+        docs: Issue a short-lived read-only credential for the sink's Project after checking current delegated access to the sink and its Tables. Each call exchanges the current access token; nothing is stored.
+        method: POST
+        path: /api/sinks/{sink_id}/query-credentials
+        pathParameters:
+          sink_id: SinkId
+        response: QueryCredential
+        errors: [Unauthenticated, NotFound, Unavailable]
       search_logs:
         docs: Read a bounded filtered window from the sink's exact committed Table version using current delegated user authority.
         method: POST

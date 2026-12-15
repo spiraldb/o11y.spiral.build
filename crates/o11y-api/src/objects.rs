@@ -3565,6 +3565,50 @@ impl<'de> DeserializeStrict<'de> for PreviewAlertRuleResponse {
     }
 }
 
+/// A short-lived delegated access token that reads one sink's Tables through ScanDAL from the
+/// browser. Spiral issues it by RFC 8693 exchange of the session's access token: it is for the
+/// stack API and ScanDAL only, carries only catalog:read and tables:read, is restricted to the
+/// sink's Project and expires within ten minutes. The session's rotating grant and the app's
+/// installation credentials are never returned. Request another before expiresInSeconds elapse.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QueryCredential {
+    /// Contract field accessToken.
+    #[serde(rename = "accessToken")]
+    pub access_token: String,
+    /// Contract field apiUrl.
+    #[serde(rename = "apiUrl")]
+    pub api_url: String,
+    /// Contract field expiresInSeconds.
+    #[serde(rename = "expiresInSeconds")]
+    pub expires_in_seconds: u32,
+    /// Contract field scandalUrl.
+    #[serde(rename = "scandalUrl")]
+    pub scandal_url: String,
+}
+impl<'de> DeserializeStrict<'de> for QueryCredential {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "accessToken")]
+            access_token: Strict<String>,
+            #[serde(rename = "apiUrl")]
+            api_url: Strict<String>,
+            #[serde(rename = "expiresInSeconds")]
+            expires_in_seconds: Strict<u32>,
+            #[serde(rename = "scandalUrl")]
+            scandal_url: Strict<String>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            access_token: wire.access_token.0,
+            api_url: wire.api_url.0,
+            expires_in_seconds: wire.expires_in_seconds.0,
+            scandal_url: wire.scandal_url.0,
+        })
+    }
+}
+
 /// Evaluate an official PromQL instant vector at an explicit Unix millisecond timestamp over one
 /// raw OTLP metric universe. Every selector must select an official alias of that metric. Optional
 /// serviceName is an exact native input scope, separate from PromQL labels. Non-vector results and
