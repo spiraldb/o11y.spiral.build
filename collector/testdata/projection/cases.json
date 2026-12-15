@@ -1,0 +1,114 @@
+[
+  {
+    "name": "logs_basic",
+    "signal": "logs",
+    "input": "logs_basic.pb"
+  },
+  {
+    "name": "logs_resource_columns",
+    "signal": "logs",
+    "input": "logs_resource_columns.pb",
+    "resource_columns": [
+      {
+        "attribute": "deployment.environment",
+        "column": "attr_environment"
+      },
+      {
+        "attribute": "cloud.region",
+        "column": "attr_region"
+      }
+    ],
+    "extra_columns": [
+      {
+        "name": "customer_note",
+        "type": "utf8"
+      },
+      {
+        "name": "customer_count",
+        "type": "int64"
+      }
+    ]
+  },
+  {
+    "name": "logs_legacy_table",
+    "signal": "logs",
+    "input": "logs_legacy_table.pb",
+    "drop_timestamp": true
+  },
+  {
+    "name": "logs_empty",
+    "signal": "logs",
+    "input": "logs_empty.pb"
+  },
+  {
+    "name": "logs_too_many_records",
+    "signal": "logs",
+    "input": "logs_too_many_records.pb"
+  },
+  {
+    "name": "logs_duplicate_mapped_attribute",
+    "signal": "logs",
+    "input": "logs_duplicate_mapped_attribute.pb",
+    "resource_columns": [
+      {
+        "attribute": "deployment.environment",
+        "column": "attr_environment"
+      },
+      {
+        "attribute": "cloud.region",
+        "column": "attr_region"
+      }
+    ]
+  },
+  {
+    "name": "traces_basic",
+    "signal": "traces",
+    "input": "traces_basic.pb"
+  },
+  {
+    "name": "traces_added_columns",
+    "signal": "traces",
+    "input": "traces_added_columns.pb",
+    "extra_columns": [
+      {
+        "name": "customer_note",
+        "type": "utf8"
+      }
+    ]
+  },
+  {
+    "name": "metrics_all_families",
+    "signal": "metrics",
+    "input": "metrics_all_families.pb"
+  },
+  {
+    "name": "metrics_unspecified_temporality",
+    "signal": "metrics",
+    "input": "metrics_unspecified_temporality.pb"
+  },
+  {
+    "name": "metrics_histogram_bucket_mismatch",
+    "signal": "metrics",
+    "input": "metrics_histogram_bucket_mismatch.pb"
+  },
+  {
+    "name": "metrics_exemplar_without_time",
+    "signal": "metrics",
+    "input": "metrics_exemplar_without_time.pb"
+  },
+  {
+    "name": "official_logs",
+    "signal": "logs",
+    "input": "../../../fixtures/otel/logs.pb"
+  },
+  {
+    "name": "official_traces",
+    "signal": "traces",
+    "input": "../../../fixtures/otel/traces.pb"
+  },
+  {
+    "name": "official_metrics",
+    "signal": "metrics",
+    "input": "../../../fixtures/otel/metrics.pb"
+  }
+]

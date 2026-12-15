@@ -474,6 +474,8 @@ impl SpiralLogsWriter {
 }
 
 #[cfg(test)]
+mod collector_goldens;
+#[cfg(test)]
 mod tests;
 
 fn call_error<E>(error: &CallError<E>) -> StorageError {
