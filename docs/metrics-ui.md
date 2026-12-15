@@ -6,6 +6,11 @@ ScanDAL aggregates server-side by series and time bucket. See
 [time-bucketed metrics](metrics-timeseries.md) for the aggregation semantics and bounds. The
 metrics and chart code stay behind the lazy, metrics-enabled workspace boundary.
 
+Hovering or focusing Metrics preloads the explorer and metric names. The explorer shares
+name and tag queries within the active user and installation scope. Choices stay fresh for
+one minute and unused entries expire after five minutes. Opening a filter starts its
+value search. Restoring a saved query with several closed filters avoids a search per chip.
+
 Each query row (`a` to `f`) chooses a metric, tag filters, a space aggregation, group-by tags and
 a time aggregation; formulas combine rows by letter with `+ − × ÷`, numbers and parentheses, per
 bucket in the browser. Grouped queries join on identical group tag values and an ungrouped query

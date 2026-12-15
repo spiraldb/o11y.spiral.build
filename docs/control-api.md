@@ -23,10 +23,12 @@ row limits. No residual scan or query-language parser is involved. Malformed IDs
 `serviceName` is an exact optional constraint: omission searches all services, an explicit
 empty string matches the present empty service name, and whitespace is preserved. An absent
 resource service does not match an empty-name filter. Body text still uses nonempty literal
-matching. The time interval remains inclusive-start/exclusive-end uint64 nanoseconds, using event time
-when nonzero and otherwise observed time, following the [OpenTelemetry timestamp recommendation](https://opentelemetry.io/docs/specs/otel/logs/data-model/#field-observedtimestamp).
-When both are absent, the app uses ingestion time and labels that source separately. All-zero
-records remain outside time-window searches; all three original timestamp fields stay intact. A log operation's
+matching. Window filters use only the stored `timestamp` with an inclusive start and
+exclusive end in uint64 nanoseconds. At ingestion the app uses nonzero event time,
+then observed time, following the [OpenTelemetry timestamp recommendation](https://opentelemetry.io/docs/specs/otel/logs/data-model/#field-observedtimestamp).
+When both are absent, the app uses ingestion time and labels that source separately.
+Rows with all three clocks zero or written before the column existed stay outside
+time-window searches. All three original timestamp fields stay intact. A log operation's
 20-second deadline covers delegated authentication, visibility, scan and response construction
 inside the outer 30-second HTTP request bound.
 
@@ -81,9 +83,22 @@ cross-service transaction or a fence.
 
 ## Creation, changes and retries
 
+The wizard calls `chooseSinkProject` (`POST /api/sink-projects/{attempt_id}`) with a
+fresh UUID. The installation proposes one `createProject` Action with `allowExisting`
+enabled. A retry by the same user and installation reuses that request. Studio lets
+the user choose an eligible existing Project or create one when permitted.
+
+On return to `/setup`, the browser matches the request ID and state against its
+tab-local draft and repeats the call to read the result. The server accepts the
+Project ID only from the approved Action receipt and checks access to `main` under
+the delegated user credential. The user confirms the destination before creation.
+
 A client chooses one Sink UUID and calls the generated create operation with a name,
-approved Project and producer allowlist. Creation uses branch `main` and deterministic
-namespace path `o11y_<sink-uuid-without-hyphens>_logs`. The public SDK writes an empty
+approved Project and producer allowlist. On `main`, the app joins lowercased words in
+the name with underscores, keeping up to 220 bytes at a UTF-8 boundary. For example,
+`Checkout API` gives `o11y_checkout_api_logs`. A name without letters or digits gives
+`o11y_logs`. An occupied path leads to `o11y_checkout_api_2_logs` through
+`o11y_checkout_api_10_logs`, then a conflict. The public SDK writes an empty
 `logs_schema()` Table and publishes its Catalog binding. Only after authorized Table
 metadata and configuration-write checks succeed does PostgreSQL persist revision 1,
 the stable Table ID, namespace locator and fixed app-owned V1 schema/processor UUIDs.
@@ -92,12 +107,31 @@ The API never accepts a second parent Project beside a pre-existing Table ID.
 Retry the same Sink ID. An existing sink is returned only after current delegated
 read/write checks and matching name, Project and producer set; different parameters
 return 409. A foreign installation's ID returns 404 before touching its destination.
-If a previous attempt published the deterministic Table binding but did not persist
-configuration, a retry can adopt it only when its actual fields/types/nullability match
-the fixed logs schema. Existing rows are never overwritten. A failed/ambiguous commit
-or database failure can leave a customer-owned empty Table; the caller retries with
-the same ID. There is no saga, publication journal or object-path deletion. Coordinated
-fixture/resource owners handle cleanup; uninstall does not delete customer Tables.
+Catalog arbitrates concurrent creates. On an unknown publish outcome the app attempts
+recovery of that exact commit and checks the published Table identity. The app never
+adopts an existing Table based on a name or schema match. A lost result or database
+failure before configuration persists can leave a customer-owned empty Table. A retry
+can then use the next free name. Resource owners handle cleanup. Uninstall preserves Tables.
+
+New Tables partition by UTC day of `timestamp` and set ascending fragment ordering in
+the same edit before Catalog publication. Logs sort by `timestamp`, points by
+`metric_name, series_key, timestamp`, and spans by `trace_id, timestamp`. For points
+and spans this nullable timestamp projects the observation or span start respectively.
+Zero and values above signed nanosecond range have a null layout key. Original
+unsigned clocks remain authoritative for metric and trace queries. Scan result order
+is independent. Existing Tables retain their layout and path. When an older points
+or spans Table lacks `timestamp`, both direct and buffered writes omit the layout
+column. No historical rows are backfilled.
+
+Upgrade the Spiral runtime to support `setPartitioning` before deploying this app.
+Verify creation, append, fold and readback across UTC midnight in a test Project.
+On a server that rejects the edit the app stops before publishing the Table.
+To roll back, suspend new provisioning and revert the app first. Keep the compatible
+runtime serving any Tables already created with this layout. Clearing partitioning
+changes future writes only and leaves existing fragments intact.
+
+Adding signals after a rename keeps the original readable stem. For legacy UUID log
+paths the new signal uses the current sink name.
 
 Updates change only name, allowlist and active/suspended state. The expected revision
 is checked after authorization and again by PostgreSQL CAS. Successful changes
@@ -112,12 +146,12 @@ admits no producer by itself; it is not a platform grant.
 
 The generated `enableTraces` operation (`PUT /api/sinks/{sink_id}/traces`) takes only
 an expected revision. It checks current delegated read/write access to the sink's
-existing destinations, then provisions `o11y_<sink-uuid-without-hyphens>_spans` in the
+existing destinations, then provisions a Table such as `o11y_checkout_api_spans` in the
 checked logs Project and branch. The customer-owned spans Table is recorded as an
 additional signal destination; the logs Table, producers and lifecycle are preserved.
 No new Project or parent ID is accepted for an existing sink.
 
-Table creation, schema-compatible adoption after an ambiguous attempt, authorization
+Table creation, commit recovery, authorization
 and PostgreSQL CAS follow the same ordinary retry rules as logs creation. An exact
 retry of the immediately preceding enable operation returns its existing configuration;
 a retry spanning later edits conflicts. A request at the current revision is also
@@ -138,7 +172,7 @@ an index, bounded physical scan bytes, newest-first order or trace completeness.
 
 The generated `enableMetrics` operation (`PUT /api/sinks/{sink_id}/metrics`) takes
 only the expected revision and uses the same checked enable/CAS path as traces.
-It creates or schema-checks `o11y_<sink-uuid-without-hyphens>_points` in the existing
+It creates a Table such as `o11y_checkout_api_points` in the existing
 logs Project and branch, then records its stable Table ID, optional metrics locator
 and fixed app V1 processing identities. Logs, traces, allowlist and lifecycle remain
 in that same revision. Every read and mutation, including an idempotent retry,

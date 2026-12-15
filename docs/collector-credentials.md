@@ -18,7 +18,8 @@ RSA PEM key in the Collector's secret mount. See
 [Spiral's Workload key guide](https://docs.spiraldb.com/docs/services/workloads/private-keys)
 for key creation and public key registration.
 
-1. Allow the Workload in the sink's **Producer Workload IDs**.
+1. Open **Settings → Collector**, enter the **Collector Workload ID** and select
+   **Allow Collector**. Manage additional producers under **General**.
 2. Register the RSA public key on the Workload and record its key ID (`kid`). Mount the
    private PEM read-only at `/etc/otelcol/collector.pem` with read access for the Collector's
    runtime user. The extension requires RSA PEM without a passphrase. Spiral's default

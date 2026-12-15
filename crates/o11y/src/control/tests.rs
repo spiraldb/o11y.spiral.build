@@ -28,6 +28,7 @@ use wiremock::{
 
 use super::*;
 use crate::testing::Database;
+use spiral::{PartitionColumn, SchemaChange, SortColumn};
 
 const PROJECT: &str = "project_control";
 fn scope() -> InstallationScope {
@@ -1111,3 +1112,124 @@ mod log_otlp_tests;
 #[path = "ingest_setup_tests.rs"]
 mod ingest_setup_tests;
 pub(super) use ingest_setup_tests::FakeActions;
+
+#[test]
+fn table_names_preserve_words_and_group_later_signals_after_rename() {
+    let id = SinkId(Uuid::new_v4());
+    let stem = table_stem("  Checkout / API @ EU-West  ");
+    assert_eq!(stem, "o11y_checkout_api_eu_west");
+    let mut names = table_paths(&stem, "logs");
+    assert_eq!(names.next().unwrap(), "o11y_checkout_api_eu_west_logs");
+    let logs = names.next().unwrap();
+    let sibling = sibling_stem(&logs, "Renamed", &id);
+    assert_eq!(
+        table_paths(&sibling, "points").next().unwrap(),
+        "o11y_checkout_api_eu_west_2_points"
+    );
+    let legacy = format!("o11y_{}_logs", id.0.simple());
+    assert_eq!(
+        sibling_stem(&legacy, "Équipe 東京", &id),
+        "o11y_équipe_東京"
+    );
+    assert_eq!(table_stem("💫"), "o11y");
+    for path in table_paths(&table_stem(&"界".repeat(85)), "points") {
+        assert!(path.len() <= 255);
+        LogsBinding::new(PROJECT, "main", path).unwrap();
+    }
+}
+
+#[test]
+fn new_table_layouts_partition_on_native_time_and_sort_by_signal() {
+    for (signal, suffix, expected) in [
+        (Signal::Logs, "logs", vec!["timestamp"]),
+        (
+            Signal::Metrics,
+            "points",
+            vec!["metric_name", "series_key", "timestamp"],
+        ),
+        (Signal::Traces, "spans", vec!["trace_id", "timestamp"]),
+    ] {
+        let layout = SignalLayout::new(&signal).unwrap();
+        assert_eq!(layout.suffix, suffix);
+        let [
+            SchemaChange::SetPartitioning { partitioning },
+            SchemaChange::SetOrdering { ordering: keys },
+        ] = layout.changes
+        else {
+            panic!("each new Table needs partitioning and ordering");
+        };
+        assert_eq!(partitioning, [PartitionColumn::day("timestamp")]);
+        assert_eq!(
+            layout
+                .schema
+                .field_with_name("timestamp")
+                .unwrap()
+                .data_type(),
+            &o11y_storage::log_timestamp_type()
+        );
+        assert_eq!(
+            keys,
+            expected
+                .into_iter()
+                .map(SortColumn::ascending)
+                .collect::<Vec<_>>()
+        );
+        for key in keys {
+            assert!(layout.schema.field_with_name(&key.path[0]).is_ok());
+        }
+    }
+}
+
+#[tokio::test]
+async fn creation_never_adopts_an_occupied_table_path() {
+    let fixture = Fixture::new().await;
+    let id = SinkId(Uuid::new_v4());
+    let occupied = fixture.named[1].sink.snapshot.destinations[0].table_id.0;
+    let candidates = table_paths("o11y_checkout", "logs").collect::<Vec<_>>();
+    for locator in &candidates {
+        Mock::given(method("POST"))
+            .and(path(format!(
+                "/api/catalog/projects/{PROJECT}/commits/{}/namespace/resolve",
+                fixture.commit
+            )))
+            .and(body_json(ResolvePathRequest {
+                path: NamespacePath(vec![NamespaceSegment(locator.clone())]),
+            }))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(ResolvePathResponse {
+                    commit_id: fixture.commit,
+                    resource: Some(ResourceState {
+                        descriptor: ResourceDescriptor {
+                            kind: ResourceKind("table".into()),
+                            namespace_managed: false,
+                            namespace_root: None,
+                            resource_id: ResourceId(occupied),
+                            service: ResourceServiceId("arbor".into()),
+                        },
+                        version_id: VersionId(fixture.versions[1]),
+                    }),
+                }),
+            )
+            .expect(1)
+            .mount(&fixture.platform)
+            .await;
+    }
+    let result = fixture
+        .client
+        .create_sink(
+            auth("delegate-a"),
+            id.clone(),
+            CreateSinkRequest {
+                name: "Checkout".into(),
+                project_id: PROJECT.into(),
+                allowed_producer_ids: vec![],
+            },
+        )
+        .await;
+    assert_eq!(error_status(result), 409);
+    assert!(matches!(
+        fixture.db.directory().named(id).await,
+        Err(DomainError::NotFound)
+    ));
+    fixture.platform.verify().await;
+}

@@ -11,7 +11,8 @@ use o11y_telemetry::{
 };
 use prost::Message;
 
-use crate::StorageError;
+use crate::projection::{signal_timestamps, timestamp_type};
+use crate::{StorageError, TIMESTAMP_COLUMN};
 
 const MAX_REQUEST_BYTES: usize = 16 * 1024 * 1024;
 const MAX_SPANS: usize = 10_000;
@@ -40,6 +41,7 @@ pub fn traces_schema() -> SchemaRef {
         ("sink_revision", DataType::UInt64),
         ("schema_revision", DataType::Utf8),
         ("processor_revision", DataType::Utf8),
+        (TIMESTAMP_COLUMN, timestamp_type()),
     ]
     .into_iter()
     .map(|(name, dtype)| Field::new(name, dtype, true))
@@ -171,6 +173,7 @@ pub fn project_traces(
                 .to_string();
             count
         ])),
+        signal_timestamps(spans.iter().map(|(_, span)| span.start_time_unix_nano)),
     ];
     RecordBatch::try_new(traces_schema(), columns).map_err(|_| StorageError::Invalid)
 }

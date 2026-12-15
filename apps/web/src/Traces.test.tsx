@@ -146,30 +146,16 @@ it("rejects invalid trace IDs without calling the API", async () => {
     ),
   ).toBe(false);
 });
-it("enables traces with the current sink revision and updates the explorer", async () => {
-  let enabled = false;
-  const f = fixture(signedIn, async (input, init) => {
-    if (String(input).endsWith(`/sinks/${sink.id}/traces`)) {
-      expect(init?.method).toBe("PUT");
-      expect(JSON.parse(String(init?.body))).toEqual({ expectedRevision: "1" });
-      enabled = true;
-      return Response.json({ ...traceSink, revision: "2" });
-    }
-    return withSink(input, enabled);
-  });
+it("keeps new trace setup out of navigation and settings, even from an old deep link", async () => {
+  window.history.replaceState(null, "", `/explore/${sink.id}/traces`);
+  const f = fixture(signedIn, async (input) => withSink(input, false));
   show(f.runtime);
-  await openSinkView("Traces");
-  await screen.findByRole("heading", { name: "Traces are not enabled" });
-  fireEvent.click(screen.getByRole("button", { name: "Manage sink" }));
-  await screen.findByRole("button", { name: "Enable traces" });
-  expect(screen.queryByText("Explore traces")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Enable traces" }));
-  await waitFor(() =>
-    expect(screen.queryByRole("button", { name: "Enable traces" })).toBeNull(),
-  );
-  await openSinkView("Traces");
-  await screen.findByRole("heading", { name: "Explore traces" });
+  await screen.findByText("correlated log");
+  expect(screen.queryByRole("link", { name: "Traces" })).toBeNull();
+  await openSinkView("Manage");
+  await screen.findByText("Destinations");
   expect(screen.queryByRole("button", { name: "Enable traces" })).toBeNull();
+  expect(f.request.mock.calls.some(([input]) => String(input).includes("/traces"))).toBe(false);
 });
 it("aborts trace requests and removes spans when the delegated session changes", async () => {
   const pending = deferred<Response>();

@@ -26,10 +26,15 @@ Authenticated intake also shares configurable process-local input byte-rate budg
 signals/transports; attempted bytes and retryable pressure are separate from billable usage.
 
 The browser signs in through the Rust OAuth callback and uses same-origin HttpOnly cookies.
-It uses the public `@spiraldb/sdk` and `@spiraldb/react` components for installation setup, Project selection, sink management, log/trace exploration and
+It uses the public `@spiraldb/sdk` and `@spiraldb/react` components for installation setup, sink management, log/trace exploration and
 raw metric observations. The raw chart uses the public ScatterPlot; evaluated ranges use
 TimeSeriesView/Plot. Metrics views load only for an enabled metrics sink. App-owned requests use the generated `@o11y/api` client and the same delegated user credential.
-Interactive requests never use the broader background installation credential.
+Interactive data queries use only delegated user authority.
+
+To set up a sink, name it and choose its Project in Studio. The app proposes a
+`createProject` Action with `allowExisting` enabled. After approval, confirm the
+destination in o11y to create the sink. Studio also shows the proposed ingest schedule
+for approval. New Tables publish every minute and compact hourly once scheduled.
 
 Trace-ID lookup includes a [bounded waterfall](docs/trace-ui.md) alongside the stored-order
 span table, with exact timing details, retained duplicate rows and incomplete-parent states.
@@ -47,6 +52,11 @@ limits. A sparse record beyond 300 earlier rows is returned with a one-row limit
 use an explicit installation fixture. A separate hosted test verified browser sign-in,
 delegated sink creation, and signed-in search for a log sent by a stock Collector.
 [Hosted smoke and release evidence](https://github.com/spiraldb/o11y.spiral.build/issues/22)
+
+New signal Tables group rows by UTC day and sort each fragment by time, with metric
+name and series or trace ID first where applicable. Existing destinations keep their
+paths and layout. See [sink creation](docs/control-api.md) for the required Spiral
+runtime upgrade and the behavior of legacy Tables.
 
 A sink's **Set up ingest** button proposes its Tables' fold and maintenance Automations as a
 Spiral Action, which the user approves in Studio. Once a Table's fold is recorded, the intake
@@ -73,8 +83,10 @@ on the exact destination Table version, retaining existing native arrays and fil
 columns with typed nulls. Incompatible changes fail before append. Promotion configuration,
 backfills and aligned enrichment remain separate capabilities.
 
-Each sink starts with logs; enabling traces provisions a stable spans Table in the same
-Project. Trace-ID and service/time searches return bounded committed spans, including explicit
+Each sink starts with logs. Add metrics in General settings. New Tables use
+[readable names and signal-specific ordering](docs/control-api.md#creation-changes-and-retries).
+The UI offers traces only for sinks that already have a spans Table. New trace setup
+awaits end-to-end validation. Trace-ID and service/time searches return bounded committed spans, including explicit
 limits and missing-parent relationships. Native predicates precede result limits; no indexed
 lookup latency or physical scan-cost guarantee is claimed. The app's Collector setup uses
 stock Contrib 0.165.0 and its JWT bearer grant to obtain and renew a Workload token for

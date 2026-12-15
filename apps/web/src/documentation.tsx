@@ -1,7 +1,7 @@
 import { AppShell, Page, ThemeSwitch } from "@spiraldb/appkit";
 
 const source = "https://github.com/spiraldb/o11y.spiral.build";
-const branch = `${source}/blob/feat/installed-observability`;
+const branch = `${source}/blob/develop`;
 
 /** The public user guide: appkit's top bar, whose brand links back to the app, and one document page. */
 export function Documentation() {
@@ -16,7 +16,7 @@ export function Documentation() {
         title="Collect and explore your telemetry"
         description={
           <p>
-            Send logs, traces and metrics through a stock OpenTelemetry Collector
+            Send logs and metrics through a stock OpenTelemetry Collector
             into your Spiral Organization. A named sink keeps the destinations and
             allowed producers together, so you can return to the same telemetry
             without configuring each search from scratch.
@@ -78,24 +78,20 @@ export function Documentation() {
               select <strong>New sink</strong>.
             </li>
             <li>
-              In <strong>Create a logs sink</strong>, enter a
-              {" "}<strong>Sink name</strong> and choose an approved Project.
+              Enter a <strong>Sink name</strong> and select <strong>Choose Project in Spiral</strong>.
+              Pick an existing Project or create one if your permissions allow it.
+              Approve the choice and return to confirm the destination.
             </li>
             <li>
-              Enter your producer's Workload ID in
-              {" "}<strong>Producer Workload ID</strong>, or leave the field
-              empty until the next step. Separate multiple IDs with spaces or
-              commas. An empty field admits no producers.
+              Select <strong>Create sink</strong>. The new sink accepts no
+              producers until you allow a Workload.
             </li>
-            <li>Select <strong>Create sink</strong>.</li>
           </ol>
           <p>
-            The app opens the new sink's <strong>Settings</strong> at
-            {" "}<strong>Collector</strong>. Under <strong>General</strong>, review its
-            Project, branch and logs Table path. Logs are enabled first.
-            Select <strong>Enable traces</strong> or
-            {" "}<strong>Enable metrics</strong> to add the corresponding Table
-            in the same Project before sending those signals.
+            The app opens <strong>Settings</strong> at <strong>Collector</strong>.
+            Logs are enabled first. To add a metrics Table in the same Project,
+            select <strong>Enable metrics</strong> under <strong>General</strong>
+            {" "}and return to <strong>Collector</strong>.
           </p>
           <p>
             In <strong>Settings</strong>, <strong>General</strong> lets you edit
@@ -114,11 +110,17 @@ export function Documentation() {
           </p>
           <ol>
             <li>
-              In <strong>Settings</strong>, open <strong>Collector</strong>.
-              Add the producer Workload's <code>work_</code> ID to the sink's
-              {" "}<strong>Producer Workload ID</strong> field and save settings.
-              The Workload's Organization's app access must admit this application;
-              the Workload needs no audience setting of its own.
+              Optionally select <strong>Set up ingest</strong> under
+              {" "}<strong>Collector</strong>. Review the Tables and schedules
+              in Studio, approve and return. Scheduled Tables publish accepted
+              rows to main every minute. Other Tables publish each request directly.
+            </li>
+            <li>
+              Enter the producer's <code>work_</code> ID under
+              {" "}<strong>Collector Workload ID</strong> and select
+              {" "}<strong>Allow Collector</strong>. Manage additional Workloads
+              in <strong>General</strong>. The Workload's Organization needs
+              to allow access to this application.
             </li>
             <li>
               Generate an RSA key in PEM format and register its public half
@@ -140,12 +142,17 @@ export function Documentation() {
               The snippet listens on loopback port <code>4317</code> for gRPC
               and <code>4318</code> for HTTP. Send a request through your service
               to generate telemetry, with a recognizable <code>service.name</code>.
-              Use current timestamps and a string log body for your first log: the
-              initial results table shows string bodies, and its default window
-              covers the last hour.
+              Use current timestamps and a string log body for your first log.
+            </li>
+            <li>
+              Select <strong>Verify data</strong> to check each enabled signal
+              for records from the last 15 minutes. Open the results and look
+              for your service to confirm the new producer sent the data.
             </li>
           </ol>
           <p>
+            The <strong>Coding agent</strong> tab offers a setup prompt for
+            local testing. Keep private keys out of prompts and source control.
             The copied configuration forwards uncompressed OTLP HTTP to the app
             and disables its local export queue. It is a minimal forwarding
             setup. If your service or Collector runs in a different container or
@@ -198,6 +205,7 @@ export function Documentation() {
           </p>
           <h3>Traces</h3>
           <p>
+            Traces are available only on sinks that already have a spans Table.
             Select <strong>Traces</strong>, choose a time window, open
             {" "}<strong>Filter</strong> to set a service name or span limit,
             and select <strong>Search spans</strong>. To open one trace, paste
@@ -273,12 +281,10 @@ export function Documentation() {
         <section id="availability">
           <h2>Availability and your own copy</h2>
           <p>
-            This application is in development and is not a deployed hosted
-            release. Its intended address is <code>o11y.spiral.build</code>.
-            The <a href={source}>source repository</a> contains the development
-            branch and setup instructions for your own copy. Building currently
-            requires its pinned Spiral SDK source and toolchain; released
-            dependencies do not yet cover the complete build.
+            To contribute or run your own copy, see the
+            {" "}<a href={source}>source repository</a>. Repository access is
+            required. Building currently requires the pinned Spiral SDK source
+            and toolchain.
           </p>
           <p>
             Operators can follow <a href={`${branch}/apps/web/README.md`}>web

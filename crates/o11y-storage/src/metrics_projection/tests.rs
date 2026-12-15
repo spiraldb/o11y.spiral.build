@@ -1,6 +1,7 @@
 use crate::expression::test_session;
 use arrow_array::{
-    Array, BinaryArray, Float64Array, Int64Array, ListArray, StructArray, UInt64Array,
+    Array, BinaryArray, Float64Array, Int64Array, ListArray, StructArray, TimestampNanosecondArray,
+    UInt64Array,
 };
 use o11y_model::{ProcessingRevision, SignalDestination, TableId};
 use o11y_telemetry::otlp::{
@@ -74,6 +75,9 @@ fn official_all_family_fixture_roundtrips_every_point_and_context_with_native_li
     let metrics = fixture();
     let batch = project_metrics(&metrics, &snapshot(), 42).unwrap();
     assert_eq!(batch.num_rows(), 8);
+    let clock = array::<UInt64Array>(&batch, "time_unix_nano");
+    let native = array::<TimestampNanosecondArray>(&batch, "timestamp");
+    assert_eq!(native.value(0), i64::try_from(clock.value(0)).unwrap());
     let mut index = 0;
     for (ctx, metric) in metrics.metrics() {
         for original in points(metric.data.as_ref().unwrap()) {

@@ -21,6 +21,7 @@ use spiral::emit::Emit;
 use wiremock::matchers::body_string_contains;
 
 use super::*;
+use o11y_storage::logs_schema;
 
 fn request(revision: u64) -> ConfigureLogResourceColumnRequest {
     ConfigureLogResourceColumnRequest {

@@ -43,7 +43,7 @@ binding. Logout clears the active cookies and attempts issuer revocation. A copi
 refresh token can be redeemed directly at Spiral until the issuer expires or revokes it.
 The seven-day deadline limits the o11y cookies. Rotating
 the sealing key invalidates cookies encrypted under the old key. Session handling creates no
-SQL rows. The public Spiral Project picker uses the same-origin credential adapters.
+SQL rows.
 
 Verify the registered callback, credential sizes, sign-in, renewal and logout on the hosted
 origin when rolling out the paired images. A later rollout can authenticate these requests
@@ -78,7 +78,7 @@ Vite listens on `http://127.0.0.1:5183` and forwards backend requests to `O11Y_A
 (default `http://127.0.0.1:8080`). `VITE_O11Y_ORIGIN` sets the public Collector address.
 The Rust backend handles the OAuth callback and returns the user to the requested workspace.
 The browser sends same-origin session cookies for generated app and platform requests. `SpiralProvider`
-and its public hooks supply auth, profile, installation and authorized Project choices.
+and its public hooks supply auth, profile and installation information.
 Organization membership enumeration is first-party only, so Change Organization
 returns to Spiral's supported consent/sign-in flow rather than inventing a membership
 API. Installation setup links come from the verified API response. Returning from
@@ -90,12 +90,18 @@ cannot replace the new account's state. Cancellation does not undo an already ad
 server mutation. A sink creation retry retains its generated UUID while its request
 fields remain unchanged.
 
-The workspace supports logs sinks, opt-in traces and metrics, name/producer/state edits and bounded
+The workspace supports logs sinks, opt-in metrics, existing trace destinations, name/producer/state edits and bounded
 committed log/span search and a metrics explorer. The expandable [metric alert panel](../../docs/alert-rules.md) adds rule editing,
 explicit draft/saved previews and separately loaded durable evaluation status. Firing condition
 and evaluation health are distinct; notification delivery is not available yet.
 The [metrics UI guide](../../docs/metrics-ui.md) describes the explorer. Create the first sink from the initial form.
-For additional sinks, open **Manage** and select **New sink**.
+Enter a name and select **Choose Project in Spiral**. In Studio, select an eligible
+Project or create one if permitted. Approve the choice, return to the same tab and
+confirm the destination with **Create sink**.
+Under **Collector**, optionally approve scheduled ingest in Studio, allow the Workload,
+copy the configuration or coding agent prompt, then select **Verify data** to check
+for recent records. Enable metrics under **General** and refresh the configuration
+after adding a signal. For additional sinks, open the sink menu and select **New sink**.
 
 The workspace uses browser routes under `/explore/{sink_id}/` for `logs`, `traces`,
 `metrics`, and `manage`. These links restore the sink and view on refresh and work
@@ -107,7 +113,8 @@ The generated **Collector setup** configuration targets OpenTelemetry Collector 
 key in PEM format. Mount that key read-only at `/etc/otelcol/collector.pem` and set
 `SPIRAL_WORKLOAD_KEY_ID` to the registered key ID. If the configuration references
 `SPIRAL_WORKLOAD_ID`, set it to the allowed Workload to use. The assertion's audience is
-Spiral's token endpoint, and the grant's `resource` is the canonical application origin.
+Spiral's token endpoint, and the grant's `resource` is the configured Application audience
+(Spiral's assigned app URL or the legacy application origin).
 The exporter endpoint still names the sink, whose current Workload grant authorizes intake. The
 [credential guide](../../docs/collector-credentials.md) covers key registration and renewal.
 
@@ -118,14 +125,15 @@ persistent-queue or fleet deployment configuration.
 Keep an existing qualified queue/retry policy for outage and restart tolerance; see the
 [Collector persistent-queue reference](../../deploy/local/collector-qualification.md).
 
-Log searches default to the last hour and use inclusive start/exclusive end event time.
+Log searches default to the last hour and apply an inclusive start and exclusive end
+to the stored [log timestamp](../../docs/storage-adapter.md#bounded-delegated-log-search).
 Service and body filters are literal and case sensitive. Rows are newest first from
 one committed Table version; they are not a live tail.
 The client reports row/response-byte truncation and preserves nanosecond timestamp
 fractions with integer arithmetic. Only string bodies appear in this first table view.
 No sample production data or successful empty fallback is supplied when a service fails.
 
-Enable traces to provision the spans Table in the sink's existing Project. Trace search
+The Traces view appears on sinks with an existing spans Table. Trace search
 uses a span-start-time window and optional exact service name; lookup uses one nonzero
 32-character hexadecimal trace ID. Log record details link to that trace when enabled.
 Span rows show exact timing, duration, status and whether each parent appears in the

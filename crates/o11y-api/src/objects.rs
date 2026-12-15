@@ -4713,6 +4713,51 @@ impl<'de> DeserializeStrict<'de> for SinkPage {
     }
 }
 
+/// A user-scoped Studio Action for a new sink. Only an approved choice with current delegated
+/// access returns a Project ID.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SinkProjectChoice {
+    /// Contract field projectId.
+    #[serde(rename = "projectId")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+    /// Contract field rejected.
+    #[serde(rename = "rejected")]
+    pub rejected: bool,
+    /// Contract field requestId.
+    #[serde(rename = "requestId")]
+    pub request_id: Uuid,
+    /// Contract field studioUrl.
+    #[serde(rename = "studioUrl")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub studio_url: Option<String>,
+}
+impl<'de> DeserializeStrict<'de> for SinkProjectChoice {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "projectId")]
+            #[serde(default)]
+            project_id: Strict<Option<String>>,
+            #[serde(rename = "rejected")]
+            rejected: Strict<bool>,
+            #[serde(rename = "requestId")]
+            request_id: Strict<Uuid>,
+            #[serde(rename = "studioUrl")]
+            #[serde(default)]
+            studio_url: Strict<Option<String>>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            project_id: wire.project_id.0,
+            rejected: wire.rejected.0,
+            request_id: wire.request_id.0,
+            studio_url: wire.studio_url.0,
+        })
+    }
+}
+
 /// One immutable configuration revision, including processor version, signal schema contract, and
 /// destination bindings. Implementations must retain this snapshot while accepted backlog or
 /// publication recovery references it, including after sink deletion. A retained configuration does

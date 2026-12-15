@@ -10,8 +10,8 @@ use o11y_model::{
     SignalDestination, SinkId, SinkReference, SinkRevision, SinkSnapshot, TableId,
 };
 use o11y_storage::{
-    IngestTable, SpiralLogsWriter, SpiralMetricsWriter, SpiralTracesWriter, logs_schema,
-    metrics_schema, project_logs, project_metrics, project_traces, traces_schema,
+    IngestTable, SignalLayout, SpiralLogsWriter, SpiralMetricsWriter, SpiralTracesWriter,
+    project_logs, project_metrics, project_traces,
 };
 use o11y_telemetry::{Logs, Metrics, Traces};
 use spiral::api::tasks::{
@@ -31,15 +31,13 @@ async fn qualify(
     let logs = Logs::decode(include_bytes!("../../../fixtures/otel/logs.pb").to_vec())?;
     let traces = Traces::decode(include_bytes!("../../../fixtures/otel/traces.pb").to_vec())?;
     let metrics = Metrics::decode(include_bytes!("../../../fixtures/otel/metrics.pb").to_vec())?;
-    for (signal, path, schema) in [
-        (Signal::Logs, "logs", logs_schema()),
-        (Signal::Traces, "traces", traces_schema()),
-        (Signal::Metrics, "metrics", metrics_schema()),
-    ] {
+    for signal in [Signal::Logs, Signal::Traces, Signal::Metrics] {
+        let layout = SignalLayout::new(&signal)?;
+        let path = layout.suffix;
         let path = format!("o11y_ingest_proof_{}_{path}", run.simple());
         let path = path.as_str();
         let head = project.branch("main").await?;
-        let table = project.write_table(RecordBatch::new_empty(schema)).await?;
+        let table = layout.write_empty(project).await?;
         let id = TableId(table.identity().resource_id);
         let mut commit = head.commit();
         commit.create_table(path, &table)?;

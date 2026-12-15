@@ -22,6 +22,7 @@ use vortex_expr::{col, eq, lit};
 use wiremock::matchers::body_string_contains;
 
 use super::*;
+use arrow_array::RecordBatch;
 
 const ROW_ID: u64 = (1 << 53) + 1;
 const ROW_ID_COLUMN: &str = "__o11y_log_row_id";

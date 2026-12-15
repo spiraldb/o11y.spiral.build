@@ -2,7 +2,6 @@ import {
   lazy,
   Suspense,
   useEffect,
-  useRef,
   useState,
   type FormEvent,
   type ReactNode,
@@ -15,14 +14,10 @@ import {
   Callout,
   Card,
   Field,
-  Select,
-  Status,
   TextField,
 } from "@spiraldb/react/controls";
-import { ProjectPicker } from "@spiraldb/react/project-picker";
 import {
   useInstallation,
-  useInstallationProjects,
   useSpiralQueryScope,
 } from "@spiraldb/react/spiral";
 
@@ -41,8 +36,8 @@ import {
 import { ConsoleShell, SinkSwitcher, type ConsoleAccount } from "./shell.tsx";
 import { TracesExplorer } from "./traces.tsx";
 import { LogsExplorer } from "./logs.tsx";
-import { SinkSettings } from "./sink-settings.tsx";
-import { producerIds, sinkName, useSave } from "./sink-save.ts";
+import { IntakeStatus, SetupProgress, SinkSettings } from "./sink-settings.tsx";
+import { sinkName, useSave } from "./sink-save.ts";
 import type { LogCorrelationSelection } from "./log-correlation.ts";
 import "./workspace.css";
 
@@ -104,7 +99,7 @@ export function SinkWorkspace({
   // The sink's settings read the request's outcome from Spiral and record its folds.
   if (route.kind === "ingestReturn") {
     const sinkId = ingestReturnSink(search);
-    return <Navigate replace to={sinkId ? sinkPath(sinkId, "Manage") : "/"} />;
+    return <Navigate replace to={sinkId ? sinkPath(sinkId, "Manage", "collector") : "/"} />;
   }
   if (route.kind === "home" && list.isSuccess) {
     const firstSink = sinks[0];
@@ -117,6 +112,8 @@ export function SinkWorkspace({
   }
 
   const currentSink = selected.isError ? undefined : selected.data;
+  if (route.kind === "sink" && route.view === "Traces" && currentSink && !currentSink.traces)
+    return <Navigate replace to={sinkPath(currentSink.id, "Logs")} />;
   // A directly opened sink can fall outside the pages loaded in the picker.
   const choices = selected.isError
     ? sinks.filter((sink) => sink.id !== activeId)
@@ -126,7 +123,6 @@ export function SinkWorkspace({
   const hasActiveChoice = choices.some((sink) => sink.id === activeId);
   const setupOpenedFromSink = state?.setupOpenedFromSink === true;
   const showInstallationAccess =
-    route.kind === "setup" ||
     (route.kind === "home" && list.isError) ||
     (route.kind === "sink" && selected.isError);
   const cancelSetup = () => {
@@ -147,7 +143,7 @@ export function SinkWorkspace({
         ? "Settings"
         : route.view
       : route.kind === "setup"
-        ? "New sink"
+        ? "Create a logs sink"
         : "Observability";
   // Settings carries its own sink heading and intake status.
   const meta =
@@ -158,9 +154,7 @@ export function SinkWorkspace({
             {signalBinding.projectId} / {signalBinding.branch} / {signalBinding.path}
           </code>
         ) : null}
-        <Status tone={currentSink.lifecycle === "active" ? "ok" : "warn"}>
-          {currentSink.lifecycle === "active" ? "Intake active" : "Intake suspended"}
-        </Status>
+        <IntakeStatus sink={currentSink} />
       </span>
     ) : null;
   const newSink = () =>
@@ -199,6 +193,20 @@ export function SinkWorkspace({
         loadingMore={list.isFetchingNextPage}
       />
     ) : null;
+  const preloadMetrics = () => {
+    if (!currentSink?.metrics || !scope.enabled || route.kind !== "sink" || route.view === "Metrics")
+      return;
+    void loadMetricExplorer().then(({ choicesPolicy, metricNamesQuery }) => {
+      const { key, operation } = metricNamesQuery(currentSink, runtime);
+      return cache.prefetchQuery({
+        ...choicesPolicy,
+        queryKey: [...scope.key, "o11y", ...key],
+        queryFn: ({ signal }) => scope.run(() => operation(signal), signal),
+      });
+    }).catch(() => {
+      // A failed speculative module load must not interrupt the active view.
+    });
+  };
   const isExplorer =
     route.kind === "sink" && route.view !== "Manage" && Boolean(currentSink);
   return (
@@ -214,6 +222,8 @@ export function SinkWorkspace({
       title={title}
       meta={meta}
       layout={isExplorer ? "data" : "document"}
+      showTraces={Boolean(currentSink?.traces)}
+      onMetricsIntent={preloadMetrics}
       sinkSwitcher={sinkSwitcher}
       account={account}
     >
@@ -225,9 +235,6 @@ export function SinkWorkspace({
           runtime={runtime}
           view={route.view}
           section={route.section ?? "general"}
-          notEnabled={
-            Array.isArray(state?.notEnabled) ? state.notEnabled : undefined
-          }
           installationAccess={installationAccess}
           onSaved={saved}
           onReload={() => void selected.refetch()}
@@ -245,11 +252,11 @@ export function SinkWorkspace({
             {route.kind === "setup" ? (
               <CreateSink
                 runtime={runtime}
-                onSaved={(sink, notEnabled) => {
+                installationAccess={installationAccess}
+                onSaved={(sink) => {
                   saved(sink);
                   navigate(sinkPath(sink.id, "Manage", "collector"), {
                     replace: true,
-                    state: { notEnabled },
                   });
                 }}
                 onCancel={
@@ -295,7 +302,6 @@ function SelectedSink({
   runtime,
   view,
   section,
-  notEnabled,
   installationAccess,
   onSaved,
   onReload,
@@ -304,16 +310,11 @@ function SelectedSink({
   runtime: BrowserRuntime;
   view: SinkView;
   section: SettingsSection;
-  notEnabled?: ("Traces" | "Metrics")[];
   installationAccess: ReactNode;
   onSaved: (sink: Sink) => void;
   onReload: () => void;
 }) {
   const navigate = useNavigate();
-  // Fetch the metric explorer before it is opened, so switching to Metrics does not wait.
-  useEffect(() => {
-    if (sink.metrics) void loadMetricExplorer();
-  }, [sink.metrics]);
   const [visited, setVisited] = useState(() => new Set<SinkView>([view]));
   useEffect(() => {
     setVisited((previous) =>
@@ -368,19 +369,15 @@ function SelectedSink({
           />
         </ExplorationPanel>
       ) : null}
-      {view === "Traces" || visited.has("Traces") ? (
+      {sink.traces && (view === "Traces" || visited.has("Traces")) ? (
         <ExplorationPanel isVisible={view === "Traces"}>
-          {sink.traces ? (
-            <TracesExplorer
-              key={selectedTrace?.selection ?? "initial"}
-              sink={sink}
-              runtime={runtime}
-              initialTraceId={selectedTrace?.traceId}
-              onLogsSelected={logs}
-            />
-          ) : (
-            <SignalSetup signal="Traces" onManage={() => manage()} />
-          )}
+          <TracesExplorer
+            key={selectedTrace?.selection ?? "initial"}
+            sink={sink}
+            runtime={runtime}
+            initialTraceId={selectedTrace?.traceId}
+            onLogsSelected={logs}
+          />
         </ExplorationPanel>
       ) : null}
       {view === "Metrics" || visited.has("Metrics") ? (
@@ -390,7 +387,7 @@ function SelectedSink({
               <MetricExplorer key={sink.id} sink={sink} runtime={runtime} />
             </Suspense>
           ) : (
-            <SignalSetup signal="Metrics" onManage={() => manage()} />
+            <MetricsSetup onManage={() => manage()} />
           )}
         </ExplorationPanel>
       ) : null}
@@ -400,7 +397,6 @@ function SelectedSink({
             sink={sink}
             runtime={runtime}
             section={section}
-            notEnabled={notEnabled}
             installationAccess={installationAccess}
             onSaved={onSaved}
             onReload={onReload}
@@ -427,231 +423,163 @@ function ExplorationPanel({
   );
 }
 
-function SignalSetup({
-  signal,
-  onManage,
-}: {
-  signal: "Traces" | "Metrics";
-  onManage: () => void;
-}) {
+function MetricsSetup({ onManage }: { onManage: () => void }) {
   return (
     <section className="panel">
-      <h2>{signal} are not enabled</h2>
-      <p>Enable {signal.toLowerCase()} in sink management to start collecting them.</p>
+      <h2>Metrics are not enabled</h2>
+      <p>Enable metrics in sink management to start collecting them.</p>
       <Button onClick={onManage}>Manage sink</Button>
     </section>
   );
 }
 
-const setupSteps = [
-  "Create the sink",
-  "Allow your Collector",
-  "Configure the Collector",
-  "Check that data arrives",
-] as const;
-
 function CreateSink({
   runtime,
+  installationAccess,
   onSaved,
   onCancel,
 }: {
   runtime: BrowserRuntime;
-  onSaved: (sink: Sink, notEnabled: ("Traces" | "Metrics")[]) => void;
+  installationAccess: ReactNode;
+  onSaved: (sink: Sink) => void;
   onCancel?: () => void;
 }) {
-  const [name, setName] = useState("");
-  const [projectId, setProjectId] = useState<string>();
-  const [producers, setProducers] = useState("");
-  const [signals, setSignals] = useState({ Traces: false, Metrics: false });
-  const [validation, setValidation] = useState<string>();
-  const attempt = useRef<{ fingerprint: string; id: string } | undefined>(
-    undefined,
-  );
-  const notEnabled = useRef<("Traces" | "Metrics")[]>([]);
-  const save = useSave();
   const installation = useInstallation();
-  const summary = installation.data?.installation;
-  const installationId = summary?.status === "active" ? summary.id : undefined;
-  const projects = useInstallationProjects(installationId);
-  const projectsLoading =
-    installation.isPending ||
-    (installationId !== undefined && projects.isPending);
-  const selectedProjectId =
-    !installation.isError &&
-    !projects.isError &&
-    projects.data?.some((project) => project.id === projectId)
-      ? projectId
-      : undefined;
+  const active = installation.data?.installation;
+  const user = runtime.auth.getState();
+  const { search } = useLocation();
+  if (installation.isPending) return <p role="status">Checking installation…</p>;
+  if (installation.isError || active?.status !== "active" || user.status !== "signed-in") return installationAccess;
+  const key = JSON.stringify(["o11y-project", user.userId, user.organizationId, active.id]);
+  return <SinkDestination key={key + search} storageKey={key} search={search} runtime={runtime}
+    installationAccess={installationAccess} onSaved={onSaved} onCancel={onCancel} />;
+}
+
+type ProjectDraft = { name: string; attempt: string; requestId: string; sinkId: string };
+
+/** A callback can resume this tab's draft, never supply the Project or authority. */
+function matchingDraft(storageKey: string, search: string): ProjectDraft | undefined {
+  const params = new URLSearchParams(search);
+  if (!params.has("request_id") || !params.has("state")) return;
+  try {
+    const draft = JSON.parse(sessionStorage.getItem(storageKey) ?? "null");
+    if (draft && typeof draft.name === "string" && typeof draft.sinkId === "string" &&
+        draft.attempt === params.get("state") && draft.requestId === params.get("request_id"))
+      return draft;
+  } catch {
+    // A fresh choice is required if the browser cleared its tab storage.
+  }
+}
+
+function SinkDestination({ runtime, storageKey, search, installationAccess, onSaved, onCancel }: {
+  runtime: BrowserRuntime;
+  storageKey: string;
+  search: string;
+  installationAccess: ReactNode;
+  onSaved: (sink: Sink) => void;
+  onCancel?: () => void;
+}) {
+  const [draft] = useState(() => matchingDraft(storageKey, search));
+  const [name, setName] = useState(draft?.name ?? "");
+  const [validation, setValidation] = useState<string>();
+  const [attempt, setAttempt] = useState(() => crypto.randomUUID());
+  const [approved, setApproved] = useState<string>();
+  const [studioUrl, setStudioUrl] = useState<string>();
+  const save = useSave();
+  const result = useScopedQuery(
+    ["sink-project", storageKey, draft?.attempt],
+    async signal => {
+      const response = await runtime.api.chooseSinkProject(draft!.attempt, { signal });
+      if (response.requestId !== draft!.requestId) throw new Error("The Project request has expired.");
+      return response;
+    },
+    !!draft,
+    { retry: false, gcTime: 0, refetchOnWindowFocus: false },
+  );
+  const projectId = draft ? result.isSuccess && result.data.projectId : approved;
+  const checking = draft && result.isPending;
+  const waiting = draft && result.isSuccess && !projectId && !result.data.rejected;
+  const busy = save.busy || checking;
+  const clear = () => {
+    try { sessionStorage.removeItem(storageKey); } catch { /* Nothing to resume. */ }
+  };
+  const choose = () => {
+    const id = draft ? crypto.randomUUID() : attempt;
+    setAttempt(id);
+    setValidation(undefined);
+    setStudioUrl(undefined);
+    setApproved(undefined);
+    void save.run(async signal => {
+      const value = sinkName(name);
+      const response = await runtime.api.chooseSinkProject(id, { signal });
+      return { value, response };
+    }, ({ value, response }) => {
+      if (response.rejected) {
+        setAttempt(crypto.randomUUID());
+        setValidation("Project selection was declined or expired. Choose again.");
+      } else if (response.projectId) {
+        setApproved(response.projectId);
+      } else if (response.studioUrl) {
+        try {
+          sessionStorage.setItem(storageKey, JSON.stringify({
+            name: value, attempt: id, requestId: response.requestId, sinkId: crypto.randomUUID(),
+          } satisfies ProjectDraft));
+        } catch {
+          setValidation("Allow tab storage to return from Spiral with your selection.");
+          return;
+        }
+        setStudioUrl(response.studioUrl);
+        window.location.assign(response.studioUrl);
+      } else {
+        setValidation("The request is still processing. Check again in a moment.");
+      }
+    });
+  };
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (!selectedProjectId || save.busy) return;
-    setValidation(undefined);
-    try {
-      const request: Objects.O11yCreateSinkRequest = {
-        name: sinkName(name),
-        projectId: selectedProjectId,
-        allowedProducerIds: producerIds(producers),
-      };
-      const fingerprint = JSON.stringify(request);
-      if (attempt.current?.fingerprint !== fingerprint)
-        attempt.current = { fingerprint, id: crypto.randomUUID() };
-      const id = attempt.current.id;
-      const extra = (["Traces", "Metrics"] as const).filter(
-        (signal) => signals[signal],
-      );
-      void save.run(
-        async (signal) => {
-          let sink = await runtime.api.createSink(id, request, { signal });
-          // Signals are enabled after creation; a failure leaves the sink usable.
-          const failed: ("Traces" | "Metrics")[] = [];
-          for (const name of extra) {
-            try {
-              sink = await (name === "Traces"
-                ? runtime.api.enableTraces
-                : runtime.api.enableMetrics
-              ).call(
-                runtime.api,
-                sink.id,
-                { expectedRevision: sink.revision },
-                { signal },
-              );
-            } catch (error) {
-              if (signal.aborted) throw error;
-              failed.push(name);
-            }
-          }
-          notEnabled.current = failed;
-          return sink;
-        },
-        (sink) => onSaved(sink, notEnabled.current),
-      );
-    } catch (error) {
-      setValidation(
-        error instanceof Error ? error.message : "Check the sink fields.",
-      );
-    }
+    if (busy) return;
+    if (!projectId) return choose();
+    void save.run(
+      (signal) => runtime.api.createSink(draft?.sinkId ?? attempt, {
+        name: sinkName(name), projectId, allowedProducerIds: [],
+      }, { signal }),
+      sink => { clear(); onSaved(sink); },
+    );
   };
-  return (
-    <section className="setup-guide" aria-labelledby="create-sink-heading">
-      <div className="setup-guide-header">
-        <p className="setup-eyebrow">Send telemetry to Spiral</p>
-        <h2 id="create-sink-heading">Create a logs sink</h2>
-        <p>
-          A sink is one OTLP endpoint. It writes each signal to one stable
-          Table in your Project. You keep the data; this app reads it with your
-          permissions. You will need an OpenTelemetry Collector.
-        </p>
-      </div>
-      <ol className="setup-progress" aria-label="Setup steps">
-        {setupSteps.map((step, index) => (
-          <li key={step} aria-current={index === 0 ? "step" : undefined}>
-            <span aria-hidden="true">{index + 1}</span>
-            {step}
-          </li>
-        ))}
-      </ol>
-      <Card title="Name the sink and choose where data lives">
-        <form className="setup-form" onSubmit={submit}>
-          <Field label="Sink name">
-            <TextField
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-              placeholder="Production"
-              required
-            />
-          </Field>
-          {projectsLoading ? (
-            <Field label="Project">
-              <Select.Root disabled>
-                <Select.Trigger aria-busy="true" placeholder="Loading projects…" />
-              </Select.Root>
-            </Field>
-          ) : null}
-          {/* Keep the picker mounted so its shared query does not refetch after loading. */}
-          <div hidden={projectsLoading}>
-            <ProjectPicker
-              value={selectedProjectId}
-              onValueChange={setProjectId}
-              appName="Observability"
-              openLinksInNewTab
-            />
-          </div>
-          <fieldset className="setup-signals">
-            <legend>Signals</legend>
-            <label>
-              <input type="checkbox" checked disabled />
-              <span>
-                <strong>Logs</strong> Always enabled.
-              </span>
-            </label>
-            <label>
-              <input
-                type="checkbox"
-                checked={signals.Traces}
-                onChange={(event) =>
-                  setSignals((previous) => ({
-                    ...previous,
-                    Traces: event.target.checked,
-                  }))
-                }
-              />
-              <span>
-                <strong>Traces</strong> Spans, linked to logs by trace ID.
-              </span>
-            </label>
-            <label>
-              <input
-                type="checkbox"
-                checked={signals.Metrics}
-                onChange={(event) =>
-                  setSignals((previous) => ({
-                    ...previous,
-                    Metrics: event.target.checked,
-                  }))
-                }
-              />
-              <span>
-                <strong>Metrics</strong> Raw points, queried with PromQL.
-              </span>
-            </label>
-            <p className="hint">
-              Each enabled signal adds one stable Table in the Project. You can
-              enable more later.
-            </p>
-          </fieldset>
-          <Field
-            label="Producer Workload ID"
-            hint="The Spiral Workload that runs your Collector. Separate multiple IDs with commas or spaces. You can add producers later."
-          >
-            <TextField
-              mono
-              value={producers}
-              onChange={(event) => setProducers(event.target.value)}
-              placeholder="work_…"
-            />
-          </Field>
-          {validation || save.error ? (
-            <Callout tone="error" title="Could not create sink">
-              {validation ?? save.error}
-            </Callout>
-          ) : null}
-          <div className="inline-actions">
-            <Button
-              type="submit"
-              variant="primary"
-              loading={save.busy}
-              disabled={!selectedProjectId || !name.trim()}
-            >
-              Create sink
-            </Button>
-            {onCancel ? <Button onClick={onCancel}>Cancel</Button> : null}
-          </div>
-          <p className="hint">
-            Next, this guide shows the key commands and a Collector configuration filled in for this sink, then checks that
-            data arrives.
-          </p>
-        </form>
-      </Card>
-    </section>
-  );
+  return <section className="setup-guide" aria-label="New sink">
+    <SetupProgress step="create" />
+    <Card title={projectId ? "Confirm destination" : "Where should your logs go?"}>
+      <form className="setup-form" onSubmit={submit}>
+        <Field label="Sink name">
+          <TextField value={name} disabled={!!checking || save.busy} onChange={event => setName(event.target.value)}
+            placeholder="Production" required />
+        </Field>
+        {projectId ? <div className="inline-actions">
+          <span>Project <strong><bdi>{projectId}</bdi></strong> / main</span>
+          <Button type="button" disabled={save.busy} onClick={choose}>Change Project</Button>
+        </div> : checking ? <p role="status">Checking Project…</p> :
+          <p className="hint">Choose an existing Project or create one in Spiral.</p>}
+        {(!draft && new URLSearchParams(search).has("request_id")) ?
+          <p role="alert">This return link doesn’t match a request in this tab. Start again.</p> : null}
+        {draft && result.data?.rejected ? <p role="status">No Project selected. Choose again to continue.</p> : null}
+        {waiting || (draft && result.isError) ? <div className="inline-actions">
+          {result.data?.studioUrl ? <Button asChild><a href={result.data.studioUrl}>Continue in Spiral</a></Button> : null}
+          <Button type="button" loading={result.isFetching} onClick={() => void result.refetch()}>Check again</Button>
+        </div> : null}
+        {validation || save.error || (draft && result.isError) ? <>
+          <Callout tone="error" title={projectId ? "Could not create sink" : "Could not select Project"}>
+            {validation ?? save.error ?? errorMessage(result.error)}
+          </Callout>
+          {installationAccess}
+        </> : null}
+        <div className="inline-actions">
+          {studioUrl ? <Button asChild variant="primary"><a href={studioUrl}>Continue in Spiral</a></Button> :
+            <Button type="submit" variant="primary" loading={save.busy} disabled={!!busy || !name.trim()}>
+              {projectId ? "Create sink" : "Choose Project in Spiral"}
+            </Button>}
+          {onCancel ? <Button type="button" disabled={save.busy} onClick={() => { clear(); onCancel(); }}>Cancel</Button> : null}
+        </div>
+      </form>
+    </Card>
+  </section>;
 }

@@ -179,3 +179,19 @@ fn additional_null_buffer_budget_is_checked_across_columns() {
         StorageError::Unavailable
     );
 }
+
+#[test]
+fn pre_layout_metric_and_trace_tables_still_accept_the_original_columns() {
+    for schema in [metrics_schema(), traces_schema()] {
+        let original = schema
+            .fields()
+            .iter()
+            .filter(|field| field.name() != TIMESTAMP_COLUMN)
+            .cloned()
+            .collect::<Vec<_>>();
+        let target = Arc::new(Schema::new(original));
+        let projected = RecordBatch::new_empty(schema);
+        let aligned = align_batch(projected, Arc::clone(&target)).unwrap();
+        assert_eq!(aligned.schema(), target);
+    }
+}

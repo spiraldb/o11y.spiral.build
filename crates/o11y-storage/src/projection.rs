@@ -12,19 +12,28 @@ use prost::Message;
 
 use crate::{LogWrite, MAX_LOG_WRITES, StorageError, log_writes_size};
 
+/// Native UTC nanoseconds used for partitioning and clustering new signal Tables.
+pub const TIMESTAMP_COLUMN: &str = "timestamp";
+
+/// Keep the original unsigned OTLP clock alongside this nullable layout key.
+pub(crate) fn signal_timestamps(values: impl Iterator<Item = u64>) -> ArrayRef {
+    let times = values.map(|value| i64::try_from(value).ok().filter(|time| *time != 0));
+    Arc::new(TimestampNanosecondArray::from_iter(times).with_timezone("UTC"))
+}
+
 /// A log's time: nonzero event time, otherwise nonzero observed time, otherwise ingestion time.
 /// Search, the volume histogram and their order all use it. Null when every clock is zero or
 /// past the largest timestamp, and in rows written before the column existed.
-pub const LOG_TIMESTAMP_COLUMN: &str = "timestamp";
+pub const LOG_TIMESTAMP_COLUMN: &str = TIMESTAMP_COLUMN;
 
 /// The type of [`LOG_TIMESTAMP_COLUMN`].
-pub fn log_timestamp_type() -> DataType {
+pub fn timestamp_type() -> DataType {
     DataType::Timestamp(TimeUnit::Nanosecond, Some("UTC".into()))
 }
 
 /// The stored [`LOG_TIMESTAMP_COLUMN`] field.
 pub fn log_timestamp_field() -> Field {
-    Field::new(LOG_TIMESTAMP_COLUMN, log_timestamp_type(), true)
+    Field::new(LOG_TIMESTAMP_COLUMN, timestamp_type(), true)
 }
 
 /// The value of [`LOG_TIMESTAMP_COLUMN`] for a record's three clocks.

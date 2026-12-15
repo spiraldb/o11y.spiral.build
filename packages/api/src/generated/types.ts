@@ -197,6 +197,8 @@ export type O11ySinkLifecycle = "active" | "suspended" | "deleted" | "uninstalle
 
 export type O11ySinkPage = { nextPageToken?: (string) | (null); sinks: Array<O11ySink>; };
 
+export type O11ySinkProjectChoice = { projectId?: (string) | (null); rejected: boolean; requestId: string; studioUrl?: (string) | (null); };
+
 export type O11ySinkReference = { id: O11ySinkId; revision: O11ySinkRevision; };
 
 export type O11ySinkRevision = string;

@@ -184,7 +184,7 @@ describe("sink and logs workspace", () => {
     fireEvent.change(screen.getByLabelText("Body contains"), {
       target: { value: "draft filter" },
     });
-    await openSinkView("Traces");
+    await openSinkView("Metrics");
     await openSinkView("Logs");
     expect((screen.getByLabelText("Body contains") as HTMLInputElement).value)
       .toBe("draft filter");
@@ -329,7 +329,7 @@ describe("sink and logs workspace", () => {
     let created = false;
     const f = fixture(signedIn, async (input, init) => {
       const path = new URL(String(input)).pathname;
-      if (path.endsWith("/projects/list")) {
+      if (path.startsWith("/api/sink-projects/")) {
         projectRequests += 1;
         return projects.promise;
       }
@@ -358,32 +358,13 @@ describe("sink and logs workspace", () => {
     fireEvent.change(screen.getByLabelText("Sink name"), {
       target: { value: "Production" },
     });
-    const projectField = () =>
-      screen.getByRole<HTMLButtonElement>("combobox", { name: "Project" });
-    const loadingProject = projectField();
-    const create = screen.getByRole<HTMLButtonElement>("button", {
-      name: "Create sink",
-    });
-    expect(loadingProject.disabled).toBe(true);
-    expect(loadingProject.textContent).toBe("Loading projects…");
-    expect(loadingProject.getAttribute("aria-busy")).toBe("true");
-    expect(create.disabled).toBe(true);
-    fireEvent.click(create);
+    const select = screen.getByRole<HTMLButtonElement>("button", {name: "Choose Project in Spiral"});
+    fireEvent.click(select);
+    await waitFor(() => expect(select.disabled).toBe(true));
     expect(requests).toHaveLength(0);
-
-    projects.resolve(await platformResponse("https://api.example/projects/list"));
-    await waitFor(() => expect(projectField().disabled).toBe(false));
-    expect(create.disabled).toBe(true);
-    fireEvent.keyDown(projectField(), { key: "ArrowDown" });
-    const option = await screen.findByRole("option", {
-      name: /Production.*project_one/,
-    });
-    fireEvent.click(option);
-    expect(create.disabled).toBe(false);
+    projects.resolve(Response.json({requestId: sink.id, projectId: "project_one", rejected: false}));
+    await screen.findByRole("button", {name: "Create sink"});
     expect(projectRequests).toBe(1);
-    fireEvent.change(screen.getByLabelText("Producer Workload ID"), {
-      target: { value: "work_one, work_two" },
-    });
     fireEvent.click(screen.getByRole("button", { name: "Create sink" }));
     await screen.findByText("Could not create sink");
     fireEvent.click(screen.getByRole("button", { name: "Create sink" }));
@@ -397,7 +378,7 @@ describe("sink and logs workspace", () => {
     expect(requests[0].body).toEqual({
       name: "Production",
       projectId: "project_one",
-      allowedProducerIds: ["work_one", "work_two"],
+      allowedProducerIds: [],
     });
   });
 });

@@ -1,5 +1,8 @@
 # Trace lookup waterfall
 
+The workspace shows Traces only for sinks with a configured spans Table. Other sinks
+redirect trace links to Logs. The API still supports enabling traces for qualification.
+
 A trace-ID lookup shows a bounded waterfall beside the original stored-order span table.
 Service/time searches keep their table-only view. The diagram uses only the current lookup
 response and its immutable Table version; paging never issues another request. A new lookup

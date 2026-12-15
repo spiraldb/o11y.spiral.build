@@ -13,6 +13,9 @@ is introduced by this baseline.
 stable Table. `project_traces(&Traces, &SinkSnapshot, ingested_at_nanos)` produces one
 row per received span, with native binary trace/span/parent IDs, unsigned start/end/
 ingest nanoseconds, name, kind, service, nullable status code/message and flags.
+New Tables also have a nullable UTC `timestamp` for layout, copied from the span's
+start time when nonzero and representable as signed nanoseconds. Searches keep using
+the original unsigned clock, including on Tables created without this column.
 Context schema URLs and sink/config/schema/processor revision identities are retained.
 A missing, duplicate or non-string `service.name` projects as null without changing
 the original Resource. Missing status is distinct from a present empty Status.

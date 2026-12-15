@@ -57,6 +57,8 @@ const viewIcons: Record<SinkView, IconName> = {
  */
 export function ConsoleShell({
   sinkId,
+  showTraces,
+  onMetricsIntent,
   current,
   title,
   meta,
@@ -66,6 +68,8 @@ export function ConsoleShell({
   children,
 }: {
   sinkId?: string;
+  showTraces?: boolean;
+  onMetricsIntent?: () => void;
   current?: ConsolePage;
   title: string;
   meta?: ReactNode;
@@ -77,7 +81,13 @@ export function ConsoleShell({
   const view = (name: SinkView, label: string = name) =>
     sinkId ? (
       <NavItem icon={viewIcons[name]} current={current === name} asChild>
-        <Link to={sinkPath(sinkId, name)}>{label}</Link>
+        <Link
+          to={sinkPath(sinkId, name)}
+          onPointerEnter={name === "Metrics" ? onMetricsIntent : undefined}
+          onFocus={name === "Metrics" ? onMetricsIntent : undefined}
+        >
+          {label}
+        </Link>
       </NavItem>
     ) : (
       <NavItem icon={viewIcons[name]} disabled title={`${label}: choose a sink first`}>
@@ -95,7 +105,7 @@ export function ConsoleShell({
         <NavList aria-label="Workspace">
           <NavLabel>Signals</NavLabel>
           {view("Logs")}
-          {view("Traces")}
+          {showTraces ? view("Traces") : null}
           {view("Metrics")}
           <NavLabel>Sink</NavLabel>
           {view("Manage", "Settings")}
@@ -244,6 +254,15 @@ function ConsoleAccountMenu({ account }: { account: ConsoleAccount }) {
         }}
       >
         Documentation
+      </Menu.Item>
+      <Menu.Item
+        aria-label="Contribute (requires repository access)"
+        hint={<Icon name="external-link" size={12} />}
+        onSelect={() => {
+          window.open("https://github.com/spiraldb/o11y.spiral.build", "_blank", "noopener,noreferrer");
+        }}
+      >
+        Contribute
       </Menu.Item>
     </AccountMenu>
   );

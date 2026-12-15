@@ -22,7 +22,8 @@ use o11y_telemetry::{
 };
 use prost::Message;
 
-use crate::StorageError;
+use crate::projection::{signal_timestamps, timestamp_type};
+use crate::{StorageError, TIMESTAMP_COLUMN};
 const MAX_BYTES: usize = 16 * 1024 * 1024;
 const MAX_POINTS: usize = 10_000;
 
@@ -100,6 +101,7 @@ pub fn metrics_schema() -> SchemaRef {
         ("zero_threshold", DataType::Float64),
         ("positive_offset", DataType::Int32),
         ("negative_offset", DataType::Int32),
+        (TIMESTAMP_COLUMN, timestamp_type()),
     ]
     .into_iter()
     .map(|(name, dtype)| Field::new(name, dtype, true))
@@ -648,6 +650,7 @@ pub fn project_metrics(
                 .and_then(|p| p.negative.as_ref())
                 .map(|b| b.offset)
         }))),
+        signal_timestamps(rows.iter().map(|row| row.point.time())),
     ];
     RecordBatch::try_new(metrics_schema(), columns).map_err(|_| StorageError::Invalid)
 }
