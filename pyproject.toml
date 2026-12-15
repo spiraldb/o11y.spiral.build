@@ -2,7 +2,6 @@
 name = "o11y-spiral-build"
 version = "0.0.0"
 description = "Observability apps (logs, traces, metrics) built on the Spiral platform."
-license = "Apache-2.0"
 requires-python = ">=3.12"
 dependencies = ["otel-schema", "spiral-o11y-logs"]
 
