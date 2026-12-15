@@ -15,7 +15,7 @@ RUN python3 -c 'import json,pathlib; expected=json.load(open("toolchains/spiral-
 ENV CARGO_UNSTABLE_BINDEPS=true
 RUN cargo build --locked --release -p o11y --bin o11y
 
-FROM golang:1.27.4-trixie@sha256:430985542100b871e108ccc00e8dcc5eef08ca14ee5825e98ebf563d8ffec4ee AS prometheus-build
+FROM golang:1.27.4-trixie@sha256:0265811751813d84b20ece57dc7af6c2f9832595c5e8dc3d138f05aca9f9bf28 AS prometheus-build
 WORKDIR /build
 ENV CGO_ENABLED=0 GOTOOLCHAIN=local
 COPY adapters/prometheus/go.mod adapters/prometheus/go.sum ./
