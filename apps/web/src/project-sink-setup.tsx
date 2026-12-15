@@ -32,7 +32,8 @@ type Producer = Objects.O11ySinkProducer;
 const COLLECTOR_IMAGE = "otel/opentelemetry-collector-contrib:0.165.0";
 const CREDENTIALS_GUIDE =
   "https://github.com/spiraldb/o11y.spiral.build/blob/develop/docs/collector-credentials.md";
-const PRIVATE_KEY_GUIDE = `${CREDENTIALS_GUIDE}#workload-private-key`;
+// The section arrives with the hosted collector (o11y.spiral.build#164).
+const PRIVATE_KEY_GUIDE = `${CREDENTIALS_GUIDE}#sinks-on-the-hosted-collector`;
 
 /**
  * A tab's pending Studio request. Studio returns to /setup with `state` and `request_id`; only

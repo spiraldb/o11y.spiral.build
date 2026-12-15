@@ -88,7 +88,7 @@ impl ControlPlane {
             }),
         };
         proposal.idempotency_key =
-            setup_key(&context.user_id().to_string(), attempt_id, &proposal)?;
+            setup_key(context.user_id().as_ref(), attempt_id, &proposal)?;
         let response = setup
             .actions
             .create_action_request(&scope.installation_id, proposal)
