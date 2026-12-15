@@ -19,14 +19,14 @@ use o11y_api::objects::{
     LogRow, LogTruncation, LogsBinding as WireLogsBinding, LookupTraceRequest,
     MetricDefinitionResponse, MetricFamily, MetricOrder, MetricPoint, MetricTruncation,
     MetricsDestination, O11yError, PreviewAlertRuleRequest, PreviewAlertRuleResponse,
-    QueryCredential,
-    QueryMetricInstantRequest, QueryMetricInstantResponse, QueryMetricRangeRequest,
-    QueryMetricRangeResponse, QueryMetricTimeseriesRequest, QueryMetricTimeseriesResponse,
-    SearchLogsRequest, SearchLogsResponse, SearchMetricPointsRequest, SearchMetricPointsResponse,
-    SearchMetricSeriesRequest, SearchMetricSeriesResponse, SearchTracesRequest,
-    SearchTracesResponse, Sink, SinkId, SinkIngest, SinkLifecycle as WireLifecycle, SinkPage,
-    SpanRow, SummarizeLogsRequest, SummarizeLogsResponse, TraceDestination, TraceOrder,
-    TraceTruncation, UpdateAlertRuleRequest, UpdateSinkRequest,
+    QueryCredential, QueryMetricInstantRequest, QueryMetricInstantResponse,
+    QueryMetricRangeRequest, QueryMetricRangeResponse, QueryMetricTimeseriesRequest,
+    QueryMetricTimeseriesResponse, SearchLogsRequest, SearchLogsResponse,
+    SearchMetricPointsRequest, SearchMetricPointsResponse, SearchMetricSeriesRequest,
+    SearchMetricSeriesResponse, SearchTracesRequest, SearchTracesResponse, Sink, SinkId,
+    SinkIngest, SinkLifecycle as WireLifecycle, SinkPage, SpanRow, SummarizeLogsRequest,
+    SummarizeLogsResponse, TraceDestination, TraceOrder, TraceTruncation, UpdateAlertRuleRequest,
+    UpdateSinkRequest,
 };
 use o11y_auth::{DelegatedAuthError, DelegatedAuthenticator, DelegatedContext};
 use o11y_model::{

@@ -72,7 +72,10 @@ async fn exchange_narrows_audiences_scopes_project_and_lifetime() {
         details[0]["restrictions"],
         serde_json::json!([[{ "resource_id": PROJECT, "scopes": ["catalog:read", "tables:read"] }]])
     );
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
     let not_after = details[0]["not_after"].as_u64().unwrap();
     assert!(not_after > now && not_after <= now + 600);
 }

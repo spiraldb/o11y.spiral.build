@@ -38,12 +38,7 @@ struct Exchanged {
 impl QueryCredentials {
     /// `issuer` is the OAuth issuer identifier; its token endpoint is `{issuer}/oauth/token`,
     /// as the browser session uses it.
-    pub fn new(
-        http: reqwest::Client,
-        issuer: &str,
-        api_url: &str,
-        scandal_url: &str,
-    ) -> Self {
+    pub fn new(http: reqwest::Client, issuer: &str, api_url: &str, scandal_url: &str) -> Self {
         Self {
             http,
             token_endpoint: format!("{}/oauth/token", issuer.trim_end_matches('/')),
@@ -102,8 +97,7 @@ impl QueryCredentials {
             .map(Duration::from_secs)
             .ok_or(O11yError::Unavailable {})?
             .min(QUERY_CREDENTIAL_LIFETIME);
-        if !exchanged.token_type.eq_ignore_ascii_case("bearer")
-            || exchanged.access_token.is_empty()
+        if !exchanged.token_type.eq_ignore_ascii_case("bearer") || exchanged.access_token.is_empty()
         {
             return Err(O11yError::Unavailable {});
         }
