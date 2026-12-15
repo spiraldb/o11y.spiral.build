@@ -75,8 +75,13 @@ export class BrowserQueries {
     return requested;
   }
 
-  /** An SDK client that reads with the sink's delegated token. */
+  /**
+   * An SDK client that reads with the sink's delegated token. Each tab requests its own
+   * credentials: they do not rotate, so tabs need no coordination beyond the session events
+   * that clear them.
+   */
   async client(sinkId: string): Promise<Client> {
+    const generation = this.generation;
     const { apiUrl, scandalUrl } = await this.credential(sinkId);
     const key = `${apiUrl} ${scandalUrl}`;
     const cached = this.clients.get(sinkId);
@@ -86,7 +91,9 @@ export class BrowserQueries {
       token: async () => (await this.credential(sinkId)).accessToken,
       scandal: { url: scandalUrl },
     });
-    this.clients.set(sinkId, { key, client });
+    // The SDK keeps the ScanDAL capability it exchanged in its client, so a client made for one
+    // session never serves the next.
+    if (generation === this.generation) this.clients.set(sinkId, { key, client });
     return client;
   }
 

@@ -523,6 +523,7 @@ describe("summarizeLogs", () => {
         { service: "a", severity: 9, resources: { attr_host: "h1" } },
         { service: "b", severity: 9, resources: { attr_host: "h1" } },
         { service: "a", severity: 1, resources: { attr_host: "h1" } },
+        { service: "a", severity: 9, resources: { attr_host: "h2" } },
       ],
       ["attr_host"],
     );
@@ -542,7 +543,17 @@ describe("summarizeLogs", () => {
       { value: "b", count: "1" },
     ]);
     expect(excluding.resourceFacets).toEqual([
-      { columnName: "attr_host", facet: { values: [{ value: "h1", count: "1" }], otherCount: "0", complete: true } },
+      {
+        columnName: "attr_host",
+        facet: {
+          values: [
+            { value: "h1", count: "1" },
+            { value: "h2", count: "1" },
+          ],
+          otherCount: "0",
+          complete: true,
+        },
+      },
     ]);
   });
 
