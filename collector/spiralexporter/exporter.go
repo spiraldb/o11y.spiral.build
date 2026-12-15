@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 
 	"go.opentelemetry.io/collector/component"
 	"go.opentelemetry.io/collector/config/configretry"
@@ -78,10 +79,18 @@ func createDefaultConfig() component.Config {
 	}
 }
 
-// spiralExporter is shared by a Config's three signal exporters.
+// spiralExporter is shared by a Config's three signal exporters, so they share one credential
+// cache and one token exchange.
 type spiralExporter struct {
 	cfg     *Config
 	writers *sink.Writers
+}
+
+var exporters sync.Map // *Config -> *spiralExporter
+
+func exporterFor(cfg *Config) *spiralExporter {
+	shared, _ := exporters.LoadOrStore(cfg, newExporter(cfg))
+	return shared.(*spiralExporter)
 }
 
 func newExporter(cfg *Config) *spiralExporter {
@@ -167,7 +176,7 @@ func createLogs(ctx context.Context, set exporter.Settings, cfg component.Config
 	if err != nil {
 		return nil, err
 	}
-	return exporterhelper.NewLogs(ctx, set, cfg, newExporter(c).pushLogs, options(c)...)
+	return exporterhelper.NewLogs(ctx, set, cfg, exporterFor(c).pushLogs, options(c)...)
 }
 
 func createTraces(ctx context.Context, set exporter.Settings, cfg component.Config) (exporter.Traces, error) {
@@ -175,7 +184,7 @@ func createTraces(ctx context.Context, set exporter.Settings, cfg component.Conf
 	if err != nil {
 		return nil, err
 	}
-	return exporterhelper.NewTraces(ctx, set, cfg, newExporter(c).pushTraces, options(c)...)
+	return exporterhelper.NewTraces(ctx, set, cfg, exporterFor(c).pushTraces, options(c)...)
 }
 
 func createMetrics(ctx context.Context, set exporter.Settings, cfg component.Config) (exporter.Metrics, error) {
@@ -183,5 +192,5 @@ func createMetrics(ctx context.Context, set exporter.Settings, cfg component.Con
 	if err != nil {
 		return nil, err
 	}
-	return exporterhelper.NewMetrics(ctx, set, cfg, newExporter(c).pushMetrics, options(c)...)
+	return exporterhelper.NewMetrics(ctx, set, cfg, exporterFor(c).pushMetrics, options(c)...)
 }

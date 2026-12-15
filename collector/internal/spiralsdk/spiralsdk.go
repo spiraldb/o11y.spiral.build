@@ -68,7 +68,57 @@ func (c *client) TableSchema(ctx context.Context, table sink.TableVersion) (*arr
 	if err != nil {
 		return nil, classify(err, sink.Retryable)
 	}
-	return schema, nil
+	return inputSchema(schema), nil
+}
+
+// fieldIDKey is the metadata key of Spiral's host field identity, which the described schema
+// carries on every field and write input never does.
+const fieldIDKey = "spiral:field_id"
+
+// inputSchema is the schema write input takes: the described schema with host field identities
+// removed at every depth, as the Rust SDK's TableSchemaDefinition::input_schema does. Sink
+// Tables have no derived columns, so every column is kept.
+func inputSchema(described *arrow.Schema) *arrow.Schema {
+	fields := make([]arrow.Field, described.NumFields())
+	for i, field := range described.Fields() {
+		fields[i] = writableField(field)
+	}
+	metadata := described.Metadata()
+	return arrow.NewSchema(fields, &metadata)
+}
+
+func writableField(field arrow.Field) arrow.Field {
+	if i := field.Metadata.FindKey(fieldIDKey); i >= 0 {
+		var keys, values []string
+		for j := range field.Metadata.Len() {
+			if j != i {
+				keys = append(keys, field.Metadata.Keys()[j])
+				values = append(values, field.Metadata.Values()[j])
+			}
+		}
+		field.Metadata = arrow.NewMetadata(keys, values)
+	}
+	field.Type = writableType(field.Type)
+	return field
+}
+
+func writableType(dtype arrow.DataType) arrow.DataType {
+	switch t := dtype.(type) {
+	case *arrow.StructType:
+		fields := make([]arrow.Field, t.NumFields())
+		for i, field := range t.Fields() {
+			fields[i] = writableField(field)
+		}
+		return arrow.StructOf(fields...)
+	case *arrow.ListType:
+		return arrow.ListOfField(writableField(t.ElemField()))
+	case *arrow.LargeListType:
+		return arrow.LargeListOfField(writableField(t.ElemField()))
+	case *arrow.FixedSizeListType:
+		return arrow.FixedSizeListOfField(t.Len(), writableField(t.ElemField()))
+	default:
+		return dtype
+	}
 }
 
 func (c *client) IngestWriter(ctx context.Context, table sink.TableVersion) (sink.Writer, error) {

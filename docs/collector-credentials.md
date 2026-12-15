@@ -124,7 +124,8 @@ of projected rows, as in the app's intake.
 ### Google Cloud identity
 
 Workloads on Google Cloud attach a Google ID token whose audience is Spiral's authorization
-server. Use the contrib Collector's `googleclientauth` extension with the platform URL:
+server. Unlike the app's endpoint, the hosted collector accepts it and exchanges it itself. Use
+the contrib Collector's `googleclientauth` extension with the platform URL:
 
 ```yaml
 extensions:

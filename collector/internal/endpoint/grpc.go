@@ -3,6 +3,7 @@ package endpoint
 import (
 	"context"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -29,9 +30,16 @@ const (
 // Handler serves OTLP/gRPC and OTLP/HTTP on one port, over HTTP/1.1 or HTTP/2 with or without
 // TLS, so the endpoint needs one listener.
 func (s *Server) Handler() http.Handler {
-	grpcServer := s.GRPCServer()
+	grpcServer := s.grpcServer()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.ProtoMajor == 2 && strings.HasPrefix(r.Header.Get("Content-Type"), "application/grpc") {
+			// The permit is taken before gRPC reads the message, so it bounds the memory
+			// requests hold.
+			if !s.acquire() {
+				refuseGRPC(w, s.limits.RetryAfter)
+				return
+			}
+			defer s.release()
 			grpcServer.ServeHTTP(w, r)
 			return
 		}
@@ -39,8 +47,17 @@ func (s *Server) Handler() http.Handler {
 	})
 }
 
-// GRPCServer returns a gRPC server for the three OTLP export services.
-func (s *Server) GRPCServer() *grpc.Server {
+// refuseGRPC writes a trailers-only Unavailable response without reading the request.
+func refuseGRPC(w http.ResponseWriter, retryAfter time.Duration) {
+	w.Header().Set("Content-Type", "application/grpc")
+	w.Header().Set("Grpc-Status", strconv.Itoa(int(codes.Unavailable)))
+	w.Header().Set("Grpc-Message", "collector busy; retry")
+	w.Header().Set("Retry-After", strconv.Itoa(int((retryAfter+time.Second-1)/time.Second)))
+	w.WriteHeader(http.StatusOK)
+}
+
+// grpcServer serves the three OTLP export services. Handler admits its requests.
+func (s *Server) grpcServer() *grpc.Server {
 	server := grpc.NewServer(grpc.MaxRecvMsgSize(int(s.limits.MaxBodyBytes)))
 	plogotlp.RegisterGRPCServer(server, &logsService{s: s})
 	ptraceotlp.RegisterGRPCServer(server, &tracesService{s: s})
@@ -48,7 +65,7 @@ func (s *Server) GRPCServer() *grpc.Server {
 	return server
 }
 
-// grpcRequest admits one gRPC export and returns its credential, Project and bounded context.
+// grpcRequest returns one gRPC export's credential, Project and bounded context.
 func (s *Server) grpcRequest(ctx context.Context) (context.Context, func(), sink.Credential, string, error) {
 	md, _ := metadata.FromIncomingContext(ctx)
 	token, ok := bearer(md.Get("authorization"))
@@ -63,15 +80,8 @@ func (s *Server) grpcRequest(ctx context.Context) (context.Context, func(), sink
 	if len(workloads) == 1 {
 		workload = workloads[0]
 	}
-	if !s.acquire() {
-		return nil, nil, sink.Credential{}, "", s.retryableStatus("collector busy; retry", s.limits.RetryAfter)
-	}
 	ctx, cancel := context.WithTimeout(ctx, s.limits.Timeout)
-	done := func() {
-		cancel()
-		s.release()
-	}
-	return ctx, done, credential(workload, token), projects[0], nil
+	return ctx, cancel, credential(workload, token), projects[0], nil
 }
 
 // retryableStatus is Unavailable, which OTLP/gRPC always retries, with the advised delay.

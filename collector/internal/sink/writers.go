@@ -121,8 +121,9 @@ func (w *Writers) table(ctx context.Context, entry *clientEntry, dest Destinatio
 	now := w.opts.Now()
 	entry.mu.Lock()
 	current := entry.tables[dest]
+	fresh := current != nil && now.Sub(current.resolvedAt) < w.opts.TableTTL
 	entry.mu.Unlock()
-	if current != nil && now.Sub(current.resolvedAt) < w.opts.TableTTL {
+	if fresh {
 		return current, nil
 	}
 	version, err := entry.client.ResolveTable(ctx, dest.Project, dest.Signal.Table())

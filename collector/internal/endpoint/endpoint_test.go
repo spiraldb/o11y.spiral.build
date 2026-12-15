@@ -5,7 +5,6 @@ import (
 	"compress/gzip"
 	"context"
 	"errors"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -16,12 +15,13 @@ import (
 	"github.com/apache/arrow-go/v18/arrow"
 	"go.opentelemetry.io/collector/pdata/plog"
 	"go.opentelemetry.io/collector/pdata/plog/plogotlp"
+	"golang.org/x/net/http2"
+	"golang.org/x/net/http2/h2c"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
-	"google.golang.org/grpc/test/bufconn"
 
 	"github.com/spiraldb/o11y.spiral.build/collector/internal/endpoint"
 	"github.com/spiraldb/o11y.spiral.build/collector/internal/sink"
@@ -298,42 +298,63 @@ func TestJSONAndGzip(t *testing.T) {
 	}
 }
 
-func TestGRPCNamesTheSinkInMetadata(t *testing.T) {
-	f := newFake("good")
-	server := newServer(f, endpoint.Limits{}).GRPCServer()
-	listener := bufconn.Listen(1 << 20)
-	go func() { _ = server.Serve(listener) }()
-	defer server.Stop()
-	conn, err := grpc.NewClient("passthrough:///bufnet",
-		grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) { return listener.Dial() }),
-		grpc.WithTransportCredentials(insecure.NewCredentials()))
+func grpcLogsClient(t *testing.T, server *endpoint.Server) plogotlp.GRPCClient {
+	t.Helper()
+	// The production wiring: gRPC over cleartext HTTP/2 into Handler.
+	listener := httptest.NewUnstartedServer(h2c.NewHandler(server.Handler(), &http2.Server{}))
+	listener.Start()
+	t.Cleanup(listener.Close)
+	conn, err := grpc.NewClient(listener.Listener.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
-	client := plogotlp.NewGRPCClient(conn)
+	t.Cleanup(func() { _ = conn.Close() })
+	return plogotlp.NewGRPCClient(conn)
+}
+
+func grpcExport(client plogotlp.GRPCClient, md ...string) error {
 	logs := plog.NewLogs()
 	logs.ResourceLogs().AppendEmpty().ScopeLogs().AppendEmpty().LogRecords().AppendEmpty().Body().SetStr("grpc")
-	export := func(md ...string) error {
-		ctx := metadata.NewOutgoingContext(context.Background(), metadata.Pairs(md...))
-		_, err := client.Export(ctx, plogotlp.NewExportRequestFromLogs(logs))
-		return err
-	}
-	if err := export("authorization", "Bearer good", endpoint.ProjectHeader, "proj_a", endpoint.WorkloadHeader, "wl_a"); err != nil {
+	ctx := metadata.NewOutgoingContext(context.Background(), metadata.Pairs(md...))
+	_, err := client.Export(ctx, plogotlp.NewExportRequestFromLogs(logs))
+	return err
+}
+
+func TestGRPCNamesTheSinkInMetadata(t *testing.T) {
+	f := newFake("good")
+	client := grpcLogsClient(t, newServer(f, endpoint.Limits{}))
+	if err := grpcExport(client, "authorization", "Bearer good", endpoint.ProjectHeader, "proj_a", endpoint.WorkloadHeader, "wl_a"); err != nil {
 		t.Fatal(err)
 	}
-	if got := f.connects[0]; got.Mode != sink.PlatformToken || got.WorkloadID != "wl_a" {
-		t.Fatalf("credential %+v", got)
+	if got := f.connects[0]; got.Mode != sink.PlatformToken || got.WorkloadID != "wl_a" || f.committed != 1 {
+		t.Fatalf("credential %+v, %d rows", got, f.committed)
 	}
-	if err := export("authorization", "Bearer good"); status.Code(err) != codes.InvalidArgument {
+	if err := grpcExport(client, "authorization", "Bearer good"); status.Code(err) != codes.InvalidArgument {
 		t.Fatalf("no project: %v", err)
 	}
 	f.failNext = []error{errors.New("lost response")}
-	err = export("authorization", "Bearer good", endpoint.ProjectHeader, "proj_a")
+	err := grpcExport(client, "authorization", "Bearer good", endpoint.ProjectHeader, "proj_a")
 	if status.Code(err) != codes.Unavailable || !strings.Contains(err.Error(), "retry") {
 		t.Fatalf("retryable: %v", err)
 	}
-	if err := export("authorization", "Bearer bad", endpoint.ProjectHeader, "proj_a"); status.Code(err) != codes.PermissionDenied {
+	if err := grpcExport(client, "authorization", "Bearer bad", endpoint.ProjectHeader, "proj_a"); status.Code(err) != codes.PermissionDenied {
 		t.Fatalf("denied: %v", err)
+	}
+}
+
+func TestBusyGRPCEndpointAsksForRetry(t *testing.T) {
+	f := newFake("good")
+	f.block = make(chan struct{})
+	client := grpcLogsClient(t, newServer(f, endpoint.Limits{MaxConcurrent: 1}))
+	md := []string{"authorization", "Bearer good", endpoint.ProjectHeader, "proj_a"}
+	done := make(chan error)
+	go func() { done <- grpcExport(client, md...) }()
+	time.Sleep(50 * time.Millisecond)
+	if err := grpcExport(client, md...); status.Code(err) != codes.Unavailable {
+		t.Fatalf("over the limit: %v", err)
+	}
+	close(f.block)
+	if err := <-done; err != nil {
+		t.Fatal(err)
 	}
 }
