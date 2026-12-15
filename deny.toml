@@ -22,7 +22,7 @@ allow = [
 ]
 
 [licenses.private]
-# The application's license is a release decision; it is not selected by this scaffold.
+# The build also includes unpublished crates from the pinned Spiral source.
 ignore = true
 
 [bans]

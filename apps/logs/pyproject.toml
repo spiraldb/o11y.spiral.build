@@ -2,6 +2,7 @@
 name = "spiral-o11y-logs"
 version = "0.0.0"
 description = "Logs app: OTLP writer, Loki-compatible query service and live tail on Spiral."
+license = "Apache-2.0"
 requires-python = ">=3.12"
 dependencies = [
     "otel-schema",
