@@ -26,7 +26,7 @@ serde_json.workspace = true
 tokio = { workspace = true, features = ["rt", "sync", "time"] }
 vortex-array = { git = "https://github.com/vortex-data/vortex.git", rev = "9a724cac6d3d57f543846a739d51baf595ba6b6b" }
 vortex-expr = { git = "https://github.com/vortex-data/vortex.git", rev = "9a724cac6d3d57f543846a739d51baf595ba6b6b" }
-vortex-functions = { git = "https://github.com/vortex-data/vortex.git", rev = "9a724cac6d3d57f543846a739d51baf595ba6b6b" }
+vortex-functions = { git = "https://github.com/vortex-data/vortex.git", rev = "a3027ff649869ce29007231137d755d3df1588b1" }
 vortex-temporal = { git = "https://github.com/vortex-data/vortex.git", rev = "9a724cac6d3d57f543846a739d51baf595ba6b6b" }
 
 [dev-dependencies]
