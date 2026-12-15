@@ -119,7 +119,8 @@ impl ControlPlane {
         };
         match response.outcome {
             None => choice.studio_url = response.interaction.map(|link| link.studio_url),
-            Some(ActionOutcome::Rejected(_)) => choice.rejected = true,
+            // A failed Project step ends the choice as a decline does: the user chooses again.
+            Some(ActionOutcome::Rejected(_) | ActionOutcome::Failed(_)) => choice.rejected = true,
             Some(ActionOutcome::Completed(completed)) => {
                 if completed.outputs.len() != 1 {
                     return Err(unavailable());
@@ -140,7 +141,10 @@ impl ControlPlane {
                     .map_err(super::sdk_error)?;
                 choice.project_id = Some(project_id.clone());
             }
-            Some(_) => return Err(unavailable()),
+            Some(ActionOutcome::Unknown { tag, .. }) => {
+                tracing::warn!(request_id = %response.id, tag, "unknown Action outcome");
+                return Err(unavailable());
+            }
         }
         Ok(choice)
     }

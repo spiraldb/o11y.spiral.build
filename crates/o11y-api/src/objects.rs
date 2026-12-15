@@ -5285,7 +5285,8 @@ impl<'de> DeserializeStrict<'de> for SinkProducer {
 }
 
 /// A user-scoped Studio Action for a new sink. Only an approved choice with current delegated
-/// access returns a Project ID.
+/// access returns a Project ID. rejected means the request was declined, expired or its Project
+/// step failed.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SinkProjectChoice {
     /// Contract field projectId.

@@ -112,7 +112,7 @@ types:
       request: IngestRequest
       studioUrl: optional<string>
   SinkProjectChoice:
-    docs: A user-scoped Studio Action for a new sink. Only an approved choice with current delegated access returns a Project ID.
+    docs: A user-scoped Studio Action for a new sink. Only an approved choice with current delegated access returns a Project ID. rejected means the request was declined, expired or its Project step failed.
     fields:
       requestId: uuid
       studioUrl: optional<string>
