@@ -149,6 +149,7 @@ fn native_projection_and_official_span_roundtrip_preserve_events_links_and_dupli
     )
     .unwrap();
     assert_eq!(batch.schema(), traces_schema());
+    assert!(batch.column_by_name("timestamp").unwrap().is_null(0));
     assert_eq!(batch.num_rows(), 2);
     assert_eq!(
         batch

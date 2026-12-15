@@ -90,12 +90,16 @@ cannot replace the new account's state. Cancellation does not undo an already ad
 server mutation. A sink creation retry retains its generated UUID while its request
 fields remain unchanged.
 
-The workspace supports logs sinks, opt-in traces and metrics, name/producer/state edits and bounded
+The workspace supports logs sinks, opt-in metrics, existing trace destinations, name/producer/state edits and bounded
 committed log/span search and a metrics explorer. The expandable [metric alert panel](../../docs/alert-rules.md) adds rule editing,
 explicit draft/saved previews and separately loaded durable evaluation status. Firing condition
 and evaluation health are distinct; notification delivery is not available yet.
 The [metrics UI guide](../../docs/metrics-ui.md) describes the explorer. Create the first sink from the initial form.
-For additional sinks, open **Manage** and select **New sink**.
+Choose a name and an approved Project. With a single Project the app preselects it.
+Under **Collector**, optionally approve scheduled ingest in Studio, allow the Workload,
+copy the configuration or coding agent prompt, then select **Verify data** to check
+for recent records. Enable metrics under **General** and refresh the configuration
+after adding a signal. For additional sinks, open the sink menu and select **New sink**.
 
 The workspace uses browser routes under `/explore/{sink_id}/` for `logs`, `traces`,
 `metrics`, and `manage`. These links restore the sink and view on refresh and work
@@ -107,7 +111,8 @@ The generated **Collector setup** configuration targets OpenTelemetry Collector 
 key in PEM format. Mount that key read-only at `/etc/otelcol/collector.pem` and set
 `SPIRAL_WORKLOAD_KEY_ID` to the registered key ID. If the configuration references
 `SPIRAL_WORKLOAD_ID`, set it to the allowed Workload to use. The assertion's audience is
-Spiral's token endpoint, and the grant's `resource` is the canonical application origin.
+Spiral's token endpoint, and the grant's `resource` is the configured Application audience
+(Spiral's assigned app URL or the legacy application origin).
 The exporter endpoint still names the sink, whose current Workload grant authorizes intake. The
 [credential guide](../../docs/collector-credentials.md) covers key registration and renewal.
 
@@ -118,14 +123,15 @@ persistent-queue or fleet deployment configuration.
 Keep an existing qualified queue/retry policy for outage and restart tolerance; see the
 [Collector persistent-queue reference](../../deploy/local/collector-qualification.md).
 
-Log searches default to the last hour and use inclusive start/exclusive end event time.
+Log searches default to the last hour and apply an inclusive start and exclusive end
+to the stored [log timestamp](../../docs/storage-adapter.md#bounded-delegated-log-search).
 Service and body filters are literal and case sensitive. Rows are newest first from
 one committed Table version; they are not a live tail.
 The client reports row/response-byte truncation and preserves nanosecond timestamp
 fractions with integer arithmetic. Only string bodies appear in this first table view.
 No sample production data or successful empty fallback is supplied when a service fails.
 
-Enable traces to provision the spans Table in the sink's existing Project. Trace search
+The Traces view appears on sinks with an existing spans Table. Trace search
 uses a span-start-time window and optional exact service name; lookup uses one nonzero
 32-character hexadecimal trace ID. Log record details link to that trace when enabled.
 Span rows show exact timing, duration, status and whether each parent appears in the

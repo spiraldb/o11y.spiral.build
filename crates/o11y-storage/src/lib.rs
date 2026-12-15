@@ -42,8 +42,8 @@ use log_write::log_writes_size;
 pub use log_write::{LogWrite, LogWriteSize, MAX_LOG_WRITES, WriteSize, log_write_size};
 use projection::project_log_writes;
 pub use projection::{
-    LOG_TIMESTAMP_COLUMN, log_timestamp, log_timestamp_field, log_timestamp_type, logs_schema,
-    project_logs,
+    LOG_TIMESTAMP_COLUMN, TIMESTAMP_COLUMN, log_timestamp, log_timestamp_field, logs_schema,
+    project_logs, timestamp_type as log_timestamp_type,
 };
 pub use query::*;
 pub use traces::SpiralTracesWriter;
@@ -61,7 +61,10 @@ use o11y_model::{
 };
 use o11y_telemetry::Logs;
 use spiral::api::scandal::objects::ScandalError;
-use spiral::{BranchHead, Error as SdkError, Project, PublishError, SchemaChange, Table};
+use spiral::{
+    BranchHead, Error as SdkError, PartitionColumn, Project, PublishError, SchemaChange,
+    SortColumn, Table,
+};
 use spiral_contract::call::CallError;
 
 /// Opaque failures safe for an intake adapter to map without logging upstream payloads.
@@ -75,6 +78,54 @@ pub enum StorageError {
     Unavailable,
     #[error("publication outcome unknown; retry may duplicate telemetry")]
     Ambiguous,
+}
+
+/// The initial schema and physical layout shared by sink creation and fold qualification.
+pub struct SignalLayout {
+    pub suffix: &'static str,
+    pub schema: SchemaRef,
+    pub changes: [SchemaChange; 2],
+}
+
+impl SignalLayout {
+    /// Each fragment belongs to one UTC day or the null partition.
+    pub fn new(signal: &Signal) -> Result<Self, StorageError> {
+        let (suffix, schema, keys): (_, _, &[&str]) = match signal {
+            Signal::Logs => ("logs", logs_schema(), &[TIMESTAMP_COLUMN]),
+            Signal::Metrics => (
+                "points",
+                metrics_schema(),
+                &["metric_name", "series_key", TIMESTAMP_COLUMN],
+            ),
+            Signal::Traces => ("spans", traces_schema(), &["trace_id", TIMESTAMP_COLUMN]),
+            _ => return Err(StorageError::Invalid),
+        };
+        Ok(Self {
+            suffix,
+            schema,
+            changes: [
+                SchemaChange::SetPartitioning {
+                    partitioning: vec![PartitionColumn::day(TIMESTAMP_COLUMN)],
+                },
+                SchemaChange::SetOrdering {
+                    ordering: keys.iter().copied().map(SortColumn::ascending).collect(),
+                },
+            ],
+        })
+    }
+
+    /// Apply the layout to an empty Table before the caller publishes it to Catalog.
+    #[expect(
+        clippy::result_large_err,
+        reason = "preserve the SDK error for the caller's delegated status mapping"
+    )]
+    pub async fn write_empty(self, project: &Project) -> Result<Table, SdkError> {
+        project
+            .write_table(RecordBatch::new_empty(self.schema))
+            .await?
+            .alter_schema(self.changes)
+            .await
+    }
 }
 
 /// How long a resolved ingest Table and its schema serve writes before they are resolved again,

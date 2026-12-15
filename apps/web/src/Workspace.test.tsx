@@ -184,7 +184,7 @@ describe("sink and logs workspace", () => {
     fireEvent.change(screen.getByLabelText("Body contains"), {
       target: { value: "draft filter" },
     });
-    await openSinkView("Traces");
+    await openSinkView("Metrics");
     await openSinkView("Logs");
     expect((screen.getByLabelText("Body contains") as HTMLInputElement).value)
       .toBe("draft filter");
@@ -373,17 +373,8 @@ describe("sink and logs workspace", () => {
 
     projects.resolve(await platformResponse("https://api.example/projects/list"));
     await waitFor(() => expect(projectField().disabled).toBe(false));
-    expect(create.disabled).toBe(true);
-    fireEvent.keyDown(projectField(), { key: "ArrowDown" });
-    const option = await screen.findByRole("option", {
-      name: /Production.*project_one/,
-    });
-    fireEvent.click(option);
     expect(create.disabled).toBe(false);
     expect(projectRequests).toBe(1);
-    fireEvent.change(screen.getByLabelText("Producer Workload ID"), {
-      target: { value: "work_one, work_two" },
-    });
     fireEvent.click(screen.getByRole("button", { name: "Create sink" }));
     await screen.findByText("Could not create sink");
     fireEvent.click(screen.getByRole("button", { name: "Create sink" }));
@@ -397,7 +388,7 @@ describe("sink and logs workspace", () => {
     expect(requests[0].body).toEqual({
       name: "Production",
       projectId: "project_one",
-      allowedProducerIds: ["work_one", "work_two"],
+      allowedProducerIds: [],
     });
   });
 });

@@ -48,11 +48,11 @@ it("proposes the Tables without a fold and opens Studio to approve them", async 
     return platformResponse(input);
   });
   show(f.runtime);
-  await openSettingsSection("General");
+  await openSettingsSection("Collector");
   const tables = await screen.findByRole("list", { name: "Ingest setup by Table" });
   const [logs, points] = within(tables).getAllByRole("listitem");
-  expect(within(logs!).getByText("Set up")).toBeTruthy();
-  expect(within(points!).getByText("Not set up")).toBeTruthy();
+  expect(within(logs!).getByText("Scheduled")).toBeTruthy();
+  expect(within(points!).getByText("Direct")).toBeTruthy();
   expect(screen.getByText(/last request was not approved/)).toBeTruthy();
   const assign = vi.fn();
   vi.spyOn(window, "location", "get").mockReturnValue({ ...window.location, assign });
@@ -74,7 +74,7 @@ it("returns from Studio to the sink named by the request's state", async () => {
   });
   show(f.runtime);
   await screen.findByRole("list", { name: "Ingest setup by Table" });
-  expect(window.location.pathname).toBe(`/explore/${sink.id}/manage`);
+  expect(window.location.pathname).toBe(`/explore/${sink.id}/manage/collector`);
   expect(
     f.request.mock.calls.some(
       ([input]) => new URL(String(input)).pathname === `/api/sinks/${sink.id}/ingest`,

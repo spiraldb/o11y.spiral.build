@@ -98,7 +98,7 @@ it("collapses the sidebar with [ except while typing, and remembers it", async (
   expect(mode()).toBe("rail");
   expect(localStorage.getItem("o11y.sidebar")).toBe("rail");
   // Collapsed rows keep their names for assistive technology.
-  expect(screen.getByRole("link", { name: "Traces" })).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Metrics" })).toBeTruthy();
   unmount();
 
   const again = showConsole();

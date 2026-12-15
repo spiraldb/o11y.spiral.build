@@ -1,6 +1,5 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Link } from "react-router";
 import type { Objects } from "@o11y/api";
 import { Button, Callout, Status } from "@spiraldb/react/controls";
 import { useSpiralQueryScope } from "@spiraldb/react/spiral";
@@ -13,11 +12,11 @@ type Sink = Objects.O11ySink;
 type SinkIngest = Objects.O11ySinkIngest;
 
 /** The sink's signal Tables, in display order. */
-export function sinkTables(sink: Sink): { signal: string; tableId: string }[] {
+function sinkTables(sink: Sink) {
   return [
-    { signal: "Logs", tableId: sink.logsTableId },
-    ...(sink.traces ? [{ signal: "Traces", tableId: sink.traces.tableId }] : []),
-    ...(sink.metrics ? [{ signal: "Metrics", tableId: sink.metrics.tableId }] : []),
+    { signal: "Logs", tableId: sink.logsTableId, path: sink.logsBinding.path },
+    ...(sink.traces ? [{ signal: "Traces", tableId: sink.traces.tableId, path: sink.traces.binding.path }] : []),
+    ...(sink.metrics ? [{ signal: "Metrics", tableId: sink.metrics.tableId, path: sink.metrics.binding.path }] : []),
   ];
 }
 
@@ -67,6 +66,8 @@ export function IngestSetup({
   const cache = useQueryClient();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
+  const pending = useRef<AbortController | undefined>(undefined);
+  useEffect(() => () => pending.current?.abort(), [sink.id]);
   if (ingest.isPending) return <p role="status">Checking ingest setup…</p>;
   if (ingest.isError)
     return (
@@ -79,22 +80,29 @@ export function IngestSetup({
   const request = ingest.data.latestRequest;
   const isPending = request?.status === "pending";
   const propose = async () => {
+    if (pending.current) return;
+    const controller = new AbortController();
+    pending.current = controller;
+    const { signal } = controller;
     setBusy(true);
     setError(undefined);
     try {
       const proposal = await scope.run(
-        () => runtime.api.proposeSinkIngest(sink.id),
-        new AbortController().signal,
+        () => runtime.api.proposeSinkIngest(sink.id, { signal }),
+        signal,
       );
+      if (signal.aborted) return;
       if (proposal.studioUrl) {
         window.location.assign(proposal.studioUrl);
         return;
       }
       await cache.invalidateQueries({ queryKey: [...scope.key, "o11y", "sink-ingest", sink.id] });
     } catch (caught) {
-      setError(proposalMessage(caught));
+      if (!signal.aborted) setError(proposalMessage(caught));
+    } finally {
+      pending.current = undefined;
+      setBusy(false);
     }
-    setBusy(false);
   };
   return (
     <div className="ingest-setup">
@@ -105,15 +113,16 @@ export function IngestSetup({
             <li key={table.tableId} className="settings-list-item">
               <div className="settings-list-main">
                 <strong>{table.signal}</strong>
+                <span><code>{table.path}</code></span>
                 <span>
                   {isFolded
-                    ? "Written as ingest segments; a fold every minute appends them to main."
-                    : "Not set up. Each request commits its rows directly."}
+                    ? "Spiral schedules publication to main every minute."
+                    : "Each request commits directly to main."}
                 </span>
               </div>
               <div className="settings-list-action">
-                <Status tone={isFolded ? "ok" : "warn"}>
-                  {isFolded ? "Set up" : "Not set up"}
+                <Status tone="ok">
+                  {isFolded ? "Scheduled" : "Direct"}
                 </Status>
               </div>
             </li>
@@ -142,31 +151,5 @@ export function IngestSetup({
         </Callout>
       ) : null}
     </div>
-  );
-}
-
-/** A prompt shown above Collector setup while any of the sink's Tables lacks a fold. */
-export function IngestSetupPrompt({
-  sink,
-  runtime,
-  generalPath,
-}: {
-  sink: Sink;
-  runtime: BrowserRuntime;
-  generalPath: string;
-}) {
-  const ingest = useSinkIngest(sink, runtime);
-  if (!ingest.isSuccess || !unfoldedTables(sink, ingest.data).length) return null;
-  return (
-    <Callout tone="info" title="Set up ingest">
-      <p>
-        Approve this sink's fold and maintenance Automations in Studio so its Tables take
-        telemetry as ingest segments and stay compact. Use Set up ingest under{" "}
-        <Link className="sp-link" to={generalPath}>
-          General
-        </Link>
-        .
-      </p>
-    </Callout>
   );
 }

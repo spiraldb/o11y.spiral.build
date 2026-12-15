@@ -15,7 +15,7 @@ import type { BrowserRuntime } from "./auth.ts";
 import { errorMessage } from "./errors.ts";
 import { useScopedQuery } from "./queries.ts";
 import { AlertsExplorer } from "./alerts.tsx";
-import { IngestSetup, IngestSetupPrompt } from "./ingest-setup.tsx";
+import { IngestSetup } from "./ingest-setup.tsx";
 import { LogResourceColumns } from "./log-resource-columns.tsx";
 import { sinkPath, type SettingsSection as SettingsPageId } from "./routes.ts";
 import { producerIds, sinkName, useSave } from "./sink-save.ts";
@@ -115,6 +115,13 @@ const SECTIONS: {
   },
 ];
 
+export function IntakeStatus({ sink }: { sink: Sink }) {
+  if (sink.lifecycle !== "active")
+    return <Status tone="warn">{sink.lifecycle === "suspended" ? "Intake suspended" : sink.lifecycle}</Status>;
+  if (!sink.allowedProducerIds.length) return <Status tone="warn">No Workload allowed</Status>;
+  return <Status tone="ok">Intake active</Status>;
+}
+
 /**
  * A sink's Settings: a section list beside one sub-page, each with its own address, as in
  * Studio's settings. General holds the sink's destinations, producers and intake state.
@@ -123,7 +130,6 @@ export function SinkSettings({
   sink,
   runtime,
   section,
-  notEnabled,
   installationAccess,
   onSaved,
   onReload,
@@ -131,7 +137,6 @@ export function SinkSettings({
   sink: Sink;
   runtime: BrowserRuntime;
   section: SettingsPageId;
-  notEnabled?: Signal[];
   installationAccess?: ReactNode;
   onSaved: (sink: Sink) => void;
   onReload: () => void;
@@ -144,13 +149,7 @@ export function SinkSettings({
       <nav className="settings-nav" aria-label="Settings sections">
         <div className="settings-nav-sink">
           <strong>{sink.name}</strong>
-          <Status tone={sink.lifecycle === "active" ? "ok" : "warn"}>
-            {sink.lifecycle === "active"
-              ? "Accepting data"
-              : sink.lifecycle === "suspended"
-                ? "Intake suspended"
-                : sink.lifecycle}
-          </Status>
+          <IntakeStatus sink={sink} />
         </div>
         {SECTIONS.map((item) => (
           <Link
@@ -167,16 +166,6 @@ export function SinkSettings({
           <h2>{current.title}</h2>
           <p>{current.description}</p>
         </header>
-        {notEnabled?.length ? (
-          <Callout tone="error" title="Some signals were not enabled">
-            The sink was created, but {notEnabled.join(" and ")} could not be
-            enabled. Enable {notEnabled.length === 1 ? "it" : "them"} under{" "}
-            <Link className="sp-link" to={sinkPath(sink.id, "Manage")}>
-              General
-            </Link>
-            .
-          </Callout>
-        ) : null}
         {current.id === "general" ? (
           <>
             <Destinations
@@ -189,7 +178,7 @@ export function SinkSettings({
             <SettingsSection
               id="ingest"
               title="Ingest"
-              description="Approve each Table's fold and maintenance Automations in Studio. Spiral runs them: a fold every minute appends accepted telemetry to main, and maintenance keeps the Table compact."
+              description="Review publication and compaction schedules for these Tables in Studio."
             >
               <IngestSetup sink={sink} runtime={runtime} editable={editable} />
             </SettingsSection>
@@ -205,20 +194,13 @@ export function SinkSettings({
             {installationAccess}
           </>
         ) : current.id === "collector" ? (
-          <>
-            <IngestSetupPrompt
-              sink={sink}
-              runtime={runtime}
-              generalPath={sinkPath(sink.id, "Manage")}
-            />
-            <CollectorSetup
-              sink={sink}
-              runtime={runtime}
-              origin={runtime.config.o11yOrigin}
-              authUrl={runtime.config.authUrl}
-              appAudience={runtime.config.appAudience}
-            />
-          </>
+          <CollectorSetup
+            sink={sink}
+            runtime={runtime}
+            editable={editable}
+            onSaved={onSaved}
+            onReload={onReload}
+          />
         ) : current.id === "columns" ? (
           <LogResourceColumns
             sink={sink}
@@ -246,7 +228,6 @@ function Destinations({
   onSaved: (sink: Sink) => void;
   onReload: () => void;
 }) {
-  const traces = useSave();
   const metrics = useSave();
   const binding = sink.logsBinding;
   const row = (
@@ -274,33 +255,20 @@ function Destinations({
       </div>
     </li>
   );
-  const enable = (
-    signal: "Traces" | "Metrics",
-    save: ReturnType<typeof useSave>,
-  ) =>
-    editable ? (
-      <Button
-        size="sm"
-        loading={save.busy}
-        onClick={() =>
-          void save.run(
-            (abort) =>
-              (signal === "Traces"
-                ? runtime.api.enableTraces
-                : runtime.api.enableMetrics
-              ).call(
-                runtime.api,
-                sink.id,
-                { expectedRevision: sink.revision },
-                { signal: abort },
-              ),
-            onSaved,
-          )
-        }
-      >
-        Enable {signal.toLowerCase()}
-      </Button>
-    ) : undefined;
+  const enableMetrics = editable && !sink.metrics ? (
+    <Button
+      size="sm"
+      loading={metrics.busy}
+      onClick={() =>
+        void metrics.run(
+          (signal) => runtime.api.enableMetrics(sink.id, { expectedRevision: sink.revision }, { signal }),
+          onSaved,
+        )
+      }
+    >
+      Enable metrics
+    </Button>
+  ) : undefined;
   return (
     <SettingsSection
       id="destinations"
@@ -309,33 +277,18 @@ function Destinations({
     >
       <ul className="settings-list" aria-label="Signal destinations">
         {row("Logs", binding.path, "Always enabled")}
-        {row(
-          "Traces",
-          sink.traces?.binding.path,
-          sink.traces
-            ? "Spans, linked to logs by trace ID"
-            : editable
-              ? "Not enabled. Adds a stable spans Table in this Project."
-              : "Not enabled",
-          sink.traces ? undefined : enable("Traces", traces),
-        )}
+        {sink.traces ? row("Traces", sink.traces.binding.path, "Linked to logs by trace ID") : null}
         {row(
           "Metrics",
           sink.metrics?.binding.path,
           sink.metrics
-            ? "Raw points, queried with PromQL"
+            ? "Available in Metrics"
             : editable
               ? "Not enabled. Adds a stable raw-points Table in this Project."
               : "Not enabled",
-          sink.metrics ? undefined : enable("Metrics", metrics),
+          enableMetrics,
         )}
       </ul>
-      {traces.error ? (
-        <Callout tone="error" title="Could not enable traces">
-          <p>{traces.error}</p>
-          <Button onClick={onReload}>Reload sink</Button>
-        </Callout>
-      ) : null}
       {metrics.error ? (
         <Callout tone="error" title="Could not enable metrics">
           <p>{metrics.error}</p>
@@ -498,22 +451,97 @@ ${
   }`;
 }
 
-type ConfigTab = "yaml" | "docker" | "kubernetes";
+const setupSteps = [
+  ["create", "Create sink"],
+  ["connect", "Connect Collector"],
+  ["verify", "Verify data"],
+] as const;
 
-function CollectorSetup({
-  sink,
-  runtime,
-  origin,
-  authUrl,
-  appAudience,
-}: {
+export function SetupProgress({ step }: { step: (typeof setupSteps)[number][0] }) {
+  return (
+    <ol className="setup-progress" aria-label="Setup steps">
+      {setupSteps.map(([key, label], index) => (
+        <li key={key} aria-current={key === step ? "step" : undefined}>
+          <span aria-hidden="true">{index + 1}</span>
+          {label}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+type SetupProps = {
   sink: Sink;
   runtime: BrowserRuntime;
-  origin: string;
-  authUrl: string;
-  appAudience: string;
-}) {
+  editable: boolean;
+  onSaved: (sink: Sink) => void;
+  onReload: () => void;
+};
+
+function AllowCollector({ sink, runtime, editable, onSaved, onReload }: SetupProps) {
+  const [workload, setWorkload] = useState("");
+  const [validation, setValidation] = useState<string>();
+  const save = useSave();
+  if (!editable) return <p>Intake settings are read-only.</p>;
+  return (
+    <form
+      className="settings-form"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!workload.trim() || save.busy) return;
+        try {
+          const allowedProducerIds = producerIds(workload);
+          if (allowedProducerIds.length !== 1) throw new Error("Enter one Workload ID.");
+          setValidation(undefined);
+          void save.run(
+            (signal) => runtime.api.updateSink(sink.id, {
+              name: sink.name,
+              lifecycle: sink.lifecycle,
+              expectedRevision: sink.revision,
+              allowedProducerIds,
+            }, { signal }),
+            onSaved,
+          );
+        } catch (error) {
+          setValidation(error instanceof Error ? error.message : "Check the Workload ID.");
+        }
+      }}
+    >
+      <Field label="Collector Workload ID" hint="Create a dedicated Workload in Spiral and paste its ID here.">
+        <TextField mono value={workload} placeholder="work_…" required
+          onChange={(event) => setWorkload(event.target.value)} />
+      </Field>
+      {validation || save.error ? (
+        <Callout tone="error" title="Could not allow Collector">
+          {validation ?? save.error}
+          {save.error ? <Button type="button" onClick={onReload}>Reload sink</Button> : null}
+        </Callout>
+      ) : null}
+      <div>
+        <Button type="submit" disabled={!workload.trim()} loading={save.busy}>Allow Collector</Button>
+      </div>
+    </form>
+  );
+}
+
+type ConfigTab = "yaml" | "docker" | "kubernetes" | "agent";
+
+function CollectorSetup(props: SetupProps) {
+  const { sink, runtime, editable } = props;
+  const { o11yOrigin: origin, authUrl, appAudience } = runtime.config;
   const [tab, setTab] = useState<ConfigTab>("yaml");
+  const [verify, setVerify] = useState(false);
+  if (verify) {
+    return (
+      <>
+        <SetupProgress step="verify" />
+        <SettingsSection title="Check for recent telemetry" description="Publication can take a minute or more with scheduled ingest.">
+          <DataArrival sink={sink} runtime={runtime} />
+          <div><Button variant="ghost" onClick={() => setVerify(false)}>Back to connection</Button></div>
+        </SettingsSection>
+      </>
+    );
+  }
   if (!origin.startsWith("https://")) {
     return (
       <div className="collector-setup">
@@ -554,18 +582,27 @@ kubectl create configmap spiral-collector-config \\
 # Run ${COLLECTOR_IMAGE} with the ConfigMap at
 # /etc/otelcol-contrib/config.yaml, collector.pem from the Secret mounted
 # read-only at /etc/otelcol/collector.pem, and the Secret's literals as env.`;
-  const shown = tab === "yaml" ? config : tab === "docker" ? docker : kubernetes;
+  const prompt = `Instrument this application with the standard OpenTelemetry SDK for ${signals.join(", ")}.
+Send OTLP/HTTP to a local Collector at http://127.0.0.1:4318. Preserve existing exporters.
+Use the following OpenTelemetry Collector Contrib 0.165.0 configuration for local testing.
+Keep the Workload private key outside the repository. Ask me to mount it and set the required
+environment variables myself. Never print, copy or commit credentials. Show me how to send
+a recognizable test record and check the Collector output.
+
+${config}`;
+  const shown = { yaml: config, docker, kubernetes, agent: prompt }[tab];
   return (
     <div className="collector-setup">
-      <p className="collector-lede">
-        Your Collector signs in as a Spiral Workload with a private key. It can
-        send to this sink and cannot read any data. You create the Workload and
-        its key in Spiral; this app never sees the key. Your apps keep sending
-        OTLP to the Collector as they do today.
-      </p>
+      <SetupProgress step="connect" />
+      <SettingsSection
+        title="How your data reaches main"
+        description="For higher volumes, you can schedule publication every minute and periodic compaction in Studio. Direct writes continue until approval."
+      >
+        <IngestSetup sink={sink} runtime={runtime} editable={editable} />
+      </SettingsSection>
       <ol className="setup-steps">
         <li>
-          <h4>Allow your Collector's Workload</h4>
+          <h4>Connect a Spiral Workload</h4>
           {sink.allowedProducerIds.length ? (
             <p>
               Allowed producer{" "}
@@ -583,14 +620,7 @@ kubectl create configmap spiral-collector-config \\
               .
             </p>
           ) : (
-            <p>
-              No producer is allowed yet. Add the Workload ID that runs your
-              Collector under{" "}
-              <Link className="sp-link" to={sinkPath(sink.id, "Manage")}>
-                General
-              </Link>
-              .
-            </p>
+            <AllowCollector {...props} />
           )}
         </li>
         <li>
@@ -617,8 +647,8 @@ kubectl create configmap spiral-collector-config \\
         <li>
           <h4>Configure the Collector</h4>
           <p>
-            Use OpenTelemetry Collector Contrib 0.165.0. The values for this
-            sink are already filled in.
+            Save the YAML as <code>collector.yaml</code> for OpenTelemetry
+            Collector Contrib 0.165.0.
           </p>
           <dl className="setup-facts">
             <dt>Endpoint</dt>
@@ -649,9 +679,10 @@ kubectl create configmap spiral-collector-config \\
             value={tab}
             onValueChange={setTab}
             options={[
-              { value: "yaml", label: "collector.yaml" },
+              { value: "agent", label: "Coding agent" },
+              { value: "yaml", label: "YAML" },
               { value: "docker", label: "Docker" },
-              { value: "kubernetes", label: "Kubernetes" },
+              { value: "kubernetes", label: "K8s" },
             ]}
           />
           <pre className="setup-code collector-config" tabIndex={0}>
@@ -661,21 +692,23 @@ kubectl create configmap spiral-collector-config \\
             key={tab}
             text={shown}
             label={
-              tab === "yaml"
-                ? "Copy Collector configuration"
-                : tab === "docker"
-                  ? "Copy Docker command"
-                  : "Copy Kubernetes commands"
+              tab === "agent"
+                ? "Copy setup prompt"
+                : tab === "yaml"
+                  ? "Copy Collector configuration"
+                  : tab === "docker"
+                    ? "Copy Docker command"
+                    : "Copy Kubernetes commands"
             }
             copied={tab === "yaml" ? "Configuration copied." : "Copied."}
           />
           <p className="hint">
-            Delivery is at least once: after a timeout the Collector may resend,
-            so a record can appear twice. Keep your existing qualified retry and
-            persistent-queue policy; see the{" "}
+            This quickstart disables the sending queue. For production, configure a
+            bounded persistent queue and retries. A timeout can result in duplicate
+            records. See the{" "}
             <a
               className="sp-link"
-              href="https://github.com/spiraldb/o11y.spiral.build/blob/feat/installed-observability/deploy/local/collector-qualification.md"
+              href="https://github.com/spiraldb/o11y.spiral.build/blob/develop/deploy/local/collector-qualification.md"
               target="_blank"
               rel="noopener noreferrer"
             >
@@ -684,7 +717,7 @@ kubectl create configmap spiral-collector-config \\
             and the{" "}
             <a
               className="sp-link"
-              href="https://github.com/spiraldb/o11y.spiral.build/blob/feat/installed-observability/docs/collector-credentials.md"
+              href="https://github.com/spiraldb/o11y.spiral.build/blob/develop/docs/collector-credentials.md"
               target="_blank"
               rel="noopener noreferrer"
             >
@@ -693,11 +726,8 @@ kubectl create configmap spiral-collector-config \\
             .
           </p>
         </li>
-        <li>
-          <h4>Check that data arrives</h4>
-          <DataArrival sink={sink} runtime={runtime} />
-        </li>
       </ol>
+      <Button variant="primary" onClick={() => setVerify(true)}>Verify data</Button>
     </div>
   );
 }
@@ -716,11 +746,11 @@ function lookback() {
 
 /** Explicit, bounded polling: each enabled signal is checked until data appears or ten minutes pass. */
 function DataArrival({ sink, runtime }: { sink: Sink; runtime: BrowserRuntime }) {
-  const [started, setStarted] = useState<number>();
+  const [started, setStarted] = useState(Date.now);
   return (
     <div className="data-arrival">
       <p>
-        Start the Collector and send some traffic, then check. Each signal is
+        Send some traffic through your Collector. Each signal is
         checked every few seconds for records with a time in the last 15
         minutes, for up to 10 minutes.
       </p>
@@ -769,7 +799,7 @@ function DataArrival({ sink, runtime }: { sink: Sink; runtime: BrowserRuntime })
         ) : null}
       </ul>
       <Button size="sm" onClick={() => setStarted(Date.now())}>
-        {started === undefined ? "Check for data" : "Check again"}
+        Check again
       </Button>
     </div>
   );
@@ -784,15 +814,15 @@ function ArrivalRow({
 }: {
   signal: Signal;
   sink: Sink;
-  started: number | undefined;
+  started: number;
   hint?: string;
   check: (signal: AbortSignal) => Promise<boolean>;
 }) {
-  const expired = started !== undefined && Date.now() - started > CHECK_FOR_MS;
+  const expired = Date.now() - started > CHECK_FOR_MS;
   const result = useScopedQuery(
     ["arrival", sink.id, signal, started],
     check,
-    started !== undefined,
+    true,
     {
       retry: false,
       refetchOnWindowFocus: false,
@@ -800,7 +830,7 @@ function ArrivalRow({
       gcTime: 0,
     },
     (found) =>
-      found || started === undefined || Date.now() - started > CHECK_FOR_MS
+      found || Date.now() - started > CHECK_FOR_MS
         ? false
         : CHECK_EVERY_MS,
   );
@@ -814,15 +844,13 @@ function ArrivalRow({
       </span>
       <strong>{signal}</strong>
       <span className="arrival-status">
-        {started === undefined
-          ? "Not checked yet"
-          : found
-            ? "Data is arriving"
-            : result.isError
-              ? `Could not check: ${errorMessage(result.error)}`
-              : expired
-                ? "No data after 10 minutes. Check the Collector logs, the Workload key ID, and that this sink allows the Workload."
-                : `Waiting for the first record…${hint ? ` ${hint}` : ""}`}
+        {found
+          ? "Recent data found"
+          : result.isError
+            ? `Could not check: ${errorMessage(result.error)}`
+            : expired
+              ? "No data after 10 minutes. Check the Collector logs, the Workload key ID, and that this sink allows the Workload."
+              : `Waiting for the first record…${hint ? ` ${hint}` : ""}`}
       </span>
       {found ? (
         <Link className="sp-link" to={sinkPath(sink.id, signal)}>

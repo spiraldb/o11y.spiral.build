@@ -177,6 +177,24 @@ it("opens as the default view and waits for a metric before querying", async () 
   );
 });
 
+it("preloads names on navigation intent and shares the in-flight request", async () => {
+  const pending = deferred<Response>();
+  const f = fixture(signedIn, async (input) => isNames(input) ? pending.promise : base(input));
+  show(f.runtime);
+  const link = await screen.findByRole("link", { name: "Metrics" });
+  expect(bodies(f.request.mock.calls, isNames)).toHaveLength(0);
+  fireEvent.focus(link);
+  fireEvent.pointerEnter(link);
+  await waitFor(() => expect(bodies(f.request.mock.calls, isNames)).toHaveLength(1));
+  fireEvent.click(link);
+  await screen.findByText("Choose a metric to graph");
+  await act(async () => pending.resolve(Response.json(namesResponse)));
+  fireEvent.click(screen.getByRole("button", { name: "Show metrics" }));
+  await screen.findByRole("option", { name: /process\.cpu\.time/ });
+  expect(bodies(f.request.mock.calls, isNames)).toHaveLength(1);
+  expect(bodies(f.request.mock.calls, isSeries)).toHaveLength(0);
+});
+
 it("loads metric names and tags in the background so pickers open populated", async () => {
   openShared("metric=http.server.request.duration");
   const f = fixture(signedIn, async (input) => base(input));
@@ -215,16 +233,8 @@ it("restores a shared view from the URL and sends its query", async () => {
       spaceAggregation: "max",
     },
   ]);
-  // The query's tag choices, and each chip's choices without its own filter.
-  const searches = bodies(f.request.mock.calls, isSeries);
-  expect(searches).toHaveLength(3);
-  expect(searches).toEqual(
-    expect.arrayContaining([
-      expected,
-      { ...expected, filters: [expected.filters[1]] },
-      { ...expected, filters: [expected.filters[0]] },
-    ]),
-  );
+  // Only the combined tag search runs until a user opens a filter.
+  expect(bodies(f.request.mock.calls, isSeries)).toEqual([expected]);
   const call = f.request.mock.calls.find(([input]) => isTimeseries(input))!;
   expect(new Headers(call[1]?.headers).get("x-o11y-session")).toBe("test-binding");
 
@@ -239,6 +249,10 @@ it("restores a shared view from the URL and sends its query", async () => {
   ]);
   expect(within(rows[0]).getAllByRole("cell")[3].textContent).toBe("1.5 s");
   expect(window.location.search).toBe(`?${sharedSearch}`);
+  fireEvent.click(screen.getByRole("button", { name: "Edit filter service.name:checkout, cart" }));
+  await waitFor(() => expect(bodies(f.request.mock.calls, isSeries)).toEqual([
+    expected, { ...expected, filters: [expected.filters[1]] },
+  ]));
 });
 
 it("re-queries when a filter is removed, cancels the superseded request and updates the URL", async () => {

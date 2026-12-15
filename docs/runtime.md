@@ -328,12 +328,13 @@ setting is introduced into the product runtime.
 ## Qualify all signals before switching
 
 Verify compatible Worker capacity for the Project before approving a sink's ingest
-setup; approval switches its logs, spans and metric-points Tables together. The app
-proposes fold schedules for the user to approve; it never creates them itself or holds
-Task permissions.
+setup. The app proposes fold and maintenance Automations for the sink's configured
+Tables through Spiral Actions. The user reviews the schedules in Studio and Spiral
+creates them under the user's authority. The app holds no first-party Task permissions.
 
-The bounded operator qualification exercises the real writers against uniquely
-named temporary Tables in an explicitly selected test Project, checks two deliveries
+The bounded operator qualification uses the same UTC-day partitioning and per-signal
+ordering as sink creation. It exercises the real writers against uniquely named
+temporary Tables in an explicitly selected test Project, checks two deliveries
 of each OTLP fixture after folding, compares all projected values except the generated
 ingestion clock, and drops only the Tables it created, checking their identities.
 It requires explicit operator credentials and compatible Worker capacity, either

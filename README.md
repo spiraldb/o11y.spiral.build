@@ -48,6 +48,11 @@ use an explicit installation fixture. A separate hosted test verified browser si
 delegated sink creation, and signed-in search for a log sent by a stock Collector.
 [Hosted smoke and release evidence](https://github.com/spiraldb/o11y.spiral.build/issues/22)
 
+New signal Tables group rows by UTC day and sort each fragment by time, with metric
+name and series or trace ID first where applicable. Existing destinations keep their
+paths and layout. See [sink creation](docs/control-api.md) for the required Spiral
+runtime upgrade and the behavior of legacy Tables.
+
 A sink's **Set up ingest** button proposes its Tables' fold and maintenance Automations as a
 Spiral Action, which the user approves in Studio. Once a Table's fold is recorded, the intake
 acknowledges logs, traces and metrics after Spiral durably accepts the batch through
@@ -73,8 +78,10 @@ on the exact destination Table version, retaining existing native arrays and fil
 columns with typed nulls. Incompatible changes fail before append. Promotion configuration,
 backfills and aligned enrichment remain separate capabilities.
 
-Each sink starts with logs; enabling traces provisions a stable spans Table in the same
-Project. Trace-ID and service/time searches return bounded committed spans, including explicit
+Each sink starts with logs. Add metrics in General settings. New Tables use
+[readable names and signal-specific ordering](docs/control-api.md#creation-changes-and-retries).
+The UI offers traces only for sinks that already have a spans Table. New trace setup
+awaits end-to-end validation. Trace-ID and service/time searches return bounded committed spans, including explicit
 limits and missing-parent relationships. Native predicates precede result limits; no indexed
 lookup latency or physical scan-cost guarantee is claimed. The app's Collector setup uses
 stock Contrib 0.165.0 and its JWT bearer grant to obtain and renew a Workload token for

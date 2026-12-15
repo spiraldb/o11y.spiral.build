@@ -115,7 +115,7 @@ const AUTO = "auto";
  * Name and tag choices load in the background as soon as they are known to be needed, and stay
  * cached for a few minutes so pickers open populated.
  */
-const choicesPolicy = {
+export const choicesPolicy = {
   ...explicitQueryPolicy,
   refetchOnMount: true,
   staleTime: 60_000,
@@ -177,6 +177,20 @@ function usePageVisible() {
 
 function rangeKey(range: TimeRangeSpec) {
   return range.kind === "relative" ? range.key : `${range.startMs}-${range.endMs}`;
+}
+
+/** Navigation and the explorer share one request, including when the user clicks mid-load. */
+export function metricNamesQuery(
+  sink: Objects.O11ySink,
+  runtime: BrowserRuntime,
+  range: TimeRangeSpec = parseExplorerParams(new URLSearchParams()).range,
+) {
+  return {
+    key: ["metric-names", sink.id, sink.metrics?.tableId, sink.revision, rangeKey(range)],
+    operation: (signal: AbortSignal) => runtime.api.discoverMetricNames(
+      sink.id, { ...timeWindow(range, Date.now()), limit: 200 }, { signal },
+    ),
+  };
 }
 
 /** Keeps a query's last chart on screen, marked as updating, while an edit of it loads. */
@@ -273,7 +287,7 @@ export function MetricExplorer({
   );
   const series = useScopedQueries(
     state.queries.map((query) => ({
-      key: ["metric-series", sink.id, querySearch(choicesQuery(query)), rangeKey(state.range)],
+      key: ["metric-series", sink.id, sink.metrics?.tableId, sink.revision, querySearch(choicesQuery(query)), rangeKey(state.range)],
       operation: (signal: AbortSignal) =>
         runtime.api.searchMetricSeries(
           sink.id,
@@ -284,17 +298,8 @@ export function MetricExplorer({
     })),
     choicesPolicy,
   );
-  const names = useScopedQuery(
-    ["metric-names", sink.id, rangeKey(state.range)],
-    (signal) =>
-      runtime.api.discoverMetricNames(
-        sink.id,
-        { ...timeWindow(state.range, Date.now()), limit: 200 },
-        { signal },
-      ),
-    true,
-    choicesPolicy,
-  );
+  const nameQuery = metricNamesQuery(sink, runtime, state.range);
+  const names = useScopedQuery(nameQuery.key, nameQuery.operation, true, choicesPolicy);
   const data = useRetained(state.queries, timeseries);
   const slots = QUERY_IDS.map((id) => {
     const index = state.queries.findIndex((query) => query.id === id);
@@ -687,9 +692,10 @@ function QueryRow({
   onRemove: () => void;
   change: QueryChange;
 }) {
-  const tags = useMemo(() => tagChoices(series?.data?.tags ?? []), [series?.data]);
+  const choices = series?.isError ? undefined : series?.data;
+  const tags = useMemo(() => tagChoices(choices?.tags ?? []), [choices]);
   // A window without series returns no definition; the series search may still name one.
-  const shape = data?.definition ?? series?.data?.definitions[0];
+  const shape = data?.definition ?? choices?.definitions[0];
   const note = tagsNote(series ?? { isFetching: false, isError: false, error: undefined });
   return (
     <div className="mx-query" role="group" aria-label={`Query ${query.id}`} data-hidden={isHidden || undefined}>
@@ -934,12 +940,12 @@ function FilterChip({
   // Values for this tag without this chip's own filter, so another value can be added.
   const others = { ...query, filters: query.filters.filter((_, at) => at !== index) };
   const values = useScopedQuery(
-    ["metric-series", sink.id, querySearch(choicesQuery(others)), rangeKey(range)],
+    ["metric-series", sink.id, sink.metrics?.tableId, sink.revision, querySearch(choicesQuery(others)), rangeKey(range)],
     (signal) =>
       runtime.api.searchMetricSeries(sink.id, seriesRequest(others, timeWindow(range, Date.now())), {
         signal,
       }),
-    query.metric !== "",
+    open && query.metric !== "",
     choicesPolicy,
   );
   const text = filterText(filter);
@@ -964,7 +970,7 @@ function FilterChip({
             :<b>{filter.values.join(", ")}</b>
           </button>
         }
-        tags={tagChoices(values.data?.tags ?? [])}
+        tags={tagChoices(values.isError ? [] : values.data?.tags ?? [])}
         emptyNote={tagsNote(values)}
         onApply={onChange}
       />
@@ -1171,6 +1177,7 @@ function MetricPicker({
   query: MetricQuery;
   onChange: (metric: string) => void;
 }) {
+  const options = names.isError ? undefined : names.data;
   return (
     <Combobox
       value={query.metric || null}
@@ -1204,15 +1211,15 @@ function MetricPicker({
           }
         </ComboboxEmpty>
         <ComboboxList>
-          {(names.data?.names ?? []).map((name) => (
+          {(options?.names ?? []).map((name) => (
             <ComboboxItem key={name} value={name} label={name} className="sp-menu-item mx-option">
               <span className="mx-option-name">{name}</span>
             </ComboboxItem>
           ))}
         </ComboboxList>
-        {names.data?.truncation ? (
+        {options?.truncation ? (
           <p className="mx-listbox-note">
-            Showing the first {names.data.names.length} metrics by name. Type an exact name to
+            Showing the first {options.names.length} metrics by name. Type an exact name to
             graph another.
           </p>
         ) : null}

@@ -6,7 +6,6 @@ mod log_summary;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use arrow_array::RecordBatch;
 use async_trait::async_trait;
 use o11y_api::O11yApi;
 use o11y_api::objects::{
@@ -36,16 +35,15 @@ use o11y_model::{
 use o11y_query::QueryHost;
 use o11y_state::{LogsBinding, NamedSink, PostgresSinkDatabase};
 use o11y_storage::{
-    LOG_TIMESTAMP_COLUMN, LogDetailError, LogSearchLimit, MetricPointRow, MetricSearchLimit,
-    MetricSelection, ResourceStringFilter, SearchLogsRequest as DomainSearchRequest,
+    LogDetailError, LogSearchLimit, MetricPointRow, MetricSearchLimit, MetricSelection,
+    ResourceStringFilter, SearchLogsRequest as DomainSearchRequest,
     SearchMetricsRequest as DomainMetricRequest, SearchMetricsResult,
-    SearchTracesRequest as DomainTraceRequest, SpiralLogsSearcher, SpiralMetricsSearcher,
-    SpiralTracesSearcher, SummarizeLogsRequest as DomainSummaryRequest, TraceSearchLimit,
-    TraceSelection, logs_schema, metrics_schema, read_log_detail, traces_schema,
+    SearchTracesRequest as DomainTraceRequest, SignalLayout, SpiralLogsSearcher,
+    SpiralMetricsSearcher, SpiralTracesSearcher, SummarizeLogsRequest as DomainSummaryRequest,
+    TraceSearchLimit, TraceSelection, read_log_detail,
 };
 use spiral::api::scandal::objects::ScandalError;
-use spiral::arrow_schema::Schema;
-use spiral::{Error as SdkError, PublishError, ScanOptions, Table};
+use spiral::{Error as SdkError, PublishError, Table};
 use spiral_contract::auth::AuthHeader;
 use spiral_contract::call::CallError;
 use tokio::time::{timeout, timeout_at};
@@ -174,50 +172,49 @@ impl ControlPlane {
     async fn provision(
         &self,
         context: &DelegatedContext,
-        binding: &LogsBinding,
-        empty: RecordBatch,
-    ) -> ControlResult<Table> {
+        project_id: &str,
+        branch: &str,
+        stem: &str,
+        signal: &Signal,
+    ) -> ControlResult<(LogsBinding, Table)> {
         let project = context
             .client()
             .map_err(auth_error)?
-            .project(&binding.project_id)
+            .project(project_id)
             .map_err(|_| invalid())?;
-        let head = project.branch(&binding.branch).await.map_err(sdk_error)?;
-        let table = match head.table(&binding.path).await {
-            Ok(table) => {
-                let scan = table
-                    .scan(ScanOptions {
-                        limit: Some(1),
-                        ..Default::default()
-                    })
-                    .await
-                    .map_err(sdk_error)?;
-                // A log Table created before the log timestamp gains it on its next write.
-                let expected = empty.schema();
-                let is_expected = |existing: &Schema| {
-                    existing.fields() == expected.fields()
-                        || expected
-                            .fields()
-                            .iter()
-                            .filter(|field| field.name() != LOG_TIMESTAMP_COLUMN)
-                            .eq(existing.fields().iter())
-                };
-                if !is_expected(&scan.schema()) {
-                    return Err(O11yError::Conflict {});
+        let head = project.branch(branch).await.map_err(sdk_error)?;
+        let layout = SignalLayout::new(signal).map_err(|_| invalid())?;
+        // A matching schema cannot establish ownership of a human-chosen name.
+        // Bound the number of lookups and let Catalog arbitrate concurrent creates.
+        let mut candidates = table_paths(stem, layout.suffix);
+        let binding = loop {
+            let path = candidates.next().ok_or(O11yError::Conflict {})?;
+            match head.table(&path).await {
+                Ok(_) => continue,
+                Err(SdkError::NotFound(_)) => {
+                    break LogsBinding::new(project_id, branch, path).map_err(|_| invalid())?;
                 }
-                table
+                Err(error) => return Err(sdk_error(error)),
             }
-            Err(SdkError::NotFound(_)) => {
-                let table = project.write_table(empty).await.map_err(sdk_error)?;
-                let mut commit = head.commit();
-                commit
-                    .create_table(&binding.path, &table)
-                    .map_err(|_| unavailable())?;
-                let head = commit.publish().await.map_err(publication_error)?;
-                head.table(&binding.path).await.map_err(sdk_error)?
-            }
-            Err(error) => return Err(sdk_error(error)),
         };
+        let created = layout.write_empty(&project).await.map_err(sdk_error)?;
+        let mut commit = head.commit();
+        commit
+            .create_table(&binding.path, &created)
+            .map_err(|_| unavailable())?;
+        let published = match commit.publish().await {
+            Ok(head) => head,
+            Err(PublishError::Unknown { commit, .. }) => commit
+                .recover()
+                .await
+                .map_err(sdk_error)?
+                .ok_or_else(unavailable)?,
+            Err(error) => return Err(publication_error(error)),
+        };
+        let table = published.table(&binding.path).await.map_err(sdk_error)?;
+        if table.identity() != created.identity() {
+            return Err(unavailable());
+        }
         let permit = context
             .authorize_configuration_write(
                 TableId(table.identity().resource_id),
@@ -228,7 +225,7 @@ impl ControlPlane {
         if permit.project_id().as_str() != binding.project_id {
             return Err(not_found());
         }
-        Ok(table)
+        Ok((binding, table))
     }
     async fn load(
         &self,
@@ -392,11 +389,14 @@ impl ControlPlane {
             Err(error) => return Err(state_error(error)),
         }
         let scope = context.require_installation().map_err(auth_error)?.clone();
-        let path = format!("o11y_{}_logs", sink_id.0.simple());
-        let binding =
-            LogsBinding::new(request.project_id.clone(), "main", path).map_err(|_| invalid())?;
-        let table = self
-            .provision(&context, &binding, RecordBatch::new_empty(logs_schema()))
+        let (binding, table) = self
+            .provision(
+                &context,
+                &request.project_id,
+                "main",
+                &table_stem(&request.name),
+                &Signal::Logs,
+            )
             .await?;
         let named = NamedSink {
             log_resource_columns: vec![],
@@ -489,33 +489,22 @@ impl ControlPlane {
         if named.sink.snapshot.reference.revision != expected_revision {
             return Err(O11yError::Conflict {});
         }
-        let (suffix, empty, processing) = match signal {
-            Signal::Traces => (
-                "spans",
-                RecordBatch::new_empty(traces_schema()),
-                ProcessingRevision {
-                    schema: TRACES_SCHEMA_V1,
-                    processor: TRACES_PROCESSOR_V1,
-                },
-            ),
-            Signal::Metrics => (
-                "points",
-                RecordBatch::new_empty(metrics_schema()),
-                ProcessingRevision {
-                    schema: METRICS_SCHEMA_V1,
-                    processor: METRICS_PROCESSOR_V1,
-                },
-            ),
+        let processing = match signal {
+            Signal::Traces => ProcessingRevision {
+                schema: TRACES_SCHEMA_V1,
+                processor: TRACES_PROCESSOR_V1,
+            },
+            Signal::Metrics => ProcessingRevision {
+                schema: METRICS_SCHEMA_V1,
+                processor: METRICS_PROCESSOR_V1,
+            },
             _ => return Err(invalid()),
         };
         let (logs, _) = configuration(&named, Signal::Logs)?;
-        let binding = LogsBinding::new(
-            logs.project_id.clone(),
-            logs.branch.clone(),
-            format!("o11y_{}_{suffix}", id.0.simple()),
-        )
-        .map_err(|_| invalid())?;
-        let table = self.provision(&context, &binding, empty).await?;
+        let stem = sibling_stem(&logs.path, &named.name, &id);
+        let (binding, table) = self
+            .provision(&context, &logs.project_id, &logs.branch, &stem, &signal)
+            .await?;
         *optional_binding_mut(&mut named, &signal)? = Some(binding);
         named.sink.snapshot.destinations.push(SignalDestination {
             signal,
@@ -1424,6 +1413,41 @@ fn to_wire(named: NamedSink) -> ControlResult<Sink> {
             .collect(),
     })
 }
+/// Keep words in the customer's language. Leave room for collision and signal
+/// suffixes within the Catalog's 255-byte namespace segment.
+fn table_stem(name: &str) -> String {
+    let words = name
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join("_")
+        .to_lowercase();
+    let words = words[..words.floor_char_boundary(220)].trim_end_matches('_');
+    if words.is_empty() {
+        "o11y".into()
+    } else {
+        format!("o11y_{words}")
+    }
+}
+
+/// Preserve the original family after a display rename. Legacy UUID paths stay
+/// where they are, but their new siblings use the readable name.
+fn sibling_stem(logs: &str, name: &str, id: &SinkId) -> String {
+    if logs != format!("o11y_{}_logs", id.0.simple())
+        && let Some(stem) = logs.strip_suffix("_logs")
+        && (stem == "o11y" || stem.starts_with("o11y_"))
+        && stem.len() <= 230
+    {
+        return stem.to_owned();
+    }
+    table_stem(name)
+}
+
+fn table_paths<'a>(stem: &'a str, suffix: &'a str) -> impl Iterator<Item = String> + 'a {
+    std::iter::once(format!("{stem}_{suffix}"))
+        .chain((2..=10).map(move |n| format!("{stem}_{n}_{suffix}")))
+}
+
 fn validate_input(name: &str, producers: &[String]) -> ControlResult<()> {
     if name.trim().is_empty()
         || name.len() > 256

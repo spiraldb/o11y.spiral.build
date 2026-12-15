@@ -7,7 +7,7 @@ use arrow_array::{RecordBatch, new_null_array};
 use arrow_schema::{DataType, Field, Metadata, SchemaRef};
 use spiral::{Error as SdkError, Table};
 
-use crate::{LOG_TIMESTAMP_COLUMN, StorageError, storage_error};
+use crate::{StorageError, TIMESTAMP_COLUMN, storage_error};
 
 const MAX_FIELDS: usize = 256;
 const MAX_DEPTH: usize = 8;
@@ -66,12 +66,12 @@ pub(crate) fn align_batch(
                 .ok_or(StorageError::Unavailable)?;
         }
     }
-    // A Table created before the log timestamp existed gains it before its next write; until
-    // then, its writes leave the column out rather than fail.
+    // Legacy Tables may lack the native layout timestamp. Preserve the original OTLP clocks
+    // when writing to them, including during a rolling upgrade.
     if canonical
         .fields()
         .iter()
-        .any(|field| !names.contains(field.name()) && field.name().as_str() != LOG_TIMESTAMP_COLUMN)
+        .any(|field| !names.contains(field.name()) && field.name().as_str() != TIMESTAMP_COLUMN)
     {
         return Err(StorageError::Unavailable);
     }
