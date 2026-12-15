@@ -16,7 +16,6 @@ import (
 	logspb "go.opentelemetry.io/proto/otlp/logs/v1"
 	resourcepb "go.opentelemetry.io/proto/otlp/resource/v1"
 	"google.golang.org/protobuf/proto"
-
 )
 
 // The golden inputs are OTLP requests as a stock Collector sends them: pdata's protobuf

@@ -67,6 +67,157 @@ audience; `token_url` still ends in `/oauth/token`. When using the example file,
 `SPIRAL_AUTH_TOKEN_URL` with `SPIRAL_AUTH_URL` set to the issuer. Verify an exported record
 and a token renewal before retiring the previous configuration. No new Workload is required.
 
+## Sinks on the hosted collector
+
+A sink on the hosted collector is a dedicated Spiral Project holding three Tables on `main`,
+named `logs`, `traces` and `metrics`. The collector writes each OTLP request into the signal's
+Table as one ingest segment and responds only after that segment commits, so an acknowledged
+request is durable. A sink needs, for each Table it receives:
+
+- the Table, with the signal's schema (`logs` may add resource columns, below);
+- the Table's fold Automation (`ProposeTableIngestStep`): ingest writes stage segments, and the
+  Automation folds them into the Table. Without it, committed telemetry is not queryable;
+- a producer Workload whose only grant is ingest into the sink's Project.
+
+A `logs` column whose field metadata maps `o11y.resource_attribute` to an attribute key holds
+that resource attribute's string value, or null when it is absent or not a string. The column
+must be a nullable UTF-8 column named `attr_...`; the collector reads the mappings from the
+Table's schema, so adding a column takes effect within a minute without a restart.
+
+### Endpoint
+
+The sink's URL names its Project, and how the bearer token is treated. A stock `otlphttp`
+exporter's `endpoint` is the sink's URL; the exporter appends `/v1/logs`, `/v1/traces` and
+`/v1/metrics`.
+
+| Sink URL | Bearer token |
+|---|---|
+| `https://COLLECTOR_HOST/projects/PROJECT_ID/workloads/WORKLOAD_ID` | A platform identity token. The collector exchanges it with the [RFC 7523 JWT-bearer grant](https://www.rfc-editor.org/rfc/rfc7523#section-2.1) for the Workload and caches the result until near expiry. The Workload must trust the token's issuer and subject. |
+| `https://COLLECTOR_HOST/projects/PROJECT_ID` | A Spiral access token, used unchanged. |
+
+The collector never decodes a token; the URL alone chooses the mode. The Project is in the URL
+because a Workload token cannot read which Project it belongs to. Naming another Project fails
+closed: the Workload may ingest only into its own. Spiral's refusal of a credential, and a sink
+that does not exist, both return 403.
+
+gRPC method paths are fixed, so a gRPC exporter names the sink in metadata instead:
+`x-o11y-project: PROJECT_ID`, plus `x-o11y-workload: WORKLOAD_ID` for a platform token.
+
+### Delivery
+
+Delivery is at least once. A request that fails after its segment may have been stored (a lost
+response, a timeout) returns a retryable status, and the sender's retry may duplicate it. The
+collector keeps no queue: a request it cannot write returns an error the sender retries, so
+keep the sender's retry enabled.
+
+| Response | Meaning | Sender |
+|---|---|---|
+| 200 | Written and committed | |
+| 400, gRPC `InvalidArgument` | The telemetry cannot be stored (malformed, over a limit) | Drops it |
+| 401, 403, gRPC `Unauthenticated`, `PermissionDenied` | The credential is missing or refused | Drops it |
+| 413 | The decompressed body is over 16 MiB | Drops it; send smaller batches |
+| 429, 503 with `Retry-After`, gRPC `Unavailable` | Not written: overloaded, throttled or a transient Spiral failure | Retries |
+
+A request is limited to 16 MiB of OTLP, 10,000 log records, spans or metric points and 16 MiB
+of projected rows, as in the app's intake.
+
+### Google Cloud identity
+
+Workloads on Google Cloud attach a Google ID token whose audience is Spiral's authorization
+server. Use the contrib Collector's `googleclientauth` extension with the platform URL:
+
+```yaml
+extensions:
+  googleclientauth:
+    token_type: id_token
+    audience: "${env:SPIRAL_AUTH_URL}" # https://auth.spiraldb.com for the hosted service
+exporters:
+  otlp_http/o11y:
+    endpoint: "https://COLLECTOR_HOST/projects/${env:O11Y_PROJECT_ID}/workloads/${env:SPIRAL_WORKLOAD_ID}"
+    auth:
+      authenticator: googleclientauth
+service:
+  extensions: [googleclientauth]
+```
+
+### Kubernetes service account token
+
+Project a service account token with Spiral's authorization server as its audience, and send
+it with `bearertokenauth`, which rereads the file as Kubernetes rotates it. The Workload must
+trust the cluster's OIDC issuer and the service account's subject.
+
+```yaml
+# Pod spec
+volumes:
+  - name: spiral-token
+    projected:
+      sources:
+        - serviceAccountToken:
+            path: token
+            audience: https://auth.spiraldb.com
+            expirationSeconds: 3600
+```
+
+```yaml
+# Collector
+extensions:
+  bearertokenauth:
+    filename: /var/run/secrets/spiral/token
+exporters:
+  otlp_http/o11y:
+    endpoint: "https://COLLECTOR_HOST/projects/${env:O11Y_PROJECT_ID}/workloads/${env:SPIRAL_WORKLOAD_ID}"
+    auth:
+      authenticator: bearertokenauth
+service:
+  extensions: [bearertokenauth]
+```
+
+### Workload private key
+
+A Collector with no platform identity signs its own JWT-bearer assertion with the Workload's
+registered private key, as [above](#configure-the-stock-collector), and sends the Spiral access
+token to the Spiral-token URL. The token needs no `resource` parameter: the Workload's own
+audiences include its stack's API.
+
+```yaml
+extensions:
+  oauth2client/spiral:
+    token_url: "${env:SPIRAL_AUTH_URL}/oauth/token"
+    grant_type: urn:ietf:params:oauth:grant-type:jwt-bearer
+    client_id: "${env:SPIRAL_WORKLOAD_ID}"
+    client_certificate_key_file: /etc/otelcol/collector.pem
+    client_certificate_key_id: "${env:SPIRAL_WORKLOAD_KEY_ID}"
+    audience: "${env:SPIRAL_AUTH_URL}"
+    expiry_buffer: 10s
+exporters:
+  otlp_http/o11y:
+    endpoint: "https://COLLECTOR_HOST/projects/${env:O11Y_PROJECT_ID}"
+    auth:
+      authenticator: oauth2client/spiral
+service:
+  extensions: [oauth2client/spiral]
+```
+
+### In-process exporter
+
+A Collector distribution can include the `spiral` exporter (`collector/spiralexporter`), which
+writes to the sink directly with the hosted collector's projection, without the hop:
+
+```yaml
+exporters:
+  spiral:
+    api_url: https://api.spiraldb.dev
+    auth_url: https://auth.spiraldb.com
+    scandal_url: https://scandal.spiraldb.dev
+    project: "${env:O11Y_PROJECT_ID}"
+    workload_id: "${env:SPIRAL_WORKLOAD_ID}" # omit when token_file holds a Spiral token
+    token_file: /var/run/secrets/spiral/token
+```
+
+To check a running hosted collector against a real sink, run
+`uv run --script scripts/hosted_collector_check.py --endpoint SINK_URL --token-file TOKEN_FILE`.
+CI does not run it.
+
 ## Qualification
 
 ```sh

@@ -201,7 +201,9 @@ fn write_ipc(path: &Path, batch: &RecordBatch) {
 fn read_ipc(path: &Path) -> RecordBatch {
     let reader = FileReader::try_new(fs::File::open(path).expect("golden exists"), None)
         .expect("golden IPC");
-    let batches = reader.collect::<Result<Vec<_>, _>>().expect("golden batches");
+    let batches = reader
+        .collect::<Result<Vec<_>, _>>()
+        .expect("golden batches");
     assert_eq!(batches.len(), 1, "{}", path.display());
     batches.into_iter().next().expect("one batch")
 }
@@ -210,10 +212,9 @@ fn read_ipc(path: &Path) -> RecordBatch {
 fn collector_projection_goldens_match_the_intake() {
     let dir = directory();
     let update = std::env::var_os("O11Y_UPDATE_COLLECTOR_GOLDENS").is_some();
-    let cases: Vec<Case> = serde_json::from_slice(
-        &fs::read(dir.join("cases.json")).expect("golden case manifest"),
-    )
-    .expect("golden case manifest parses");
+    let cases: Vec<Case> =
+        serde_json::from_slice(&fs::read(dir.join("cases.json")).expect("golden case manifest"))
+            .expect("golden case manifest parses");
     assert!(!cases.is_empty());
     for case in &cases {
         let raw = fs::read(dir.join(&case.input)).expect("golden input");

@@ -151,7 +151,9 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: adapters/prometheus/go.mod
-          cache-dependency-path: adapters/prometheus/go.sum
+          cache-dependency-path: |
+            adapters/prometheus/go.sum
+            collector/go.sum
       - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
         with:
           install_args: just aqua:nextest-rs/nextest/cargo-nextest
@@ -226,7 +228,9 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: adapters/prometheus/go.mod
-          cache-dependency-path: adapters/prometheus/go.sum
+          cache-dependency-path: |
+            adapters/prometheus/go.sum
+            collector/go.sum
       - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
         with:
           install_args: just
@@ -283,7 +287,9 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: adapters/prometheus/go.mod
-          cache-dependency-path: adapters/prometheus/go.sum
+          cache-dependency-path: |
+            adapters/prometheus/go.sum
+            collector/go.sum
       - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
         with:
           install_args: just

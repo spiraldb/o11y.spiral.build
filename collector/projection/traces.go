@@ -8,11 +8,11 @@ import (
 )
 
 type spanRow struct {
-	span                         ptrace.Span
-	resource                     pcommon.Resource
-	resourceProto, scopeProto    []byte
-	resourceSchema, scopeSchema  string
-	spanProto                    []byte
+	span                        ptrace.Span
+	resource                    pcommon.Resource
+	resourceProto, scopeProto   []byte
+	resourceSchema, scopeSchema string
+	spanProto                   []byte
 }
 
 // Traces projects one OTLP traces request into the destination Table's input schema: one row

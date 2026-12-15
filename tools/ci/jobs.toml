@@ -86,6 +86,7 @@ inputs = [
   "/rust-toolchain.toml",
   "/toolchains/spiral-source.json",
   "/fixtures/otel/",
+  "/collector/testdata/projection/",
   "/.config/nextest.toml",
   "/adapters/prometheus/",
 ]
@@ -102,9 +103,10 @@ inputs = [
   "/.node-version",
 ]
 
-# The Prometheus reference evaluator: module verification, vet, race tests and govulncheck.
+# The Go modules: the Prometheus reference evaluator and the hosted collector, whose projection
+# goldens read the official fixtures. Module verification, vet, race tests and govulncheck.
 [jobs.go-test]
-inputs = ["/adapters/prometheus/"]
+inputs = ["/adapters/prometheus/", "/collector/", "/fixtures/otel/"]
 
 # Docker qualifications of the local stack and the stock Collector, one leg each.
 [jobs.qualify]
