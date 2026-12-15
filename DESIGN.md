@@ -14,7 +14,8 @@ policy, observability queries, rules and the operating experience.
 The application has three parts, each on public packages:
 
 - **The o11y collector**, an OpenTelemetry Collector build in Go on the public Go SDK. Its
-  Spiral exporter maps OTLP to the sink Tables' rows and writes them through hosted ScanDAL.
+  Spiral exporter maps OTLP to the sink Tables' rows and writes them through hosted ScanDAL; it
+  never touches object storage or holds storage credentials.
   o11y hosts one as the sink endpoint that customers' stock Collectors send to; it holds no
   state or credentials of its own. Customers may also run the build themselves.
 - **The web app**, in TypeScript/React on `@spiraldb/sdk`, `@spiraldb/react` and
@@ -44,11 +45,11 @@ usable by independently authorized SDK clients, other apps and forks.
 Spiral holds a sink's state. One approved Action creates its Tables, Automations and producer
 Workload, and the Catalog names them, so the app keeps no configuration store of its own.
 
-Setup asks where the customer's Collector runs, such as a GCP service account, a Kubernetes
-service account or a GitHub Actions workflow, and fills in the Workload's trust policy from
-that: the platform's OIDC issuer, the claims that identify the Collector and the audience. The
-Action shows that identity and the Tables it may write. Setup ends with a stock Collector
-configuration for that platform. No key or secret is created.
+The Action carries the Workload's Table grants and, optionally, a suggested identity and a note
+on where the Collector runs. The person approving it chooses the identity the Workload trusts in
+Studio's trust form, so the trust policy is written under their authority, never the app's.
+Setup then generates a stock Collector configuration from the trust policy the Action returns.
+No key or secret is created.
 
 ## Authority
 
