@@ -5,6 +5,15 @@
   ],
   "packageRules": [
     {
+      "description": "Merge digest pins and lock file maintenance once CI passes, as the shared preset does for minor and patch updates.",
+      "matchUpdateTypes": [
+        "digest",
+        "pinDigest",
+        "lockFileMaintenance"
+      ],
+      "automerge": true
+    },
+    {
       "description": "React 0.1.9 still calls getUserInstallation and listUserInstallationProjectsItems, removed in SDK 0.1.18. Lift this bound with a compatible React release.",
       "matchPackageNames": [
         "@spiraldb/sdk"
@@ -12,13 +21,11 @@
       "allowedVersions": "<0.1.18"
     },
     {
-      "description": "Vortex 4e28e2d requires an Arrow 60 and expression/execution API migration. Keep these native query dependencies pinned until that coordinated migration is validated.",
-      "matchPackageNames": [
-        "vortex-array",
-        "vortex-arrow",
-        "vortex-session"
-      ],
-      "enabled": false
+      "description": "o11y passes Vortex types to the Spiral crates built from toolchains/spiral-source.json, so every Vortex crate stays on the revision that Spiral pins. Move them together with that pin, never alone.",
+      "enabled": false,
+      "matchDepNames": [
+        "/^vortex(-.+)?$/"
+      ]
     }
   ]
 }
