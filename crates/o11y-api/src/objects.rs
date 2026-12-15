@@ -3570,6 +3570,35 @@ impl<'de> DeserializeStrict<'de> for MetricsDestination {
     }
 }
 
+/// The first resource column, in schema order, that keeps the hosted collector from writing to the
+/// logs Table, and why. Fix or drop it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MisconfiguredResourceColumn {
+    /// Contract field columnName.
+    #[serde(rename = "columnName")]
+    pub column_name: String,
+    /// Contract field fault.
+    #[serde(rename = "fault")]
+    pub fault: ResourceColumnFault,
+}
+impl<'de> DeserializeStrict<'de> for MisconfiguredResourceColumn {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "columnName")]
+            column_name: Strict<String>,
+            #[serde(rename = "fault")]
+            fault: Strict<ResourceColumnFault>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            column_name: wire.column_name.0,
+            fault: wire.fault.0,
+        })
+    }
+}
+
 /// PreviewAlertRuleRequest contract value.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PreviewAlertRuleRequest {
@@ -3690,7 +3719,8 @@ impl<'de> DeserializeStrict<'de> for ProducerTrustCondition {
 /// A sink on the hosted collector: a Project whose main branch holds the signal Tables named logs,
 /// traces and metrics, as the Catalog names them. logResourceColumns are the logs Table's resource
 /// columns: nullable UTF8 columns named resource.<attribute key>, at most sixteen, in schema order.
-/// A misconfigured set, which the hosted collector refuses, maps none.
+/// A misconfigured set, which the hosted collector refuses to write to, maps none and names its
+/// first offending column in misconfiguredResourceColumn.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectSink {
     /// Contract field logResourceColumns.
@@ -3703,6 +3733,10 @@ pub struct ProjectSink {
     #[serde(rename = "metricsTableId")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metrics_table_id: Option<Uuid>,
+    /// Contract field misconfiguredResourceColumn.
+    #[serde(rename = "misconfiguredResourceColumn")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub misconfigured_resource_column: Option<MisconfiguredResourceColumn>,
     /// Contract field projectId.
     #[serde(rename = "projectId")]
     pub project_id: String,
@@ -3723,6 +3757,9 @@ impl<'de> DeserializeStrict<'de> for ProjectSink {
             #[serde(rename = "metricsTableId")]
             #[serde(default)]
             metrics_table_id: Strict<Option<Uuid>>,
+            #[serde(rename = "misconfiguredResourceColumn")]
+            #[serde(default)]
+            misconfigured_resource_column: Strict<Option<MisconfiguredResourceColumn>>,
             #[serde(rename = "projectId")]
             project_id: Strict<String>,
             #[serde(rename = "tracesTableId")]
@@ -3734,6 +3771,7 @@ impl<'de> DeserializeStrict<'de> for ProjectSink {
             log_resource_columns: wire.log_resource_columns.0,
             logs_table_id: wire.logs_table_id.0,
             metrics_table_id: wire.metrics_table_id.0,
+            misconfigured_resource_column: wire.misconfigured_resource_column.0,
             project_id: wire.project_id.0,
             traces_table_id: wire.traces_table_id.0,
         })
@@ -4212,6 +4250,82 @@ impl<'de> DeserializeStrict<'de> for QueryMetricTimeseriesResponse {
             table_id: wire.table_id.0,
             time_aggregation: wire.time_aggregation.0,
             version_id: wire.version_id.0,
+        })
+    }
+}
+
+/// Why the hosted collector refuses a logs Table's resource columns. not_nullable_string means the
+/// column is not nullable UTF8; empty_key, that it is named only resource.; key_too_long, that its
+/// attribute key is longer than 1024 UTF8 bytes; control_character, that the key holds a control
+/// character (C0, DEL or C1); duplicate, that another column has its name; too_many, that it is
+/// past the sixteenth resource column.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ResourceColumnFault {
+    /// A known contract value.
+    NotNullableString,
+    /// A known contract value.
+    EmptyKey,
+    /// A known contract value.
+    KeyTooLong,
+    /// A known contract value.
+    ControlCharacter,
+    /// A known contract value.
+    Duplicate,
+    /// A known contract value.
+    TooMany,
+    /// A value introduced by a newer server.
+    Unknown(String),
+}
+impl Serialize for ResourceColumnFault {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(match self {
+            Self::NotNullableString => "not_nullable_string",
+            Self::EmptyKey => "empty_key",
+            Self::KeyTooLong => "key_too_long",
+            Self::ControlCharacter => "control_character",
+            Self::Duplicate => "duplicate",
+            Self::TooMany => "too_many",
+            Self::Unknown(value) => value,
+        })
+    }
+}
+impl<'de> Deserialize<'de> for ResourceColumnFault {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(match String::deserialize(deserializer)?.as_str() {
+            "not_nullable_string" => Self::NotNullableString,
+            "empty_key" => Self::EmptyKey,
+            "key_too_long" => Self::KeyTooLong,
+            "control_character" => Self::ControlCharacter,
+            "duplicate" => Self::Duplicate,
+            "too_many" => Self::TooMany,
+            value => Self::Unknown(value.to_owned()),
+        })
+    }
+}
+impl<'de> DeserializeStrict<'de> for ResourceColumnFault {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        enum __Known {
+            #[serde(rename = "not_nullable_string")]
+            NotNullableString,
+            #[serde(rename = "empty_key")]
+            EmptyKey,
+            #[serde(rename = "key_too_long")]
+            KeyTooLong,
+            #[serde(rename = "control_character")]
+            ControlCharacter,
+            #[serde(rename = "duplicate")]
+            Duplicate,
+            #[serde(rename = "too_many")]
+            TooMany,
+        }
+        Ok(match __Known::deserialize(deserializer)? {
+            __Known::NotNullableString => Self::NotNullableString,
+            __Known::EmptyKey => Self::EmptyKey,
+            __Known::KeyTooLong => Self::KeyTooLong,
+            __Known::ControlCharacter => Self::ControlCharacter,
+            __Known::Duplicate => Self::Duplicate,
+            __Known::TooMany => Self::TooMany,
         })
     }
 }

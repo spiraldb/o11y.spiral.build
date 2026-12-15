@@ -4,10 +4,11 @@ use std::collections::HashMap;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
+use o11y_api::objects::{MisconfiguredResourceColumn, ResourceColumnFault};
 use o11y_storage::{logs_schema, metrics_schema};
 use spiral::TableSchema;
 use spiral::api::catalog::objects::{
-    OperationReceipt, Publication, PublishOperationRequest, PublishOperationResponse,
+    CatalogError, OperationReceipt, Publication, PublishOperationRequest, PublishOperationResponse,
 };
 use spiral::api::scandal::objects::{
     ArrowIpcSchema, DescribeTableRequest, FinalizeWriteRequest, PlanScanRequest,
@@ -549,6 +550,43 @@ async fn adding_a_resource_column_publishes_it_on_the_logs_table() {
 }
 
 #[tokio::test]
+async fn a_resource_column_lost_to_a_moved_branch_is_added_from_the_new_head() {
+    let fixture = Fixture::new_with_remote_scandal().await;
+    let tables = project_sinks(&fixture, logs_schema()).await;
+    // The collector appended first: the first publication finds main moved.
+    Mock::given(method("POST"))
+        .and(path(format!(
+            "/api/catalog/projects/{PROJECT}/operations/publish"
+        )))
+        .respond_with(
+            ResponseTemplate::new(409).set_body_json(
+                CatalogError::StaleHead {
+                    current: Uuid::now_v7().to_string(),
+                    expected: fixture.commit.0.to_string(),
+                }
+                .envelope(Uuid::new_v4().to_string()),
+            ),
+        )
+        .up_to_n_times(1)
+        .with_priority(1)
+        .mount(&fixture.platform)
+        .await;
+    schema_edit(&fixture, &tables, Uuid::new_v4(), resource("host.name")).await;
+    let sink = fixture
+        .client
+        .add_project_sink_resource_column(auth("delegate-a"), PROJECT.into(), add("host.name"))
+        .await
+        .unwrap();
+    assert_eq!(sink.log_resource_columns.len(), 1);
+    let requests = fixture.platform.received_requests().await.unwrap();
+    let published = requests
+        .iter()
+        .filter(|r| r.url.path().ends_with("/operations/publish"))
+        .count();
+    assert_eq!(published, 2);
+}
+
+#[tokio::test]
 async fn a_mapped_column_is_returned_and_a_full_or_misconfigured_sink_conflicts() {
     let fixture = Fixture::new_with_remote_scandal().await;
     let full: Vec<Field> = (0..16).map(|i| resource(&format!("k{i:02}"))).collect();
@@ -575,13 +613,21 @@ async fn a_mapped_column_is_returned_and_a_full_or_misconfigured_sink_conflicts(
         logs_with([Field::new("resource.required", DataType::Utf8, false)]),
     )
     .await;
-    // The collector writes no rows to it, so the views map no columns and nothing is added.
+    // The collector writes no rows to it: the sink names the column to fix, maps none, and
+    // takes no more.
     let sink = misconfigured
         .client
         .get_project_sink(auth("delegate-a"), PROJECT.into())
         .await
         .unwrap();
     assert!(sink.log_resource_columns.is_empty());
+    assert_eq!(
+        sink.misconfigured_resource_column,
+        Some(MisconfiguredResourceColumn {
+            column_name: "resource.required".into(),
+            fault: ResourceColumnFault::NotNullableString,
+        })
+    );
     for key in ["required", "host.name"] {
         assert_eq!(
             error_status(
@@ -605,7 +651,13 @@ async fn resource_columns_need_a_valid_key_write_authority_and_a_sink() {
     let fixture = Fixture::new_with_remote_scandal().await;
     project_sinks(&fixture, logs_schema()).await;
     let client = &fixture.client;
-    for key in [String::new(), "a\u{7}b".to_owned(), "k".repeat(1025)] {
+    for key in [
+        String::new(),
+        "a\u{7}b".to_owned(),
+        "a\u{7f}b".to_owned(),
+        "a\u{85}b".to_owned(),
+        "k".repeat(1025),
+    ] {
         assert_eq!(
             error_status(
                 client

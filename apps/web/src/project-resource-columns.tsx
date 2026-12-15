@@ -23,6 +23,38 @@ export function attributeKeyProblem(key: string): string | undefined {
   return undefined;
 }
 
+const FAULTS: Record<string, string> = {
+  not_nullable_string: "it is not a nullable string column",
+  empty_key: "its name has no attribute key after resource.",
+  key_too_long: "its attribute key is longer than 1,024 bytes",
+  control_character: "its attribute key contains a control character",
+  duplicate: "another column has the same name",
+  too_many: "it is past the 16th resource column",
+};
+
+/**
+ * Says that the hosted collector writes no logs to this sink until the named column is fixed
+ * or dropped. Shown in the Manage and Logs views.
+ */
+export function MisconfiguredResourceColumnNotice({
+  column,
+  onManage,
+}: {
+  column: Objects.O11yMisconfiguredResourceColumn;
+  onManage?: () => void;
+}) {
+  const reason = FAULTS[column.fault] ?? `the collector reports ${JSON.stringify(column.fault)}`;
+  return (
+    <Callout tone="error" title="The collector is not writing logs to this sink">
+      <p>
+        Fix or drop the logs column <code>{column.columnName}</code>: {reason}. The hosted
+        collector refuses to write logs until it is fixed, and no resource columns are mapped.
+      </p>
+      {onManage ? <Button onClick={onManage}>Manage sink</Button> : null}
+    </Callout>
+  );
+}
+
 /**
  * The resource columns of a sink on the hosted collector. A column named `resource.<key>` on
  * the logs Table is the whole mapping: adding one changes the Table's schema with the user's
@@ -88,7 +120,9 @@ export function ProjectResourceColumns({
         attribute&apos;s string value, so you can filter and group logs by it. Earlier rows hold
         null.
       </p>
-      {columns.length ? (
+      {sink.misconfiguredResourceColumn ? (
+        <MisconfiguredResourceColumnNotice column={sink.misconfiguredResourceColumn} />
+      ) : columns.length ? (
         <ul className="settings-list" aria-label="Resource columns">
           {columns.map((column) => (
             <li key={column.columnName} className="settings-list-item">
@@ -101,7 +135,7 @@ export function ProjectResourceColumns({
       ) : (
         <p>No resource columns.</p>
       )}
-      {columns.length >= MAX_PROJECT_RESOURCE_COLUMNS ? (
+      {sink.misconfiguredResourceColumn ? null : columns.length >= MAX_PROJECT_RESOURCE_COLUMNS ? (
         <Callout title="Column limit reached">
           A sink maps at most {MAX_PROJECT_RESOURCE_COLUMNS} resource columns.
         </Callout>

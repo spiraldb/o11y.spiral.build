@@ -161,13 +161,28 @@ types:
       A sink on the hosted collector: a Project whose main branch holds the signal Tables named logs,
       traces and metrics, as the Catalog names them. logResourceColumns are the logs Table's
       resource columns: nullable UTF8 columns named resource.<attribute key>, at most sixteen, in
-      schema order. A misconfigured set, which the hosted collector refuses, maps none.
+      schema order. A misconfigured set, which the hosted collector refuses to write to, maps none
+      and names its first offending column in misconfiguredResourceColumn.
     fields:
       projectId: string
       logsTableId: uuid
       tracesTableId: optional<uuid>
       metricsTableId: optional<uuid>
       logResourceColumns: list<LogResourceColumn>
+      misconfiguredResourceColumn: optional<MisconfiguredResourceColumn>
+  ResourceColumnFault:
+    docs: >-
+      Why the hosted collector refuses a logs Table's resource columns. not_nullable_string means
+      the column is not nullable UTF8; empty_key, that it is named only resource.; key_too_long,
+      that its attribute key is longer than 1024 UTF8 bytes; control_character, that the key
+      holds a control character (C0, DEL or C1); duplicate, that another column has its name;
+      too_many, that it is past the sixteenth resource column.
+    enum: [not_nullable_string, empty_key, key_too_long, control_character, duplicate, too_many]
+  MisconfiguredResourceColumn:
+    docs: The first resource column, in schema order, that keeps the hosted collector from writing to the logs Table, and why. Fix or drop it.
+    fields:
+      columnName: string
+      fault: ResourceColumnFault
   AddProjectSinkResourceColumnRequest:
     docs: Map one exact OTLP resource attribute key, nonempty with at most 1024 UTF8 bytes and no control characters, to a new nullable UTF8 logs column named resource.<attribute key>. Existing rows hold null in it.
     fields:

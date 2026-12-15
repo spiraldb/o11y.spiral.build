@@ -44,6 +44,7 @@ import {
   ProjectSinkSetup,
   projectSinkAsSink,
 } from "./project-sink-setup.tsx";
+import { MisconfiguredResourceColumnNotice } from "./project-resource-columns.tsx";
 import { SinkQueries } from "./sink-queries.ts";
 import { sinkName, useSave } from "./sink-save.ts";
 import type { LogCorrelationSelection } from "./log-correlation.ts";
@@ -362,6 +363,14 @@ export function SinkWorkspace({
             runtime={runtime}
             view={route.view}
             viewPath={(view) => projectSinkPath(currentProjectSink.projectId, view)}
+            logsNotice={(onManage) =>
+              currentProjectSink.misconfiguredResourceColumn ? (
+                <MisconfiguredResourceColumnNotice
+                  column={currentProjectSink.misconfiguredResourceColumn}
+                  onManage={onManage}
+                />
+              ) : null
+            }
             settings={
               <ProjectSinkManage
                 runtime={runtime}
@@ -461,6 +470,7 @@ function SelectedSink({
   view,
   viewPath,
   settings,
+  logsNotice,
 }: {
   sink: Sink;
   runtime: BrowserRuntime;
@@ -469,6 +479,8 @@ function SelectedSink({
   viewPath: (view: SinkView, section?: SettingsSection) => string;
   /** The Manage view. */
   settings: ReactNode;
+  /** Shown above the logs, given a way to open the Manage view. */
+  logsNotice?: (onManage: () => void) => ReactNode;
 }) {
   const navigate = useNavigate();
   const [visited, setVisited] = useState(() => new Set<SinkView>([view]));
@@ -505,6 +517,7 @@ function SelectedSink({
     <>
       {view === "Logs" || visited.has("Logs") ? (
         <ExplorationPanel isVisible={view === "Logs"}>
+          {logsNotice?.(() => manage())}
           <LogsExplorer
             key={selectedLogs?.invocation ?? "initial"}
             sink={sink}

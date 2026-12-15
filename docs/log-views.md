@@ -19,9 +19,10 @@ column named `resource.<attribute key>` on its `logs` Table, such as
 `resource.k8s.namespace.name`, holds that attribute's string value. Add one under **Resource
 columns** in the sink's **Manage** view; the column is added to the Table with your own
 authority, and rows written before it hold null. A sink maps at most 16. The collector writes
-no rows while any `resource.` column is misconfigured (not a nullable string, an empty key or
-one longer than 1,024 bytes, or more than 16 of them), and the editor refuses to add a column
-to such a Table.
+no logs while any `resource.` column is misconfigured: not a nullable string, an empty key, a
+key longer than 1,024 bytes or holding a control character, a repeated name, or a 17th column.
+The **Manage** and **Logs** views then name the first such column and why; fix or drop it. The
+editor adds nothing to such a Table.
 
 ## Zoom the time window
 

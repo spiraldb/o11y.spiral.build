@@ -42,40 +42,79 @@ pub const MAX_RESOURCE_COLUMNS: usize = 16;
 /// The longest attribute key a resource column may name.
 const MAX_ATTRIBUTE_KEY_BYTES: usize = 1024;
 
+/// Why the hosted collector refuses a logs Table's resource columns.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResourceColumnFault {
+    /// The column is not nullable UTF-8.
+    NotNullableString,
+    /// The column is named only `resource.`.
+    EmptyKey,
+    /// The attribute key is longer than 1024 bytes.
+    KeyTooLong,
+    /// The attribute key holds a control character.
+    ControlCharacter,
+    /// Another column has the same name.
+    Duplicate,
+    /// The column is the seventeenth, past [`MAX_RESOURCE_COLUMNS`].
+    TooMany,
+}
+
+/// The first resource column that makes a logs Table's set misconfigured, and why.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MisconfiguredResourceColumn {
+    pub column: String,
+    pub fault: ResourceColumnFault,
+}
+
 /// The logs Table's resource columns as `(column, attribute key)`, in schema order: every
-/// column named `resource.<attribute key>`. As the hosted collector reads them, a schema whose
-/// resource column is not nullable UTF-8, has an empty or overlong key, or that maps more than
-/// [`MAX_RESOURCE_COLUMNS`], is misconfigured: no row can be written to it.
-pub fn resource_columns(schema: &Schema) -> Result<Vec<(String, String)>, StorageError> {
-    let mut columns = Vec::new();
+/// column named `resource.<attribute key>`. As the hosted collector reads them, one column that
+/// is not nullable UTF-8, has an empty, overlong or control-character key, repeats a name, or
+/// is past [`MAX_RESOURCE_COLUMNS`] misconfigures the set: no row can be written to the Table.
+pub fn resource_columns(
+    schema: &Schema,
+) -> Result<Vec<(String, String)>, MisconfiguredResourceColumn> {
+    let mut columns: Vec<(String, String)> = Vec::new();
     for field in schema.fields() {
         let Some(key) = field.name().strip_prefix(RESOURCE_COLUMN_PREFIX) else {
             continue;
         };
-        if !field.is_nullable()
-            || *field.data_type() != DataType::Utf8
-            || key.is_empty()
-            || key.len() > MAX_ATTRIBUTE_KEY_BYTES
-            || columns.iter().any(|(name, _)| name == field.name())
-        {
-            return Err(StorageError::Invalid);
+        let fault = if !field.is_nullable() || *field.data_type() != DataType::Utf8 {
+            Some(ResourceColumnFault::NotNullableString)
+        } else if let Err(fault) = attribute_key_fault(key) {
+            Some(fault)
+        } else if columns.iter().any(|(name, _)| name == field.name()) {
+            Some(ResourceColumnFault::Duplicate)
+        } else if columns.len() == MAX_RESOURCE_COLUMNS {
+            Some(ResourceColumnFault::TooMany)
+        } else {
+            None
+        };
+        if let Some(fault) = fault {
+            return Err(MisconfiguredResourceColumn {
+                column: field.name().clone(),
+                fault,
+            });
         }
         columns.push((field.name().clone(), key.to_owned()));
-    }
-    if columns.len() > MAX_RESOURCE_COLUMNS {
-        return Err(StorageError::Invalid);
     }
     Ok(columns)
 }
 
+fn attribute_key_fault(key: &str) -> Result<(), ResourceColumnFault> {
+    if key.is_empty() {
+        Err(ResourceColumnFault::EmptyKey)
+    } else if key.len() > MAX_ATTRIBUTE_KEY_BYTES {
+        Err(ResourceColumnFault::KeyTooLong)
+    } else if key.chars().any(char::is_control) {
+        Err(ResourceColumnFault::ControlCharacter)
+    } else {
+        Ok(())
+    }
+}
+
 /// The logs column that holds resource attribute `attribute_key`.
 pub fn resource_column(attribute_key: &str) -> Result<Field, StorageError> {
-    if attribute_key.is_empty()
-        || attribute_key.len() > MAX_ATTRIBUTE_KEY_BYTES
-        || attribute_key.chars().any(char::is_control)
-    {
-        return Err(StorageError::Invalid);
-    }
+    attribute_key_fault(attribute_key).map_err(|_| StorageError::Invalid)?;
     Ok(Field::new(
         format!("{RESOURCE_COLUMN_PREFIX}{attribute_key}"),
         DataType::Utf8,
@@ -112,19 +151,72 @@ mod tests {
         );
         full.push(resource_column("k16").unwrap());
         let overlong = format!("resource.{}", "k".repeat(1025));
-        for (name, data_type, nullable) in [
-            ("resource.count", DataType::Int64, true),
-            ("resource.required", DataType::Utf8, false),
-            ("resource.", DataType::Utf8, true),
-            (overlong.as_str(), DataType::Utf8, true),
+        for (name, data_type, nullable, fault) in [
+            (
+                "resource.count",
+                DataType::Int64,
+                true,
+                ResourceColumnFault::NotNullableString,
+            ),
+            (
+                "resource.required",
+                DataType::Utf8,
+                false,
+                ResourceColumnFault::NotNullableString,
+            ),
+            (
+                "resource.",
+                DataType::Utf8,
+                true,
+                ResourceColumnFault::EmptyKey,
+            ),
+            (
+                overlong.as_str(),
+                DataType::Utf8,
+                true,
+                ResourceColumnFault::KeyTooLong,
+            ),
+            (
+                "resource.a\u{7}b",
+                DataType::Utf8,
+                true,
+                ResourceColumnFault::ControlCharacter,
+            ),
+            (
+                "resource.a\u{7f}b",
+                DataType::Utf8,
+                true,
+                ResourceColumnFault::ControlCharacter,
+            ),
+            (
+                "resource.a\u{85}b",
+                DataType::Utf8,
+                true,
+                ResourceColumnFault::ControlCharacter,
+            ),
+            (
+                "resource.cloud.region",
+                DataType::Utf8,
+                true,
+                ResourceColumnFault::Duplicate,
+            ),
         ] {
             let mut fields = base();
             fields.push(Field::new(name, data_type, nullable));
-            assert!(resource_columns(&Schema::new(fields)).is_err(), "{name}");
+            assert_eq!(
+                resource_columns(&Schema::new(fields)),
+                Err(MisconfiguredResourceColumn {
+                    column: name.to_owned(),
+                    fault
+                }),
+            );
         }
-        assert!(
-            resource_columns(&Schema::new(full)).is_err(),
-            "seventeen columns"
+        assert_eq!(
+            resource_columns(&Schema::new(full)),
+            Err(MisconfiguredResourceColumn {
+                column: "resource.k16".to_owned(),
+                fault: ResourceColumnFault::TooMany
+            }),
         );
     }
 

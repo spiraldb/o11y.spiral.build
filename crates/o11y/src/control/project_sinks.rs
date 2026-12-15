@@ -14,15 +14,16 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use o11y_api::objects::{
-    AddProjectSinkResourceColumnRequest, ListProjectSinksRequest, LogResourceColumn, O11yError,
-    ProducerTrust, ProducerTrustCondition, ProjectSink, ProjectSinkPage, QueryCredential,
-    QueryMetricTimeseriesRequest, QueryMetricTimeseriesResponse, SinkProducer, SinkSetup,
-    SinkSetupRequest,
+    AddProjectSinkResourceColumnRequest, ListProjectSinksRequest, LogResourceColumn,
+    MisconfiguredResourceColumn, O11yError, ProducerTrust, ProducerTrustCondition, ProjectSink,
+    ProjectSinkPage, QueryCredential, QueryMetricTimeseriesRequest, QueryMetricTimeseriesResponse,
+    ResourceColumnFault, SinkProducer, SinkSetup, SinkSetupRequest,
 };
 use o11y_auth::DelegatedContext;
 use o11y_model::{Signal, TableId, VersionId};
 use o11y_storage::{
-    MAX_RESOURCE_COLUMNS, PROJECT_SINK_BRANCH, PROJECT_SINK_SIGNALS, SignalLayout,
+    MAX_RESOURCE_COLUMNS, MisconfiguredResourceColumn as SchemaMisconfiguration,
+    PROJECT_SINK_BRANCH, PROJECT_SINK_SIGNALS, ResourceColumnFault as SchemaFault, SignalLayout,
     SpiralMetricSeries, project_sink_table, resource_column, resource_columns,
 };
 use ring::digest::{SHA256, digest};
@@ -306,10 +307,11 @@ fn sink_project(context: &DelegatedContext, project_id: &str) -> ControlResult<P
         .map_err(|_| not_found())
 }
 
-/// A Project's sink Tables on main, and the resource columns of its `logs` Table.
+/// A Project's sink Tables on main, and the resource columns of its `logs` Table, or the
+/// column that keeps the collector from writing to it.
 struct SinkTables {
     tables: Vec<(Signal, Option<Table>)>,
-    log_resource_columns: Vec<LogResourceColumn>,
+    log_resource_columns: Result<Vec<LogResourceColumn>, MisconfiguredResourceColumn>,
 }
 
 impl SinkTables {
@@ -329,24 +331,42 @@ impl SinkTables {
     }
 }
 
-/// The logs Table's resource columns, as its column names map them. A misconfigured set, which
-/// the collector refuses to write, maps none: the views still read the Table's own columns.
-fn log_resource_columns(schema: &Schema) -> Vec<LogResourceColumn> {
-    resource_columns(schema)
-        .unwrap_or_default()
-        .into_iter()
-        .map(|(column_name, attribute_key)| LogResourceColumn {
-            column_name,
-            attribute_key,
-        })
-        .collect()
+/// The logs Table's resource columns, as its column names map them, or the first column that
+/// misconfigures them.
+fn log_resource_columns(
+    schema: &Schema,
+) -> Result<Vec<LogResourceColumn>, MisconfiguredResourceColumn> {
+    match resource_columns(schema) {
+        Ok(columns) => Ok(columns
+            .into_iter()
+            .map(|(column_name, attribute_key)| LogResourceColumn {
+                column_name,
+                attribute_key,
+            })
+            .collect()),
+        Err(SchemaMisconfiguration { column, fault }) => Err(MisconfiguredResourceColumn {
+            column_name: column,
+            fault: wire_fault(fault),
+        }),
+    }
+}
+
+fn wire_fault(fault: SchemaFault) -> ResourceColumnFault {
+    match fault {
+        SchemaFault::NotNullableString => ResourceColumnFault::NotNullableString,
+        SchemaFault::EmptyKey => ResourceColumnFault::EmptyKey,
+        SchemaFault::KeyTooLong => ResourceColumnFault::KeyTooLong,
+        SchemaFault::ControlCharacter => ResourceColumnFault::ControlCharacter,
+        SchemaFault::Duplicate => ResourceColumnFault::Duplicate,
+        SchemaFault::TooMany => ResourceColumnFault::TooMany,
+    }
 }
 
 /// Each signal's Table on the branch, if it exists. A Table under a sink name that cannot take
 /// that signal's rows belongs to something else, and the Project cannot be a sink.
 async fn existing_tables(head: &BranchHead) -> ControlResult<SinkTables> {
     let mut tables = Vec::with_capacity(PROJECT_SINK_SIGNALS.len());
-    let mut columns = Vec::new();
+    let mut columns = Ok(Vec::new());
     for signal in PROJECT_SINK_SIGNALS {
         let name = project_sink_table(&signal).map_err(|_| unavailable())?;
         let table = match head.table(name).await {
@@ -381,7 +401,9 @@ fn project_sink(project_id: &str, sink: SinkTables) -> Option<ProjectSink> {
         logs_table_id: id(Signal::Logs)?,
         traces_table_id: id(Signal::Traces),
         metrics_table_id: id(Signal::Metrics),
-        log_resource_columns: sink.log_resource_columns,
+        // A misconfigured set maps no columns: the views still read the Table's own columns.
+        misconfigured_resource_column: sink.log_resource_columns.as_ref().err().cloned(),
+        log_resource_columns: sink.log_resource_columns.unwrap_or_default(),
     })
 }
 

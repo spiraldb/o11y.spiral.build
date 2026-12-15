@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { draftKey } from "./project-sink-setup.tsx";
@@ -313,9 +313,12 @@ it("adds a resource column to a Project sink's logs Table", async () => {
   await screen.findByText("No resource columns.");
   const key = screen.getByLabelText(/Resource attribute key/);
   // What the collector would refuse is never sent.
-  fireEvent.change(key, { target: { value: "bad\u0007key" } });
-  fireEvent.click(screen.getByRole("button", { name: "Add column" }));
-  await screen.findByText("The key contains a control character.");
+  // C0, DEL and C1, as the collector refuses them.
+  for (const control of ["\u0007", "\u007f", "\u0085"]) {
+    fireEvent.change(key, { target: { value: `bad${control}key` } });
+    fireEvent.click(screen.getByRole("button", { name: "Add column" }));
+    await screen.findByText("The key contains a control character.");
+  }
   const adds = () =>
     f.request.mock.calls.filter(([input]) => path(input).endsWith("/sink/resource-columns"));
   expect(adds()).toHaveLength(0);
@@ -359,4 +362,33 @@ it("filters a Project sink's logs on a resource column named after its key", asy
   expect(JSON.parse(String(searches().at(-1)![1]?.body)).resourceFilters).toEqual([
     { columnName: column, value: "checkout" },
   ]);
+});
+
+it("names the resource column that keeps the collector from writing, in Manage and Logs", async () => {
+  const broken = {
+    ...projectSink,
+    misconfiguredResourceColumn: { columnName: "resource.required", fault: "not_nullable_string" },
+  };
+  const respond = async (input: RequestInfo | URL) => {
+    if (path(input) === "/api/project-sinks/list") return Response.json({ sinks: [broken] });
+    if (path(input) === `/api/projects/${project}/sink`) return Response.json(broken);
+    return projectReads(input, () => false) ?? platformResponse(input);
+  };
+  window.history.replaceState(null, "", `/project-sinks/${project}/manage`);
+  const manage = fixture(signedIn, respond, environment);
+  show(manage.runtime);
+  const notice = await screen.findByText(/it is not a nullable string column/);
+  expect(notice.textContent).toContain("resource.required");
+  // Nothing can be added until the column is fixed.
+  expect(screen.queryByRole("button", { name: "Add column" })).toBeNull();
+  cleanup();
+
+  window.history.replaceState(null, "", `/project-sinks/${project}/logs`);
+  const logs = fixture(signedIn, respond, environment);
+  show(logs.runtime);
+  expect((await screen.findByText(/it is not a nullable string column/)).textContent).toContain(
+    "resource.required",
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Manage sink" }));
+  await waitFor(() => expect(window.location.pathname).toBe(`/project-sinks/${project}/manage`));
 });

@@ -157,6 +157,8 @@ export type O11yMetricTruncation = "points" | "response_bytes" | (string & {});
 
 export type O11yMetricsDestination = { binding: O11yLogsBinding; tableId: string; };
 
+export type O11yMisconfiguredResourceColumn = { columnName: string; fault: O11yResourceColumnFault; };
+
 export type O11yPreviewAlertRuleRequest = { timeUnixMillis: string; };
 
 export type O11yPreviewAlertRuleResponse = { result: O11yQueryMetricInstantResponse; ruleRevision: O11yAlertRuleRevision; };
@@ -165,7 +167,7 @@ export type O11yProducerTrust = { audience?: (string) | (null); conditions: Arra
 
 export type O11yProducerTrustCondition = { key: string; value: string; };
 
-export type O11yProjectSink = { logResourceColumns: Array<O11yLogResourceColumn>; logsTableId: string; metricsTableId?: (string) | (null); projectId: string; tracesTableId?: (string) | (null); };
+export type O11yProjectSink = { logResourceColumns: Array<O11yLogResourceColumn>; logsTableId: string; metricsTableId?: (string) | (null); misconfiguredResourceColumn?: (O11yMisconfiguredResourceColumn) | (null); projectId: string; tracesTableId?: (string) | (null); };
 
 export type O11yProjectSinkPage = { nextPageToken?: (string) | (null); sinks: Array<O11yProjectSink>; };
 
@@ -182,6 +184,8 @@ export type O11yQueryMetricRangeResponse = { engine: string; infos: Array<string
 export type O11yQueryMetricTimeseriesRequest = { endTimeUnixNano: string; filters: Array<O11yMetricTagFilter>; groupBy: Array<O11yMetricTagRef>; intervalNanos?: (string) | (null); metricName: string; serviceName?: (string) | (null); spaceAggregation?: (O11yMetricSpaceAggregation) | (null); startTimeUnixNano: string; timeAggregation?: (O11yMetricTimeAggregation) | (null); };
 
 export type O11yQueryMetricTimeseriesResponse = { bucketCount: number; definition?: (O11yMetricNameDescriptor) | (null); intervalNanos: string; matchedSeries: number; series: Array<O11yMetricTimeseries>; spaceAggregation?: (O11yMetricSpaceAggregation) | (null); startTimeUnixNano: string; tableId: string; timeAggregation?: (O11yMetricTimeAggregation) | (null); versionId: string; };
+
+export type O11yResourceColumnFault = "not_nullable_string" | "empty_key" | "key_too_long" | "control_character" | "duplicate" | "too_many" | (string & {});
 
 export type O11ySearchLogsRequest = { attributeColumns?: (Array<O11yLogAttributeRef>) | (null); attributeFilters?: (Array<O11yLogAttributeFilter>) | (null); bodyContains?: (string) | (null); endTimeUnixNano: string; limit?: (number) | (null); minimumSeverity?: (number) | (null); resourceFilters?: (Array<O11yLogResourceFilter>) | (null); serviceName?: (string) | (null); spanId?: (string) | (null); startTimeUnixNano: string; traceId?: (string) | (null); };
 
