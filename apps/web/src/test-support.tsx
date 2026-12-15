@@ -245,6 +245,11 @@ export function routeQueries(fetcher: typeof fetch, origin: string): SignalQueri
     searchLogs: post("logs/search"),
     summarizeLogs: post("logs/summary"),
     getLogOtlp: post("logs/otlp"),
+    lookupTrace: post("traces/lookup"),
+    searchTraces: post("traces/search"),
+    searchMetricPoints: post("metrics/points/search"),
+    discoverMetricNames: post("metrics/names/search"),
+    searchMetricSeries: post("metrics/series/search"),
   } as SignalQueries;
 }
 export function show(runtime?: BrowserRuntime) {

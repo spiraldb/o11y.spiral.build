@@ -17,7 +17,8 @@ import {
 import type { Table } from "@spiraldb/sdk";
 
 import { getLogOtlp, rustDouble, searchLogs, summarizeLogs } from "./logs.ts";
-import type { BrowserQueries, TableBinding } from "./session.ts";
+import { sinkBinding, type BrowserQueries, type SignalName, type TableBinding } from "./session.ts";
+import type * as Wire from "./types.ts";
 import { testTable, type ScanLog } from "./testing.ts";
 
 const SINK = "01900000-0000-7000-8000-000000000001";
@@ -147,7 +148,7 @@ function fixture(
   const binding = { projectId: "project", branch: "main", path: "o11y/logs" };
   const queries = {
     api: {
-      getSink: async () => ({ logsBinding: binding, logsTableId: TABLE }),
+      getSink: async () => ({ lifecycle: "active", logsBinding: binding, logsTableId: TABLE }),
       listLogResourceColumns: async () => ({
         sinkRevision: "7",
         tableId: TABLE,
@@ -157,6 +158,12 @@ function fixture(
           attributeKey: `key.${columnName}`,
         })),
       }),
+    },
+    async binding(sinkId: string, signal: SignalName) {
+      return sinkBinding(
+        (await (this as unknown as BrowserQueries).api.getSink(sinkId)) as Wire.Sink,
+        signal,
+      );
     },
     async resolve(_sink: string, target: TableBinding) {
       expect(target).toEqual({ ...binding, tableId: TABLE });

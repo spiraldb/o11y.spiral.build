@@ -23,6 +23,8 @@ import {
   type ScanOptions,
   type Table,
 } from "@spiraldb/sdk";
+import { sinkBinding, type BrowserQueries, type SignalName, type TableBinding } from "./session.ts";
+import type * as Wire from "./types.ts";
 
 let client: BrowserScandalClient | undefined;
 function scandal(): BrowserScandalClient {
@@ -208,4 +210,33 @@ function aggregateCounts(rows: ArrowTable, groups: string[], maxGroups: number |
     new Bool(),
   );
   return new ArrowTable(result);
+}
+
+/**
+ * Browser queries over one test Table, for a sink whose signals all bind it. The Table answers
+ * as missing when its resource ID is not the binding's.
+ */
+export function testQueries(table: Table, sink: Wire.Sink, commitId = "commit"): BrowserQueries {
+  const queries = {
+    api: { getSink: async () => sink },
+    async binding(_sinkId: string, signal: SignalName) {
+      return sinkBinding(sink, signal);
+    },
+    async resolve(_sinkId: string, binding: TableBinding) {
+      if (table.identity.resourceId !== binding.tableId)
+        throw Object.assign(new Error("missing"), { errorName: "O11Y:NotFound", status: 404 });
+      return { table, commitId };
+    },
+  };
+  return queries as unknown as BrowserQueries;
+}
+
+/** The HTTP status a query failed with, or 200. */
+export async function status(promise: Promise<unknown>): Promise<number | undefined> {
+  try {
+    await promise;
+    return 200;
+  } catch (error) {
+    return (error as { status?: number }).status;
+  }
 }

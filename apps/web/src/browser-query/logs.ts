@@ -35,7 +35,7 @@ import {
   type ResourceFilter,
 } from "./log-scan.ts";
 import { decodeLogPayloadJson, OtlpJsonError } from "./otlp-json.ts";
-import { withDeadline, type BrowserQueries, type TableBinding } from "./session.ts";
+import { sinkBinding, withDeadline, type BrowserQueries, type TableBinding } from "./session.ts";
 import { base64, hex, jsonBytes, parseUint64 } from "./wire.ts";
 
 const MAX_SEARCH_BYTES = 4 * 1024 * 1024;
@@ -68,7 +68,7 @@ async function logSink(queries: BrowserQueries, sinkId: string, signal: AbortSig
     queries.api.listLogResourceColumns(sinkId, { signal }),
   ]);
   return {
-    binding: { ...sink.logsBinding, tableId: sink.logsTableId },
+    binding: sinkBinding(sink, "logs"),
     revision: columns.sinkRevision,
     resourceColumns: columns.columns.map(({ columnName, attributeKey }) => ({
       columnName,
@@ -588,8 +588,7 @@ export async function getLogOtlp(
     throw invalidArgument();
   const rowId = parseUint64(request.rowId);
   return withDeadline(async (signal, deadline) => {
-    const sink = await queries.api.getSink(sinkId, { signal });
-    const binding = { ...sink.logsBinding, tableId: sink.logsTableId };
+    const binding = await queries.binding(sinkId, "logs", signal);
     // Resolve the configured path through Catalog; Arbor may know a prepared version even
     // if the writer never published it.
     const table = await queries.resolveAt(sinkId, binding, request.commitId, signal);

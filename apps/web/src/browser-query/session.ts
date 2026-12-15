@@ -32,6 +32,24 @@ export interface TableBinding {
   tableId: string;
 }
 
+export type SignalName = "logs" | "traces" | "metrics";
+
+/**
+ * The configured Table of one signal of an active or suspended sink. A sink in another state,
+ * or one without the signal, answers as missing, as the service answered.
+ */
+export function sinkBinding(sink: Wire.Sink, signal: SignalName): TableBinding {
+  if (sink.lifecycle !== "active" && sink.lifecycle !== "suspended") throw notFound();
+  const destination =
+    signal === "logs"
+      ? { binding: sink.logsBinding, tableId: sink.logsTableId }
+      : signal === "traces"
+        ? sink.traces
+        : sink.metrics;
+  if (!destination) throw notFound();
+  return { ...destination.binding, tableId: destination.tableId };
+}
+
 export class BrowserQueries {
   private readonly credentials = new Map<string, Promise<Credential>>();
   private readonly clients = new Map<string, { key: string; client: Client }>();
@@ -95,6 +113,11 @@ export class BrowserQueries {
     // session never serves the next.
     if (generation === this.generation) this.clients.set(sinkId, { key, client });
     return client;
+  }
+
+  /** The configured Table of one signal of `sinkId`. */
+  async binding(sinkId: string, signal: SignalName, abort?: AbortSignal): Promise<TableBinding> {
+    return sinkBinding(await this.api.getSink(sinkId, { signal: abort }), signal);
   }
 
   /**

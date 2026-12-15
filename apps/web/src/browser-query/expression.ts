@@ -117,3 +117,10 @@ export function utf8Struct(fields: ReadonlyArray<readonly [string, string]>): Ex
   const scalar = new BinaryWriter().uint32(10).bytes(dtype).uint32(18).bytes(value).finish();
   return node("vortex.literal", [], new BinaryWriter().uint32(10).bytes(scalar).finish());
 }
+
+/** SQL `LIKE` with `\` escapes, as `vortex_functions::expr::like` builds it. */
+export function like(input: Expression, pattern: Expression): Expression {
+  return node("vortex.like", [input, pattern], new Uint8Array(0));
+}
+
+export const u64 = (value: bigint) => literal({ type: "u64", value });
