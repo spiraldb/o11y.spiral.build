@@ -94,12 +94,28 @@ export function SinkWorkspace({
   const sinks = list.data?.pages.flatMap((page) => page.sinks) ?? [];
   // Sinks on the hosted collector are Projects the Catalog names, not app database rows.
   const usesCollector = Boolean(runtime.config.collectorUrl);
-  const projectSinks = useScopedQuery(
-    ["project-sinks"],
-    (signal) => runtime.api.listProjectSinks({ pageSize: 50 }, { signal }),
-    usesCollector && route.kind !== "unknown",
-  );
-  const projectSinkChoices = projectSinks.data?.sinks ?? [];
+  const projectSinks = useInfiniteQuery({
+    queryKey: [...scope.key, "o11y", "project-sinks"],
+    enabled: scope.enabled && usesCollector && route.kind !== "unknown",
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ signal, pageParam }) =>
+      scope.run(
+        () => runtime.api.listProjectSinks({ pageSize: 50, pageToken: pageParam }, { signal }),
+        signal,
+      ),
+    getNextPageParam: (page, _pages, previous) =>
+      continuationToken(page.nextPageToken, previous),
+  });
+  const projectSinkChoices = projectSinks.data?.pages.flatMap((page) => page.sinks) ?? [];
+  // A page of Projects may hold no sinks while later pages do: keep reading until one is found.
+  const findsFirstProjectSink =
+    projectSinks.isSuccess && !projectSinkChoices.length && projectSinks.hasNextPage;
+  useEffect(() => {
+    if (findsFirstProjectSink && !projectSinks.isFetchingNextPage)
+      void projectSinks.fetchNextPage();
+  }, [findsFirstProjectSink, projectSinks]);
+  const projectSinksSettled =
+    !usesCollector || projectSinks.isError || (projectSinks.isSuccess && !findsFirstProjectSink);
   const saved = (sink: Sink) => {
     cache.setQueryData([...scope.key, "o11y", "sink", sink.id], sink);
     void cache.invalidateQueries({ queryKey: listKey });
@@ -111,7 +127,7 @@ export function SinkWorkspace({
     const sinkId = ingestReturnSink(search);
     return <Navigate replace to={sinkId ? sinkPath(sinkId, "Manage", "collector") : "/"} />;
   }
-  if (route.kind === "home" && list.isSuccess && (!usesCollector || !projectSinks.isPending)) {
+  if (route.kind === "home" && list.isSuccess && projectSinksSettled) {
     const firstSink = sinks[0];
     const firstProjectSink = projectSinkChoices[0];
     return (
@@ -234,8 +250,14 @@ export function SinkWorkspace({
           );
         }}
         onNewSink={newSink}
-        onLoadMore={list.hasNextPage ? () => void list.fetchNextPage() : undefined}
-        loadingMore={list.isFetchingNextPage}
+        onLoadMore={
+          list.hasNextPage
+            ? () => void list.fetchNextPage()
+            : projectSinks.hasNextPage
+              ? () => void projectSinks.fetchNextPage()
+              : undefined
+        }
+        loadingMore={list.isFetchingNextPage || projectSinks.isFetchingNextPage}
       />
     ) : null;
   const preloadMetrics = () => {

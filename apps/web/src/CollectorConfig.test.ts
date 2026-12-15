@@ -84,9 +84,9 @@ describe("Collector configuration from the applied trust", () => {
     const trust = { issuer: GITHUB_ISSUER, conditions: [{ key: "repository", value: "acme/shop" }] };
     const setup = collectorSetup({ ...base, trust });
     expect(setup.platform.kind).toBe("github");
-    expect(setup.config).toContain("authenticator: bearertokenauth");
+    expect(setup.config).toContain("filename: ${env:RUNNER_TEMP}/spiral-token");
     expect(setup.companion?.text).toContain(`&audience=${encodeURIComponent(AUTH)}`);
-    expect(setup.companion?.text).toContain(`> ${TOKEN_FILE}`);
+    expect(setup.companion?.text).toContain('> "$RUNNER_TEMP/spiral-token"');
   });
 
   it("reads the platform from the policy the approver chose, not from setup's question", () => {

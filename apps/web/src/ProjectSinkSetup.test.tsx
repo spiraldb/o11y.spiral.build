@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { draftKey } from "./project-sink-setup.tsx";
@@ -11,7 +11,10 @@ import {
   signedIn,
 } from "./test-support.tsx";
 
-afterEach(resetRuntimeFixtures);
+afterEach(() => {
+  vi.useRealTimers();
+  resetRuntimeFixtures();
+});
 
 const environment = { VITE_O11Y_COLLECTOR_URL: "https://collector.example" };
 const storageKey = draftKey("user_one", "org_one", "inst_one");
@@ -75,19 +78,20 @@ it("chooses a Project, then proposes its Tables and a producer suggested from th
 });
 
 it("replays the tab's own request after approval and shows a keyless configuration", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
   sessionStorage.setItem(
     storageKey,
     JSON.stringify({ stage: "collector", attempt, requestId: setupRequest, projectId: project, request: suggested }),
   );
   window.history.replaceState(null, "", `/setup?state=${attempt}&request_id=${setupRequest}`);
-  let arrivals = 0;
+  let logsArrived = false;
   const f = fixture(
     signedIn,
     async (input) => {
       if (path(input) === `/api/projects/${project}/sink/setups/${attempt}`)
         return Response.json({ requestId: setupRequest, rejected: false, producer });
       if (path(input) === `/api/projects/${project}/sink/arrivals`)
-        return Response.json({ logs: ++arrivals > 1 });
+        return Response.json({ logs: logsArrived });
       if (path(input) === "/api/project-sinks/list") return Response.json({ sinks: [] });
       return platformResponse(input);
     },
@@ -107,9 +111,21 @@ it("replays the tab's own request after approval and shows a keyless configurati
   );
   const setup = f.request.mock.calls.find(([input]) => path(input).includes("/sink/setups/"))!;
   expect(JSON.parse(String(setup[1]?.body))).toEqual(suggested);
-  expect(screen.getByText("No data yet")).toBeTruthy();
-  await screen.findByText("Receiving data", undefined, { timeout: 8_000 });
-}, 10_000);
+  await screen.findByText("No data yet");
+  const arrivals = () =>
+    f.request.mock.calls.filter(([input]) => path(input).endsWith("/sink/arrivals"));
+  expect(JSON.parse(String(arrivals()[0]![1]?.body)).since).toMatch(/^\d+$/);
+  logsArrived = true;
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(5_000);
+  });
+  await screen.findByText("Receiving data");
+  const settled = arrivals().length;
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(15_000);
+  });
+  expect(arrivals()).toHaveLength(settled);
+});
 
 it("ignores a return that does not match this tab's request", async () => {
   sessionStorage.setItem(
@@ -144,12 +160,14 @@ it("reports a declined approval and offers a fresh attempt", async () => {
   expect(screen.getByRole("button", { name: "Set up in Spiral" })).toBeTruthy();
 });
 
-it("lists Project sinks from the Catalog and opens one", async () => {
-  const f = fixture(signedIn, async (input) => {
+it("pages past Projects without sinks, then opens the first sink", async () => {
+  const f = fixture(signedIn, async (input, init) => {
     if (path(input) === "/api/project-sinks/list")
-      return Response.json({
-        sinks: [{ projectId: project, logsTableId: "00000000-0000-4000-8000-0000000000b1" }],
-      });
+      return JSON.parse(String(init?.body)).pageToken === "next"
+        ? Response.json({
+            sinks: [{ projectId: project, logsTableId: "00000000-0000-4000-8000-0000000000b1" }],
+          })
+        : Response.json({ sinks: [], nextPageToken: "next" });
     if (path(input) === `/api/projects/${project}/sink`)
       return Response.json({ projectId: project, logsTableId: "00000000-0000-4000-8000-0000000000b1" });
     return platformResponse(input);

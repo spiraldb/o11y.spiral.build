@@ -7,6 +7,8 @@ export const GITHUB_ISSUER = "https://token.actions.githubusercontent.com";
 const KUBERNETES_SUBJECT = /^system:serviceaccount:([^:]+):([^:]+)$/;
 /** Where the generated configurations read a platform token file. */
 export const TOKEN_FILE = "/var/run/secrets/spiral/token";
+/** GitHub's runner user cannot write under /var/run, so a job keeps its token in the job's temp. */
+export const GITHUB_TOKEN_FILE = "spiral-token";
 
 /** Where o11y's setup asks the Collector runs. It only pre-fills the trust Studio shows. */
 export type CollectorLocation =
@@ -137,7 +139,10 @@ export function collectorSetup({
           "googleclientauth",
           `    token_type: id_token\n    audience: ${JSON.stringify(audience)}`,
         ]
-      : ["bearertokenauth", `    filename: ${TOKEN_FILE}`];
+      : [
+          "bearertokenauth",
+          `    filename: ${platform.kind === "github" ? `\${env:RUNNER_TEMP}/${GITHUB_TOKEN_FILE}` : TOKEN_FILE}`,
+        ];
   const config = `extensions:
   ${extension}:
 ${settings}
@@ -201,13 +206,12 @@ volumeMounts:
       return {
         title: "Workflow step",
         text: `# The job needs \`permissions: id-token: write\`. GitHub's token expires after a few
-# minutes: fetch it again before it does in a long job.
+# minutes: fetch it again before it does in a long job. Run the Collector in the same job.
 - name: Fetch the Collector's token
   run: |
-    mkdir -p "$(dirname ${TOKEN_FILE})"
     curl -sSf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \\
       "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=${encodeURIComponent(audience)}" \\
-      | jq -r .value > ${TOKEN_FILE}
+      | jq -r .value > "$RUNNER_TEMP/${GITHUB_TOKEN_FILE}"
 `,
       };
     case "custom":
