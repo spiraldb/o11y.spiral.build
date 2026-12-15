@@ -25,10 +25,9 @@ use o11y_api::objects::{
     QueryMetricRangeResponse, QueryMetricTimeseriesRequest, QueryMetricTimeseriesResponse,
     SearchLogsRequest, SearchLogsResponse, SearchMetricPointsRequest, SearchMetricPointsResponse,
     SearchMetricSeriesRequest, SearchMetricSeriesResponse, SearchTracesRequest,
-    SearchTracesResponse, Sink, SinkArrivals, SinkArrivalsRequest, SinkId, SinkIngest,
-    SinkLifecycle as WireLifecycle, SinkPage, SinkSetup, SinkSetupRequest, SpanRow,
-    SummarizeLogsRequest, SummarizeLogsResponse, TraceDestination, TraceOrder, TraceTruncation,
-    UpdateAlertRuleRequest, UpdateSinkRequest,
+    SearchTracesResponse, Sink, SinkId, SinkIngest, SinkLifecycle as WireLifecycle, SinkPage,
+    SinkSetup, SinkSetupRequest, SpanRow, SummarizeLogsRequest, SummarizeLogsResponse,
+    TraceDestination, TraceOrder, TraceTruncation, UpdateAlertRuleRequest, UpdateSinkRequest,
 };
 use o11y_auth::{DelegatedAuthError, DelegatedAuthenticator, DelegatedContext};
 use o11y_model::{
@@ -1158,13 +1157,22 @@ impl O11yApi for ControlPlane {
             .await
             .map_err(Into::into)
     }
-    async fn check_project_sink_arrivals(
+    async fn create_project_sink_query_credential(
         &self,
         auth: AuthHeader,
         project_id: String,
-        request: SinkArrivalsRequest,
-    ) -> ApiResult<SinkArrivals> {
-        self.check_project_sink_arrivals_inner(auth, project_id, request)
+    ) -> ApiResult<QueryCredential> {
+        self.create_project_sink_query_credential_inner(auth, project_id)
+            .await
+            .map_err(Into::into)
+    }
+    async fn query_project_sink_metric_timeseries(
+        &self,
+        auth: AuthHeader,
+        project_id: String,
+        request: QueryMetricTimeseriesRequest,
+    ) -> ApiResult<QueryMetricTimeseriesResponse> {
+        self.query_project_sink_metric_timeseries_inner(auth, project_id, request)
             .await
             .map_err(Into::into)
     }

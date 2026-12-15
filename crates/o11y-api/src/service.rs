@@ -9,14 +9,6 @@ use uuid::Uuid;
 /// Service implementations authenticate Authorization headers and enforce resource permissions.
 #[async_trait]
 pub trait O11yApi: Send + Sync + 'static {
-    /// Check, with the current delegated user's authority, whether rows have reached the Project
-    /// sink's logs Table since a time.
-    async fn check_project_sink_arrivals(
-        &self,
-        auth_header: AuthHeader,
-        project_id: String,
-        request: SinkArrivalsRequest,
-    ) -> Result<SinkArrivals, CallError<O11yError>>;
     /// Start or resume a createProject Action that also accepts an eligible existing Project.
     /// Repeat the same browser attempt to read the outcome.
     async fn choose_sink_project(
@@ -43,6 +35,14 @@ pub trait O11yApi: Send + Sync + 'static {
         rule_id: AlertRuleId,
         request: CreateAlertRuleRequest,
     ) -> Result<AlertRule, CallError<O11yError>>;
+    /// Issue a short-lived read-only credential for a Project sink after checking that the current
+    /// delegated user can read its Tables. Each call exchanges the current access token; nothing is
+    /// stored.
+    async fn create_project_sink_query_credential(
+        &self,
+        auth_header: AuthHeader,
+        project_id: String,
+    ) -> Result<QueryCredential, CallError<O11yError>>;
     /// Issue a short-lived read-only credential for the sink's Project after checking current
     /// delegated access to the sink and its Tables. Each call exchanges the current access token;
     /// nothing is stored.
@@ -231,6 +231,14 @@ pub trait O11yApi: Send + Sync + 'static {
         &self,
         auth_header: AuthHeader,
         sink_id: SinkId,
+        request: QueryMetricTimeseriesRequest,
+    ) -> Result<QueryMetricTimeseriesResponse, CallError<O11yError>>;
+    /// Aggregate one metric of a Project sink into time buckets, as query_metric_timeseries does
+    /// for a sink, using the current delegated user credential and one immutable Table version.
+    async fn query_project_sink_metric_timeseries(
+        &self,
+        auth_header: AuthHeader,
+        project_id: String,
         request: QueryMetricTimeseriesRequest,
     ) -> Result<QueryMetricTimeseriesResponse, CallError<O11yError>>;
     /// Restore a same-origin browser session, rotating the delegated grant when its access

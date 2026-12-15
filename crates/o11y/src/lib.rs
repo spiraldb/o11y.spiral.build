@@ -17,12 +17,12 @@ use o11y_api::objects::{
     GetLogOtlpResponse, HealthResponse, HealthStatus, IngestProposal, ListProjectSinksRequest,
     ListSinksRequest, LogResourceColumnsResponse, LookupTraceRequest, MetricDefinitionResponse,
     O11yError, PreviewAlertRuleRequest, PreviewAlertRuleResponse, ProjectSink, ProjectSinkPage,
-    QueryMetricInstantRequest, QueryMetricInstantResponse, QueryMetricRangeRequest,
-    QueryMetricRangeResponse, QueryMetricTimeseriesRequest, QueryMetricTimeseriesResponse,
-    SearchLogsRequest, SearchLogsResponse, SearchMetricPointsRequest, SearchMetricPointsResponse,
-    SearchMetricSeriesRequest, SearchMetricSeriesResponse, SearchTracesRequest,
-    SearchTracesResponse, Sink, SinkArrivals, SinkArrivalsRequest, SinkId, SinkIngest, SinkPage,
-    SinkSetup, SinkSetupRequest, SummarizeLogsRequest, SummarizeLogsResponse,
+    QueryCredential, QueryMetricInstantRequest, QueryMetricInstantResponse,
+    QueryMetricRangeRequest, QueryMetricRangeResponse, QueryMetricTimeseriesRequest,
+    QueryMetricTimeseriesResponse, SearchLogsRequest, SearchLogsResponse,
+    SearchMetricPointsRequest, SearchMetricPointsResponse, SearchMetricSeriesRequest,
+    SearchMetricSeriesResponse, SearchTracesRequest, SearchTracesResponse, Sink, SinkId,
+    SinkIngest, SinkPage, SinkSetup, SinkSetupRequest, SummarizeLogsRequest, SummarizeLogsResponse,
     UpdateAlertRuleRequest, UpdateSinkRequest,
 };
 use o11y_api::server;
@@ -154,12 +154,19 @@ impl O11yApi for Application {
     ) -> Result<ProjectSink, CallError<O11yError>> {
         Err(O11yError::Unavailable {}.into())
     }
-    async fn check_project_sink_arrivals(
+    async fn create_project_sink_query_credential(
         &self,
         _: AuthHeader,
         _: String,
-        _: SinkArrivalsRequest,
-    ) -> Result<SinkArrivals, CallError<O11yError>> {
+    ) -> Result<QueryCredential, CallError<O11yError>> {
+        Err(O11yError::Unavailable {}.into())
+    }
+    async fn query_project_sink_metric_timeseries(
+        &self,
+        _: AuthHeader,
+        _: String,
+        _: QueryMetricTimeseriesRequest,
+    ) -> Result<QueryMetricTimeseriesResponse, CallError<O11yError>> {
         Err(O11yError::Unavailable {}.into())
     }
     async fn list_log_resource_columns(
@@ -288,7 +295,7 @@ impl O11yApi for Application {
         &self,
         _: AuthHeader,
         _: SinkId,
-    ) -> Result<o11y_api::objects::QueryCredential, CallError<O11yError>> {
+    ) -> Result<QueryCredential, CallError<O11yError>> {
         Err(O11yError::Unavailable {}.into())
     }
     async fn search_logs(

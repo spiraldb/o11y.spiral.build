@@ -159,12 +159,15 @@ types:
   ProjectSink:
     docs: >-
       A sink on the hosted collector: a Project whose main branch holds the signal Tables named logs,
-      traces and metrics, as the Catalog names them.
+      traces and metrics, as the Catalog names them. logResourceColumns are the logs Table's
+      resource columns, read from each column's o11y.resource_attribute field metadata: at most
+      sixteen, the first in schema order.
     fields:
       projectId: string
       logsTableId: uuid
       tracesTableId: optional<uuid>
       metricsTableId: optional<uuid>
+      logResourceColumns: list<LogResourceColumn>
   ListProjectSinksRequest:
     fields:
       pageSize: optional<int32>
@@ -174,14 +177,6 @@ types:
     fields:
       sinks: list<ProjectSink>
       nextPageToken: optional<string>
-  SinkArrivalsRequest:
-    docs: since is Unix milliseconds.
-    fields:
-      since: uint64
-  SinkArrivals:
-    docs: Whether the sink's logs Table holds rows the collector ingested at or after since, once folded into main.
-    fields:
-      logs: boolean
   CreateSinkRequest:
     docs: Create a logs sink and stable customer-owned Table in an approved Project. Reuse the addressed sink ID when retrying.
     fields:
@@ -974,16 +969,26 @@ services:
         pathParameters:
           project_id: string
         response: ProjectSink
+        paginationExemption: At most sixteen resource columns, the first in the logs Table's schema order.
         errors: [Unauthenticated, NotFound, Unavailable, DeadlineExceeded]
-      check_project_sink_arrivals:
-        docs: Check, with the current delegated user's authority, whether rows have reached the Project sink's logs Table since a time.
+      create_project_sink_query_credential:
+        docs: Issue a short-lived read-only credential for a Project sink after checking that the current delegated user can read its Tables. Each call exchanges the current access token; nothing is stored.
         method: POST
-        path: /api/projects/{project_id}/sink/arrivals
+        path: /api/projects/{project_id}/sink/query-credentials
         pathParameters:
           project_id: string
-        request: SinkArrivalsRequest
-        response: SinkArrivals
-        errors: [Unauthenticated, NotFound, InvalidArgument, Unavailable, DeadlineExceeded]
+        response: QueryCredential
+        errors: [Unauthenticated, NotFound, InvalidArgument, Unavailable]
+      query_project_sink_metric_timeseries:
+        docs: Aggregate one metric of a Project sink into time buckets, as query_metric_timeseries does for a sink, using the current delegated user credential and one immutable Table version.
+        method: POST
+        path: /api/projects/{project_id}/sink/metrics/timeseries
+        pathParameters:
+          project_id: string
+        request: QueryMetricTimeseriesRequest
+        response: QueryMetricTimeseriesResponse
+        paginationExemption: Results are bounded by bucket and group caps; exceeding them fails rather than truncating.
+        errors: [Unauthenticated, NotFound, InvalidArgument, UnsupportedQuery, QueryBudgetExceeded, Unavailable, DeadlineExceeded]
       propose_sink_ingest:
         docs: Propose, as a Spiral Action for the user to approve in Studio, the fold and maintenance Automations of every sink Table without a recorded fold, after checking current delegated write access to the sink. A retry returns the same pending request.
         method: POST

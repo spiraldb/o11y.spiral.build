@@ -2715,8 +2715,14 @@
     },
     "o11y.ProjectSink": {
       "additionalProperties": false,
-      "description": "A sink on the hosted collector: a Project whose main branch holds the signal Tables named logs, traces and metrics, as the Catalog names them.",
+      "description": "A sink on the hosted collector: a Project whose main branch holds the signal Tables named logs, traces and metrics, as the Catalog names them. logResourceColumns are the logs Table's resource columns, read from each column's o11y.resource_attribute field metadata: at most sixteen, the first in schema order.",
       "properties": {
+        "logResourceColumns": {
+          "items": {
+            "$ref": "#/components/schemas/o11y.LogResourceColumn"
+          },
+          "type": "array"
+        },
         "logsTableId": {
           "format": "uuid",
           "type": "string"
@@ -2748,6 +2754,7 @@
         }
       },
       "required": [
+        "logResourceColumns",
         "logsTableId",
         "projectId"
       ],
@@ -3891,47 +3898,6 @@
       "type": "object",
       "x-spiral-kind": "object"
     },
-    "o11y.SinkArrivals": {
-      "additionalProperties": false,
-      "description": "Whether the sink's logs Table holds rows the collector ingested at or after since, once folded into main.",
-      "properties": {
-        "logs": {
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "logs"
-      ],
-      "type": "object",
-      "x-spiral-kind": "object"
-    },
-    "o11y.SinkArrivalsRequest": {
-      "additionalProperties": false,
-      "description": "since is Unix milliseconds.",
-      "properties": {
-        "since": {
-          "anyOf": [
-            {
-              "pattern": "^[0-9]+$",
-              "type": "string"
-            },
-            {
-              "maximum": 9007199254740991,
-              "minimum": 0,
-              "type": "integer"
-            }
-          ],
-          "x-spiral-safelong": "uint64",
-          "x-spiral-safelong-output": "string",
-          "x-spiral-wire-type": "uint64"
-        }
-      },
-      "required": [
-        "since"
-      ],
-      "type": "object",
-      "x-spiral-kind": "object"
-    },
     "o11y.SinkId": {
       "description": "Globally unique sink identity; addressed requests derive its installation and destination.",
       "format": "uuid",
@@ -4643,31 +4609,6 @@
       "endpoints": [
         {
           "auth": "bearer",
-          "description": "Check, with the current delegated user's authority, whether rows have reached the Project sink's logs Table since a time.",
-          "error": "O11YError",
-          "errors": [
-            "O11Y:Unauthenticated",
-            "O11Y:NotFound",
-            "O11Y:InvalidArgument",
-            "O11Y:Unavailable",
-            "O11Y:DeadlineExceeded"
-          ],
-          "method": "POST",
-          "name": "check_project_sink_arrivals",
-          "path": "/api/projects/{project_id}/sink/arrivals",
-          "pathParameters": [
-            {
-              "name": "project_id",
-              "type": "String"
-            }
-          ],
-          "request": "SinkArrivalsRequest",
-          "requestBody": "json",
-          "response": "SinkArrivals",
-          "responseBody": "json"
-        },
-        {
-          "auth": "bearer",
           "description": "Start or resume a createProject Action that also accepts an eligible existing Project. Repeat the same browser attempt to read the outcome.",
           "error": "O11YError",
           "errors": [
@@ -4749,6 +4690,30 @@
           "request": "CreateAlertRuleRequest",
           "requestBody": "json",
           "response": "AlertRule",
+          "responseBody": "json"
+        },
+        {
+          "auth": "bearer",
+          "description": "Issue a short-lived read-only credential for a Project sink after checking that the current delegated user can read its Tables. Each call exchanges the current access token; nothing is stored.",
+          "error": "O11YError",
+          "errors": [
+            "O11Y:Unauthenticated",
+            "O11Y:NotFound",
+            "O11Y:InvalidArgument",
+            "O11Y:Unavailable"
+          ],
+          "method": "POST",
+          "name": "create_project_sink_query_credential",
+          "path": "/api/projects/{project_id}/sink/query-credentials",
+          "pathParameters": [
+            {
+              "name": "project_id",
+              "type": "String"
+            }
+          ],
+          "request": null,
+          "requestBody": "json",
+          "response": "QueryCredential",
           "responseBody": "json"
         },
         {
@@ -5074,6 +5039,7 @@
           ],
           "method": "GET",
           "name": "get_project_sink",
+          "paginationExemption": "At most sixteen resource columns, the first in the logs Table's schema order.",
           "path": "/api/projects/{project_id}/sink",
           "pathParameters": [
             {
@@ -5409,6 +5375,34 @@
             {
               "name": "sink_id",
               "type": "SinkId"
+            }
+          ],
+          "request": "QueryMetricTimeseriesRequest",
+          "requestBody": "json",
+          "response": "QueryMetricTimeseriesResponse",
+          "responseBody": "json"
+        },
+        {
+          "auth": "bearer",
+          "description": "Aggregate one metric of a Project sink into time buckets, as query_metric_timeseries does for a sink, using the current delegated user credential and one immutable Table version.",
+          "error": "O11YError",
+          "errors": [
+            "O11Y:Unauthenticated",
+            "O11Y:NotFound",
+            "O11Y:InvalidArgument",
+            "O11Y:UnsupportedQuery",
+            "O11Y:QueryBudgetExceeded",
+            "O11Y:Unavailable",
+            "O11Y:DeadlineExceeded"
+          ],
+          "method": "POST",
+          "name": "query_project_sink_metric_timeseries",
+          "paginationExemption": "Results are bounded by bucket and group caps; exceeding them fails rather than truncating.",
+          "path": "/api/projects/{project_id}/sink/metrics/timeseries",
+          "pathParameters": [
+            {
+              "name": "project_id",
+              "type": "String"
             }
           ],
           "request": "QueryMetricTimeseriesRequest",

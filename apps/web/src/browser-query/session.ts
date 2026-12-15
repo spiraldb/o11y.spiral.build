@@ -2,7 +2,6 @@
 // signed-in session for a short-lived token that reads the sink's Project only; the SDK spends
 // it on the stack API and ScanDAL. The session's rotating grant never reaches this code.
 import { Client, type Table } from "@spiraldb/sdk";
-import type { O11yClient } from "@o11y/api";
 import type * as Wire from "./types.ts";
 
 import { deadlineExceeded, notFound, unavailable } from "./errors.ts";
@@ -50,13 +49,37 @@ export function sinkBinding(sink: Wire.Sink, signal: SignalName): TableBinding {
   return { ...destination.binding, tableId: destination.tableId };
 }
 
+/** A sink's logs Table and its resource columns at one sink revision. */
+export interface LogSink {
+  binding: TableBinding;
+  revision: string;
+  resourceColumns: Wire.LogResourceColumn[];
+}
+
+/**
+ * Where a kind of sink keeps its configuration: the read credential for its Project, and the
+ * Tables its signals bind. `sinkId` is the value the sink's rows carry as `sink_id`.
+ */
+export interface SinkDirectory {
+  credential(sinkId: string): Promise<Wire.QueryCredential>;
+  /** The configured Table of one signal; a sink without it answers as missing. */
+  binding(sinkId: string, signal: SignalName, abort?: AbortSignal): Promise<TableBinding>;
+  logSink(sinkId: string, abort?: AbortSignal): Promise<LogSink>;
+  /** Time-bucketed metric values, which the service computes for the sink. */
+  queryMetricTimeseries(
+    sinkId: string,
+    request: Wire.QueryMetricTimeseriesRequest,
+    options?: { signal?: AbortSignal },
+  ): Promise<Wire.QueryMetricTimeseriesResponse>;
+}
+
 export class BrowserQueries {
   private readonly credentials = new Map<string, Promise<Credential>>();
   private readonly clients = new Map<string, { key: string; client: Client }>();
   private generation = 0;
 
   constructor(
-    readonly api: O11yClient,
+    private readonly directory: SinkDirectory,
     session: SessionEvents,
     private readonly now: () => number = Date.now,
   ) {
@@ -77,7 +100,7 @@ export class BrowserQueries {
       if (this.credentials.get(sinkId) !== cached) return this.credential(sinkId);
     }
     const generation = this.generation;
-    const requested = this.api.createQueryCredential(sinkId).then(
+    const requested = this.directory.credential(sinkId).then(
       (value: Wire.QueryCredential): Credential => ({
         accessToken: value.accessToken,
         apiUrl: value.apiUrl,
@@ -116,8 +139,13 @@ export class BrowserQueries {
   }
 
   /** The configured Table of one signal of `sinkId`. */
-  async binding(sinkId: string, signal: SignalName, abort?: AbortSignal): Promise<TableBinding> {
-    return sinkBinding(await this.api.getSink(sinkId, { signal: abort }), signal);
+  binding(sinkId: string, signal: SignalName, abort?: AbortSignal): Promise<TableBinding> {
+    return this.directory.binding(sinkId, signal, abort);
+  }
+
+  /** The sink's logs Table and its resource columns. */
+  logSink(sinkId: string, abort?: AbortSignal): Promise<LogSink> {
+    return this.directory.logSink(sinkId, abort);
   }
 
   /**

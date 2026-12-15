@@ -2670,8 +2670,14 @@
       },
       "o11y.ProjectSink": {
         "additionalProperties": false,
-        "description": "A sink on the hosted collector: a Project whose main branch holds the signal Tables named logs, traces and metrics, as the Catalog names them.",
+        "description": "A sink on the hosted collector: a Project whose main branch holds the signal Tables named logs, traces and metrics, as the Catalog names them. logResourceColumns are the logs Table's resource columns, read from each column's o11y.resource_attribute field metadata: at most sixteen, the first in schema order.",
         "properties": {
+          "logResourceColumns": {
+            "items": {
+              "$ref": "#/components/schemas/o11y.LogResourceColumn"
+            },
+            "type": "array"
+          },
           "logsTableId": {
             "format": "uuid",
             "type": "string"
@@ -2703,6 +2709,7 @@
           }
         },
         "required": [
+          "logResourceColumns",
           "logsTableId",
           "projectId"
         ],
@@ -3842,47 +3849,6 @@
           "logsTableId",
           "name",
           "revision"
-        ],
-        "type": "object",
-        "x-spiral-kind": "object"
-      },
-      "o11y.SinkArrivals": {
-        "additionalProperties": false,
-        "description": "Whether the sink's logs Table holds rows the collector ingested at or after since, once folded into main.",
-        "properties": {
-          "logs": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "logs"
-        ],
-        "type": "object",
-        "x-spiral-kind": "object"
-      },
-      "o11y.SinkArrivalsRequest": {
-        "additionalProperties": false,
-        "description": "since is Unix milliseconds.",
-        "properties": {
-          "since": {
-            "anyOf": [
-              {
-                "pattern": "^[0-9]+$",
-                "type": "string"
-              },
-              {
-                "maximum": 9007199254740991,
-                "minimum": 0,
-                "type": "integer"
-              }
-            ],
-            "x-spiral-safelong": "uint64",
-            "x-spiral-safelong-output": "string",
-            "x-spiral-wire-type": "uint64"
-          }
-        },
-        "required": [
-          "since"
         ],
         "type": "object",
         "x-spiral-kind": "object"
@@ -5541,16 +5507,17 @@
             "bearerAuth": []
           }
         ],
+        "x-spiral-pagination-exemption": "At most sixteen resource columns, the first in the logs Table's schema order.",
         "x-spiral-request-body": "json",
         "x-spiral-request-type": null,
         "x-spiral-response-body": "json",
         "x-spiral-response-type": "ProjectSink"
       }
     },
-    "/api/projects/{project_id}/sink/arrivals": {
+    "/api/projects/{project_id}/sink/metrics/timeseries": {
       "post": {
-        "description": "Check, with the current delegated user's authority, whether rows have reached the Project sink's logs Table since a time.",
-        "operationId": "o11y.check_project_sink_arrivals",
+        "description": "Aggregate one metric of a Project sink into time buckets, as query_metric_timeseries does for a sink, using the current delegated user credential and one immutable Table version.",
+        "operationId": "o11y.query_project_sink_metric_timeseries",
         "parameters": [
           {
             "in": "path",
@@ -5565,7 +5532,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/o11y.SinkArrivalsRequest"
+                "$ref": "#/components/schemas/o11y.QueryMetricTimeseriesRequest"
               }
             }
           },
@@ -5576,7 +5543,105 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/o11y.SinkArrivals"
+                  "$ref": "#/components/schemas/o11y.QueryMetricTimeseriesResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:InvalidArgument"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:Unauthenticated"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:NotFound"
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:QueryBudgetExceeded, O11Y:UnsupportedQuery"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:Unavailable"
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:DeadlineExceeded"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-spiral-pagination-exemption": "Results are bounded by bucket and group caps; exceeding them fails rather than truncating.",
+        "x-spiral-request-body": "json",
+        "x-spiral-request-type": "QueryMetricTimeseriesRequest",
+        "x-spiral-response-body": "json",
+        "x-spiral-response-type": "QueryMetricTimeseriesResponse"
+      }
+    },
+    "/api/projects/{project_id}/sink/query-credentials": {
+      "post": {
+        "description": "Issue a short-lived read-only credential for a Project sink after checking that the current delegated user can read its Tables. Each call exchanges the current access token; nothing is stored.",
+        "operationId": "o11y.create_project_sink_query_credential",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/o11y.QueryCredential"
                 }
               }
             },
@@ -5621,16 +5686,6 @@
               }
             },
             "description": "O11Y:Unavailable"
-          },
-          "504": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            },
-            "description": "O11Y:DeadlineExceeded"
           }
         },
         "security": [
@@ -5639,9 +5694,9 @@
           }
         ],
         "x-spiral-request-body": "json",
-        "x-spiral-request-type": "SinkArrivalsRequest",
+        "x-spiral-request-type": null,
         "x-spiral-response-body": "json",
-        "x-spiral-response-type": "SinkArrivals"
+        "x-spiral-response-type": "QueryCredential"
       }
     },
     "/api/projects/{project_id}/sink/setups/{attempt_id}": {

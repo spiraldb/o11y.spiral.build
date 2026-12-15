@@ -1,15 +1,15 @@
 // Log, trace and metric reads, run in the browser against the sink's Tables with the signed-in
 // user's delegated authority. PromQL, metric definitions and time-bucketed values, alerts and
 // configuration stay on the service.
-import type { O11yClient } from "@o11y/api";
 
 import { getLogOtlp, searchLogs, summarizeLogs, type QueryOptions } from "./logs.ts";
 import { discoverMetricNames, searchMetricPoints, searchMetricSeries } from "./metrics.ts";
-import { BrowserQueries, type SessionEvents } from "./session.ts";
+import { BrowserQueries, type SessionEvents, type SinkDirectory } from "./session.ts";
 import { lookupTrace, searchTraces } from "./traces.ts";
 import type * as Wire from "./types.ts";
 
 export type { QueryOptions };
+export { appSinks, projectSinks } from "./directories.ts";
 export type * as Wire from "./types.ts";
 
 /** The reads views make, each answering with the shape the service answered with. */
@@ -54,11 +54,20 @@ export interface SignalQueries {
     request: Wire.SearchMetricSeriesRequest,
     options?: QueryOptions,
   ): Promise<Wire.SearchMetricSeriesResponse>;
+  /** Time-bucketed metric values, computed by the service. */
+  queryMetricTimeseries(
+    sinkId: string,
+    request: Wire.QueryMetricTimeseriesRequest,
+    options?: QueryOptions,
+  ): Promise<Wire.QueryMetricTimeseriesResponse>;
 }
 
-export function signalQueries(api: O11yClient, session: SessionEvents): SignalQueries {
-  const queries = new BrowserQueries(api, session);
+/** The reads of one kind of sink, which `directory` addresses. */
+export function signalQueries(directory: SinkDirectory, session: SessionEvents): SignalQueries {
+  const queries = new BrowserQueries(directory, session);
   return {
+    queryMetricTimeseries: (sinkId, request, options) =>
+      directory.queryMetricTimeseries(sinkId, request, options),
     searchLogs: (sinkId, request, options) => searchLogs(queries, sinkId, request, options),
     summarizeLogs: (sinkId, request, options) => summarizeLogs(queries, sinkId, request, options),
     getLogOtlp: (sinkId, request, options) => getLogOtlp(queries, sinkId, request, options),

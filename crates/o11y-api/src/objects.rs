@@ -3664,9 +3664,14 @@ impl<'de> DeserializeStrict<'de> for ProducerTrustCondition {
 }
 
 /// A sink on the hosted collector: a Project whose main branch holds the signal Tables named logs,
-/// traces and metrics, as the Catalog names them.
+/// traces and metrics, as the Catalog names them. logResourceColumns are the logs Table's resource
+/// columns, read from each column's o11y.resource_attribute field metadata: at most sixteen, the
+/// first in schema order.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectSink {
+    /// Contract field logResourceColumns.
+    #[serde(rename = "logResourceColumns")]
+    pub log_resource_columns: Vec<LogResourceColumn>,
     /// Contract field logsTableId.
     #[serde(rename = "logsTableId")]
     pub logs_table_id: Uuid,
@@ -3687,6 +3692,8 @@ impl<'de> DeserializeStrict<'de> for ProjectSink {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
         struct __Wire {
+            #[serde(rename = "logResourceColumns")]
+            log_resource_columns: Strict<Vec<LogResourceColumn>>,
             #[serde(rename = "logsTableId")]
             logs_table_id: Strict<Uuid>,
             #[serde(rename = "metricsTableId")]
@@ -3700,6 +3707,7 @@ impl<'de> DeserializeStrict<'de> for ProjectSink {
         }
         let wire = __Wire::deserialize(deserializer)?;
         Ok(Self {
+            log_resource_columns: wire.log_resource_columns.0,
             logs_table_id: wire.logs_table_id.0,
             metrics_table_id: wire.metrics_table_id.0,
             project_id: wire.project_id.0,
@@ -4793,49 +4801,6 @@ impl<'de> DeserializeStrict<'de> for Sink {
             name: wire.name.0,
             revision: wire.revision.0,
             traces: wire.traces.0,
-        })
-    }
-}
-
-/// Whether the sink's logs Table holds rows the collector ingested at or after since, once folded
-/// into main.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SinkArrivals {
-    /// Contract field logs.
-    #[serde(rename = "logs")]
-    pub logs: bool,
-}
-impl<'de> DeserializeStrict<'de> for SinkArrivals {
-    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        #[derive(Deserialize)]
-        #[serde(deny_unknown_fields)]
-        struct __Wire {
-            #[serde(rename = "logs")]
-            logs: Strict<bool>,
-        }
-        let wire = __Wire::deserialize(deserializer)?;
-        Ok(Self { logs: wire.logs.0 })
-    }
-}
-
-/// since is Unix milliseconds.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SinkArrivalsRequest {
-    /// Contract field since.
-    #[serde(rename = "since")]
-    pub since: SafeUnsignedLong,
-}
-impl<'de> DeserializeStrict<'de> for SinkArrivalsRequest {
-    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        #[derive(Deserialize)]
-        #[serde(deny_unknown_fields)]
-        struct __Wire {
-            #[serde(rename = "since")]
-            since: Strict<SafeUnsignedLong>,
-        }
-        let wire = __Wire::deserialize(deserializer)?;
-        Ok(Self {
-            since: wire.since.0,
         })
     }
 }

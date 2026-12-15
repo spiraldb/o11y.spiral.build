@@ -38,7 +38,12 @@ import { ConsoleShell, SinkSwitcher, type ConsoleAccount } from "./shell.tsx";
 import { TracesExplorer } from "./traces.tsx";
 import { LogsExplorer } from "./logs.tsx";
 import { IntakeStatus, SetupProgress, SinkSettings } from "./sink-settings.tsx";
-import { ProjectSinkPage, ProjectSinkSetup } from "./project-sink-setup.tsx";
+import {
+  ProjectSinkManage,
+  ProjectSinkSetup,
+  projectSinkAsSink,
+} from "./project-sink-setup.tsx";
+import { SinkQueries } from "./sink-queries.ts";
 import { sinkName, useSave } from "./sink-save.ts";
 import type { LogCorrelationSelection } from "./log-correlation.ts";
 import "./workspace.css";
@@ -73,6 +78,12 @@ export function SinkWorkspace({
     ["sink", activeId],
     (signal) => runtime.api.getSink(activeId!, { signal }),
     activeId !== undefined,
+  );
+  const projectSinkId = route.kind === "projectSink" ? route.projectId : undefined;
+  const selectedProjectSink = useScopedQuery(
+    ["project-sink", projectSinkId],
+    (signal) => runtime.api.getProjectSink(projectSinkId!, { signal }),
+    projectSinkId !== undefined,
   );
   const listKey = [...scope.key, "o11y", "sinks"];
   const list = useInfiniteQuery({
@@ -122,6 +133,9 @@ export function SinkWorkspace({
   };
   const showsListLoading = usePendingIndicator(route.kind === "home" && list.isPending);
   const showsSinkLoading = usePendingIndicator(route.kind === "sink" && selected.isPending);
+  const showsProjectSinkLoading = usePendingIndicator(
+    route.kind === "projectSink" && selectedProjectSink.isPending,
+  );
   // The sink's settings read the request's outcome from Spiral and record its folds.
   if (route.kind === "ingestReturn") {
     const sinkId = ingestReturnSink(search);
@@ -145,6 +159,12 @@ export function SinkWorkspace({
   }
 
   const currentSink = selected.isError ? undefined : selected.data;
+  const currentProjectSink =
+    route.kind === "projectSink" && !selectedProjectSink.isError
+      ? selectedProjectSink.data
+      : undefined;
+  if (route.kind === "projectSink" && route.view === "Traces" && currentProjectSink && !currentProjectSink.tracesTableId)
+    return <Navigate replace to={projectSinkPath(currentProjectSink.projectId, "Logs")} />;
   if (route.kind === "sink" && route.view === "Traces" && currentSink && !currentSink.traces)
     return <Navigate replace to={sinkPath(currentSink.id, "Logs")} />;
   // A directly opened sink can fall outside the pages loaded in the picker.
@@ -162,13 +182,20 @@ export function SinkWorkspace({
     if (setupOpenedFromSink) navigate(-1);
     else navigate("/", { replace: true });
   };
+  const viewedSink =
+    route.kind === "sink"
+      ? currentSink
+      : currentProjectSink
+        ? projectSinkAsSink(currentProjectSink)
+        : undefined;
+  const viewedView = route.kind === "sink" || route.kind === "projectSink" ? route.view : undefined;
   const signalBinding =
-    route.kind === "sink" && currentSink
-      ? route.view === "Traces"
-        ? currentSink.traces?.binding
-        : route.view === "Metrics"
-          ? currentSink.metrics?.binding
-          : currentSink.logsBinding
+    viewedSink && viewedView
+      ? viewedView === "Traces"
+        ? viewedSink.traces?.binding
+        : viewedView === "Metrics"
+          ? viewedSink.metrics?.binding
+          : viewedSink.logsBinding
       : undefined;
   const title =
     route.kind === "sink"
@@ -180,23 +207,25 @@ export function SinkWorkspace({
           ? "Create a sink"
           : "Create a logs sink"
         : route.kind === "projectSink"
-          ? "Sink"
+          ? route.view === "Manage"
+            ? "Sink"
+            : route.view
           : "Observability";
   // Settings carries its own sink heading and intake status.
   const meta =
-    route.kind === "sink" && route.view !== "Manage" && currentSink ? (
+    viewedView && viewedView !== "Manage" && viewedSink ? (
       <span className="page-meta">
         {signalBinding ? (
           <code title="Spiral Project / branch / Table">
             {signalBinding.projectId} / {signalBinding.branch} / {signalBinding.path}
           </code>
         ) : null}
-        <IntakeStatus sink={currentSink} />
+        {route.kind === "sink" && currentSink ? <IntakeStatus sink={currentSink} /> : null}
       </span>
     ) : null;
   const newSink = () =>
     navigate("/setup", {
-      state: { setupOpenedFromSink: route.kind === "sink" },
+      state: { setupOpenedFromSink: route.kind === "sink" || route.kind === "projectSink" },
     });
   const projectChoice = (projectId: string) => `project:${projectId}`;
   const switcherChoices = [
@@ -243,7 +272,10 @@ export function SinkWorkspace({
           );
           navigate(
             projectSink
-              ? projectSinkPath(projectSink.projectId)
+              ? projectSinkPath(
+                  projectSink.projectId,
+                  route.kind === "sink" || route.kind === "projectSink" ? route.view : "Logs",
+                )
               : route.kind === "sink"
                 ? sinkPath(sinkId, route.view, route.section)
                 : sinkPath(sinkId, "Logs"),
@@ -264,7 +296,7 @@ export function SinkWorkspace({
     if (!currentSink?.metrics || !scope.enabled || route.kind !== "sink" || route.view === "Metrics")
       return;
     void loadMetricExplorer().then(({ choicesPolicy, metricNamesQuery }) => {
-      const { key, operation } = metricNamesQuery(currentSink, runtime);
+      const { key, operation } = metricNamesQuery(currentSink, runtime.queries);
       return cache.prefetchQuery({
         ...choicesPolicy,
         queryKey: [...scope.key, "o11y", ...key],
@@ -274,22 +306,23 @@ export function SinkWorkspace({
       // A failed speculative module load must not interrupt the active view.
     });
   };
-  const isExplorer =
-    route.kind === "sink" && route.view !== "Manage" && Boolean(currentSink);
+  const isExplorer = viewedView !== undefined && viewedView !== "Manage" && Boolean(viewedSink);
   return (
     <ConsoleShell
-      sinkId={route.kind === "sink" && currentSink ? currentSink.id : undefined}
-      current={
-        route.kind === "sink"
-          ? route.view
-          : route.kind === "setup"
-            ? "Setup"
+      viewPath={
+        route.kind === "sink" && currentSink
+          ? (view) => sinkPath(currentSink.id, view)
+          : currentProjectSink
+            ? (view) => projectSinkPath(currentProjectSink.projectId, view)
             : undefined
+      }
+      current={
+        viewedView ?? (route.kind === "setup" ? "Setup" : undefined)
       }
       title={title}
       meta={meta}
       layout={isExplorer ? "data" : "document"}
-      showTraces={Boolean(currentSink?.traces)}
+      showTraces={Boolean(viewedSink?.traces)}
       onMetricsIntent={preloadMetrics}
       sinkSwitcher={sinkSwitcher}
       account={account}
@@ -301,11 +334,36 @@ export function SinkWorkspace({
           sink={currentSink}
           runtime={runtime}
           view={route.view}
-          section={route.section ?? "general"}
-          installationAccess={installationAccess}
-          onSaved={saved}
-          onReload={() => void selected.refetch()}
+          viewPath={(view, section) => sinkPath(currentSink.id, view, section)}
+          settings={
+            <SinkSettings
+              sink={currentSink}
+              runtime={runtime}
+              section={route.section ?? "general"}
+              installationAccess={installationAccess}
+              onSaved={saved}
+              onReload={() => void selected.refetch()}
+            />
+          }
         />
+      ) : route.kind === "projectSink" && currentProjectSink ? (
+        // Its views read through Project-addressed credentials and routes.
+        <SinkQueries.Provider value={runtime.projectQueries}>
+          <SelectedSink
+            key={currentProjectSink.projectId}
+            sink={projectSinkAsSink(currentProjectSink)}
+            runtime={runtime}
+            view={route.view}
+            viewPath={(view) => projectSinkPath(currentProjectSink.projectId, view)}
+            settings={
+              <ProjectSinkManage
+                runtime={runtime}
+                sink={currentProjectSink}
+                installationAccess={installationAccess}
+              />
+            }
+          />
+        </SinkQueries.Provider>
       ) : (
         <>
           {showInstallationAccess ? installationAccess : null}
@@ -316,13 +374,17 @@ export function SinkWorkspace({
               </Callout>
             ) : null}
             {showsListLoading ? <p role="status">Loading sinks…</p> : null}
-            {route.kind === "projectSink" ? (
-              <ProjectSinkPage
-                key={route.projectId}
-                runtime={runtime}
-                projectId={route.projectId}
-                installationAccess={installationAccess}
-              />
+            {showsProjectSinkLoading ? <p role="status">Loading sink…</p> : null}
+            {route.kind === "projectSink" && selectedProjectSink.isError ? (
+              <Callout tone="error" title="Could not open sink">
+                <p>{errorMessage(selectedProjectSink.error)}</p>
+                <div className="inline-actions">
+                  <Button onClick={() => void selectedProjectSink.refetch()}>Retry sink</Button>
+                  <Button asChild>
+                    <Link to="/">Back to workspace</Link>
+                  </Button>
+                </div>
+              </Callout>
             ) : null}
             {route.kind === "setup" && usesCollector ? (
               <ProjectSinkSetup
@@ -387,18 +449,16 @@ function SelectedSink({
   sink,
   runtime,
   view,
-  section,
-  installationAccess,
-  onSaved,
-  onReload,
+  viewPath,
+  settings,
 }: {
   sink: Sink;
   runtime: BrowserRuntime;
   view: SinkView;
-  section: SettingsSection;
-  installationAccess: ReactNode;
-  onSaved: (sink: Sink) => void;
-  onReload: () => void;
+  /** Where this sink's views are; the Manage view may open at its Collector setup. */
+  viewPath: (view: SinkView, section?: SettingsSection) => string;
+  /** The Manage view. */
+  settings: ReactNode;
 }) {
   const navigate = useNavigate();
   const [visited, setVisited] = useState(() => new Set<SinkView>([view]));
@@ -416,7 +476,7 @@ function SelectedSink({
     selection: number;
   }>();
   const manage = (showCollector = false) => {
-    navigate(sinkPath(sink.id, "Manage", showCollector ? "collector" : undefined));
+    navigate(viewPath("Manage", showCollector ? "collector" : undefined));
   };
   const trace = sink.traces
     ? (traceId: string) => {
@@ -424,12 +484,12 @@ function SelectedSink({
           traceId,
           selection: (previous?.selection ?? 0) + 1,
         }));
-        navigate(sinkPath(sink.id, "Traces"));
+        navigate(viewPath("Traces"));
       }
     : undefined;
   const logs = ({ invocation, ...context }: LogCorrelationSelection) => {
     setSelectedLogs({ invocation, context });
-    navigate(sinkPath(sink.id, "Logs"));
+    navigate(viewPath("Logs"));
   };
   return (
     <>
@@ -478,16 +538,7 @@ function SelectedSink({
         </ExplorationPanel>
       ) : null}
       {view === "Manage" ? (
-        <div className="sink-management">
-          <SinkSettings
-            sink={sink}
-            runtime={runtime}
-            section={section}
-            installationAccess={installationAccess}
-            onSaved={onSaved}
-            onReload={onReload}
-          />
-        </div>
+        <div className="sink-management">{settings}</div>
       ) : null}
     </>
   );

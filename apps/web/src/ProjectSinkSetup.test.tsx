@@ -5,7 +5,9 @@ import { afterEach, expect, it, vi } from "vitest";
 import { draftKey } from "./project-sink-setup.tsx";
 import {
   fixture,
+  logResponse,
   platformResponse,
+  row,
   resetRuntimeFixtures,
   show,
   signedIn,
@@ -77,6 +79,36 @@ it("chooses a Project, then proposes its Tables and a producer suggested from th
     path(input).startsWith("/api/sinks/") && init?.method === "PUT")).toBe(false);
 });
 
+const LOGS_TABLE = "00000000-0000-4000-8000-0000000000b1";
+const projectSink = {
+  projectId: project,
+  logsTableId: LOGS_TABLE,
+  tracesTableId: "00000000-0000-4000-8000-0000000000b2",
+  metricsTableId: "00000000-0000-4000-8000-0000000000b3",
+  logResourceColumns: [],
+};
+
+/** A Project sink's reads, at the routes the test queries answer them on. */
+function projectReads(input: RequestInfo | URL, logsArrived: () => boolean) {
+  const root = `/api/projects/${project}/sink`;
+  if (path(input) === root) return Response.json(projectSink);
+  if (path(input) === `${root}/logs/search`)
+    return Response.json(logResponse(logsArrived() ? [row("arrived")] : []));
+  if (path(input) === `${root}/traces/search`)
+    return Response.json({
+      order: "stored",
+      spans: [],
+      tableId: projectSink.tracesTableId,
+      versionId: "00000000-0000-4000-8000-0000000000c1",
+    });
+  if (path(input) === `${root}/metrics/names/search`)
+    return Response.json({
+      names: [],
+      tableId: projectSink.metricsTableId,
+      versionId: "00000000-0000-4000-8000-0000000000c2",
+    });
+}
+
 it("replays the tab's own request after approval and shows a keyless configuration", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   sessionStorage.setItem(
@@ -90,10 +122,8 @@ it("replays the tab's own request after approval and shows a keyless configurati
     async (input) => {
       if (path(input) === `/api/projects/${project}/sink/setups/${attempt}`)
         return Response.json({ requestId: setupRequest, rejected: false, producer });
-      if (path(input) === `/api/projects/${project}/sink/arrivals`)
-        return Response.json({ logs: logsArrived });
       if (path(input) === "/api/project-sinks/list") return Response.json({ sinks: [] });
-      return platformResponse(input);
+      return projectReads(input, () => logsArrived) ?? platformResponse(input);
     },
     environment,
   );
@@ -111,20 +141,26 @@ it("replays the tab's own request after approval and shows a keyless configurati
   );
   const setup = f.request.mock.calls.find(([input]) => path(input).includes("/sink/setups/"))!;
   expect(JSON.parse(String(setup[1]?.body))).toEqual(suggested);
-  await screen.findByText("No data yet");
-  const arrivals = () =>
-    f.request.mock.calls.filter(([input]) => path(input).endsWith("/sink/arrivals"));
-  expect(JSON.parse(String(arrivals()[0]![1]?.body)).since).toMatch(/^\d+$/);
+
+  // Every signal is checked with one-row reads of the Project sink's own Tables.
+  const reads = (suffix: string) =>
+    f.request.mock.calls.filter(([input]) => path(input) === `/api/projects/${project}/sink/${suffix}`);
+  await waitFor(() => expect(reads("metrics/names/search")).toHaveLength(1));
+  expect(JSON.parse(String(reads("logs/search")[0]![1]?.body)).limit).toBe(1);
+  expect(reads("traces/search")).toHaveLength(1);
+  expect(await screen.findAllByText(/Waiting for the first record/)).toHaveLength(3);
   logsArrived = true;
   await act(async () => {
     await vi.advanceTimersByTimeAsync(5_000);
   });
-  await screen.findByText("Receiving data");
-  const settled = arrivals().length;
+  const open = await screen.findByRole("link", { name: "Open in Logs" });
+  expect(open.getAttribute("href")).toBe(`/project-sinks/${project}/logs`);
+  const settled = reads("logs/search").length;
   await act(async () => {
     await vi.advanceTimersByTimeAsync(15_000);
   });
-  expect(arrivals()).toHaveLength(settled);
+  expect(reads("logs/search")).toHaveLength(settled);
+  expect(reads("traces/search").length).toBeGreaterThan(2);
 });
 
 it("ignores a return that does not match this tab's request", async () => {
@@ -160,22 +196,33 @@ it("reports a declined approval and offers a fresh attempt", async () => {
   expect(screen.getByRole("button", { name: "Set up in Spiral" })).toBeTruthy();
 });
 
-it("pages past Projects without sinks, then opens the first sink", async () => {
+it("pages past Projects without sinks, then opens the first sink's logs", async () => {
   const f = fixture(signedIn, async (input, init) => {
     if (path(input) === "/api/project-sinks/list")
       return JSON.parse(String(init?.body)).pageToken === "next"
-        ? Response.json({
-            sinks: [{ projectId: project, logsTableId: "00000000-0000-4000-8000-0000000000b1" }],
-          })
+        ? Response.json({ sinks: [projectSink] })
         : Response.json({ sinks: [], nextPageToken: "next" });
-    if (path(input) === `/api/projects/${project}/sink`)
-      return Response.json({ projectId: project, logsTableId: "00000000-0000-4000-8000-0000000000b1" });
-    return platformResponse(input);
+    return projectReads(input, () => true) ?? platformResponse(input);
   }, environment);
   show(f.runtime);
-  await waitFor(() => expect(window.location.pathname).toBe(`/project-sinks/${project}`));
+  await waitFor(() => expect(window.location.pathname).toBe(`/project-sinks/${project}/logs`));
+  // The Logs view reads the Project sink's own Table.
+  await screen.findByText("arrived");
+  expect(
+    f.request.mock.calls.some(([input]) => path(input) === `/api/projects/${project}/sink/logs/search`),
+  ).toBe(true);
+  expect(f.request.mock.calls.some(([input]) => path(input).startsWith("/api/sinks/0"))).toBe(false);
+});
+
+it("manages a Project sink: its Tables, arriving data and Collector setup", async () => {
+  window.history.replaceState(null, "", `/project-sinks/${project}/manage`);
+  const f = fixture(signedIn, async (input) => {
+    if (path(input) === "/api/project-sinks/list") return Response.json({ sinks: [projectSink] });
+    return projectReads(input, () => false) ?? platformResponse(input);
+  }, environment);
+  show(f.runtime);
   await screen.findByRole("list", { name: "Sink Tables" });
-  expect(screen.getByText("00000000-0000-4000-8000-0000000000b1")).toBeTruthy();
-  expect(screen.getAllByText("Not set up")).toHaveLength(2);
+  expect(screen.getByText(LOGS_TABLE)).toBeTruthy();
+  expect(await screen.findAllByText(/Waiting for the first record/)).toHaveLength(3);
   expect(screen.getByText("Where does your Collector run?")).toBeTruthy();
 });

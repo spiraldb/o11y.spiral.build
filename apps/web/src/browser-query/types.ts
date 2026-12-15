@@ -39,3 +39,6 @@ export type DiscoverMetricNamesResponse = Objects.O11yDiscoverMetricNamesRespons
 export type SearchMetricSeriesRequest = Objects.O11ySearchMetricSeriesRequest;
 export type SearchMetricSeriesResponse = Objects.O11ySearchMetricSeriesResponse;
 export type Sink = Objects.O11ySink;
+export type ProjectSink = Objects.O11yProjectSink;
+export type QueryMetricTimeseriesRequest = Objects.O11yQueryMetricTimeseriesRequest;
+export type QueryMetricTimeseriesResponse = Objects.O11yQueryMetricTimeseriesResponse;

@@ -65,14 +65,14 @@ impl ControlPlane {
     }
 }
 
-fn series_error(error: MetricSeriesError) -> O11yError {
+pub(super) fn series_error(error: MetricSeriesError) -> O11yError {
     match error {
         MetricSeriesError::Domain(error) => domain_error(error),
         MetricSeriesError::BudgetExceeded => O11yError::QueryBudgetExceeded {},
         MetricSeriesError::Unsupported => O11yError::UnsupportedQuery {},
     }
 }
-fn bounded<T: Serialize>(response: T) -> ControlResult<T> {
+pub(super) fn bounded<T: Serialize>(response: T) -> ControlResult<T> {
     let bytes = serde_json::to_vec(&response)
         .map_err(|_| unavailable())?
         .len();
@@ -206,7 +206,9 @@ fn search_response(result: SeriesSearchResult) -> ControlResult<SearchMetricSeri
     })
 }
 
-fn timeseries_request(request: QueryMetricTimeseriesRequest) -> ControlResult<TimeseriesRequest> {
+pub(super) fn timeseries_request(
+    request: QueryMetricTimeseriesRequest,
+) -> ControlResult<TimeseriesRequest> {
     let request = TimeseriesRequest {
         metric_name: request.metric_name,
         start_time_unix_nanos: request.start_time_unix_nano.0,
@@ -229,7 +231,9 @@ fn timeseries_request(request: QueryMetricTimeseriesRequest) -> ControlResult<Ti
     request.validate().map_err(domain_error)?;
     Ok(request)
 }
-fn timeseries_response(result: TimeseriesResult) -> ControlResult<QueryMetricTimeseriesResponse> {
+pub(super) fn timeseries_response(
+    result: TimeseriesResult,
+) -> ControlResult<QueryMetricTimeseriesResponse> {
     let count = |n: usize| u32::try_from(n).map_err(|_| unavailable());
     Ok(QueryMetricTimeseriesResponse {
         table_id: result.table_id.0,

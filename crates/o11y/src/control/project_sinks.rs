@@ -13,14 +13,15 @@
 use std::collections::BTreeMap;
 
 use o11y_api::objects::{
-    ListProjectSinksRequest, O11yError, ProducerTrust, ProducerTrustCondition, ProjectSink,
-    ProjectSinkPage, SinkArrivals, SinkArrivalsRequest, SinkProducer, SinkSetup, SinkSetupRequest,
+    ListProjectSinksRequest, LogResourceColumn, O11yError, ProducerTrust, ProducerTrustCondition,
+    ProjectSink, ProjectSinkPage, QueryCredential, QueryMetricTimeseriesRequest,
+    QueryMetricTimeseriesResponse, SinkProducer, SinkSetup, SinkSetupRequest,
 };
 use o11y_auth::DelegatedContext;
 use o11y_model::{Signal, TableId, VersionId};
 use o11y_storage::{
-    PROJECT_SINK_BRANCH, PROJECT_SINK_SIGNALS, SignalLayout, has_rows_ingested_since,
-    project_sink_table,
+    PROJECT_SINK_BRANCH, PROJECT_SINK_SIGNALS, SignalLayout, SpiralMetricSeries,
+    project_sink_table, resource_columns,
 };
 use ring::digest::{SHA256, digest};
 use spiral::resources::actions::{
@@ -33,6 +34,7 @@ use spiral_contract::auth::AuthHeader;
 use uuid::Uuid;
 
 use super::ingest_setup::proposal_error;
+use super::metric_timeseries::{bounded, series_error, timeseries_request, timeseries_response};
 use super::{
     ControlPlane, ControlResult, auth_error, domain_error, hex_id, invalid, not_found,
     publication_error, sdk_error, unavailable,
@@ -120,11 +122,7 @@ impl ControlPlane {
     ) -> ControlResult<ProjectSink> {
         let context = self.context(&auth).await?;
         let project = sink_project(&context, &project_id)?;
-        let head = project
-            .branch(PROJECT_SINK_BRANCH)
-            .await
-            .map_err(sdk_error)?;
-        project_sink(&project_id, &existing_tables(&head).await?).ok_or_else(not_found)
+        read_project_sink(&project, &project_id).await
     }
 
     pub(super) async fn list_project_sinks_inner(
@@ -163,7 +161,7 @@ impl ControlPlane {
             };
             // A Project whose `logs` Table another tool owns is not a sink.
             match existing_tables(&head).await {
-                Ok(tables) => sinks.extend(project_sink(&project_id, &tables)),
+                Ok(tables) => sinks.extend(project_sink(&project_id, tables)),
                 Err(O11yError::Conflict {}) => {}
                 Err(error) => return Err(error),
             }
@@ -174,30 +172,55 @@ impl ControlPlane {
         })
     }
 
-    pub(super) async fn check_project_sink_arrivals_inner(
+    /// A browser read credential for a Project sink, after checking that the user can read
+    /// its Tables, so a hidden sink and a missing one answer alike.
+    pub(super) async fn create_project_sink_query_credential_inner(
         &self,
         auth: AuthHeader,
         project_id: String,
-        request: SinkArrivalsRequest,
-    ) -> ControlResult<SinkArrivals> {
-        let since: u64 = request.since.into();
-        let since_unix_nanos = since.checked_mul(1_000_000).ok_or_else(invalid)?;
+    ) -> ControlResult<QueryCredential> {
+        let credentials = self.query_credentials.as_ref().ok_or_else(unavailable)?;
         let context = self.context(&auth).await?;
         let project = sink_project(&context, &project_id)?;
-        let head = project
-            .branch(PROJECT_SINK_BRANCH)
-            .await
-            .map_err(sdk_error)?;
-        let logs = existing_tables(&head)
-            .await?
-            .into_iter()
-            .find_map(|(signal, table)| (signal == Signal::Logs).then_some(table).flatten())
-            .ok_or_else(not_found)?;
-        let logs = has_rows_ingested_since(&logs, since_unix_nanos)
-            .await
-            .map_err(domain_error)?;
-        Ok(SinkArrivals { logs })
+        read_project_sink(&project, &project_id).await?;
+        credentials.issue(&auth, &project_id).await
     }
+
+    pub(super) async fn query_project_sink_metric_timeseries_inner(
+        &self,
+        auth: AuthHeader,
+        project_id: String,
+        request: QueryMetricTimeseriesRequest,
+    ) -> ControlResult<QueryMetricTimeseriesResponse> {
+        let request = timeseries_request(request)?;
+        let context = self.context(&auth).await?;
+        let project = sink_project(&context, &project_id)?;
+        let sink = read_project_sink(&project, &project_id).await?;
+        let table_id = sink.metrics_table_id.ok_or_else(not_found)?;
+        let table = project_sink_table(&Signal::Metrics).map_err(|_| unavailable())?;
+        let series = SpiralMetricSeries::new(
+            project,
+            PROJECT_SINK_BRANCH.to_owned(),
+            table.to_owned(),
+            context.require_installation().map_err(auth_error)?.clone(),
+            TableId(table_id),
+        )
+        .map_err(domain_error)?;
+        let result = series
+            .project_timeseries(&project_id, request)
+            .await
+            .map_err(series_error)?;
+        bounded(timeseries_response(result)?)
+    }
+}
+
+/// The Project sink as its main branch names it now.
+async fn read_project_sink(project: &Project, project_id: &str) -> ControlResult<ProjectSink> {
+    let head = project
+        .branch(PROJECT_SINK_BRANCH)
+        .await
+        .map_err(sdk_error)?;
+    project_sink(project_id, existing_tables(&head).await?).ok_or_else(not_found)
 }
 
 fn sink_project(context: &DelegatedContext, project_id: &str) -> ControlResult<Project> {
@@ -211,10 +234,17 @@ fn sink_project(context: &DelegatedContext, project_id: &str) -> ControlResult<P
         .map_err(|_| not_found())
 }
 
+/// A Project's sink Tables on main, and the resource columns of its `logs` Table.
+struct SinkTables {
+    tables: Vec<(Signal, Option<Table>)>,
+    log_resource_columns: Vec<LogResourceColumn>,
+}
+
 /// Each signal's Table on the branch, if it exists. A Table under a sink name that cannot take
 /// that signal's rows belongs to something else, and the Project cannot be a sink.
-async fn existing_tables(head: &BranchHead) -> ControlResult<Vec<(Signal, Option<Table>)>> {
+async fn existing_tables(head: &BranchHead) -> ControlResult<SinkTables> {
     let mut tables = Vec::with_capacity(PROJECT_SINK_SIGNALS.len());
+    let mut log_resource_columns = Vec::new();
     for signal in PROJECT_SINK_SIGNALS {
         let name = project_sink_table(&signal).map_err(|_| unavailable())?;
         let table = match head.table(name).await {
@@ -230,15 +260,27 @@ async fn existing_tables(head: &BranchHead) -> ControlResult<Vec<(Signal, Option
         if !layout.accepts(&schema) {
             return Err(O11yError::Conflict {});
         }
+        if signal == Signal::Logs {
+            log_resource_columns = resource_columns(&schema)
+                .into_iter()
+                .map(|(column_name, attribute_key)| LogResourceColumn {
+                    column_name,
+                    attribute_key,
+                })
+                .collect();
+        }
         tables.push((signal, Some(table)));
     }
-    Ok(tables)
+    Ok(SinkTables {
+        tables,
+        log_resource_columns,
+    })
 }
 
 /// A sink needs its logs Table; traces and metrics are optional.
-fn project_sink(project_id: &str, tables: &[(Signal, Option<Table>)]) -> Option<ProjectSink> {
+fn project_sink(project_id: &str, sink: SinkTables) -> Option<ProjectSink> {
     let id = |wanted: Signal| {
-        tables
+        sink.tables
             .iter()
             .find(|(signal, _)| *signal == wanted)
             .and_then(|(_, table)| table.as_ref())
@@ -249,6 +291,7 @@ fn project_sink(project_id: &str, tables: &[(Signal, Option<Table>)]) -> Option<
         logs_table_id: id(Signal::Logs)?,
         traces_table_id: id(Signal::Traces),
         metrics_table_id: id(Signal::Metrics),
+        log_resource_columns: sink.log_resource_columns,
     })
 }
 
@@ -263,7 +306,7 @@ async fn provision(
             .branch(PROJECT_SINK_BRANCH)
             .await
             .map_err(sdk_error)?;
-        let tables = existing_tables(&head).await?;
+        let tables = existing_tables(&head).await?.tables;
         let missing: Vec<Signal> = tables
             .iter()
             .filter(|(_, table)| table.is_none())

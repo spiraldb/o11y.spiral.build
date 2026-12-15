@@ -187,6 +187,11 @@ export function fixture(
     return request(input, init);
   });
   runtime.queries = routeQueries(runtime.auth.sessionFetch, window.location.origin);
+  runtime.projectQueries = routeQueries(
+    runtime.auth.sessionFetch,
+    window.location.origin,
+    (projectId) => `/api/projects/${encodeURIComponent(projectId)}/sink`,
+  );
   created.push(runtime);
   let state = initial;
   const listeners = new Set<() => void>();
@@ -219,11 +224,15 @@ export function fixture(
  * Browser queries answered by `fetcher` at the routes the o11y service once served them on, so
  * view tests describe responses as plain JSON. Browser-query tests cover the reads themselves.
  */
-export function routeQueries(fetcher: typeof fetch, origin: string): SignalQueries {
+export function routeQueries(
+  fetcher: typeof fetch,
+  origin: string,
+  sinkRoot = (sinkId: string) => `/api/sinks/${encodeURIComponent(sinkId)}`,
+): SignalQueries {
   const post =
     (route: string) =>
     async (sinkId: string, request: unknown, options: { signal?: AbortSignal } = {}) => {
-      const response = await fetcher(`${origin}/api/sinks/${encodeURIComponent(sinkId)}/${route}`, {
+      const response = await fetcher(`${origin}${sinkRoot(sinkId)}/${route}`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(request),
@@ -250,6 +259,7 @@ export function routeQueries(fetcher: typeof fetch, origin: string): SignalQueri
     searchMetricPoints: post("metrics/points/search"),
     discoverMetricNames: post("metrics/names/search"),
     searchMetricSeries: post("metrics/series/search"),
+    queryMetricTimeseries: post("metrics/timeseries"),
   } as SignalQueries;
 }
 export function show(runtime?: BrowserRuntime) {

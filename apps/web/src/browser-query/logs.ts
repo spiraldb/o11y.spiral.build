@@ -35,7 +35,7 @@ import {
   type ResourceFilter,
 } from "./log-scan.ts";
 import { decodeLogPayloadJson, OtlpJsonError } from "./otlp-json.ts";
-import { sinkBinding, withDeadline, type BrowserQueries, type TableBinding } from "./session.ts";
+import { withDeadline, type BrowserQueries, type TableBinding } from "./session.ts";
 import { base64, hex, jsonBytes, parseUint64 } from "./wire.ts";
 
 const MAX_SEARCH_BYTES = 4 * 1024 * 1024;
@@ -53,28 +53,6 @@ const DETAIL_COLUMNS = [
 
 export interface QueryOptions {
   signal?: AbortSignal;
-}
-
-interface LogSink {
-  binding: TableBinding;
-  revision: string;
-  resourceColumns: Wire.LogResourceColumn[];
-}
-
-/** The sink's log Table binding and its resource columns at one sink revision. */
-async function logSink(queries: BrowserQueries, sinkId: string, signal: AbortSignal) {
-  const [sink, columns] = await Promise.all([
-    queries.api.getSink(sinkId, { signal }),
-    queries.api.listLogResourceColumns(sinkId, { signal }),
-  ]);
-  return {
-    binding: sinkBinding(sink, "logs"),
-    revision: columns.sinkRevision,
-    resourceColumns: columns.columns.map(({ columnName, attributeKey }) => ({
-      columnName,
-      attributeKey,
-    })),
-  } satisfies LogSink;
 }
 
 function checkDeadline(deadline: number) {
@@ -362,7 +340,7 @@ export async function searchLogs(
 ): Promise<Wire.SearchLogsResponse> {
   const search = logSearch(request);
   return withDeadline(async (signal, deadline) => {
-    const sink = await logSink(queries, sinkId, signal);
+    const sink = await queries.logSink(sinkId, signal);
     // Definitions can hold sixteen escaped 1 KiB keys; reserve their JSON size first.
     const maxResponseBytes = MAX_SEARCH_BYTES - jsonBytes(sink.resourceColumns);
     const { table, commitId } = await queries.resolve(sinkId, sink.binding, signal);
@@ -529,7 +507,7 @@ export async function summarizeLogs(
 ): Promise<Wire.SummarizeLogsResponse> {
   const summary = logSummaryRequest(request);
   return withDeadline(async (signal) => {
-    const sink = await logSink(queries, sinkId, signal);
+    const sink = await queries.logSink(sinkId, signal);
     const { table } = await queries.resolve(sinkId, sink.binding, signal);
     const names = sink.resourceColumns.map((column) => column.columnName);
     checkMembership(summary.resourceFilters, names);

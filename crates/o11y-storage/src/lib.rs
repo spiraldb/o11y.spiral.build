@@ -35,7 +35,8 @@ use group_commit::{GroupCommit, SegmentWrite};
 mod log_write;
 mod project_sink;
 pub use project_sink::{
-    PROJECT_SINK_BRANCH, PROJECT_SINK_SIGNALS, has_rows_ingested_since, project_sink_table,
+    MAX_RESOURCE_COLUMNS, PROJECT_SINK_BRANCH, PROJECT_SINK_SIGNALS, RESOURCE_ATTRIBUTE_KEY,
+    project_sink_table, resource_columns,
 };
 mod projection;
 mod query;

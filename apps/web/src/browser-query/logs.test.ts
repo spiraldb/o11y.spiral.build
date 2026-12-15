@@ -147,21 +147,19 @@ function fixture(
       : logs;
   const binding = { projectId: "project", branch: "main", path: "o11y/logs" };
   const queries = {
-    api: {
-      getSink: async () => ({ lifecycle: "active", logsBinding: binding, logsTableId: TABLE }),
-      listLogResourceColumns: async () => ({
-        sinkRevision: "7",
-        tableId: TABLE,
-        versionId: VERSION,
-        columns: resourceColumns.map((columnName) => ({
+    async logSink() {
+      return {
+        binding: { ...binding, tableId: TABLE },
+        revision: "7",
+        resourceColumns: resourceColumns.map((columnName) => ({
           columnName,
           attributeKey: `key.${columnName}`,
         })),
-      }),
+      };
     },
-    async binding(sinkId: string, signal: SignalName) {
+    async binding(_sinkId: string, signal: SignalName) {
       return sinkBinding(
-        (await (this as unknown as BrowserQueries).api.getSink(sinkId)) as Wire.Sink,
+        { lifecycle: "active", logsBinding: binding, logsTableId: TABLE } as Wire.Sink,
         signal,
       );
     },

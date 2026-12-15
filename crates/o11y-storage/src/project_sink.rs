@@ -1,19 +1,15 @@
 //! Sinks on the hosted collector: a Project whose main branch names its signal Tables `logs`,
 //! `traces` and `metrics`. The collector writes them; setup creates and reads them.
 
-use arrow_schema::Schema;
-use o11y_model::{DomainError, Signal};
-use spiral::{ScanOptions, Table};
-use vortex_expr::{col, gt_eq, lit};
+use arrow_schema::{DataType, Schema};
+use o11y_model::Signal;
 
-use crate::expression::to_wire;
-use crate::{SignalLayout, StorageError, storage_error};
+use crate::{SignalLayout, StorageError};
 
 /// The branch the hosted collector writes.
 pub const PROJECT_SINK_BRANCH: &str = "main";
 /// A Project sink's signals, in the order setup creates their Tables.
 pub const PROJECT_SINK_SIGNALS: [Signal; 3] = [Signal::Logs, Signal::Traces, Signal::Metrics];
-const INGESTED_AT: &str = "ingested_at_unix_nano";
 
 /// The Catalog name of `signal`'s Table in a Project sink, as the hosted collector resolves it.
 pub fn project_sink_table(signal: &Signal) -> Result<&'static str, StorageError> {
@@ -37,44 +33,72 @@ impl SignalLayout {
     }
 }
 
-/// Whether `table` holds a row the collector ingested at or after `since_unix_nanos`. Ingest
-/// segments become visible once the Table's fold Automation appends them to main.
-pub async fn has_rows_ingested_since(
-    table: &Table,
-    since_unix_nanos: u64,
-) -> Result<bool, DomainError> {
-    let filter = to_wire(gt_eq(col(INGESTED_AT), lit(since_unix_nanos)))
-        .map_err(|_| DomainError::Invalid)?;
-    let mut stream = table
-        .scan(ScanOptions {
-            columns: Some(vec![INGESTED_AT.into()]),
-            filter: Some(filter),
-            limit: Some(1),
-            ..Default::default()
-        })
-        .await
-        .map_err(read_error)?
-        .into_stream();
-    while let Some(batch) = stream.next_batch().await {
-        if batch.map_err(read_error)?.num_rows() > 0 {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
+/// The field metadata key that maps a logs column to the resource attribute it holds.
+pub const RESOURCE_ATTRIBUTE_KEY: &str = "o11y.resource_attribute";
+/// The resource columns a Project sink's views read, as the app's own sinks allow.
+pub const MAX_RESOURCE_COLUMNS: usize = 16;
 
-fn read_error(error: spiral::Error) -> DomainError {
-    match storage_error(error) {
-        StorageError::NotFound => DomainError::NotFound,
-        _ => DomainError::Unavailable,
-    }
+/// The logs Table's resource columns as `(column, attribute key)`, in schema order: nullable
+/// UTF-8 `attr_` columns whose field metadata names an attribute, as the hosted collector
+/// writes them. Only the first [`MAX_RESOURCE_COLUMNS`] are returned.
+pub fn resource_columns(schema: &Schema) -> Vec<(String, String)> {
+    schema
+        .fields()
+        .iter()
+        .filter(|field| {
+            field.name().starts_with("attr_")
+                && field.is_nullable()
+                && *field.data_type() == DataType::Utf8
+        })
+        .filter_map(|field| {
+            let key = field.metadata().get(RESOURCE_ATTRIBUTE_KEY)?;
+            (!key.is_empty()).then(|| (field.name().clone(), key.clone()))
+        })
+        .take(MAX_RESOURCE_COLUMNS)
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
-    use arrow_schema::{DataType, Field};
+    use std::collections::HashMap;
+
+    use arrow_schema::Field;
 
     use super::*;
+
+    const INGESTED_AT: &str = "ingested_at_unix_nano";
+
+    #[test]
+    fn resource_columns_are_annotated_nullable_utf8_attr_columns() {
+        let annotated = |name: &str, data_type: DataType, nullable: bool, key: &str| {
+            Field::new(name, data_type, nullable).with_metadata(HashMap::from([(
+                RESOURCE_ATTRIBUTE_KEY.to_owned(),
+                key.to_owned(),
+            )]))
+        };
+        let mut fields = vec![
+            annotated("attr_region", DataType::Utf8, true, "cloud.region"),
+            Field::new("attr_plain", DataType::Utf8, true),
+            annotated("attr_count", DataType::Int64, true, "count"),
+            annotated("attr_required", DataType::Utf8, false, "required"),
+            annotated("region", DataType::Utf8, true, "host.name"),
+        ];
+        fields.extend((0..20).map(|i| {
+            annotated(
+                &format!("attr_{i:02}"),
+                DataType::Utf8,
+                true,
+                &format!("k{i}"),
+            )
+        }));
+        let columns = resource_columns(&Schema::new(fields));
+        assert_eq!(columns.len(), MAX_RESOURCE_COLUMNS);
+        assert_eq!(
+            columns[0],
+            ("attr_region".to_owned(), "cloud.region".to_owned())
+        );
+        assert_eq!(columns[1].0, "attr_00");
+    }
 
     #[test]
     fn a_layout_accepts_its_own_schema_with_added_columns_but_not_a_changed_type() {

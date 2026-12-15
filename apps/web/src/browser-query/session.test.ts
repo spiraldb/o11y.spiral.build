@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import type { O11yClient } from "@o11y/api";
 
-import { BrowserQueries, RENEW_BEFORE_MS } from "./session.ts";
+import { BrowserQueries, RENEW_BEFORE_MS, type SinkDirectory } from "./session.ts";
 
 function setup() {
   let clock = 1_000_000;
@@ -21,7 +20,7 @@ function setup() {
   });
   const listeners = new Set<() => void>();
   const queries = new BrowserQueries(
-    { createQueryCredential } as unknown as O11yClient,
+    { credential: createQueryCredential } as unknown as SinkDirectory,
     {
       subscribe(listener) {
         listeners.add(listener);

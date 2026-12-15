@@ -163,7 +163,7 @@ export type O11yProducerTrust = { audience?: (string) | (null); conditions: Arra
 
 export type O11yProducerTrustCondition = { key: string; value: string; };
 
-export type O11yProjectSink = { logsTableId: string; metricsTableId?: (string) | (null); projectId: string; tracesTableId?: (string) | (null); };
+export type O11yProjectSink = { logResourceColumns: Array<O11yLogResourceColumn>; logsTableId: string; metricsTableId?: (string) | (null); projectId: string; tracesTableId?: (string) | (null); };
 
 export type O11yProjectSinkPage = { nextPageToken?: (string) | (null); sinks: Array<O11yProjectSink>; };
 
@@ -200,10 +200,6 @@ export type O11ySearchTracesResponse = { order: O11yTraceOrder; spans: Array<O11
 export type O11ySignal = "logs" | "metrics" | "traces" | (string & {});
 
 export type O11ySink = { allowedProducerIds: Array<string>; id: O11ySinkId; lifecycle: O11ySinkLifecycle; logsBinding: O11yLogsBinding; logsTableId: string; metrics?: (O11yMetricsDestination) | (null); name: string; revision: O11ySinkRevision; traces?: (O11yTraceDestination) | (null); };
-
-export type O11ySinkArrivals = { logs: boolean; };
-
-export type O11ySinkArrivalsRequest = { since: string; };
 
 export type O11ySinkId = string;
 
