@@ -44,8 +44,10 @@ usable by independently authorized SDK clients, other apps and forks.
 
 Spiral holds a sink's state. One approved Action creates its Tables, Automations and producer
 Workload, and the Catalog names them, so the app keeps no configuration store of its own.
+Resource-column mappings live in the log Table's schema: each mapped native column names its
+resource attribute in field metadata, so the collector reads mappings with the schema.
 
-The Action carries the Workload's Table grants and, optionally, a suggested identity and a note
+The Action carries the Workload's Project and, optionally, a suggested identity and a note
 on where the Collector runs. The person approving it chooses the identity the Workload trusts in
 Studio's trust form, so the trust policy is written under their authority, never the app's.
 Setup then generates a stock Collector configuration from the trust policy the Action returns.
@@ -62,7 +64,8 @@ Interactive reads use delegated user authority intersected with the active insta
 browser obtains short-lived delegated credentials from the backend-for-frontend; it never
 holds the rotating grant or any installation credential.
 
-A sink's producer Workload may write that sink's Tables and nothing else. It trusts the
+A sink's producer Workload may only ingest into Tables of the sink's Project: append segments
+and read the schema that needs, never read rows. Sinks get a dedicated Project. It trusts the
 customer's platform identity, so Collectors authenticate keylessly. Its endpoint accepts two
 credential forms, chosen by the endpoint path rather than by inspecting the token:
 
@@ -76,8 +79,8 @@ credential forms, chosen by the endpoint path rather than by inspecting the toke
   unchanged. This suits Collectors with no platform identity.
 
 The hosted collector therefore receives credentials Spiral would honour directly. That is why
-each producer Workload is dedicated to one sink and may only write its Tables: whoever operates
-the endpoint, including a fork's operator, can at most write that sink's telemetry.
+each producer Workload is dedicated to one sink and may only ingest: whoever operates the
+endpoint, including a fork's operator, can at most add telemetry to that sink's Project.
 
 Installation credentials stay in the backend-for-frontend, which uses them only to propose and
 read Actions, after checking the signed-in user's access.
