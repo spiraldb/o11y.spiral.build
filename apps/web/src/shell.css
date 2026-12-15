@@ -1,6 +1,12 @@
 /* The console's own parts inside appkit's frame: the sink switcher and the page header's facts
    and actions. Sizes and colours come from appkit and toolkit tokens. */
 
+/* Appkit's account button shrinks in compact mode, but the avatar has a fixed inline size. */
+.sp-app-account > .sp-avatar {
+  width: 100%;
+  height: 100%;
+}
+
 /* The current sink, in the top bar. */
 .sink-switch {
   display: flex;
