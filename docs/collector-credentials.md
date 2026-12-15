@@ -79,10 +79,12 @@ request is durable. A sink needs, for each Table it receives:
   Automation folds them into the Table. Without it, committed telemetry is not queryable;
 - a producer Workload whose only grant is ingest into the sink's Project.
 
-A `logs` column whose field metadata maps `o11y.resource_attribute` to an attribute key holds
-that resource attribute's string value, or null when it is absent or not a string. The column
-must be a nullable UTF-8 column named `attr_...`; the collector reads the mappings from the
-Table's schema, so adding a column takes effect within a minute without a restart.
+A top-level, nullable UTF-8 `logs` column named `resource.<attribute key>`, such as
+`resource.deployment.environment`, holds that resource attribute's string value, or null when
+the attribute is absent or not a string. The name is the whole mapping: Spiral does not store
+Arrow field metadata. A request that repeats a mapped attribute is refused. The collector reads
+the mappings from the Table's columns, so adding one takes effect within a minute without a
+restart.
 
 ### Endpoint
 

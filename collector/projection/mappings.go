@@ -10,11 +10,15 @@ import (
 	"github.com/google/uuid"
 )
 
-// ResourceAttributeKey is the field metadata key that makes a logs column a resource-column
-// mapping. Its value is the resource attribute the column copies, matched exactly.
-const ResourceAttributeKey = "o11y.resource_attribute"
+// ResourceColumnPrefix names a logs column as a resource-column mapping: a top-level nullable
+// UTF-8 column named `resource.<attribute key>` holds that resource attribute's string value.
+// The name is the whole mapping, because Spiral stores no Arrow field metadata.
+const ResourceColumnPrefix = "resource."
 
-const maxResourceColumns = 16
+const (
+	maxResourceColumns   = 16
+	maxResourceKeyLength = 1024
+)
 
 // ResourceColumn copies one resource attribute, when it is a string, into a nullable native
 // logs column.
@@ -22,49 +26,32 @@ type ResourceColumn struct {
 	Column, Attribute string
 }
 
-// ResourceColumns reads the mappings a logs Table schema declares in its field metadata.
-// A mapping the Rust intake would not accept makes the schema unusable rather than ignored.
+// ResourceColumns reads the mappings a logs Table schema declares by column name. A mapping
+// column the projection cannot fill makes the schema unusable rather than ignored.
 func ResourceColumns(schema *arrow.Schema) ([]ResourceColumn, error) {
 	var mappings []ResourceColumn
+	columns := map[string]bool{}
 	for _, field := range schema.Fields() {
-		key, ok := field.Metadata.GetValue(ResourceAttributeKey)
+		key, ok := strings.CutPrefix(field.Name, ResourceColumnPrefix)
 		if !ok {
 			continue
 		}
-		if field.Type.ID() != arrow.STRING || !field.Nullable {
+		if field.Type.ID() != arrow.STRING || !field.Nullable || key == "" ||
+			len(key) > maxResourceKeyLength || columns[field.Name] {
 			return nil, ErrUnavailable
 		}
+		columns[field.Name] = true
 		mappings = append(mappings, ResourceColumn{Column: field.Name, Attribute: key})
 	}
-	if err := validateResourceColumns(mappings); err != nil {
-		return nil, err
+	if len(mappings) > maxResourceColumns {
+		return nil, ErrUnavailable
 	}
 	return mappings, nil
 }
 
-func validateResourceColumns(mappings []ResourceColumn) error {
-	if len(mappings) > maxResourceColumns {
-		return ErrUnavailable
-	}
-	columns := map[string]bool{}
-	keys := map[string]bool{}
-	for _, m := range mappings {
-		suffix, ok := strings.CutPrefix(m.Column, "attr_")
-		if !ok || len(m.Column) > 64 || suffix == "" || suffix[0] < 'a' || suffix[0] > 'z' ||
-			strings.IndexFunc(suffix, func(r rune) bool {
-				return !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '_')
-			}) >= 0 ||
-			m.Attribute == "" || len(m.Attribute) > 1024 || columns[m.Column] || keys[m.Attribute] {
-			return ErrUnavailable
-		}
-		columns[m.Column] = true
-		keys[m.Attribute] = true
-	}
-	return nil
-}
-
 // LogsProcessorRevision is the content-stable identity of the logs processor with these
-// mappings: [LogsProcessorV1] with none, otherwise a UUIDv8 over their sorted definitions.
+// mappings: [LogsProcessorV1] with none, otherwise a UUIDv8 over their sorted (column,
+// attribute) definitions, hashed as the app's intake hashes its own.
 func LogsProcessorRevision(mappings []ResourceColumn) string {
 	if len(mappings) == 0 {
 		return LogsProcessorV1

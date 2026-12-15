@@ -6,7 +6,7 @@ model, endpoint, credentials and delivery guarantees are in
 
 | Package | Owns |
 |---|---|
-| `projection` | OTLP to Arrow rows for the `logs`, `traces` and `metrics` Tables, byte for byte as the app's Rust intake writes them |
+| `projection` | OTLP to Arrow rows for the `logs`, `traces` and `metrics` Tables, byte for byte as the app's Rust intake writes them; mapped resource columns are named `resource.<attribute key>` |
 | `internal/sink` | Per-request writes: credential-scoped caches of Tables, schemas and ingest writers; failure classification |
 | `internal/spiralsdk` | The Go SDK behind `internal/sink`: JWT-bearer exchange or a Spiral token, Table resolution, schema, ingest |
 | `internal/endpoint` | OTLP/HTTP (protobuf, JSON, gzip) and OTLP/gRPC on one port, with per-request and total bounds |
@@ -35,4 +35,6 @@ projection changes alone.
 Known differences from the intake, none of which a stock Collector produces: pdata cannot
 represent a Resource's `entity_refs`, or tell an absent `Resource`, scope or log body from an
 empty one, and always sends them. The collector writes the sink's Project ID as `sink_id` and
-null `sink_revision`, as it has no sink record.
+null `sink_revision`, as it has no sink record. The intake names mapped columns `attr_...`, so
+the Rust test projects each `resource.<key>` mapping into a stand-in `attr_` column and renames
+it; the processor revision is the intake's hash over the collector's (column, attribute) pairs.

@@ -2,6 +2,8 @@ module github.com/spiraldb/o11y.spiral.build/collector
 
 go 1.27.4
 
+toolchain go1.27.5
+
 require (
 	github.com/apache/arrow-go/v18 v18.9.0
 	github.com/google/uuid v1.6.0

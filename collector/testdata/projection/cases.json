@@ -11,11 +11,11 @@
     "resource_columns": [
       {
         "attribute": "deployment.environment",
-        "column": "attr_environment"
+        "column": "resource.deployment.environment"
       },
       {
         "attribute": "cloud.region",
-        "column": "attr_region"
+        "column": "resource.cloud.region"
       }
     ],
     "extra_columns": [
@@ -52,11 +52,11 @@
     "resource_columns": [
       {
         "attribute": "deployment.environment",
-        "column": "attr_environment"
+        "column": "resource.deployment.environment"
       },
       {
         "attribute": "cloud.region",
-        "column": "attr_region"
+        "column": "resource.cloud.region"
       }
     ]
   },

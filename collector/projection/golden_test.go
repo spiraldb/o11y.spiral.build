@@ -68,7 +68,6 @@ func goldenTarget(c goldenCase, canonical *arrow.Schema) *arrow.Schema {
 	for _, m := range c.ResourceColumns {
 		fields = append(fields, arrow.Field{
 			Name: m.Column, Type: arrow.BinaryTypes.String, Nullable: true,
-			Metadata: arrow.NewMetadata([]string{ResourceAttributeKey}, []string{m.Attribute}),
 		})
 	}
 	for _, e := range c.ExtraColumns {

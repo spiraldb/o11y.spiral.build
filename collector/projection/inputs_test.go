@@ -96,8 +96,8 @@ func TestWriteGoldenInputs(t *testing.T) {
 	}
 
 	mappings := []ResourceColumn{
-		{Column: "attr_environment", Attribute: "deployment.environment"},
-		{Column: "attr_region", Attribute: "cloud.region"},
+		{Column: "resource.deployment.environment", Attribute: "deployment.environment"},
+		{Column: "resource.cloud.region", Attribute: "cloud.region"},
 	}
 	logs(goldenCase{Name: "logs_basic"}, sampleLogs())
 	logs(goldenCase{

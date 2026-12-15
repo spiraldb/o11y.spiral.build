@@ -65,8 +65,7 @@ func TestProjectionWritesIntoADescribedTable(t *testing.T) {
 		fields = append(fields, described(field))
 	}
 	fields = append(fields, described(arrow.Field{
-		Name: "attr_service", Type: arrow.BinaryTypes.String, Nullable: true,
-		Metadata: arrow.NewMetadata([]string{projection.ResourceAttributeKey}, []string{"service.name"}),
+		Name: "resource.service.name", Type: arrow.BinaryTypes.String, Nullable: true,
 	}))
 	tableMetadata := arrow.NewMetadata([]string{"spiral:table"}, []string{"logs"})
 	schema := inputSchema(arrow.NewSchema(fields, &tableMetadata))
@@ -88,8 +87,8 @@ func TestProjectionWritesIntoADescribedTable(t *testing.T) {
 			t.Fatalf("%s keeps its field identity", field.Name)
 		}
 	}
-	service := rows.Column(rows.Schema().FieldIndices("attr_service")[0]).(*array.String)
+	service := rows.Column(rows.Schema().FieldIndices("resource.service.name")[0]).(*array.String)
 	if service.Value(0) != "checkout" {
-		t.Fatalf("attr_service = %q", service.Value(0))
+		t.Fatalf("resource.service.name = %q", service.Value(0))
 	}
 }

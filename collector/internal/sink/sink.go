@@ -119,7 +119,7 @@ type TableVersion struct {
 type Client interface {
 	// ResolveTable resolves a Table name on the Project's main branch.
 	ResolveTable(ctx context.Context, project, name string) (TableVersion, error)
-	// TableSchema is the version's input schema, with its field metadata.
+	// TableSchema is the version's input schema: the columns write input carries.
 	TableSchema(ctx context.Context, table TableVersion) (*arrow.Schema, error)
 	// IngestWriter mints a segment writer for the version.
 	IngestWriter(ctx context.Context, table TableVersion) (Writer, error)

@@ -6,7 +6,11 @@
 //! none, `<case>.invalid` or `<case>.unavailable` for a refusal. With
 //! `O11Y_UPDATE_COLLECTOR_GOLDENS=1` it rewrites them instead. The collector has no sink record,
 //! so `sink_id` holds the sink's Project and `sink_revision` is null; this test sets both.
-use std::collections::HashMap;
+//!
+//! The collector names a mapped resource column `resource.<attribute key>`. The intake accepts
+//! only its own `attr_...` names, so this test projects each mapping into a stand-in `attr_`
+//! column, renames it, and writes the processor revision the intake's hash gives the collector's
+//! (column, attribute) definitions.
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -22,6 +26,7 @@ use o11y_model::{
 };
 use o11y_telemetry::{Logs, Metrics, Traces};
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::append_schema::align_batch;
@@ -32,7 +37,6 @@ use crate::{
 
 const INGESTED_AT: u64 = 1_700_000_000_123_456_789;
 const PROJECT: &str = "proj_golden";
-const RESOURCE_ATTRIBUTE_KEY: &str = "o11y.resource_attribute";
 
 #[derive(Deserialize)]
 struct Case {
@@ -107,6 +111,34 @@ fn snapshot(promotions: &[ResourceStringPromotion]) -> SinkSnapshot {
     }
 }
 
+/// The intake's name for the collector's `index`th mapped column.
+fn stand_in(index: usize) -> String {
+    format!("attr_m{index}")
+}
+
+/// [`logs_processor_revision`]'s hash, without the intake's `attr_` naming rule.
+fn collector_processor_revision(mappings: &[Mapping]) -> String {
+    let mut sorted = mappings
+        .iter()
+        .map(|m| (m.column.as_str(), m.attribute.as_str()))
+        .collect::<Vec<_>>();
+    sorted.sort();
+    let mut hash = Sha256::new();
+    hash.update(b"o11y.logs.resource-string-promotions.v1\0");
+    hash.update((sorted.len() as u64).to_be_bytes());
+    for (column, attribute) in sorted {
+        for part in [column, attribute] {
+            hash.update((part.len() as u64).to_be_bytes());
+            hash.update(part.as_bytes());
+        }
+    }
+    let mut bytes = [0; 16];
+    bytes.copy_from_slice(&hash.finalize()[..16]);
+    bytes[6] = (bytes[6] & 0x0f) | 0x80;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    Uuid::from_bytes(bytes).to_string()
+}
+
 /// The destination schema: the canonical one, the mapped columns, then the Table's own additions.
 fn target(case: &Case, canonical: SchemaRef) -> SchemaRef {
     let mut fields: Vec<Field> = canonical
@@ -115,13 +147,8 @@ fn target(case: &Case, canonical: SchemaRef) -> SchemaRef {
         .filter(|f| !(case.drop_timestamp && f.name() == TIMESTAMP_COLUMN))
         .map(|f| f.as_ref().clone())
         .collect();
-    for mapping in &case.resource_columns {
-        fields.push(
-            Field::new(&mapping.column, DataType::Utf8, true).with_metadata(HashMap::from([(
-                RESOURCE_ATTRIBUTE_KEY.to_owned(),
-                mapping.attribute.clone(),
-            )])),
-        );
+    for index in 0..case.resource_columns.len() {
+        fields.push(Field::new(stand_in(index), DataType::Utf8, true));
     }
     for extra in &case.extra_columns {
         let dtype = match extra.dtype.as_str() {
@@ -138,8 +165,9 @@ fn project(case: &Case, raw: Vec<u8>) -> Result<RecordBatch, StorageError> {
     let promotions = case
         .resource_columns
         .iter()
-        .map(|m| ResourceStringPromotion {
-            column_name: m.column.clone(),
+        .enumerate()
+        .map(|(index, m)| ResourceStringPromotion {
+            column_name: stand_in(index),
             attribute_key: m.attribute.clone(),
         })
         .collect::<Vec<_>>();
@@ -162,25 +190,47 @@ fn project(case: &Case, raw: Vec<u8>) -> Result<RecordBatch, StorageError> {
         }
         other => panic!("unknown golden signal {other}"),
     };
-    Ok(with_collector_provenance(batch))
+    Ok(as_collector_writes(case, batch))
 }
 
-fn with_collector_provenance(batch: RecordBatch) -> RecordBatch {
+/// Rewrites the intake's rows as the collector writes them: its provenance, its mapped column
+/// names and, with mappings, its processor revision.
+fn as_collector_writes(case: &Case, batch: RecordBatch) -> RecordBatch {
     let rows = batch.num_rows();
+    let revision = (!case.resource_columns.is_empty())
+        .then(|| collector_processor_revision(&case.resource_columns));
     let schema = batch.schema();
+    let fields = schema
+        .fields()
+        .iter()
+        .map(|field| {
+            let index = (0..case.resource_columns.len()).find(|&i| *field.name() == stand_in(i));
+            match index {
+                Some(i) => field
+                    .as_ref()
+                    .clone()
+                    .with_name(case.resource_columns[i].column.clone()),
+                None => field.as_ref().clone(),
+            }
+        })
+        .collect::<Vec<_>>();
     let columns = schema
         .fields()
         .iter()
         .zip(batch.columns())
         .map(|(field, column)| -> ArrayRef {
-            match field.name().as_str() {
-                "sink_id" => Arc::new(StringArray::from(vec![PROJECT; rows])),
-                "sink_revision" => new_null_array(&DataType::UInt64, rows),
+            match (field.name().as_str(), &revision) {
+                ("sink_id", _) => Arc::new(StringArray::from(vec![PROJECT; rows])),
+                ("sink_revision", _) => new_null_array(&DataType::UInt64, rows),
+                ("processor_revision", Some(revision)) => {
+                    Arc::new(StringArray::from(vec![revision.as_str(); rows]))
+                }
                 _ => Arc::clone(column),
             }
         })
         .collect();
-    let batch = RecordBatch::try_new(schema, columns).expect("same schema");
+    let schema = Arc::new(Schema::new_with_metadata(fields, schema.metadata().clone()));
+    let batch = RecordBatch::try_new(schema, columns).expect("same types");
     debug_assert!(
         batch
             .column_by_name("sink_revision")
