@@ -2,6 +2,7 @@ package projection
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/apache/arrow-go/v18/arrow"
@@ -33,6 +34,8 @@ func TestResourceColumnsAreNamedByAttribute(t *testing.T) {
 		"not utf8":     arrow.NewSchema([]arrow.Field{field("resource.a", arrow.PrimitiveTypes.Int64, true)}, nil),
 		"not nullable": arrow.NewSchema([]arrow.Field{field("resource.a", str, false)}, nil),
 		"no key":       arrow.NewSchema([]arrow.Field{field("resource.", str, true)}, nil),
+		"control":      arrow.NewSchema([]arrow.Field{field("resource.a\nb", str, true)}, nil),
+		"overlong":     arrow.NewSchema([]arrow.Field{field("resource."+strings.Repeat("k", 1025), str, true)}, nil),
 		"duplicate":    arrow.NewSchema([]arrow.Field{field("resource.a", str, true), field("resource.a", str, true)}, nil),
 	} {
 		if _, err := ResourceColumns(schema); !errors.Is(err, ErrUnavailable) {

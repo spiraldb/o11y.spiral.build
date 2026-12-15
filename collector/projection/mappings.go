@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/google/uuid"
@@ -37,7 +38,8 @@ func ResourceColumns(schema *arrow.Schema) ([]ResourceColumn, error) {
 			continue
 		}
 		if field.Type.ID() != arrow.STRING || !field.Nullable || key == "" ||
-			len(key) > maxResourceKeyLength || columns[field.Name] {
+			len(key) > maxResourceKeyLength || strings.IndexFunc(key, unicode.IsControl) >= 0 ||
+			columns[field.Name] {
 			return nil, ErrUnavailable
 		}
 		columns[field.Name] = true

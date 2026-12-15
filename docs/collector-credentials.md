@@ -82,7 +82,8 @@ request is durable. A sink needs, for each Table it receives:
 A top-level, nullable UTF-8 `logs` column named `resource.<attribute key>`, such as
 `resource.deployment.environment`, holds that resource attribute's string value, or null when
 the attribute is absent or not a string. The name is the whole mapping: Spiral does not store
-Arrow field metadata. A request that repeats a mapped attribute is refused. The collector reads
+Arrow field metadata. A key that is empty, longer than 1024 bytes or contains a control
+character makes the column misconfigured. A request that repeats a mapped attribute is refused. The collector reads
 the mappings from the Table's columns, so adding one takes effect within a minute without a
 restart.
 
