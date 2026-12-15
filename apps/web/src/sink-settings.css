@@ -122,6 +122,12 @@
   background: var(--sp-surface-raised);
   list-style: none;
 }
+/* The per-Table list, its actions and any error, each separated by the same gap. */
+.ingest-setup {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
 .settings-list-item {
   display: flex;
   align-items: center;
