@@ -327,3 +327,36 @@ it("adds a resource column to a Project sink's logs Table", async () => {
     within(screen.getByRole("list", { name: "Resource columns" })).getByText(column.columnName),
   ).toBeTruthy();
 });
+
+it("filters a Project sink's logs on a resource column named after its key", async () => {
+  window.history.replaceState(null, "", `/project-sinks/${project}/logs`);
+  const column = "resource.k8s.namespace.name";
+  const mapped = { ...projectSink, logResourceColumns: [{ columnName: column, attributeKey: "k8s.namespace.name" }] };
+  const record = { ...row("in checkout"), resourceValues: { [column]: "checkout" } };
+  const f = fixture(signedIn, async (input) => {
+    if (path(input) === "/api/project-sinks/list") return Response.json({ sinks: [mapped] });
+    if (path(input) === `/api/projects/${project}/sink`) return Response.json(mapped);
+    if (path(input) === `/api/projects/${project}/sink/logs/search`)
+      return Response.json({
+        ...logResponse([record]),
+        resourceColumns: mapped.logResourceColumns,
+      });
+    return projectReads(input, () => false) ?? platformResponse(input);
+  }, environment);
+  show(f.runtime);
+  await screen.findByText("in checkout");
+  fireEvent.click(screen.getByText("Filter"));
+  const add = await screen.findByRole("button", { name: "Add resource filter" });
+  await waitFor(() => expect((add as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(add);
+  fireEvent.change(screen.getByLabelText("Resource column 1"), { target: { value: column } });
+  fireEvent.change(screen.getByLabelText("Exact resource value 1"), { target: { value: "checkout" } });
+  const searches = () =>
+    f.request.mock.calls.filter(([input]) => path(input) === `/api/projects/${project}/sink/logs/search`);
+  const before = searches().length;
+  fireEvent.click(screen.getByRole("button", { name: "Search logs" }));
+  await waitFor(() => expect(searches().length).toBe(before + 1));
+  expect(JSON.parse(String(searches().at(-1)![1]?.body)).resourceFilters).toEqual([
+    { columnName: column, value: "checkout" },
+  ]);
+});

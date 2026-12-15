@@ -361,14 +361,17 @@ async fn metric_request_validation_precedes_platform_queries() {
             400
         );
     }
+    let stray: Vec<String> = fixture
+        .platform
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .map(|request| format!("{} {}", request.method, request.url.path()))
+        .collect();
     assert!(
-        fixture
-            .platform
-            .received_requests()
-            .await
-            .unwrap()
-            .is_empty(),
-        "invalid selectors/bounds must not reach platform query or resource APIs"
+        stray.is_empty(),
+        "invalid selectors/bounds must not reach platform query or resource APIs: {stray:?}"
     );
     let mut exact = request();
     exact.metric_name = None;

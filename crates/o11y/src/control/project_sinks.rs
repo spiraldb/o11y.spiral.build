@@ -57,8 +57,9 @@ const MAX_NOTE_CHARS: usize = 280;
 const MAX_TRUST_CONDITIONS: usize = 16;
 const MAX_URL_BYTES: usize = 2048;
 const MAX_CLAIM_BYTES: usize = 1024;
-/// Creating the missing Tables, then reading them back; once more if another request created
-/// them first.
+/// Rounds of reading main and publishing to it before giving up: creating the missing Tables,
+/// then reading them back, or adding a resource column. Other requests and the collector's
+/// appends move the branch between the read and the publication.
 const PROVISION_ROUNDS: usize = 3;
 
 impl ControlPlane {
@@ -200,38 +201,50 @@ impl ControlPlane {
         let field = resource_column(&request.attribute_key).map_err(|_| invalid())?;
         let context = self.context(&auth).await?;
         let project = sink_project(&context, &project_id)?;
-        // Keep the head the schema change is published to.
-        let head = project
-            .branch(PROJECT_SINK_BRANCH)
-            .await
-            .map_err(sdk_error)?;
-        let mut sink = sink_tables(&head).await?;
-        let logs = sink.table(Signal::Logs).cloned().ok_or_else(not_found)?;
-        authorize_write(&context, &project, &logs).await?;
-        let schema = logs.schema().await.map_err(sdk_error)?;
-        // Refuse what the collector would refuse to write: a misconfigured set, or a
-        // seventeenth column. A column the set already maps is returned unchanged.
-        let mapped = resource_columns(&schema).map_err(|_| O11yError::Conflict {})?;
-        if mapped.iter().any(|(name, _)| name == field.name()) {
-            return project_sink(&project_id, sink).ok_or_else(not_found);
+        // The collector's appends move main, so a lost race reads the branch again.
+        for _ in 0..PROVISION_ROUNDS {
+            let head = project
+                .branch(PROJECT_SINK_BRANCH)
+                .await
+                .map_err(sdk_error)?;
+            let mut sink = sink_tables(&head).await?;
+            let logs = sink.table(Signal::Logs).cloned().ok_or_else(not_found)?;
+            authorize_write(&context, &project, &logs).await?;
+            let schema = logs.schema().await.map_err(sdk_error)?;
+            // Refuse what the collector would refuse to write: a misconfigured set, or a
+            // seventeenth column. A column the set already maps is returned unchanged.
+            let mapped = resource_columns(&schema).map_err(|_| O11yError::Conflict {})?;
+            if mapped.iter().any(|(name, _)| name == field.name()) {
+                return project_sink(&project_id, sink).ok_or_else(not_found);
+            }
+            if mapped.len() >= MAX_RESOURCE_COLUMNS {
+                return Err(O11yError::Conflict {});
+            }
+            let next = logs
+                .alter_schema([SchemaChange::AddColumn {
+                    field: Arc::new(field.clone()),
+                    after: None,
+                }])
+                .await
+                .map_err(sdk_error)?;
+            let mut commit = head.commit();
+            commit.update_table(&next).map_err(|_| unavailable())?;
+            match commit.publish().await {
+                Ok(_) => {
+                    let schema = next.schema().await.map_err(sdk_error)?;
+                    sink.log_resource_columns = log_resource_columns(&schema);
+                    sink.replace(Signal::Logs, next);
+                    return project_sink(&project_id, sink).ok_or_else(not_found);
+                }
+                // The next round finds the column if the publication landed.
+                Err(PublishError::Unknown { commit, .. }) => {
+                    commit.recover().await.map_err(sdk_error)?;
+                }
+                Err(PublishError::Conflict(_) | PublishError::BranchMoved { .. }) => {}
+                Err(error) => return Err(publication_error(error)),
+            }
         }
-        if mapped.len() >= MAX_RESOURCE_COLUMNS {
-            return Err(O11yError::Conflict {});
-        }
-        let next = logs
-            .alter_schema([SchemaChange::AddColumn {
-                field: Arc::new(field),
-                after: None,
-            }])
-            .await
-            .map_err(sdk_error)?;
-        let mut commit = head.commit();
-        commit.update_table(&next).map_err(|_| unavailable())?;
-        commit.publish().await.map_err(publication_error)?;
-        let schema = next.schema().await.map_err(sdk_error)?;
-        sink.log_resource_columns = log_resource_columns(&schema);
-        sink.replace(Signal::Logs, next);
-        project_sink(&project_id, sink).ok_or_else(not_found)
+        Err(unavailable())
     }
 
     pub(super) async fn query_project_sink_metric_timeseries_inner(

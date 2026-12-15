@@ -322,6 +322,23 @@ describe("searchLogs", () => {
     ).toBe(400);
   });
 
+  it("filters and returns resource columns named after their attribute key", async () => {
+    const column = "resource.k8s.namespace.name";
+    const { queries } = fixture(
+      [
+        { body: "checkout", resources: { [column]: "checkout" } },
+        { body: "other", resources: { [column]: "other" } },
+      ],
+      [column],
+    );
+    const result = await searchLogs(queries, SINK, {
+      ...window,
+      resourceFilters: [{ columnName: column, value: "checkout" }],
+    });
+    expect(result.rows.map((row) => row.bodyText)).toEqual(["checkout"]);
+    expect(result.rows[0].resourceValues).toEqual({ [column]: "checkout" });
+  });
+
   it("requires configured resource columns to be nullable strings, even for empty results", async () => {
     const rows = logTable([{ timestamp: 100n }], []).assign(
       new ArrowTable({ attr_host: vectorFromArray([1], new Int32()) }),

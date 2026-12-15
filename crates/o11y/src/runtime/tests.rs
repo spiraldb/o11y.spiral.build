@@ -688,7 +688,8 @@ impl Drop for ApplicationKeyFixture {
 #[tokio::test]
 async fn configured_readiness_tracks_database_fault_without_platform_requests() {
     let pg = Database::start().await;
-    let platform = MockServer::start().await;
+    // Unpooled, because the test counts its requests.
+    let platform = MockServer::builder().start().await;
     mount_oauth_discovery(&platform).await;
     let mut values = configured();
     values.remove("O11Y_APP_JWK_FILE");

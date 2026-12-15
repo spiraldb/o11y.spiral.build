@@ -210,10 +210,20 @@ function validateAttributes(columns: AttributeRef[], filters: AttributeFilter[])
     throw invalidArgument();
 }
 
-/** A configured resource column name: `attr_` then a lowercase letter, at most 64 bytes. */
+/**
+ * A resource column name. An app sink names its columns `attr_` then a lowercase letter, at
+ * most 64 bytes. A sink on the hosted collector names them `resource.<attribute key>`, the key
+ * nonempty, at most 1,024 bytes and free of control characters, as the collector reads them.
+ */
 export function isResourceColumnName(name: string): boolean {
+  if (name.startsWith("resource.")) {
+    const key = name.slice("resource.".length);
+    return key.length > 0 && byteLength(key) <= 1024 && !CONTROL.test(key);
+  }
   return name.length <= 64 && /^attr_[a-z][a-z0-9_]*$/.test(name);
 }
+
+const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
 
 function validateFilter(filter: LogFilter) {
   validateAttributes([], filter.attributeFilters);

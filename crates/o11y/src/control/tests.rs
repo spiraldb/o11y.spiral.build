@@ -83,7 +83,9 @@ impl Fixture {
         let db = PostgresSinkDatabase::open(database.client().await)
             .await
             .unwrap();
-        let platform = MockServer::start().await;
+        // Tests count the requests it receives. A pooled server can still receive a late
+        // request from the previous test that used it.
+        let platform = MockServer::builder().start().await;
         mount_oauth_discovery(&platform).await;
         for token in ["delegate-a", "delegate-b", "delegate-c"] {
             Mock::given(method("PUT"))
