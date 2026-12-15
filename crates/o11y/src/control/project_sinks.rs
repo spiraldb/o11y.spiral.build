@@ -214,18 +214,24 @@ impl ControlPlane {
     }
 }
 
-/// The Project sink as its main branch names it now.
+/// The Project sink as its main branch names it now. A Project whose sink Tables another tool
+/// owns is not a sink, and reads answer as they do for a missing one.
 async fn read_project_sink(project: &Project, project_id: &str) -> ControlResult<ProjectSink> {
     let head = project
         .branch(PROJECT_SINK_BRANCH)
         .await
         .map_err(sdk_error)?;
-    project_sink(project_id, existing_tables(&head).await?).ok_or_else(not_found)
+    let tables = match existing_tables(&head).await {
+        Err(O11yError::Conflict {}) => return Err(not_found()),
+        tables => tables?,
+    };
+    project_sink(project_id, tables).ok_or_else(not_found)
 }
 
+/// The Project of a sink address. An ID no Project can have names a missing sink.
 fn sink_project(context: &DelegatedContext, project_id: &str) -> ControlResult<Project> {
     if project_id.is_empty() || project_id.len() > 256 {
-        return Err(invalid());
+        return Err(not_found());
     }
     context
         .client()

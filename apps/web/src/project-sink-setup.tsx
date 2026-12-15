@@ -175,6 +175,8 @@ export function ProjectSinkManage({
   const installation = useInstallation();
   const active = installation.data?.installation;
   const user = runtime.auth.getState();
+  // Checking reads every Table every few seconds, so it starts only when asked.
+  const [verifying, setVerifying] = useState(false);
   if (installation.isPending) return <p role="status">Checking installation…</p>;
   if (installation.isError || active?.status !== "active" || user.status !== "signed-in")
     return installationAccess;
@@ -196,7 +198,11 @@ export function ProjectSinkManage({
             </li>
           ))}
         </ul>
-        <ProjectSinkArrivals runtime={runtime} sink={sink} />
+        {verifying ? (
+          <ProjectSinkArrivals runtime={runtime} sink={sink} />
+        ) : (
+          <Button onClick={() => setVerifying(true)}>Verify data</Button>
+        )}
       </Card>
       <ConnectCollector
         runtime={runtime}

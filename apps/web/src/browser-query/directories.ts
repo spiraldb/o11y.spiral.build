@@ -9,8 +9,8 @@ import type * as Wire from "./types.ts";
 /** The branch the hosted collector writes; its signal Tables are named after the signal. */
 const PROJECT_SINK_BRANCH = "main";
 /**
- * A Project sink has no app revision: its configuration is its Tables' schemas. Its rows
- * carry this revision.
+ * A Project sink has no app revision: its configuration is its Tables' schemas, and its rows
+ * carry no sink revision. Reads report this one.
  */
 export const PROJECT_SINK_REVISION = "0";
 

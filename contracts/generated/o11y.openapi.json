@@ -5647,16 +5647,6 @@
             },
             "description": "Success"
           },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            },
-            "description": "O11Y:InvalidArgument"
-          },
           "401": {
             "content": {
               "application/json": {

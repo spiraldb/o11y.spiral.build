@@ -211,7 +211,75 @@ it("pages past Projects without sinks, then opens the first sink's logs", async 
   expect(
     f.request.mock.calls.some(([input]) => path(input) === `/api/projects/${project}/sink/logs/search`),
   ).toBe(true);
-  expect(f.request.mock.calls.some(([input]) => path(input).startsWith("/api/sinks/0"))).toBe(false);
+  // Nothing addresses it as one of the app's own sinks.
+  expect(f.request.mock.calls.some(([input]) => path(input).startsWith(`/api/sinks/${project}`))).toBe(false);
+});
+
+it("draws a Project sink's metrics from its own timeseries route", async () => {
+  vi.stubGlobal("matchMedia", () => ({
+    matches: false,
+    addEventListener() {},
+    removeEventListener() {},
+  }));
+  const metric = "http.server.request.duration";
+  window.history.replaceState(
+    null,
+    "",
+    `/project-sinks/${project}/metrics?metric=${metric}&from=1700000000000&to=1700000240000`,
+  );
+  const root = `/api/projects/${project}/sink`;
+  const version = "00000000-0000-4000-8000-0000000000c2";
+  const definition = { metricName: metric, unit: "ms", family: "gauge", aggregationTemporality: 0 };
+  const f = fixture(signedIn, async (input) => {
+    if (path(input) === "/api/project-sinks/list") return Response.json({ sinks: [projectSink] });
+    if (path(input) === `${root}/metrics/series/search`)
+      return Response.json({
+        tableId: projectSink.metricsTableId,
+        versionId: version,
+        definitions: [definition],
+        totalSeries: 1,
+        matchedSeries: 1,
+        tags: [],
+      });
+    if (path(input) === `${root}/metrics/timeseries`)
+      return Response.json({
+        tableId: projectSink.metricsTableId,
+        versionId: version,
+        startTimeUnixNano: "1700000000000000000",
+        intervalNanos: "60000000000",
+        bucketCount: 4,
+        definition,
+        timeAggregation: "avg",
+        spaceAggregation: "avg",
+        matchedSeries: 1,
+        series: [{ group: [], seriesCount: 1, points: [{ bucket: 0, value: 250 }] }],
+      });
+    if (path(input) === `${root}/metrics/names/search`)
+      return Response.json({ tableId: projectSink.metricsTableId, versionId: version, names: [metric] });
+    return projectReads(input, () => false) ?? platformResponse(input);
+  }, environment);
+  show(f.runtime);
+  await waitFor(() =>
+    expect(f.request.mock.calls.some(([input]) => path(input) === `${root}/metrics/timeseries`)).toBe(true),
+  );
+  expect(f.request.mock.calls.some(([input]) => path(input).startsWith(`/api/sinks/${project}`))).toBe(false);
+  vi.unstubAllGlobals();
+});
+
+it("opens a Project sink's traces", async () => {
+  window.history.replaceState(null, "", `/project-sinks/${project}/traces`);
+  const f = fixture(signedIn, async (input) => {
+    if (path(input) === "/api/project-sinks/list") return Response.json({ sinks: [projectSink] });
+    return projectReads(input, () => false) ?? platformResponse(input);
+  }, environment);
+  show(f.runtime);
+  fireEvent.click(await screen.findByRole("button", { name: "Search spans" }));
+  await waitFor(() =>
+    expect(
+      f.request.mock.calls.some(([input]) => path(input) === `/api/projects/${project}/sink/traces/search`),
+    ).toBe(true),
+  );
+  expect(f.request.mock.calls.some(([input]) => path(input).startsWith(`/api/sinks/${project}`))).toBe(false);
 });
 
 it("manages a Project sink: its Tables, arriving data and Collector setup", async () => {
@@ -223,6 +291,9 @@ it("manages a Project sink: its Tables, arriving data and Collector setup", asyn
   show(f.runtime);
   await screen.findByRole("list", { name: "Sink Tables" });
   expect(screen.getByText(LOGS_TABLE)).toBeTruthy();
+  // Checking for data reads every Table repeatedly, so it waits to be asked.
+  expect(f.request.mock.calls.some(([input]) => path(input).endsWith("/logs/search"))).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "Verify data" }));
   expect(await screen.findAllByText(/Waiting for the first record/)).toHaveLength(3);
   expect(screen.getByText("Where does your Collector run?")).toBeTruthy();
 });

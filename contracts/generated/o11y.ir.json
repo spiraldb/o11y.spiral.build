@@ -4699,7 +4699,6 @@
           "errors": [
             "O11Y:Unauthenticated",
             "O11Y:NotFound",
-            "O11Y:InvalidArgument",
             "O11Y:Unavailable"
           ],
           "method": "POST",

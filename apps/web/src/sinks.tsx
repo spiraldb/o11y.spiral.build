@@ -2,6 +2,7 @@ import {
   lazy,
   Suspense,
   useEffect,
+  useMemo,
   useState,
   type FormEvent,
   type ReactNode,
@@ -84,6 +85,12 @@ export function SinkWorkspace({
     ["project-sink", projectSinkId],
     (signal) => runtime.api.getProjectSink(projectSinkId!, { signal }),
     projectSinkId !== undefined,
+  );
+  // One object per read, so views keyed on the sink see a stable value.
+  const projectSinkView = useMemo(
+    () =>
+      selectedProjectSink.data ? projectSinkAsSink(selectedProjectSink.data) : undefined,
+    [selectedProjectSink.data],
   );
   const listKey = [...scope.key, "o11y", "sinks"];
   const list = useInfiniteQuery({
@@ -186,7 +193,7 @@ export function SinkWorkspace({
     route.kind === "sink"
       ? currentSink
       : currentProjectSink
-        ? projectSinkAsSink(currentProjectSink)
+        ? projectSinkView
         : undefined;
   const viewedView = route.kind === "sink" || route.kind === "projectSink" ? route.view : undefined;
   const signalBinding =
@@ -346,12 +353,12 @@ export function SinkWorkspace({
             />
           }
         />
-      ) : route.kind === "projectSink" && currentProjectSink ? (
+      ) : route.kind === "projectSink" && currentProjectSink && projectSinkView ? (
         // Its views read through Project-addressed credentials and routes.
         <SinkQueries.Provider value={runtime.projectQueries}>
           <SelectedSink
             key={currentProjectSink.projectId}
-            sink={projectSinkAsSink(currentProjectSink)}
+            sink={projectSinkView}
             runtime={runtime}
             view={route.view}
             viewPath={(view) => projectSinkPath(currentProjectSink.projectId, view)}

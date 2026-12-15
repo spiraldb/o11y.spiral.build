@@ -978,7 +978,7 @@ services:
         pathParameters:
           project_id: string
         response: QueryCredential
-        errors: [Unauthenticated, NotFound, InvalidArgument, Unavailable]
+        errors: [Unauthenticated, NotFound, Unavailable]
       query_project_sink_metric_timeseries:
         docs: Aggregate one metric of a Project sink into time buckets, as query_metric_timeseries does for a sink, using the current delegated user credential and one immutable Table version.
         method: POST
