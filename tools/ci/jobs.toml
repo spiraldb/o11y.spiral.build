@@ -31,7 +31,6 @@ paths = [
 # README.md describes and no build or test uses.
 inert = [
   "*.md",
-  "/LICENSE",
   "/docs/",
   "/.gitignore",
   "/renovate.json",

@@ -185,5 +185,5 @@ from one immutable version and an explicitly configured credentialless official 
 
 Copyright 2026 Spiral
 
-Spiral licenses the source code in this repository under the [Apache License 2.0](LICENSE).
+Spiral licenses the source code in this repository under the [Apache License 2.0](LICENSE.md).
 Third-party dependencies and the separately obtained Spiral source retain their own licenses.
