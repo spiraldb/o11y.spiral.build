@@ -29,6 +29,11 @@ export class O11yClient extends RawClient {
     return this.request<Types.O11yAlertRule>("PUT", `/api/alert-rules/${encodePathSegment(String(ruleId))}`, request, { ...options, authenticated: true });
   }
 
+  /** POST /api/sinks/{sink_id}/query-credentials. */
+  createQueryCredential(sinkId: Types.O11ySinkId, options: CallOptions = {}): Promise<Types.O11yQueryCredential> {
+    return this.request<Types.O11yQueryCredential>("POST", `/api/sinks/${encodePathSegment(String(sinkId))}/query-credentials`, undefined, { ...options, authenticated: true });
+  }
+
   /** PUT /api/sinks/{sink_id}. */
   createSink(sinkId: Types.O11ySinkId, request: Types.O11yCreateSinkRequest, options: CallOptions = {}): Promise<Types.O11ySink> {
     return this.request<Types.O11ySink>("PUT", `/api/sinks/${encodePathSegment(String(sinkId))}`, request, { ...options, authenticated: true });

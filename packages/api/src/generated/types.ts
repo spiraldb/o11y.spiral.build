@@ -167,6 +167,8 @@ export type O11yProjectSink = { logsTableId: string; metricsTableId?: (string) |
 
 export type O11yProjectSinkPage = { nextPageToken?: (string) | (null); sinks: Array<O11yProjectSink>; };
 
+export type O11yQueryCredential = { accessToken: string; apiUrl: string; expiresInSeconds: number; scandalUrl: string; };
+
 export type O11yQueryMetricInstantRequest = { metricName: string; query: string; serviceName?: (string) | (null); timeUnixMillis: string; };
 
 export type O11yQueryMetricInstantResponse = { engine: string; infos: Array<string>; mapping: string; protocolVersion: number; tableId: string; vector: Array<O11yMetricInstantSample>; versionId: string; warnings: Array<string>; };

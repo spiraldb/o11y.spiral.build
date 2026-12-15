@@ -6,7 +6,8 @@ decode point/context protobufs, invoke the Prometheus worker or maintain a separ
 A name's units, families and temporalities come from the series search once a metric is chosen.
 
 `POST /api/sinks/{id}/metrics/names/search` is defined in the app contract with generated
-Rust and TypeScript clients. Supply decimal-string nanosecond `startTimeUnixNano` and
+Rust and TypeScript clients. The web UI runs the same scan in the browser with the user's own credential
+([browser reads](delegated-auth.md#browser-reads)). Supply decimal-string nanosecond `startTimeUnixNano` and
 `endTimeUnixNano` for a nonempty inclusive-start/exclusive-end window of at most seven days.
 Optional `namePrefix` is literal and case sensitive, including `%`, `_`, backslash and Unicode.
 Optional `serviceName` is the exact native resource `service.name`. Nonempty strings retain

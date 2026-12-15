@@ -760,7 +760,7 @@ function DataArrival({ sink, runtime }: { sink: Sink; runtime: BrowserRuntime })
           sink={sink}
           started={started}
           check={async (signal) =>
-            (await runtime.api.searchLogs(sink.id, { ...lookback(), limit: 1 }, { signal }))
+            (await runtime.queries.searchLogs(sink.id, { ...lookback(), limit: 1 }, { signal }))
               .rows.length > 0
           }
         />
@@ -771,7 +771,7 @@ function DataArrival({ sink, runtime }: { sink: Sink; runtime: BrowserRuntime })
             started={started}
             check={async (signal) =>
               (
-                await runtime.api.searchTraces(
+                await runtime.queries.searchTraces(
                   sink.id,
                   { ...lookback(), limit: 1 },
                   { signal },
@@ -788,7 +788,7 @@ function DataArrival({ sink, runtime }: { sink: Sink; runtime: BrowserRuntime })
             hint="Collectors often export metrics every 60 seconds."
             check={async (signal) =>
               (
-                await runtime.api.discoverMetricNames(
+                await runtime.queries.discoverMetricNames(
                   sink.id,
                   { ...lookback(), limit: 1 },
                   { signal },

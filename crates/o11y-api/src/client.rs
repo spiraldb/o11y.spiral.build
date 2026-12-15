@@ -210,6 +210,37 @@ impl O11yClient {
         serde_json::from_slice(&bytes)
             .map_err(|_| CallError::protocol_response(status, "invalid JSON response"))
     }
+    /// Issue a short-lived read-only credential for the sink's Project after checking current
+    /// delegated access to the sink and its Tables. Each call exchanges the current access token;
+    /// nothing is stored.
+    pub async fn create_query_credential_http(
+        &self,
+        auth_header: AuthHeader,
+        sink_id: SinkId,
+    ) -> Result<QueryCredential, CallError<O11yError>> {
+        let mut url = self.base.clone();
+        {
+            let mut path = url.path_segments_mut().map_err(|_| {
+                CallError::<O11yError>::protocol("base URL cannot contain path segments")
+            })?;
+            path.pop_if_empty();
+            path.push("api");
+            path.push("sinks");
+            let segment = sink_id.to_string();
+            if matches!(segment.as_str(), "." | "..") {
+                return Err(CallError::<O11yError>::protocol("dot path segment"));
+            }
+            path.push(&segment);
+            path.push("query-credentials");
+        }
+        let builder = self.http.post(url).header("accept", "application/json");
+        let builder = builder.header("authorization", auth_header.as_str());
+        let response = self.send(builder, "application/json").await?;
+        let status = response.status().as_u16();
+        let bytes = bounded_body(response, 8 * 1024 * 1024).await?;
+        serde_json::from_slice(&bytes)
+            .map_err(|_| CallError::protocol_response(status, "invalid JSON response"))
+    }
     /// Create the addressed sink and a stable logs Table using the delegated user's approved
     /// Project authority. A conflicting configuration never overwrites an existing sink.
     pub async fn create_sink_http(
@@ -1487,6 +1518,14 @@ impl O11yApi for O11yClient {
         request: CreateAlertRuleRequest,
     ) -> Result<AlertRule, CallError<O11yError>> {
         let response = Self::create_alert_rule_http(self, auth_header, rule_id, request).await?;
+        Ok(response)
+    }
+    async fn create_query_credential(
+        &self,
+        auth_header: AuthHeader,
+        sink_id: SinkId,
+    ) -> Result<QueryCredential, CallError<O11yError>> {
+        let response = Self::create_query_credential_http(self, auth_header, sink_id).await?;
         Ok(response)
     }
     async fn create_sink(

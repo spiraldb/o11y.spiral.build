@@ -187,7 +187,7 @@ export function metricNamesQuery(
 ) {
   return {
     key: ["metric-names", sink.id, sink.metrics?.tableId, sink.revision, rangeKey(range)],
-    operation: (signal: AbortSignal) => runtime.api.discoverMetricNames(
+    operation: (signal: AbortSignal) => runtime.queries.discoverMetricNames(
       sink.id, { ...timeWindow(range, Date.now()), limit: 200 }, { signal },
     ),
   };
@@ -289,7 +289,7 @@ export function MetricExplorer({
     state.queries.map((query) => ({
       key: ["metric-series", sink.id, sink.metrics?.tableId, sink.revision, querySearch(choicesQuery(query)), rangeKey(state.range)],
       operation: (signal: AbortSignal) =>
-        runtime.api.searchMetricSeries(
+        runtime.queries.searchMetricSeries(
           sink.id,
           seriesRequest(query, timeWindow(state.range, Date.now())),
           { signal },
@@ -942,7 +942,7 @@ function FilterChip({
   const values = useScopedQuery(
     ["metric-series", sink.id, sink.metrics?.tableId, sink.revision, querySearch(choicesQuery(others)), rangeKey(range)],
     (signal) =>
-      runtime.api.searchMetricSeries(sink.id, seriesRequest(others, timeWindow(range, Date.now())), {
+      runtime.queries.searchMetricSeries(sink.id, seriesRequest(others, timeWindow(range, Date.now())), {
         signal,
       }),
     open && query.metric !== "",

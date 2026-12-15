@@ -66,3 +66,15 @@ setup-only states, original bearer forwarding, exact Table-to-Project derivation
 concealed metadata denials and opaque failure mapping. These are adapter tests,
 not a real browser sign-in or deployed delegated-user qualification. No new cloud
 fixtures, browser login, external notification or GCP deployment is performed.
+
+## Browser reads
+
+The web UI runs log search, log summary, log OTLP detail, trace lookup and search, metric point
+search, metric name discovery and metric series search in the browser, against the sink's Tables
+through `@spiraldb/sdk` and the hosted ScanDAL. `POST /api/sinks/{id}/query-credentials` exchanges
+the session's delegated credential (RFC 8693) for one limited to `catalog:read tables:read` on the
+sink's Project, with audiences ScanDAL and the stack API, for at most ten minutes. Sink creation
+provisions every signal's Table in the Logs binding's Project, so one credential covers the sink.
+The rotating grant and installation credentials stay on the service. The service's routes for
+these reads remain and give the same answers; PromQL, metric definitions, time-bucketed values
+and alerts run only on the service.

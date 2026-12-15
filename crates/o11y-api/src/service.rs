@@ -43,6 +43,14 @@ pub trait O11yApi: Send + Sync + 'static {
         rule_id: AlertRuleId,
         request: CreateAlertRuleRequest,
     ) -> Result<AlertRule, CallError<O11yError>>;
+    /// Issue a short-lived read-only credential for the sink's Project after checking current
+    /// delegated access to the sink and its Tables. Each call exchanges the current access token;
+    /// nothing is stored.
+    async fn create_query_credential(
+        &self,
+        auth_header: AuthHeader,
+        sink_id: SinkId,
+    ) -> Result<QueryCredential, CallError<O11yError>>;
     /// Create the addressed sink and a stable logs Table using the delegated user's approved
     /// Project authority. A conflicting configuration never overwrites an existing sink.
     async fn create_sink(
