@@ -291,14 +291,13 @@ pub trait O11yApi: Send + Sync + 'static {
         sink_id: SinkId,
         request: SearchTracesRequest,
     ) -> Result<SearchTracesResponse, CallError<O11yError>>;
-    /// Create or reuse the Project's logs, traces and metrics Tables on main with the current
-    /// delegated user's authority, then start or resume a user-scoped Studio Action that schedules
-    /// their fold and maintenance Automations and creates the sink's producer Workload. Repeat the
-    /// same browser attempt with the same request to read the outcome.
+    /// Start or resume the user-scoped Studio Action that sets up a sink on the hosted collector.
+    /// Setting up an existing sink reads its Tables on main with the current delegated user's
+    /// authority and proposes only the missing ones. Repeat the same browser attempt with the same
+    /// request to read the outcome.
     async fn set_up_project_sink(
         &self,
         auth_header: AuthHeader,
-        project_id: String,
         attempt_id: Uuid,
         request: SinkSetupRequest,
     ) -> Result<SinkSetup, CallError<O11yError>>;

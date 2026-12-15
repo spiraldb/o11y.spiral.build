@@ -134,7 +134,6 @@ impl O11yApi for Application {
     async fn set_up_project_sink(
         &self,
         _: AuthHeader,
-        _: String,
         _: uuid::Uuid,
         _: SinkSetupRequest,
     ) -> Result<SinkSetup, CallError<O11yError>> {

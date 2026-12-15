@@ -1,10 +1,10 @@
 //! Project sinks' read routes against the public SDK's Catalog, Tables and ScanDAL services.
 use parking_lot::Mutex;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use o11y_api::objects::{MisconfiguredResourceColumn, ResourceColumnFault};
+use o11y_api::objects::{MisconfiguredResourceColumn, ResourceColumnFault, SinkSetupRequest};
 use o11y_storage::{logs_schema, metrics_schema};
 use spiral::TableSchema;
 use spiral::api::catalog::objects::{
@@ -19,6 +19,10 @@ use spiral::api::tables::objects::{
     CreateVersionResponse, SecretToken, SignedAccess, StorageAccess, StorageBinding, StorageMode,
 };
 use spiral::arrow_schema::{DataType, Field, Schema, SchemaRef};
+use spiral::resources::actions::{
+    ActionCompleted, ActionOutcome, ActionStepOutput, CreateWorkloadV1Result,
+    ProposedStepOperation, ScheduleTableIngestV1Result, TableOnBranch, TrustPolicy,
+};
 use url::form_urlencoded;
 use wiremock::matchers::body_string_contains;
 
@@ -681,4 +685,104 @@ async fn resource_columns_need_a_valid_key_write_authority_and_a_sink() {
     }
     let requests = fixture.platform.received_requests().await.unwrap();
     assert_eq!(publications(&requests), 0);
+}
+
+#[tokio::test]
+async fn setting_up_an_existing_sink_schedules_its_tables_and_proposes_the_missing_one() {
+    let fixture = Fixture::new_with_remote_scandal().await;
+    let tables = project_sinks(&fixture, logs_schema()).await;
+    let request = |project: &str| SinkSetupRequest {
+        project_id: Some(project.into()),
+        suggested_trust: None,
+        note: None,
+    };
+    let attempt = Uuid::new_v4();
+    let pending = fixture
+        .client
+        .set_up_project_sink(auth("delegate-a"), attempt, request(PROJECT))
+        .await
+        .unwrap();
+    assert!(pending.studio_url.is_some() && pending.producer.is_none());
+    let proposed = fixture.actions.proposed.lock()[0].clone();
+    let ids: Vec<&str> = proposed.steps.iter().map(|step| step.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        [
+            "logs-ingest",
+            "traces",
+            "traces-ingest",
+            "metrics-ingest",
+            "collector"
+        ]
+    );
+    let ProposedStepOperation::ScheduleTableIngest(logs) = &proposed.steps[0].operation else {
+        panic!("the existing logs Table is scheduled by ID");
+    };
+    assert_eq!(
+        (logs.project_id.as_str(), logs.table_id),
+        (PROJECT, tables.logs.0)
+    );
+
+    // The approved request's outputs, every one in this Project.
+    let ingest = |table_id| {
+        ActionStepOutput::TableIngest(ScheduleTableIngestV1Result {
+            project_id: PROJECT.into(),
+            branch_id: fixture.branch.0,
+            table_id,
+            fold_trigger_id: Uuid::new_v4(),
+            maintenance_trigger_id: Uuid::new_v4(),
+        })
+    };
+    let traces = Uuid::new_v4();
+    fixture
+        .actions
+        .create_outcomes
+        .lock()
+        .push_back(Some(ActionOutcome::Completed(ActionCompleted {
+            outputs: BTreeMap::from([
+                ("logs-ingest".into(), ingest(tables.logs.0)),
+                (
+                    "traces".into(),
+                    ActionStepOutput::ProposedTable(TableOnBranch {
+                        project_id: PROJECT.into(),
+                        branch_id: fixture.branch.0,
+                        table_id: traces,
+                    }),
+                ),
+                ("traces-ingest".into(), ingest(traces)),
+                ("metrics-ingest".into(), ingest(tables.metrics.0)),
+                (
+                    "collector".into(),
+                    ActionStepOutput::Workload(CreateWorkloadV1Result {
+                        project_id: PROJECT.into(),
+                        workload_id: "work_collector".into(),
+                        trust: TrustPolicy {
+                            issuer: "https://accounts.google.com".into(),
+                            conditions: vec![],
+                            audience: None,
+                        },
+                    }),
+                ),
+            ]),
+        })));
+    let done = fixture
+        .client
+        .set_up_project_sink(auth("delegate-a"), attempt, request(PROJECT))
+        .await
+        .unwrap();
+    assert_eq!(done.request_id, pending.request_id);
+    let producer = done.producer.unwrap();
+    assert_eq!(
+        (producer.project_id.as_str(), producer.workload_id.as_str()),
+        (PROJECT, "work_collector")
+    );
+
+    // A Project whose logs Table holds something else is not a sink, and nothing is proposed.
+    let before = fixture.actions.proposed.lock().len();
+    let foreign = fixture
+        .client
+        .set_up_project_sink(auth("delegate-a"), Uuid::new_v4(), request(FOREIGN))
+        .await;
+    assert_eq!(error_status(foreign), 409);
+    assert_eq!(fixture.actions.proposed.lock().len(), before);
 }

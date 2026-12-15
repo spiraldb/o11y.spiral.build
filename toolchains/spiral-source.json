@@ -1,6 +1,6 @@
 {
   "repository": "https://github.com/spiraldb/spiraldb.git",
-  "revision": "8d272c8c8a2504839442f4803639f3433052bad5",
+  "revision": "5e14412e83a67a572babe4b39438cc77e9cada5a",
   "releaseBlockers": [
     "Publish or package the generic service-contract generator and spiral-contract-axum transport before migrating this application from local source dependencies to a released Spiral SDK/toolchain."
   ]

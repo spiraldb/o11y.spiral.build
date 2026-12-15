@@ -14,9 +14,9 @@ use super::*;
 /// outcome; reads answer with `read_outcome`.
 #[derive(Default)]
 pub(crate) struct FakeActions {
-    proposed: Mutex<Vec<CreateActionRequest>>,
+    pub(super) proposed: Mutex<Vec<CreateActionRequest>>,
     requests: Mutex<HashMap<String, Uuid>>,
-    create_outcomes: Mutex<VecDeque<Option<ActionOutcome>>>,
+    pub(super) create_outcomes: Mutex<VecDeque<Option<ActionOutcome>>>,
     read_outcome: Mutex<Option<ActionOutcome>>,
 }
 
@@ -269,10 +269,11 @@ async fn project_sink_setup_refuses_a_bad_suggestion_before_reaching_spiral() {
             audience: None,
         }),
         note: None,
+        project_id: None,
     };
     let result = fixture
         .client
-        .set_up_project_sink(auth("delegate-a"), PROJECT.into(), Uuid::new_v4(), request)
+        .set_up_project_sink(auth("delegate-a"), Uuid::new_v4(), request)
         .await;
     assert_eq!(error_status(result), 400);
     assert!(fixture.actions.proposed.lock().is_empty());

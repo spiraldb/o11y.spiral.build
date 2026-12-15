@@ -1,15 +1,12 @@
 //! Sinks on the hosted collector, whose state lives in Spiral rather than the app database.
 //!
 //! A Project sink is a Project whose main branch names its signal Tables `logs`, `traces` and
-//! `metrics`. Setup creates the Tables with the delegated user's authority, then proposes one
-//! Spiral Action that schedules their fold and maintenance Automations and creates the producer
-//! Workload the hosted collector writes as. The person approving it chooses, in Studio, which
-//! platform identity the Workload trusts; the app only suggests one. The Catalog names the
-//! sinks, and the Action's result carries the Workload and its trust policy.
-//!
-//! Actions cannot yet create a Table with an application's schema or schedule its fold in the
-//! same request that creates its Project, so the Project is chosen first
-//! (`choose_sink_project`) and this request names it.
+//! `metrics`. Setup is one Spiral Action: it creates or picks the Project, creates the missing
+//! Tables with the columns the hosted collector writes, schedules their fold and maintenance
+//! Automations, and creates the producer Workload the collector writes as. The person approving
+//! it chooses, in Studio, the Project and which platform identity the Workload trusts; the app
+//! only suggests one. The Catalog names the sinks, and the Action's result carries the Project,
+//! the Workload and its trust policy.
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -27,11 +24,14 @@ use o11y_storage::{
     SpiralMetricSeries, project_sink_table, resource_column, resource_columns,
 };
 use ring::digest::{SHA256, digest};
+use spiral::api::scandal::objects::ArrowIpcSchema as ScandalArrowIpcSchema;
 use spiral::arrow_schema::Schema;
 use spiral::resources::actions::{
-    ActionOutcome, ActionStepOutput, CreateActionRequest, PickedProject, ProposeCreateWorkloadStep,
-    ProposeTableIngestStep, ProposedActionStep, ProposedStepOperation, TrustCondition, TrustPolicy,
-    WorkloadProject,
+    ActionOutcome, ActionStepOutput, ArrowIpcSchema, CreateActionRequest, CreateTableV1Inputs,
+    PickedProject, ProjectStepOutputRef, ProposeBoundTableIngestStep, ProposeCreateProjectStep,
+    ProposeCreateWorkloadStep, ProposeTableIngestStep, ProposedActionStep, ProposedStepOperation,
+    ProposedTable, StepProject, TableStepOutputName, TableStepOutputRef, TrustCondition,
+    TrustPolicy,
 };
 use spiral::{BranchHead, Error as SdkError, Project, PublishError, SchemaChange, Table};
 use spiral_contract::auth::AuthHeader;
@@ -46,8 +46,13 @@ use super::{
 
 /// The producer Workload's name in its Project. Approving setup again reuses the Workload.
 pub(super) const PRODUCER_NAME: &str = "o11y-collector";
-/// The step that creates the producer Workload; the Table steps are named after their signal.
+/// The step that creates the producer Workload. Each Table's step is named after it, and its
+/// ingest step after that.
 const PRODUCER_STEP: &str = "collector";
+/// The step that creates or picks a new sink's Project.
+const PROJECT_STEP: &str = "project";
+/// Studio pre-fills a new Project's ID with this prefix.
+const SUGGESTED_ID_PREFIX: &str = "observability";
 const SETUP_REASON: &str = "Write telemetry from your Collector into this Project’s Tables.";
 /// Studio returns the user to setup, which resumes the attempt named by `state`.
 const RETURN_PATH: &str = "/setup";
@@ -58,16 +63,14 @@ const MAX_NOTE_CHARS: usize = 280;
 const MAX_TRUST_CONDITIONS: usize = 16;
 const MAX_URL_BYTES: usize = 2048;
 const MAX_CLAIM_BYTES: usize = 1024;
-/// Rounds of reading main and publishing to it before giving up: creating the missing Tables,
-/// then reading them back, or adding a resource column. Other requests and the collector's
-/// appends move the branch between the read and the publication.
-const PROVISION_ROUNDS: usize = 3;
+/// Rounds of reading main and publishing a resource column to it before giving up. Other
+/// requests and the collector's appends move the branch between the read and the publication.
+const PUBLICATION_ROUNDS: usize = 3;
 
 impl ControlPlane {
     pub(super) async fn set_up_project_sink_inner(
         &self,
         auth: AuthHeader,
-        project_id: String,
         attempt_id: Uuid,
         request: SinkSetupRequest,
     ) -> ControlResult<SinkSetup> {
@@ -79,10 +82,22 @@ impl ControlPlane {
         let context = self.context(&auth).await?;
         let scope = context.require_installation().map_err(auth_error)?;
         let setup = self.ingest_setup()?;
-        let project = sink_project(&context, &project_id)?;
-        let tables = provision(&context, &project).await?;
+        let destination = match request.project_id {
+            None => Destination::Chosen,
+            Some(project_id) => {
+                let project = sink_project(&context, &project_id)?;
+                let head = project
+                    .branch(PROJECT_SINK_BRANCH)
+                    .await
+                    .map_err(sdk_error)?;
+                Destination::Existing {
+                    tables: existing_tables(&head).await?.tables,
+                    project_id,
+                }
+            }
+        };
         let mut proposal = CreateActionRequest {
-            steps: setup_steps(&project_id, &tables, suggested_trust, note)?,
+            steps: setup_steps(&destination, suggested_trust, note)?,
             idempotency_key: String::new(),
             state: Some(attempt_id.to_string()),
             reason: Some(SETUP_REASON.to_owned()),
@@ -97,7 +112,7 @@ impl ControlPlane {
         proposal.idempotency_key = setup_key(context.user_id().as_ref(), attempt_id, &proposal)?;
         let response = setup
             .actions
-            .create_action_request(&scope.installation_id, proposal)
+            .create_action_request(&scope.installation_id, proposal.clone())
             .await
             .map_err(proposal_error)?;
         let mut result = SinkSetup {
@@ -108,9 +123,14 @@ impl ControlPlane {
         };
         match response.outcome {
             None => result.studio_url = response.interaction.map(|link| link.studio_url),
+            // Declined, expired, or a step failed. Studio says which and why; the app is not told.
             Some(ActionOutcome::Rejected(_)) => result.rejected = true,
             Some(ActionOutcome::Completed(completed)) => {
-                result.producer = Some(applied_producer(&project_id, &completed.outputs)?);
+                result.producer = Some(applied_sink(
+                    &destination,
+                    &proposal.steps,
+                    &completed.outputs,
+                )?);
             }
             Some(ActionOutcome::Unknown { tag, .. }) => {
                 tracing::warn!(request_id = %response.id, tag, "unknown Action outcome");
@@ -203,7 +223,7 @@ impl ControlPlane {
         let context = self.context(&auth).await?;
         let project = sink_project(&context, &project_id)?;
         // The collector's appends move main, so a lost race reads the branch again.
-        for _ in 0..PROVISION_ROUNDS {
+        for _ in 0..PUBLICATION_ROUNDS {
             let head = project
                 .branch(PROJECT_SINK_BRANCH)
                 .await
@@ -407,55 +427,6 @@ fn project_sink(project_id: &str, sink: SinkTables) -> Option<ProjectSink> {
     })
 }
 
-/// Create the Project's missing signal Tables on main with the delegated user's authority,
-/// then require that the user may write every one of them.
-async fn provision(
-    context: &DelegatedContext,
-    project: &Project,
-) -> ControlResult<Vec<(Signal, Table)>> {
-    for _ in 0..PROVISION_ROUNDS {
-        let head = project
-            .branch(PROJECT_SINK_BRANCH)
-            .await
-            .map_err(sdk_error)?;
-        let tables = existing_tables(&head).await?.tables;
-        let missing: Vec<Signal> = tables
-            .iter()
-            .filter(|(_, table)| table.is_none())
-            .map(|(signal, _)| signal.clone())
-            .collect();
-        if missing.is_empty() {
-            let tables: Vec<(Signal, Table)> = tables
-                .into_iter()
-                .filter_map(|(signal, table)| table.map(|table| (signal, table)))
-                .collect();
-            for (_, table) in &tables {
-                authorize_write(context, project, table).await?;
-            }
-            return Ok(tables);
-        }
-        let mut commit = head.commit();
-        for signal in &missing {
-            let layout = SignalLayout::new(signal).map_err(|_| unavailable())?;
-            let created = layout.write_empty(project).await.map_err(sdk_error)?;
-            let name = project_sink_table(signal).map_err(|_| unavailable())?;
-            commit
-                .create_table(name, &created)
-                .map_err(|_| unavailable())?;
-        }
-        match commit.publish().await {
-            Ok(_) => {}
-            Err(PublishError::Unknown { commit, .. }) => {
-                commit.recover().await.map_err(sdk_error)?;
-            }
-            // Another request created a Table first; read the branch again.
-            Err(PublishError::Conflict(_) | PublishError::BranchMoved { .. }) => {}
-            Err(error) => return Err(publication_error(error)),
-        }
-    }
-    Err(O11yError::Conflict {})
-}
-
 async fn authorize_write(
     context: &DelegatedContext,
     project: &Project,
@@ -475,40 +446,109 @@ async fn authorize_write(
     Ok(())
 }
 
-/// One fold step per Table, then the producer Workload in the same Project.
+/// Where setup puts the sink: a Project the person approving creates or picks, or an existing
+/// sink's Project and the Tables its main branch already has.
+enum Destination {
+    Chosen,
+    Existing {
+        project_id: String,
+        tables: Vec<(Signal, Option<Table>)>,
+    },
+}
+
+/// One Action: the Project unless the sink has one, each missing Table with the collector's
+/// columns, each Table's fold and maintenance Automations, then the producer Workload.
+///
+/// An existing Table is scheduled by ID rather than proposed again: proposing it again fails
+/// when its columns differ from the proposal, as they do once it has resource columns.
 fn setup_steps(
-    project_id: &str,
-    tables: &[(Signal, Table)],
+    destination: &Destination,
     suggested_trust: Option<TrustPolicy>,
     note: Option<String>,
 ) -> ControlResult<Vec<ProposedActionStep>> {
-    let mut steps = tables
-        .iter()
-        .map(|(signal, table)| {
-            Ok(ProposedActionStep {
-                id: project_sink_table(signal)
-                    .map_err(|_| unavailable())?
-                    .to_owned(),
-                operation: ProposedStepOperation::ScheduleTableIngest(ProposeTableIngestStep {
-                    project_id: project_id.to_owned(),
+    let mut steps = Vec::new();
+    let project = match destination {
+        Destination::Chosen => {
+            steps.push(ProposedActionStep {
+                id: PROJECT_STEP.to_owned(),
+                operation: ProposedStepOperation::CreateProject(ProposeCreateProjectStep {
+                    allow_existing: Some(true),
+                    suggested_id_prefix: Some(SUGGESTED_ID_PREFIX.to_owned()),
+                    suggested_description: None,
+                }),
+            });
+            StepProject::FromStep(ProjectStepOutputRef {
+                step_id: PROJECT_STEP.to_owned(),
+            })
+        }
+        Destination::Existing { project_id, .. } => StepProject::Existing(PickedProject {
+            project_id: project_id.clone(),
+        }),
+    };
+    for signal in PROJECT_SINK_SIGNALS {
+        let name = project_sink_table(&signal).map_err(|_| unavailable())?;
+        let existing = match destination {
+            Destination::Chosen => None,
+            Destination::Existing { tables, .. } => tables
+                .iter()
+                .find(|(each, _)| *each == signal)
+                .and_then(|(_, table)| table.as_ref()),
+        };
+        let ingest = match (existing, destination) {
+            (Some(table), Destination::Existing { project_id, .. }) => {
+                ProposedStepOperation::ScheduleTableIngest(ProposeTableIngestStep {
+                    project_id: project_id.clone(),
                     table_id: table.identity().resource_id,
                     suggested_maintenance_interval_seconds: Some(SUGGESTED_MAINTENANCE_SECONDS),
-                }),
-            })
-        })
-        .collect::<ControlResult<Vec<_>>>()?;
+                })
+            }
+            _ => {
+                steps.push(ProposedActionStep {
+                    id: name.to_owned(),
+                    operation: ProposedStepOperation::CreateTable(CreateTableV1Inputs {
+                        proposed: Some(ProposedTable {
+                            name: name.to_owned(),
+                            project: project.clone(),
+                            schema: signal_schema(&signal)?,
+                        }),
+                    }),
+                });
+                ProposedStepOperation::ScheduleBoundTableIngest(ProposeBoundTableIngestStep {
+                    table: TableStepOutputRef {
+                        step_id: name.to_owned(),
+                        output: TableStepOutputName::Table,
+                    },
+                    suggested_maintenance_interval_seconds: Some(SUGGESTED_MAINTENANCE_SECONDS),
+                })
+            }
+        };
+        steps.push(ProposedActionStep {
+            id: ingest_step(name),
+            operation: ingest,
+        });
+    }
     steps.push(ProposedActionStep {
         id: PRODUCER_STEP.to_owned(),
         operation: ProposedStepOperation::CreateWorkload(ProposeCreateWorkloadStep {
             name: PRODUCER_NAME.to_owned(),
-            project: WorkloadProject::Existing(PickedProject {
-                project_id: project_id.to_owned(),
-            }),
+            project,
             suggested_trust,
             note,
         }),
     });
     Ok(steps)
+}
+
+fn ingest_step(table: &str) -> String {
+    format!("{table}-ingest")
+}
+
+/// The columns the hosted collector and the app's intake write for `signal`, as a schema-only
+/// Arrow IPC stream.
+fn signal_schema(signal: &Signal) -> ControlResult<ArrowIpcSchema> {
+    let layout = SignalLayout::new(signal).map_err(|_| unavailable())?;
+    let encoded = ScandalArrowIpcSchema::from_schema(&layout.schema).map_err(|_| unavailable())?;
+    Ok(ArrowIpcSchema(encoded.0))
 }
 
 /// The key binds the proposal to this user's browser attempt and hashes everything it proposes,
@@ -527,20 +567,53 @@ fn setup_key(
     ))
 }
 
-/// The Workload the approved request created in this Project, and the policy it holds.
-fn applied_producer(
-    project_id: &str,
+/// The sink the approved request set up: its Project, and the Workload it created there. Every
+/// proposed step reports an output in that Project, so a receipt for another Project or a
+/// missing step is never taken for this sink.
+fn applied_sink(
+    destination: &Destination,
+    steps: &[ProposedActionStep],
     outputs: &BTreeMap<String, ActionStepOutput>,
 ) -> ControlResult<SinkProducer> {
-    match outputs.get(PRODUCER_STEP) {
-        Some(ActionStepOutput::Workload(workload)) if workload.project_id == project_id => {
-            Ok(SinkProducer {
-                workload_id: workload.workload_id.clone(),
-                trust: wire_trust(&workload.trust),
-            })
-        }
-        _ => Err(unavailable()),
+    let project_id = match destination {
+        Destination::Existing { project_id, .. } => project_id.clone(),
+        Destination::Chosen => match outputs.get(PROJECT_STEP) {
+            Some(ActionStepOutput::Project(project)) => project.project_id.clone(),
+            Some(ActionStepOutput::PickedProject(project)) => project.project_id.clone(),
+            _ => return Err(unavailable()),
+        },
+    };
+    if outputs.len() != steps.len() {
+        return Err(unavailable());
     }
+    let mut producer = None;
+    for step in steps {
+        let output_project = match outputs.get(&step.id) {
+            Some(ActionStepOutput::Project(project)) => &project.project_id,
+            Some(ActionStepOutput::PickedProject(project)) => &project.project_id,
+            Some(ActionStepOutput::ProposedTable(table)) => &table.project_id,
+            Some(ActionStepOutput::TableIngest(ingest)) => &ingest.project_id,
+            Some(ActionStepOutput::Workload(workload)) if step.id == PRODUCER_STEP => {
+                producer = Some(SinkProducer {
+                    project_id: workload.project_id.clone(),
+                    workload_id: workload.workload_id.clone(),
+                    trust: wire_trust(&workload.trust),
+                });
+                &workload.project_id
+            }
+            Some(
+                ActionStepOutput::Automation(_)
+                | ActionStepOutput::Table(_)
+                | ActionStepOutput::Workload(_)
+                | ActionStepOutput::Unknown { .. },
+            )
+            | None => return Err(unavailable()),
+        };
+        if *output_project != project_id {
+            return Err(unavailable());
+        }
+    }
+    producer.ok_or_else(unavailable)
 }
 
 /// Spiral's limits on a suggested policy, checked here so a bad suggestion is the caller's
@@ -618,7 +691,9 @@ fn wire_trust(trust: &TrustPolicy) -> ProducerTrust {
 
 #[cfg(test)]
 mod tests {
-    use spiral::resources::actions::{CreateWorkloadV1Result, ScheduleTableIngestV1Result};
+    use spiral::resources::actions::{
+        CreateProjectV1Result, CreateWorkloadV1Result, ScheduleTableIngestV1Result, TableOnBranch,
+    };
 
     use super::*;
 
@@ -642,8 +717,7 @@ mod tests {
     fn proposal(note: Option<&str>) -> CreateActionRequest {
         CreateActionRequest {
             steps: setup_steps(
-                PROJECT,
-                &[],
+                &Destination::Chosen,
                 Some(suggested_trust(google()).unwrap()),
                 note.map(str::to_owned),
             )
@@ -655,23 +729,60 @@ mod tests {
         }
     }
 
+    fn ids(steps: &[ProposedActionStep]) -> Vec<&str> {
+        steps.iter().map(|step| step.id.as_str()).collect()
+    }
+
     #[test]
-    fn the_producer_step_names_a_fixed_workload_in_the_sink_project() {
+    fn a_new_sink_is_one_action_from_its_project_to_its_producer() {
         let request = proposal(Some("Runs on GKE"));
-        let [step] = request.steps.as_slice() else {
-            panic!("only the producer step without Tables");
+        assert_eq!(
+            ids(&request.steps),
+            [
+                "project",
+                "logs",
+                "logs-ingest",
+                "traces",
+                "traces-ingest",
+                "metrics",
+                "metrics-ingest",
+                "collector",
+            ]
+        );
+        let ProposedStepOperation::CreateProject(project) = &request.steps[0].operation else {
+            panic!("a createProject step");
         };
-        assert_eq!(step.id, PRODUCER_STEP);
-        let ProposedStepOperation::CreateWorkload(workload) = &step.operation else {
+        assert_eq!(project.allow_existing, Some(true));
+        let from_project = StepProject::FromStep(ProjectStepOutputRef {
+            step_id: PROJECT_STEP.into(),
+        });
+        for (index, signal) in PROJECT_SINK_SIGNALS.iter().enumerate() {
+            let ProposedStepOperation::CreateTable(CreateTableV1Inputs {
+                proposed: Some(table),
+            }) = &request.steps[1 + 2 * index].operation
+            else {
+                panic!("a proposed Table");
+            };
+            assert_eq!(table.name, project_sink_table(signal).unwrap());
+            assert_eq!(table.project, from_project);
+            // The Table gets exactly the columns the collector and the intake write.
+            let schema = ScandalArrowIpcSchema(table.schema.0.clone())
+                .to_schema()
+                .unwrap();
+            assert_eq!(&schema, SignalLayout::new(signal).unwrap().schema.as_ref());
+            let ProposedStepOperation::ScheduleBoundTableIngest(ingest) =
+                &request.steps[2 + 2 * index].operation
+            else {
+                panic!("the Table's ingest");
+            };
+            assert_eq!(ingest.table.step_id, table.name);
+            assert_eq!(ingest.table.output, TableStepOutputName::Table);
+        }
+        let ProposedStepOperation::CreateWorkload(workload) = &request.steps[7].operation else {
             panic!("a createWorkload step");
         };
         assert_eq!(workload.name, PRODUCER_NAME);
-        assert_eq!(
-            workload.project,
-            WorkloadProject::Existing(PickedProject {
-                project_id: PROJECT.into()
-            })
-        );
+        assert_eq!(workload.project, from_project);
         assert_eq!(workload.note.as_deref(), Some("Runs on GKE"));
         assert_eq!(
             workload
@@ -680,6 +791,34 @@ mod tests {
                 .map(|trust| trust.issuer.as_str()),
             Some("https://accounts.google.com")
         );
+    }
+
+    #[test]
+    fn an_existing_sink_schedules_its_tables_and_proposes_only_missing_ones() {
+        let destination = Destination::Existing {
+            project_id: PROJECT.into(),
+            tables: PROJECT_SINK_SIGNALS
+                .iter()
+                .map(|signal| (signal.clone(), None))
+                .collect(),
+        };
+        let steps = setup_steps(&destination, None, None).unwrap();
+        // Without Tables, each is proposed in the sink's own Project; nothing creates a Project.
+        assert_eq!(steps.len(), 7);
+        let existing = StepProject::Existing(PickedProject {
+            project_id: PROJECT.into(),
+        });
+        let ProposedStepOperation::CreateTable(CreateTableV1Inputs {
+            proposed: Some(table),
+        }) = &steps[0].operation
+        else {
+            panic!("a proposed Table");
+        };
+        assert_eq!(table.project, existing);
+        let ProposedStepOperation::CreateWorkload(workload) = &steps[6].operation else {
+            panic!("a createWorkload step");
+        };
+        assert_eq!(workload.project, existing);
     }
 
     #[test]
@@ -737,7 +876,7 @@ mod tests {
     }
 
     #[test]
-    fn the_result_is_the_workload_created_in_this_project() {
+    fn the_result_is_the_sink_every_step_set_up_in_one_project() {
         let trust = TrustPolicy {
             issuer: "https://container.googleapis.com/v1/projects/p/locations/l/clusters/c".into(),
             conditions: vec![TrustCondition {
@@ -746,31 +885,65 @@ mod tests {
             }],
             audience: None,
         };
-        let workload = |project_id: &str| {
-            ActionStepOutput::Workload(CreateWorkloadV1Result {
-                project_id: project_id.into(),
-                workload_id: "work_collector".into(),
-                trust: trust.clone(),
-            })
+        let steps = proposal(None).steps;
+        let outputs = |project_id: &str, picked: bool| {
+            steps
+                .iter()
+                .map(|step| {
+                    let output = match &step.operation {
+                        ProposedStepOperation::CreateProject(_) if picked => {
+                            ActionStepOutput::PickedProject(PickedProject {
+                                project_id: project_id.into(),
+                            })
+                        }
+                        ProposedStepOperation::CreateProject(_) => {
+                            ActionStepOutput::Project(CreateProjectV1Result {
+                                project_id: project_id.into(),
+                                managed_worker_provider_id: "wp_1".into(),
+                            })
+                        }
+                        ProposedStepOperation::CreateTable(_) => {
+                            ActionStepOutput::ProposedTable(TableOnBranch {
+                                project_id: project_id.into(),
+                                branch_id: Uuid::nil(),
+                                table_id: Uuid::new_v4(),
+                            })
+                        }
+                        ProposedStepOperation::CreateWorkload(_) => {
+                            ActionStepOutput::Workload(CreateWorkloadV1Result {
+                                project_id: project_id.into(),
+                                workload_id: "work_collector".into(),
+                                trust: trust.clone(),
+                            })
+                        }
+                        _ => ActionStepOutput::TableIngest(ScheduleTableIngestV1Result {
+                            project_id: project_id.into(),
+                            branch_id: Uuid::nil(),
+                            table_id: Uuid::new_v4(),
+                            fold_trigger_id: Uuid::new_v4(),
+                            maintenance_trigger_id: Uuid::new_v4(),
+                        }),
+                    };
+                    (step.id.clone(), output)
+                })
+                .collect::<BTreeMap<_, _>>()
         };
-        let fold = ActionStepOutput::TableIngest(ScheduleTableIngestV1Result {
-            project_id: PROJECT.into(),
-            branch_id: Uuid::new_v4(),
-            table_id: Uuid::new_v4(),
-            fold_trigger_id: Uuid::new_v4(),
-            maintenance_trigger_id: Uuid::new_v4(),
-        });
-        let outputs = BTreeMap::from([
-            ("logs".to_owned(), fold.clone()),
-            (PRODUCER_STEP.to_owned(), workload(PROJECT)),
-        ]);
-        let producer = applied_producer(PROJECT, &outputs).unwrap();
-        assert_eq!(producer.workload_id, "work_collector");
-        assert_eq!(producer.trust, wire_trust(&trust));
-        // A Workload in another Project, or none, is not this sink's producer.
-        let elsewhere = BTreeMap::from([(PRODUCER_STEP.to_owned(), workload("other"))]);
-        assert!(applied_producer(PROJECT, &elsewhere).is_err());
-        let missing = BTreeMap::from([("logs".to_owned(), fold)]);
-        assert!(applied_producer(PROJECT, &missing).is_err());
+        for picked in [false, true] {
+            let producer =
+                applied_sink(&Destination::Chosen, &steps, &outputs(PROJECT, picked)).unwrap();
+            assert_eq!(producer.project_id, PROJECT);
+            assert_eq!(producer.workload_id, "work_collector");
+            assert_eq!(producer.trust, wire_trust(&trust));
+        }
+        // A step reported in another Project, or not at all, is not this sink's.
+        let mut elsewhere = outputs(PROJECT, false);
+        elsewhere.insert(
+            PRODUCER_STEP.into(),
+            outputs("other", false)[PRODUCER_STEP].clone(),
+        );
+        assert!(applied_sink(&Destination::Chosen, &steps, &elsewhere).is_err());
+        let mut missing = outputs(PROJECT, false);
+        missing.remove("traces-ingest");
+        assert!(applied_sink(&Destination::Chosen, &steps, &missing).is_err());
     }
 }

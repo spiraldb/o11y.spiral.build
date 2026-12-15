@@ -3980,8 +3980,11 @@
       },
       "o11y.SinkProducer": {
         "additionalProperties": false,
-        "description": "The sink's producer Workload and the trust policy it holds, as the approved Action applied it.",
+        "description": "The sink's Project, its producer Workload and the trust policy the Workload holds, as the approved Action applied them.",
         "properties": {
+          "projectId": {
+            "type": "string"
+          },
           "trust": {
             "$ref": "#/components/schemas/o11y.ProducerTrust"
           },
@@ -3990,6 +3993,7 @@
           }
         },
         "required": [
+          "projectId",
           "trust",
           "workloadId"
         ],
@@ -4074,7 +4078,7 @@
       },
       "o11y.SinkSetup": {
         "additionalProperties": false,
-        "description": "A user-scoped Studio Action that schedules the fold and maintenance Automations of a Project sink's Tables and creates its producer Workload. Only an approved request returns the producer; a rejected one is never retried under the same attempt.",
+        "description": "A user-scoped Studio Action that sets up a sink on the hosted collector in one approval: it creates or picks the Project, creates its missing logs, traces and metrics Tables with the columns the collector writes, schedules their fold and maintenance Automations, and creates the producer Workload. Only an approved request returns the producer. A rejected request was declined, expired or failed a step; Studio shows which step and why. It is never retried under the same attempt.",
         "properties": {
           "producer": {
             "anyOf": [
@@ -4113,9 +4117,19 @@
       },
       "o11y.SinkSetupRequest": {
         "additionalProperties": false,
-        "description": "What the app suggests for a sink's producer Workload. The suggestion only pre-fills Studio's trust form: the person approving chooses the policy. A suggestion has at most 16 distinct conditions and may have none. note is plain text of at most 280 characters shown beside the form.",
+        "description": "The sink to set up and what the app suggests for its producer Workload. Without projectId, the person approving creates a Project or picks one in Studio. With it, the request sets up that existing sink again. The suggestion only pre-fills Studio's trust form: the person approving chooses the policy. A suggestion has at most 16 distinct conditions and may have none. note is plain text of at most 280 characters shown beside the form.",
         "properties": {
           "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "projectId": {
             "anyOf": [
               {
                 "type": "string"
@@ -5398,6 +5412,124 @@
         "x-spiral-response-type": "HealthResponse"
       }
     },
+    "/api/project-sink-setups/{attempt_id}": {
+      "post": {
+        "description": "Start or resume the user-scoped Studio Action that sets up a sink on the hosted collector. Setting up an existing sink reads its Tables on main with the current delegated user's authority and proposes only the missing ones. Repeat the same browser attempt with the same request to read the outcome.",
+        "operationId": "o11y.set_up_project_sink",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "attempt_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/o11y.SinkSetupRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/o11y.SinkSetup"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:InvalidArgument"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:Unauthenticated"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:NotFound"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:Conflict"
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:IngestSetupRefused"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:Unavailable"
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:DeadlineExceeded"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-spiral-request-body": "json",
+        "x-spiral-request-type": "SinkSetupRequest",
+        "x-spiral-response-body": "json",
+        "x-spiral-response-type": "SinkSetup"
+      }
+    },
     "/api/project-sinks/list": {
       "post": {
         "description": "List the Project sinks the current user can see in the installation, read from the Catalog.\n\nThis operation returns results in pages. To get the next page, send the `nextPageToken` value of the response as `pageToken` in a new request with the same parameters. When the response has no `nextPageToken`, there are no more pages. A page can have an empty `sinks` list before the last page.",
@@ -5850,132 +5982,6 @@
         "x-spiral-request-type": "AddProjectSinkResourceColumnRequest",
         "x-spiral-response-body": "json",
         "x-spiral-response-type": "ProjectSink"
-      }
-    },
-    "/api/projects/{project_id}/sink/setups/{attempt_id}": {
-      "post": {
-        "description": "Create or reuse the Project's logs, traces and metrics Tables on main with the current delegated user's authority, then start or resume a user-scoped Studio Action that schedules their fold and maintenance Automations and creates the sink's producer Workload. Repeat the same browser attempt with the same request to read the outcome.",
-        "operationId": "o11y.set_up_project_sink",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "project_id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "attempt_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/o11y.SinkSetupRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/o11y.SinkSetup"
-                }
-              }
-            },
-            "description": "Success"
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            },
-            "description": "O11Y:InvalidArgument"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            },
-            "description": "O11Y:Unauthenticated"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            },
-            "description": "O11Y:NotFound"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            },
-            "description": "O11Y:Conflict"
-          },
-          "412": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            },
-            "description": "O11Y:IngestSetupRefused"
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            },
-            "description": "O11Y:Unavailable"
-          },
-          "504": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            },
-            "description": "O11Y:DeadlineExceeded"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "x-spiral-request-body": "json",
-        "x-spiral-request-type": "SinkSetupRequest",
-        "x-spiral-response-body": "json",
-        "x-spiral-response-type": "SinkSetup"
       }
     },
     "/api/readiness": {

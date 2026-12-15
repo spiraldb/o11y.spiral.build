@@ -1346,14 +1346,13 @@ impl O11yClient {
         serde_json::from_slice(&bytes)
             .map_err(|_| CallError::protocol_response(status, "invalid JSON response"))
     }
-    /// Create or reuse the Project's logs, traces and metrics Tables on main with the current
-    /// delegated user's authority, then start or resume a user-scoped Studio Action that schedules
-    /// their fold and maintenance Automations and creates the sink's producer Workload. Repeat the
-    /// same browser attempt with the same request to read the outcome.
+    /// Start or resume the user-scoped Studio Action that sets up a sink on the hosted collector.
+    /// Setting up an existing sink reads its Tables on main with the current delegated user's
+    /// authority and proposes only the missing ones. Repeat the same browser attempt with the same
+    /// request to read the outcome.
     pub async fn set_up_project_sink_http(
         &self,
         auth_header: AuthHeader,
-        project_id: String,
         attempt_id: Uuid,
         request: SinkSetupRequest,
     ) -> Result<SinkSetup, CallError<O11yError>> {
@@ -1364,14 +1363,7 @@ impl O11yClient {
             })?;
             path.pop_if_empty();
             path.push("api");
-            path.push("projects");
-            let segment = project_id.to_string();
-            if matches!(segment.as_str(), "." | "..") {
-                return Err(CallError::<O11yError>::protocol("dot path segment"));
-            }
-            path.push(&segment);
-            path.push("sink");
-            path.push("setups");
+            path.push("project-sink-setups");
             let segment = attempt_id.to_string();
             if matches!(segment.as_str(), "." | "..") {
                 return Err(CallError::<O11yError>::protocol("dot path segment"));
@@ -1876,13 +1868,11 @@ impl O11yApi for O11yClient {
     async fn set_up_project_sink(
         &self,
         auth_header: AuthHeader,
-        project_id: String,
         attempt_id: Uuid,
         request: SinkSetupRequest,
     ) -> Result<SinkSetup, CallError<O11yError>> {
         let response =
-            Self::set_up_project_sink_http(self, auth_header, project_id, attempt_id, request)
-                .await?;
+            Self::set_up_project_sink_http(self, auth_header, attempt_id, request).await?;
         Ok(response)
     }
     async fn summarize_logs(

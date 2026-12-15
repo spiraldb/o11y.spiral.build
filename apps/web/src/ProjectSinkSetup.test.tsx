@@ -20,7 +20,6 @@ afterEach(() => {
 
 const environment = { VITE_O11Y_COLLECTOR_URL: "https://collector.example" };
 const storageKey = draftKey("user_one", "org_one", "inst_one");
-const projectRequest = "00000000-0000-4000-8000-0000000000a1";
 const setupRequest = "00000000-0000-4000-8000-0000000000a2";
 const attempt = "00000000-0000-4000-8000-0000000000a3";
 const project = "observability-12";
@@ -33,6 +32,7 @@ const suggested = {
   note: "The Collector runs on Google Cloud as service account 1234.",
 };
 const producer = {
+  projectId: "observability-12",
   workloadId: "work_collector",
   trust: {
     issuer: "https://container.googleapis.com/v1/projects/p/locations/l/clusters/c",
@@ -44,13 +44,11 @@ function path(input: RequestInfo | URL) {
   return new URL(String(input)).pathname;
 }
 
-it("chooses a Project, then proposes its Tables and a producer suggested from the answer", async () => {
+it("proposes one request for the Project, its Tables and a producer suggested from the answer", async () => {
   const f = fixture(
     signedIn,
     async (input, init) => {
-      if (path(input).startsWith("/api/sink-projects/"))
-        return Response.json({ requestId: projectRequest, rejected: false, projectId: project });
-      if (path(input).startsWith(`/api/projects/${project}/sink/setups/`) && init?.method === "POST")
+      if (path(input).startsWith("/api/project-sink-setups/") && init?.method === "POST")
         return Response.json({ requestId: setupRequest, rejected: false, studioUrl });
       if (path(input) === "/api/project-sinks/list") return Response.json({ sinks: [] });
       return platformResponse(input);
@@ -59,22 +57,24 @@ it("chooses a Project, then proposes its Tables and a producer suggested from th
   );
   window.history.replaceState(null, "", "/setup");
   show(f.runtime);
-  const choose = await screen.findByRole("button", { name: "Choose Project in Spiral" });
+  await screen.findByText("Where does your Collector run?");
   const assign = vi.fn();
   vi.spyOn(window, "location", "get").mockReturnValue({ ...window.location, assign });
-  fireEvent.click(choose);
-  await screen.findByText("Where does your Collector run?");
   fireEvent.change(screen.getByLabelText("Service account unique ID"), {
     target: { value: "1234" },
   });
   fireEvent.click(screen.getByRole("button", { name: "Set up in Spiral" }));
   await waitFor(() => expect(assign).toHaveBeenCalledWith(studioUrl));
-  const call = f.request.mock.calls.find(([input]) => path(input).includes("/sink/setups/"))!;
-  expect(JSON.parse(String(call[1]?.body))).toEqual(suggested);
+  // The Project is chosen in the same approval, so the request names none.
+  const calls = f.request.mock.calls.filter(([input]) => path(input).startsWith("/api/project-sink-setups/"));
+  expect(calls).toHaveLength(1);
+  const request = { ...suggested, projectId: null };
+  expect(JSON.parse(String(calls[0]![1]?.body))).toEqual(request);
   const draft = JSON.parse(sessionStorage.getItem(storageKey)!);
-  expect(draft).toMatchObject({ stage: "collector", projectId: project, request: suggested });
-  expect(path(call[0])).toBe(`/api/projects/${project}/sink/setups/${draft.attempt}`);
-  // The old intake's sink store is never written.
+  expect(draft).toMatchObject({ requestId: setupRequest, request });
+  expect(path(calls[0]![0])).toBe(`/api/project-sink-setups/${draft.attempt}`);
+  // No Project is chosen in a separate request, and the old intake's sink store is never written.
+  expect(f.request.mock.calls.some(([input]) => path(input).startsWith("/api/sink-projects/"))).toBe(false);
   expect(f.request.mock.calls.some(([input, init]) =>
     path(input).startsWith("/api/sinks/") && init?.method === "PUT")).toBe(false);
 });
@@ -113,14 +113,14 @@ it("replays the tab's own request after approval and shows a keyless configurati
   vi.useFakeTimers({ shouldAdvanceTime: true });
   sessionStorage.setItem(
     storageKey,
-    JSON.stringify({ stage: "collector", attempt, requestId: setupRequest, projectId: project, request: suggested }),
+    JSON.stringify({ attempt, requestId: setupRequest, request: { ...suggested, projectId: null } }),
   );
   window.history.replaceState(null, "", `/setup?state=${attempt}&request_id=${setupRequest}`);
   let logsArrived = false;
   const f = fixture(
     signedIn,
     async (input) => {
-      if (path(input) === `/api/projects/${project}/sink/setups/${attempt}`)
+      if (path(input) === `/api/project-sink-setups/${attempt}`)
         return Response.json({ requestId: setupRequest, rejected: false, producer });
       if (path(input) === "/api/project-sinks/list") return Response.json({ sinks: [] });
       return projectReads(input, () => logsArrived) ?? platformResponse(input);
@@ -139,8 +139,8 @@ it("replays the tab's own request after approval and shows a keyless configurati
   expect(document.querySelector(".collector-config")!.textContent).toContain(
     "serviceAccountName: collector",
   );
-  const setup = f.request.mock.calls.find(([input]) => path(input).includes("/sink/setups/"))!;
-  expect(JSON.parse(String(setup[1]?.body))).toEqual(suggested);
+  const setup = f.request.mock.calls.find(([input]) => path(input).startsWith("/api/project-sink-setups/"))!;
+  expect(JSON.parse(String(setup[1]?.body))).toEqual({ ...suggested, projectId: null });
 
   // Every signal is checked with one-row reads of the Project sink's own Tables.
   const reads = (suffix: string) =>
@@ -166,7 +166,7 @@ it("replays the tab's own request after approval and shows a keyless configurati
 it("ignores a return that does not match this tab's request", async () => {
   sessionStorage.setItem(
     storageKey,
-    JSON.stringify({ stage: "collector", attempt, requestId: setupRequest, projectId: project, request: suggested }),
+    JSON.stringify({ attempt, requestId: setupRequest, request: { ...suggested, projectId: null } }),
   );
   window.history.replaceState(null, "", `/setup?state=forged&request_id=${setupRequest}`);
   const f = fixture(signedIn, async (input) => {
@@ -175,24 +175,25 @@ it("ignores a return that does not match this tab's request", async () => {
   }, environment);
   show(f.runtime);
   await screen.findByText(/doesn’t match a request in this tab/);
-  expect(screen.getByText("Where should your telemetry go?")).toBeTruthy();
-  expect(f.request.mock.calls.some(([input]) => path(input).includes("/sink/"))).toBe(false);
+  expect(screen.getByText("Where does your Collector run?")).toBeTruthy();
+  expect(f.request.mock.calls.some(([input]) => path(input).includes("sink-setups"))).toBe(false);
 });
 
 it("reports a declined approval and offers a fresh attempt", async () => {
   sessionStorage.setItem(
     storageKey,
-    JSON.stringify({ stage: "collector", attempt, requestId: setupRequest, projectId: project, request: {} }),
+    JSON.stringify({ attempt, requestId: setupRequest, request: { projectId: null } }),
   );
   window.history.replaceState(null, "", `/setup?state=${attempt}&request_id=${setupRequest}`);
   const f = fixture(signedIn, async (input) => {
-    if (path(input).includes("/sink/setups/"))
+    if (path(input).startsWith("/api/project-sink-setups/"))
       return Response.json({ requestId: setupRequest, rejected: true });
     if (path(input) === "/api/project-sinks/list") return Response.json({ sinks: [] });
     return platformResponse(input);
   }, environment);
   show(f.runtime);
-  await screen.findByText(/not approved: it was declined, expired or failed/);
+  // Spiral reports only that the request ended; its page in Studio says which step failed.
+  await screen.findByText(/declined, it expired, or one of its steps failed/);
   expect(screen.getByRole("button", { name: "Set up in Spiral" })).toBeTruthy();
 });
 
@@ -286,8 +287,12 @@ it("manages a Project sink: its Tables, arriving data and Collector setup", asyn
   window.history.replaceState(null, "", `/project-sinks/${project}/manage`);
   const f = fixture(signedIn, async (input) => {
     if (path(input) === "/api/project-sinks/list") return Response.json({ sinks: [projectSink] });
+    if (path(input).startsWith("/api/project-sink-setups/"))
+      return Response.json({ requestId: setupRequest, rejected: false, studioUrl });
     return projectReads(input, () => false) ?? platformResponse(input);
   }, environment);
+  const assign = vi.fn();
+  vi.spyOn(window, "location", "get").mockReturnValue({ ...window.location, assign });
   show(f.runtime);
   await screen.findByRole("list", { name: "Sink Tables" });
   expect(screen.getByText(LOGS_TABLE)).toBeTruthy();
@@ -296,6 +301,14 @@ it("manages a Project sink: its Tables, arriving data and Collector setup", asyn
   fireEvent.click(screen.getByRole("button", { name: "Verify data" }));
   expect(await screen.findAllByText(/Waiting for the first record/)).toHaveLength(3);
   expect(screen.getByText("Where does your Collector run?")).toBeTruthy();
+  // Setting it up again names the sink's Project.
+  fireEvent.change(screen.getByLabelText("Service account unique ID"), { target: { value: "1234" } });
+  fireEvent.click(screen.getByRole("button", { name: "Set up in Spiral" }));
+  await waitFor(() =>
+    expect(f.request.mock.calls.some(([input]) => path(input).startsWith("/api/project-sink-setups/"))).toBe(true),
+  );
+  const setup = f.request.mock.calls.find(([input]) => path(input).startsWith("/api/project-sink-setups/"))!;
+  expect(JSON.parse(String(setup[1]?.body))).toEqual({ ...suggested, projectId: project });
 });
 
 it("adds a resource column to a Project sink's logs Table", async () => {

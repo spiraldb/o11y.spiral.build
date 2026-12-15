@@ -237,9 +237,9 @@ export class O11yClient extends RawClient {
     return this.request<Types.O11ySearchTracesResponse>("POST", `/api/sinks/${encodePathSegment(String(sinkId))}/traces/search`, request, { ...options, authenticated: true });
   }
 
-  /** POST /api/projects/{project_id}/sink/setups/{attempt_id}. */
-  setUpProjectSink(projectId: string, attemptId: string, request: Types.O11ySinkSetupRequest, options: CallOptions = {}): Promise<Types.O11ySinkSetup> {
-    return this.request<Types.O11ySinkSetup>("POST", `/api/projects/${encodePathSegment(String(projectId))}/sink/setups/${encodePathSegment(String(attemptId))}`, request, { ...options, authenticated: true });
+  /** POST /api/project-sink-setups/{attempt_id}. */
+  setUpProjectSink(attemptId: string, request: Types.O11ySinkSetupRequest, options: CallOptions = {}): Promise<Types.O11ySinkSetup> {
+    return this.request<Types.O11ySinkSetup>("POST", `/api/project-sink-setups/${encodePathSegment(String(attemptId))}`, request, { ...options, authenticated: true });
   }
 
   /** POST /api/sinks/{sink_id}/logs/summary. */

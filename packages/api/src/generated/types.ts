@@ -215,7 +215,7 @@ export type O11ySinkLifecycle = "active" | "suspended" | "deleted" | "uninstalle
 
 export type O11ySinkPage = { nextPageToken?: (string) | (null); sinks: Array<O11ySink>; };
 
-export type O11ySinkProducer = { trust: O11yProducerTrust; workloadId: string; };
+export type O11ySinkProducer = { projectId: string; trust: O11yProducerTrust; workloadId: string; };
 
 export type O11ySinkProjectChoice = { projectId?: (string) | (null); rejected: boolean; requestId: string; studioUrl?: (string) | (null); };
 
@@ -225,7 +225,7 @@ export type O11ySinkRevision = string;
 
 export type O11ySinkSetup = { producer?: (O11ySinkProducer) | (null); rejected: boolean; requestId: string; studioUrl?: (string) | (null); };
 
-export type O11ySinkSetupRequest = { note?: (string) | (null); suggestedTrust?: (O11yProducerTrust) | (null); };
+export type O11ySinkSetupRequest = { note?: (string) | (null); projectId?: (string) | (null); suggestedTrust?: (O11yProducerTrust) | (null); };
 
 export type O11ySpanRow = { endTimeUnixNano: string; flags: number; ingestedAtUnixNano: string; kind: number; name: string; parentSpanId: string; serviceName?: (string) | (null); spanId: string; startTimeUnixNano: string; statusCode?: (number) | (null); statusMessage?: (string) | (null); traceId: string; };
 

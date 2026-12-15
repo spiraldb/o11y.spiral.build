@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { useLocation } from "react-router";
 import type { Objects } from "@o11y/api";
 import {
@@ -41,15 +41,7 @@ const PRIVATE_KEY_GUIDE = `${CREDENTIALS_GUIDE}#sinks-on-the-hosted-collector`;
  * A tab's pending Studio request. Studio returns to /setup with `state` and `request_id`; only
  * a matching draft resumes, and the app replays its own request to read the outcome.
  */
-type Draft =
-  | { stage: "project"; attempt: string; requestId: string }
-  | {
-      stage: "collector";
-      attempt: string;
-      requestId: string;
-      projectId: string;
-      request: SetupRequest;
-    };
+type Draft = { attempt: string; requestId: string; request: SetupRequest };
 
 export function draftKey(
   userId: string | undefined,
@@ -67,8 +59,7 @@ export function matchingDraft(storageKey: string, search: string): Draft | undef
     const draft = JSON.parse(sessionStorage.getItem(storageKey) ?? "null");
     if (
       draft &&
-      (draft.stage === "project" ||
-        (draft.stage === "collector" && typeof draft.projectId === "string")) &&
+      typeof draft.request === "object" &&
       draft.attempt === params.get("state") &&
       draft.requestId === params.get("request_id")
     )
@@ -87,7 +78,10 @@ function saveDraft(storageKey: string, draft: Draft): boolean {
   }
 }
 
-/** New-sink setup on the hosted collector: choose a Project, then approve its Tables and producer. */
+/**
+ * New-sink setup on the hosted collector: say where the Collector runs, then approve one Studio
+ * request that creates or picks the Project, its Tables and the producer Workload.
+ */
 export function ProjectSinkSetup({
   runtime,
   installationAccess,
@@ -232,22 +226,7 @@ function SetupFlow({
   onCancel?: () => void;
 }) {
   const [draft] = useState(() => matchingDraft(storageKey, search));
-  const [chosen, setChosen] = useState<string>();
-  const resumedProject = useScopedQuery(
-    ["project-sink-project", storageKey, draft?.attempt],
-    async (signal) => {
-      const choice = await runtime.api.chooseSinkProject(draft!.attempt, { signal });
-      if (choice.requestId !== draft!.requestId) throw new Error("The Project request has expired.");
-      return choice;
-    },
-    draft?.stage === "project",
-    { retry: false, gcTime: 0, refetchOnWindowFocus: false },
-  );
-  const projectId =
-    chosen ??
-    (draft?.stage === "collector"
-      ? draft.projectId
-      : resumedProject.data?.projectId ?? undefined);
+  const [projectId, setProjectId] = useState<string>();
   const unmatched = !draft && new URLSearchParams(search).has("request_id");
   return (
     <section className="setup-guide" aria-label="New sink">
@@ -255,124 +234,52 @@ function SetupFlow({
       {unmatched ? (
         <p role="alert">This return link doesn’t match a request in this tab. Start again.</p>
       ) : null}
-      {projectId ? (
-        <ConnectCollector
-          key={projectId}
-          runtime={runtime}
-          storageKey={storageKey}
-          projectId={projectId}
-          resumed={draft?.stage === "collector" ? draft : undefined}
-          checksArrivals
-          installationAccess={installationAccess}
-          onChangeProject={() => setChosen(undefined)}
-        />
-      ) : (
-        <ChooseProject
-          runtime={runtime}
-          storageKey={storageKey}
-          resumed={draft?.stage === "project" ? resumedProject : undefined}
-          installationAccess={installationAccess}
-          onChosen={setChosen}
-          onCancel={onCancel}
-        />
-      )}
+      <ConnectCollector
+        runtime={runtime}
+        storageKey={storageKey}
+        projectId={draft?.request.projectId ?? undefined}
+        resumed={draft}
+        checksArrivals
+        installationAccess={installationAccess}
+        onReady={setProjectId}
+        onCancel={onCancel}
+      />
     </section>
-  );
-}
-
-function ChooseProject({
-  runtime,
-  storageKey,
-  resumed,
-  installationAccess,
-  onChosen,
-  onCancel,
-}: {
-  runtime: BrowserRuntime;
-  storageKey: string;
-  resumed?: ReturnType<typeof useScopedQuery<Objects.O11ySinkProjectChoice>>;
-  installationAccess: ReactNode;
-  onChosen: (projectId: string) => void;
-  onCancel?: () => void;
-}) {
-  const save = useSave();
-  const [message, setMessage] = useState<string>();
-  const choose = () => {
-    const attempt = crypto.randomUUID();
-    setMessage(undefined);
-    void save.run(
-      (signal) => runtime.api.chooseSinkProject(attempt, { signal }),
-      (choice) => {
-        if (choice.rejected) setMessage("No Project was chosen. Choose again to continue.");
-        else if (choice.projectId) onChosen(choice.projectId);
-        else if (choice.studioUrl) {
-          if (!saveDraft(storageKey, { stage: "project", attempt, requestId: choice.requestId }))
-            return setMessage("Allow tab storage to return from Spiral with your choice.");
-          window.location.assign(choice.studioUrl);
-        } else setMessage("The request is still processing. Try again in a moment.");
-      },
-    );
-  };
-  const waiting = resumed?.isSuccess && !resumed.data.projectId && !resumed.data.rejected;
-  return (
-    <Card title="Where should your telemetry go?">
-      <p className="hint">
-        Each sink is its own Spiral Project. Create one, or pick an empty Project you already have.
-      </p>
-      {resumed?.isPending ? <p role="status">Checking Project…</p> : null}
-      {resumed?.data?.rejected ? <p role="status">No Project was chosen. Choose again to continue.</p> : null}
-      {message ? <p role="status">{message}</p> : null}
-      {waiting ? (
-        <div className="inline-actions">
-          {resumed.data.studioUrl ? (
-            <Button asChild>
-              <a href={resumed.data.studioUrl}>Continue in Spiral</a>
-            </Button>
-          ) : null}
-          <Button loading={resumed.isFetching} onClick={() => void resumed.refetch()}>
-            Check again
-          </Button>
-        </div>
-      ) : null}
-      {save.error || resumed?.isError ? (
-        <>
-          <Callout tone="error" title="Could not choose a Project">
-            {save.error ?? errorMessage(resumed?.error)}
-          </Callout>
-          {installationAccess}
-        </>
-      ) : null}
-      <div className="inline-actions">
-        <Button variant="primary" loading={save.busy} disabled={resumed?.isPending} onClick={choose}>
-          Choose Project in Spiral
-        </Button>
-        {onCancel ? (
-          <Button disabled={save.busy} onClick={onCancel}>
-            Cancel
-          </Button>
-        ) : null}
-      </div>
-    </Card>
   );
 }
 
 type LocationKind = CollectorLocation["kind"];
 
+/**
+ * Spiral tells the app only that a request ended without completing. Studio's request page
+ * names the step that failed and why, such as a Table name already in use.
+ */
+const NOT_COMPLETED =
+  "Spiral didn’t complete the request: it was declined, it expired, or one of its steps failed. The request in Spiral shows which step failed and why. Try again to continue.";
+
+/**
+ * Proposes the setup request and shows the Collector configuration once it is approved. Without
+ * a Project, the person approving creates or picks one in Studio.
+ */
 function ConnectCollector({
   runtime,
   storageKey,
   projectId,
   resumed,
   installationAccess,
-  onChangeProject,
+  onReady,
+  onCancel,
   checksArrivals = false,
 }: {
   runtime: BrowserRuntime;
   storageKey: string;
-  projectId: string;
-  resumed?: Extract<Draft, { stage: "collector" }>;
+  /** The existing sink to set up again. */
+  projectId?: string;
+  resumed?: Draft;
   installationAccess: ReactNode;
-  onChangeProject?: () => void;
+  /** Called with the sink's Project once the request is approved. */
+  onReady?: (projectId: string) => void;
+  onCancel?: () => void;
   /** Whether to check for arriving data once the Collector is configured. */
   checksArrivals?: boolean;
 }) {
@@ -382,12 +289,9 @@ function ConnectCollector({
   const replay = useScopedQuery(
     ["project-sink-setup", storageKey, resumed?.attempt],
     async (signal) => {
-      const setup = await runtime.api.setUpProjectSink(
-        resumed!.projectId,
-        resumed!.attempt,
-        resumed!.request,
-        { signal },
-      );
+      const setup = await runtime.api.setUpProjectSink(resumed!.attempt, resumed!.request, {
+        signal,
+      });
       if (setup.requestId !== resumed!.requestId) throw new Error("The setup request has expired.");
       return setup;
     },
@@ -395,29 +299,29 @@ function ConnectCollector({
     { retry: false, gcTime: 0, refetchOnWindowFocus: false },
   );
   const producer = result ?? replay.data?.producer ?? undefined;
+  useEffect(() => {
+    if (producer) onReady?.(producer.projectId);
+  }, [producer, onReady]);
   if (producer)
     return (
       <>
-        <CollectorReady runtime={runtime} projectId={projectId} producer={producer} />
-        {checksArrivals ? <NewSinkArrivals runtime={runtime} projectId={projectId} /> : null}
+        <CollectorReady runtime={runtime} projectId={producer.projectId} producer={producer} />
+        {checksArrivals ? (
+          <NewSinkArrivals runtime={runtime} projectId={producer.projectId} />
+        ) : null}
       </>
     );
-  const propose = (request: SetupRequest) => {
+  const propose = (suggestion: SetupRequest) => {
     const attempt = crypto.randomUUID();
+    const request = { ...suggestion, projectId: projectId ?? null };
     setMessage(undefined);
     void save.run(
-      (signal) => runtime.api.setUpProjectSink(projectId, attempt, request, { signal }),
+      (signal) => runtime.api.setUpProjectSink(attempt, request, { signal }),
       (setup) => {
-        if (setup.rejected) setMessage("The request was not approved. Try again to continue.");
+        if (setup.rejected) setMessage(NOT_COMPLETED);
         else if (setup.producer) setResult(setup.producer);
         else if (setup.studioUrl) {
-          const draft: Draft = {
-            stage: "collector",
-            attempt,
-            requestId: setup.requestId,
-            projectId,
-            request,
-          };
+          const draft: Draft = { attempt, requestId: setup.requestId, request };
           if (!saveDraft(storageKey, draft))
             return setMessage("Allow tab storage to return from Spiral with your approval.");
           window.location.assign(setup.studioUrl);
@@ -429,17 +333,16 @@ function ConnectCollector({
   return (
     <Card title="Where does your Collector run?">
       <p className="hint">
-        Sending to <strong><bdi>{projectId}</bdi></strong>.{" "}
-        {onChangeProject ? (
-          <Button size="sm" variant="ghost" disabled={save.busy} onClick={onChangeProject}>
-            Change Project
-          </Button>
-        ) : null}
+        {projectId ? (
+          <>
+            Sending to <strong><bdi>{projectId}</bdi></strong>.
+          </>
+        ) : (
+          "Each sink is its own Spiral Project. In Spiral you create one, or pick an empty Project you already have, and approve its Tables and the Collector’s identity in one step."
+        )}
       </p>
       {replay.isPending && resumed ? <p role="status">Checking approval…</p> : null}
-      {replay.data?.rejected ? (
-        <p role="status">The request was not approved: it was declined, expired or failed.</p>
-      ) : null}
+      {replay.data?.rejected ? <p role="status">{NOT_COMPLETED}</p> : null}
       {waiting ? (
         <div className="inline-actions">
           {replay.data.studioUrl ? (
@@ -456,6 +359,11 @@ function ConnectCollector({
         busy={save.busy || (!!resumed && replay.isPending)}
         onSubmit={propose}
       />
+      {onCancel ? (
+        <Button disabled={save.busy} onClick={onCancel}>
+          Cancel
+        </Button>
+      ) : null}
       {message ? <p role="status">{message}</p> : null}
       {save.error || replay.isError ? (
         <>

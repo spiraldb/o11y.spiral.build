@@ -134,23 +134,31 @@ types:
       audience: optional<string>
   SinkSetupRequest:
     docs: >-
-      What the app suggests for a sink's producer Workload. The suggestion only pre-fills Studio's
-      trust form: the person approving chooses the policy. A suggestion has at most 16 distinct
-      conditions and may have none. note is plain text of at most 280 characters shown beside the
-      form.
+      The sink to set up and what the app suggests for its producer Workload. Without projectId,
+      the person approving creates a Project or picks one in Studio. With it, the request sets up
+      that existing sink again. The suggestion only pre-fills Studio's trust form: the person
+      approving chooses the policy. A suggestion has at most 16 distinct conditions and may have
+      none. note is plain text of at most 280 characters shown beside the form.
     fields:
+      projectId: optional<string>
       suggestedTrust: optional<ProducerTrust>
       note: optional<string>
   SinkProducer:
-    docs: The sink's producer Workload and the trust policy it holds, as the approved Action applied it.
+    docs: >-
+      The sink's Project, its producer Workload and the trust policy the Workload holds, as the
+      approved Action applied them.
     fields:
+      projectId: string
       workloadId: string
       trust: ProducerTrust
   SinkSetup:
     docs: >-
-      A user-scoped Studio Action that schedules the fold and maintenance Automations of a Project
-      sink's Tables and creates its producer Workload. Only an approved request returns the
-      producer; a rejected one is never retried under the same attempt.
+      A user-scoped Studio Action that sets up a sink on the hosted collector in one approval: it
+      creates or picks the Project, creates its missing logs, traces and metrics Tables with the
+      columns the collector writes, schedules their fold and maintenance Automations, and creates
+      the producer Workload. Only an approved request returns the producer. A rejected request was
+      declined, expired or failed a step; Studio shows which step and why. It is never retried
+      under the same attempt.
     fields:
       requestId: uuid
       studioUrl: optional<string>
@@ -958,14 +966,13 @@ services:
         errors: [Unauthenticated, NotFound, InvalidArgument, Conflict, IngestSetupRefused, Unavailable, DeadlineExceeded]
       set_up_project_sink:
         docs: >-
-          Create or reuse the Project's logs, traces and metrics Tables on main with the current
-          delegated user's authority, then start or resume a user-scoped Studio Action that
-          schedules their fold and maintenance Automations and creates the sink's producer
-          Workload. Repeat the same browser attempt with the same request to read the outcome.
+          Start or resume the user-scoped Studio Action that sets up a sink on the hosted
+          collector. Setting up an existing sink reads its Tables on main with the current
+          delegated user's authority and proposes only the missing ones. Repeat the same browser
+          attempt with the same request to read the outcome.
         method: POST
-        path: /api/projects/{project_id}/sink/setups/{attempt_id}
+        path: /api/project-sink-setups/{attempt_id}
         pathParameters:
-          project_id: string
           attempt_id: uuid
         request: SinkSetupRequest
         response: SinkSetup

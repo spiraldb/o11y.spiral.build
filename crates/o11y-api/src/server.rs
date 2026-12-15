@@ -153,7 +153,7 @@ pub fn router<S: O11yApi + ?Sized>(service: Arc<S>) -> Router {
             post(handle_search_traces::<S>),
         )
         .route(
-            "/api/projects/{project_id}/sink/setups/{attempt_id}",
+            "/api/project-sink-setups/{attempt_id}",
             post(handle_set_up_project_sink::<S>),
         )
         .route(
@@ -571,11 +571,11 @@ async fn handle_search_traces<S: O11yApi + ?Sized>(
 async fn handle_set_up_project_sink<S: O11yApi + ?Sized>(
     State(service): State<Arc<S>>,
     Authorization(auth_header): Authorization,
-    ContractPath((project_id, attempt_id)): ContractPath<(String, Uuid)>,
+    ContractPath((attempt_id,)): ContractPath<(Uuid,)>,
     StrictJson(request): StrictJson<SinkSetupRequest>,
 ) -> Result<Response, RequestError> {
     let result = service
-        .set_up_project_sink(auth_header, project_id, attempt_id, request)
+        .set_up_project_sink(auth_header, attempt_id, request)
         .await;
     Ok(json_response(result))
 }

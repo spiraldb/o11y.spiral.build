@@ -1131,11 +1131,10 @@ impl O11yApi for ControlPlane {
     async fn set_up_project_sink(
         &self,
         auth: AuthHeader,
-        project_id: String,
         attempt_id: Uuid,
         request: SinkSetupRequest,
     ) -> ApiResult<SinkSetup> {
-        self.set_up_project_sink_inner(auth, project_id, attempt_id, request)
+        self.set_up_project_sink_inner(auth, attempt_id, request)
             .await
             .map_err(Into::into)
     }

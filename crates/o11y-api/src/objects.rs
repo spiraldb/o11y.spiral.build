@@ -5077,9 +5077,13 @@ impl<'de> DeserializeStrict<'de> for SinkPage {
     }
 }
 
-/// The sink's producer Workload and the trust policy it holds, as the approved Action applied it.
+/// The sink's Project, its producer Workload and the trust policy the Workload holds, as the
+/// approved Action applied them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SinkProducer {
+    /// Contract field projectId.
+    #[serde(rename = "projectId")]
+    pub project_id: String,
     /// Contract field trust.
     #[serde(rename = "trust")]
     pub trust: ProducerTrust,
@@ -5092,6 +5096,8 @@ impl<'de> DeserializeStrict<'de> for SinkProducer {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
         struct __Wire {
+            #[serde(rename = "projectId")]
+            project_id: Strict<String>,
             #[serde(rename = "trust")]
             trust: Strict<ProducerTrust>,
             #[serde(rename = "workloadId")]
@@ -5099,6 +5105,7 @@ impl<'de> DeserializeStrict<'de> for SinkProducer {
         }
         let wire = __Wire::deserialize(deserializer)?;
         Ok(Self {
+            project_id: wire.project_id.0,
             trust: wire.trust.0,
             workload_id: wire.workload_id.0,
         })
@@ -5198,9 +5205,12 @@ impl<'de> DeserializeStrict<'de> for SinkRevision {
     }
 }
 
-/// A user-scoped Studio Action that schedules the fold and maintenance Automations of a Project
-/// sink's Tables and creates its producer Workload. Only an approved request returns the producer;
-/// a rejected one is never retried under the same attempt.
+/// A user-scoped Studio Action that sets up a sink on the hosted collector in one approval: it
+/// creates or picks the Project, creates its missing logs, traces and metrics Tables with the
+/// columns the collector writes, schedules their fold and maintenance Automations, and creates the
+/// producer Workload. Only an approved request returns the producer. A rejected request was
+/// declined, expired or failed a step; Studio shows which step and why. It is never retried under
+/// the same attempt.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SinkSetup {
     /// Contract field producer.
@@ -5244,16 +5254,21 @@ impl<'de> DeserializeStrict<'de> for SinkSetup {
     }
 }
 
-/// What the app suggests for a sink's producer Workload. The suggestion only pre-fills Studio's
-/// trust form: the person approving chooses the policy. A suggestion has at most 16 distinct
-/// conditions and may have none. note is plain text of at most 280 characters shown beside the
-/// form.
+/// The sink to set up and what the app suggests for its producer Workload. Without projectId, the
+/// person approving creates a Project or picks one in Studio. With it, the request sets up that
+/// existing sink again. The suggestion only pre-fills Studio's trust form: the person approving
+/// chooses the policy. A suggestion has at most 16 distinct conditions and may have none. note is
+/// plain text of at most 280 characters shown beside the form.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SinkSetupRequest {
     /// Contract field note.
     #[serde(rename = "note")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+    /// Contract field projectId.
+    #[serde(rename = "projectId")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
     /// Contract field suggestedTrust.
     #[serde(rename = "suggestedTrust")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -5267,6 +5282,9 @@ impl<'de> DeserializeStrict<'de> for SinkSetupRequest {
             #[serde(rename = "note")]
             #[serde(default)]
             note: Strict<Option<String>>,
+            #[serde(rename = "projectId")]
+            #[serde(default)]
+            project_id: Strict<Option<String>>,
             #[serde(rename = "suggestedTrust")]
             #[serde(default)]
             suggested_trust: Strict<Option<ProducerTrust>>,
@@ -5274,6 +5292,7 @@ impl<'de> DeserializeStrict<'de> for SinkSetupRequest {
         let wire = __Wire::deserialize(deserializer)?;
         Ok(Self {
             note: wire.note.0,
+            project_id: wire.project_id.0,
             suggested_trust: wire.suggested_trust.0,
         })
     }
