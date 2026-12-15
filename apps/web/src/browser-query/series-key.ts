@@ -211,10 +211,17 @@ function displayDouble(value: number): string {
   return rustDouble(value);
 }
 
-/** A double as serde_json writes it: integral values keep `.0`; large and small ones use `e`. */
+/**
+ * A finite double as serde_json writes it: the shortest round-trip digits, positional with a
+ * `.0` for integral values when the decimal exponent is in [-5, 16), otherwise `1.5e-7` or
+ * `1e+16`.
+ */
 function jsonDouble(value: number): string {
-  const text = String(value);
-  return /[.e]/.test(text) ? text : `${text}.0`;
+  const [mantissa, exponentText] = value.toExponential().split("e");
+  const exponent = Number(exponentText);
+  if (exponent < -5 || exponent >= 16) return `${mantissa}e${exponent < 0 ? "-" : "+"}${Math.abs(exponent)}`;
+  const text = rustDouble(value);
+  return text.includes(".") ? text : `${text}.0`;
 }
 
 /** Compact JSON of a nested value: bytes and non-finite doubles as their display text. */

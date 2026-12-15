@@ -11,6 +11,7 @@ import {
   seriesScanOptions,
   seriesSearch,
 } from "./metrics.ts";
+import { attributeText } from "./series-key.ts";
 import { traceScanOptions } from "./traces.ts";
 import { hex } from "./wire.ts";
 
@@ -136,6 +137,20 @@ describe("series keys decode as the service decodes them", () => {
       expect(info.tags.size).toBe(value.tags.length);
     },
   );
+
+  it("writes nested doubles as serde_json does", () => {
+    const doubles = [
+      1e15, 1e16, 1e17, 123456789012345680, 1e20, 1e21, 1e22, 1e-5, 1e-6, 1e-7, 1.5e-7, 5e-324,
+      1.7976931348623157e308, 0.1, -1.5e-10, 2.5e-5, 0.000001234,
+    ];
+    // Printed by the service's `attribute_text` for an array of these doubles.
+    expect(
+      attributeText({ type: "array", values: doubles.map((value) => ({ type: "double", value })) }),
+    ).toBe(
+      "[1000000000000000.0,1e+16,1e+17,1.2345678901234568e+17,1e+20,1e+21,1e+22,0.00001,1e-6," +
+        "1e-7,1.5e-7,5e-324,1.7976931348623157e+308,0.1,-1.5e-10,0.000025,1.234e-6]",
+    );
+  });
 
   it("refuses keys the service could not have written", () => {
     const key = fromHex(golden.seriesKeys[1].key);
