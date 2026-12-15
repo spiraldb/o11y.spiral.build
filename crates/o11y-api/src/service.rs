@@ -9,6 +9,14 @@ use uuid::Uuid;
 /// Service implementations authenticate Authorization headers and enforce resource permissions.
 #[async_trait]
 pub trait O11yApi: Send + Sync + 'static {
+    /// Check, with the current delegated user's authority, whether rows have reached the Project
+    /// sink's logs Table since a time.
+    async fn check_project_sink_arrivals(
+        &self,
+        auth_header: AuthHeader,
+        project_id: String,
+        request: SinkArrivalsRequest,
+    ) -> Result<SinkArrivals, CallError<O11yError>>;
     /// Start or resume a createProject Action that also accepts an eligible existing Project.
     /// Repeat the same browser attempt to read the outcome.
     async fn choose_sink_project(
@@ -118,6 +126,12 @@ pub trait O11yApi: Send + Sync + 'static {
         sink_id: SinkId,
         request: GetLogOtlpRequest,
     ) -> Result<GetLogOtlpResponse, CallError<O11yError>>;
+    /// Read a Project sink's Tables from the Catalog with the current delegated user's authority.
+    async fn get_project_sink(
+        &self,
+        auth_header: AuthHeader,
+        project_id: String,
+    ) -> Result<ProjectSink, CallError<O11yError>>;
     /// Check that the configured application can read its PostgreSQL migration ledger through the
     /// application pool.
     async fn get_readiness(&self) -> Result<(), CallError<O11yError>>;
@@ -149,6 +163,12 @@ pub trait O11yApi: Send + Sync + 'static {
         auth_header: AuthHeader,
         sink_id: SinkId,
     ) -> Result<LogResourceColumnsResponse, CallError<O11yError>>;
+    /// List the Project sinks the current user can see in the installation, read from the Catalog.
+    async fn list_project_sinks(
+        &self,
+        auth_header: AuthHeader,
+        request: ListProjectSinksRequest,
+    ) -> Result<ProjectSinkPage, CallError<O11yError>>;
     /// List visible sinks in the caller's current installation, filtering resource authorization
     /// before pagination.
     async fn list_sinks(
@@ -243,6 +263,17 @@ pub trait O11yApi: Send + Sync + 'static {
         sink_id: SinkId,
         request: SearchTracesRequest,
     ) -> Result<SearchTracesResponse, CallError<O11yError>>;
+    /// Create or reuse the Project's logs, traces and metrics Tables on main with the current
+    /// delegated user's authority, then start or resume a user-scoped Studio Action that schedules
+    /// their fold and maintenance Automations and creates the sink's producer Workload. Repeat the
+    /// same browser attempt with the same request to read the outcome.
+    async fn set_up_project_sink(
+        &self,
+        auth_header: AuthHeader,
+        project_id: String,
+        attempt_id: Uuid,
+        request: SinkSetupRequest,
+    ) -> Result<SinkSetup, CallError<O11yError>>;
     /// Count a filtered window's records by time bucket and severity, with the most frequent
     /// service and configured resource-column values, from the sink's exact committed Table version
     /// using current delegated user authority.

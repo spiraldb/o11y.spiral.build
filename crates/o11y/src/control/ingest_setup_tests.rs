@@ -257,3 +257,23 @@ async fn approved_requests_record_folds_for_the_sinks_proposed_tables_only() {
         409
     );
 }
+
+#[tokio::test]
+async fn project_sink_setup_refuses_a_bad_suggestion_before_reaching_spiral() {
+    use o11y_api::objects::{ProducerTrust, SinkSetupRequest};
+    let fixture = Fixture::new().await;
+    let request = SinkSetupRequest {
+        suggested_trust: Some(ProducerTrust {
+            issuer: "http://issuer.example".into(),
+            conditions: vec![],
+            audience: None,
+        }),
+        note: None,
+    };
+    let result = fixture
+        .client
+        .set_up_project_sink(auth("delegate-a"), PROJECT.into(), Uuid::new_v4(), request)
+        .await;
+    assert_eq!(error_status(result), 400);
+    assert!(fixture.actions.proposed.lock().is_empty());
+}

@@ -1001,6 +1001,37 @@
       "type": "string",
       "x-spiral-kind": "enum"
     },
+    "o11y.ListProjectSinksRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "pageSize": {
+          "anyOf": [
+            {
+              "format": "int32",
+              "maximum": 2147483647,
+              "minimum": -2147483648,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pageToken": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [],
+      "type": "object",
+      "x-spiral-kind": "object"
+    },
     "o11y.ListSinksRequest": {
       "additionalProperties": false,
       "properties": {
@@ -2633,6 +2664,123 @@
       "type": "object",
       "x-spiral-kind": "object"
     },
+    "o11y.ProducerTrust": {
+      "additionalProperties": false,
+      "description": "An external identity a sink's producer Workload trusts: tokens from issuer, an HTTPS OpenID Connect issuer, whose claims equal every condition. Without audience, the token's audience must be Spiral's authorization server issuer.",
+      "properties": {
+        "audience": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "conditions": {
+          "items": {
+            "$ref": "#/components/schemas/o11y.ProducerTrustCondition"
+          },
+          "type": "array"
+        },
+        "issuer": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "conditions",
+        "issuer"
+      ],
+      "type": "object",
+      "x-spiral-kind": "object"
+    },
+    "o11y.ProducerTrustCondition": {
+      "additionalProperties": false,
+      "description": "One claim of the producer's platform token, and the exact value it must have.",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "value"
+      ],
+      "type": "object",
+      "x-spiral-kind": "object"
+    },
+    "o11y.ProjectSink": {
+      "additionalProperties": false,
+      "description": "A sink on the hosted collector: a Project whose main branch holds the signal Tables named logs, traces and metrics, as the Catalog names them.",
+      "properties": {
+        "logsTableId": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "metricsTableId": {
+          "anyOf": [
+            {
+              "format": "uuid",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "projectId": {
+          "type": "string"
+        },
+        "tracesTableId": {
+          "anyOf": [
+            {
+              "format": "uuid",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "logsTableId",
+        "projectId"
+      ],
+      "type": "object",
+      "x-spiral-kind": "object"
+    },
+    "o11y.ProjectSinkPage": {
+      "additionalProperties": false,
+      "description": "One page of the installation's Projects that the user can see, filtered to those that are sinks. A page may be short.",
+      "properties": {
+        "nextPageToken": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sinks": {
+          "items": {
+            "$ref": "#/components/schemas/o11y.ProjectSink"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "sinks"
+      ],
+      "type": "object",
+      "x-spiral-kind": "object"
+    },
     "o11y.QueryMetricInstantRequest": {
       "additionalProperties": false,
       "description": "Evaluate an official PromQL instant vector at an explicit Unix millisecond timestamp over one raw OTLP metric universe. Every selector must select an official alias of that metric. Optional serviceName is an exact native input scope, separate from PromQL labels. Non-vector results and incomplete input fail explicitly.",
@@ -3714,6 +3862,47 @@
       "type": "object",
       "x-spiral-kind": "object"
     },
+    "o11y.SinkArrivals": {
+      "additionalProperties": false,
+      "description": "Whether the sink's logs Table holds rows the collector ingested at or after since, once folded into main.",
+      "properties": {
+        "logs": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "logs"
+      ],
+      "type": "object",
+      "x-spiral-kind": "object"
+    },
+    "o11y.SinkArrivalsRequest": {
+      "additionalProperties": false,
+      "description": "since is Unix milliseconds.",
+      "properties": {
+        "since": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9]+$",
+              "type": "string"
+            },
+            {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            }
+          ],
+          "x-spiral-safelong": "uint64",
+          "x-spiral-safelong-output": "string",
+          "x-spiral-wire-type": "uint64"
+        }
+      },
+      "required": [
+        "since"
+      ],
+      "type": "object",
+      "x-spiral-kind": "object"
+    },
     "o11y.SinkId": {
       "description": "Globally unique sink identity; addressed requests derive its installation and destination.",
       "format": "uuid",
@@ -3780,6 +3969,24 @@
       },
       "required": [
         "sinks"
+      ],
+      "type": "object",
+      "x-spiral-kind": "object"
+    },
+    "o11y.SinkProducer": {
+      "additionalProperties": false,
+      "description": "The sink's producer Workload and the trust policy it holds, as the approved Action applied it.",
+      "properties": {
+        "trust": {
+          "$ref": "#/components/schemas/o11y.ProducerTrust"
+        },
+        "workloadId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "trust",
+        "workloadId"
       ],
       "type": "object",
       "x-spiral-kind": "object"
@@ -3859,6 +4066,74 @@
       "x-spiral-safelong": "uint64",
       "x-spiral-safelong-output": "string",
       "x-spiral-wire-type": "uint64"
+    },
+    "o11y.SinkSetup": {
+      "additionalProperties": false,
+      "description": "A user-scoped Studio Action that schedules the fold and maintenance Automations of a Project sink's Tables and creates its producer Workload. Only an approved request returns the producer; a rejected one is never retried under the same attempt.",
+      "properties": {
+        "producer": {
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/o11y.SinkProducer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rejected": {
+          "type": "boolean"
+        },
+        "requestId": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "studioUrl": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "rejected",
+        "requestId"
+      ],
+      "type": "object",
+      "x-spiral-kind": "object"
+    },
+    "o11y.SinkSetupRequest": {
+      "additionalProperties": false,
+      "description": "What the app suggests for a sink's producer Workload. The suggestion only pre-fills Studio's trust form: the person approving chooses the policy. A suggestion has at most 16 distinct conditions and may have none. note is plain text of at most 280 characters shown beside the form.",
+      "properties": {
+        "note": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "suggestedTrust": {
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/o11y.ProducerTrust"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [],
+      "type": "object",
+      "x-spiral-kind": "object"
     },
     "o11y.SpanRow": {
       "additionalProperties": false,
@@ -4339,6 +4614,31 @@
       "endpoints": [
         {
           "auth": "bearer",
+          "description": "Check, with the current delegated user's authority, whether rows have reached the Project sink's logs Table since a time.",
+          "error": "O11YError",
+          "errors": [
+            "O11Y:Unauthenticated",
+            "O11Y:NotFound",
+            "O11Y:InvalidArgument",
+            "O11Y:Unavailable",
+            "O11Y:DeadlineExceeded"
+          ],
+          "method": "POST",
+          "name": "check_project_sink_arrivals",
+          "path": "/api/projects/{project_id}/sink/arrivals",
+          "pathParameters": [
+            {
+              "name": "project_id",
+              "type": "String"
+            }
+          ],
+          "request": "SinkArrivalsRequest",
+          "requestBody": "json",
+          "response": "SinkArrivals",
+          "responseBody": "json"
+        },
+        {
+          "auth": "bearer",
           "description": "Start or resume a createProject Action that also accepts an eligible existing Project. Repeat the same browser attempt to read the outcome.",
           "error": "O11YError",
           "errors": [
@@ -4711,6 +5011,30 @@
           "responseBody": "json"
         },
         {
+          "auth": "bearer",
+          "description": "Read a Project sink's Tables from the Catalog with the current delegated user's authority.",
+          "error": "O11YError",
+          "errors": [
+            "O11Y:Unauthenticated",
+            "O11Y:NotFound",
+            "O11Y:Unavailable",
+            "O11Y:DeadlineExceeded"
+          ],
+          "method": "GET",
+          "name": "get_project_sink",
+          "path": "/api/projects/{project_id}/sink",
+          "pathParameters": [
+            {
+              "name": "project_id",
+              "type": "String"
+            }
+          ],
+          "request": null,
+          "requestBody": "json",
+          "response": "ProjectSink",
+          "responseBody": "json"
+        },
+        {
           "auth": "none",
           "description": "Check that the configured application can read its PostgreSQL migration ledger through the application pool.",
           "error": "O11YError",
@@ -4824,6 +5148,31 @@
           "request": null,
           "requestBody": "json",
           "response": "LogResourceColumnsResponse",
+          "responseBody": "json"
+        },
+        {
+          "auth": "bearer",
+          "description": "List the Project sinks the current user can see in the installation, read from the Catalog.",
+          "error": "O11YError",
+          "errors": [
+            "O11Y:Unauthenticated",
+            "O11Y:NotFound",
+            "O11Y:InvalidArgument",
+            "O11Y:Unavailable",
+            "O11Y:DeadlineExceeded"
+          ],
+          "method": "POST",
+          "name": "list_project_sinks",
+          "pagination": {
+            "items": "sinks",
+            "requestToken": "pageToken",
+            "responseToken": "nextPageToken"
+          },
+          "path": "/api/project-sinks/list",
+          "pathParameters": [],
+          "request": "ListProjectSinksRequest",
+          "requestBody": "json",
+          "response": "ProjectSinkPage",
           "responseBody": "json"
         },
         {
@@ -5137,6 +5486,37 @@
           "request": "SearchTracesRequest",
           "requestBody": "json",
           "response": "SearchTracesResponse",
+          "responseBody": "json"
+        },
+        {
+          "auth": "bearer",
+          "description": "Create or reuse the Project's logs, traces and metrics Tables on main with the current delegated user's authority, then start or resume a user-scoped Studio Action that schedules their fold and maintenance Automations and creates the sink's producer Workload. Repeat the same browser attempt with the same request to read the outcome.",
+          "error": "O11YError",
+          "errors": [
+            "O11Y:Unauthenticated",
+            "O11Y:NotFound",
+            "O11Y:InvalidArgument",
+            "O11Y:Conflict",
+            "O11Y:IngestSetupRefused",
+            "O11Y:Unavailable",
+            "O11Y:DeadlineExceeded"
+          ],
+          "method": "POST",
+          "name": "set_up_project_sink",
+          "path": "/api/projects/{project_id}/sink/setups/{attempt_id}",
+          "pathParameters": [
+            {
+              "name": "project_id",
+              "type": "String"
+            },
+            {
+              "name": "attempt_id",
+              "type": "Uuid"
+            }
+          ],
+          "request": "SinkSetupRequest",
+          "requestBody": "json",
+          "response": "SinkSetup",
           "responseBody": "json"
         },
         {

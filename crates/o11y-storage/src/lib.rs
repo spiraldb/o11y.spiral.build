@@ -33,6 +33,10 @@ mod group_commit;
 use group_commit::{GroupCommit, SegmentWrite};
 
 mod log_write;
+mod project_sink;
+pub use project_sink::{
+    PROJECT_SINK_BRANCH, PROJECT_SINK_SIGNALS, has_rows_ingested_since, project_sink_table,
+};
 mod projection;
 mod query;
 mod traces;

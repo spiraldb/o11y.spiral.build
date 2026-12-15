@@ -105,6 +105,70 @@ types:
       studioUrl: optional<string>
       projectId: optional<string>
       rejected: boolean
+  ProducerTrustCondition:
+    docs: One claim of the producer's platform token, and the exact value it must have.
+    fields:
+      key: string
+      value: string
+  ProducerTrust:
+    docs: >-
+      An external identity a sink's producer Workload trusts: tokens from issuer, an HTTPS OpenID
+      Connect issuer, whose claims equal every condition. Without audience, the token's audience
+      must be Spiral's authorization server issuer.
+    fields:
+      issuer: string
+      conditions: list<ProducerTrustCondition>
+      audience: optional<string>
+  SinkSetupRequest:
+    docs: >-
+      What the app suggests for a sink's producer Workload. The suggestion only pre-fills Studio's
+      trust form: the person approving chooses the policy. A suggestion has at most 16 distinct
+      conditions and may have none. note is plain text of at most 280 characters shown beside the
+      form.
+    fields:
+      suggestedTrust: optional<ProducerTrust>
+      note: optional<string>
+  SinkProducer:
+    docs: The sink's producer Workload and the trust policy it holds, as the approved Action applied it.
+    fields:
+      workloadId: string
+      trust: ProducerTrust
+  SinkSetup:
+    docs: >-
+      A user-scoped Studio Action that schedules the fold and maintenance Automations of a Project
+      sink's Tables and creates its producer Workload. Only an approved request returns the
+      producer; a rejected one is never retried under the same attempt.
+    fields:
+      requestId: uuid
+      studioUrl: optional<string>
+      rejected: boolean
+      producer: optional<SinkProducer>
+  ProjectSink:
+    docs: >-
+      A sink on the hosted collector: a Project whose main branch holds the signal Tables named logs,
+      traces and metrics, as the Catalog names them.
+    fields:
+      projectId: string
+      logsTableId: uuid
+      tracesTableId: optional<uuid>
+      metricsTableId: optional<uuid>
+  ListProjectSinksRequest:
+    fields:
+      pageSize: optional<int32>
+      pageToken: optional<string>
+  ProjectSinkPage:
+    docs: One page of the installation's Projects that the user can see, filtered to those that are sinks. A page may be short.
+    fields:
+      sinks: list<ProjectSink>
+      nextPageToken: optional<string>
+  SinkArrivalsRequest:
+    docs: since is Unix milliseconds.
+    fields:
+      since: uint64
+  SinkArrivals:
+    docs: Whether the sink's logs Table holds rows the collector ingested at or after since, once folded into main.
+    fields:
+      logs: boolean
   CreateSinkRequest:
     docs: Create a logs sink and stable customer-owned Table in an approved Project. Reuse the addressed sink ID when retrying.
     fields:
@@ -857,6 +921,48 @@ services:
           attempt_id: uuid
         response: SinkProjectChoice
         errors: [Unauthenticated, NotFound, InvalidArgument, Conflict, IngestSetupRefused, Unavailable, DeadlineExceeded]
+      set_up_project_sink:
+        docs: >-
+          Create or reuse the Project's logs, traces and metrics Tables on main with the current
+          delegated user's authority, then start or resume a user-scoped Studio Action that
+          schedules their fold and maintenance Automations and creates the sink's producer
+          Workload. Repeat the same browser attempt with the same request to read the outcome.
+        method: POST
+        path: /api/projects/{project_id}/sink/setups/{attempt_id}
+        pathParameters:
+          project_id: string
+          attempt_id: uuid
+        request: SinkSetupRequest
+        response: SinkSetup
+        errors: [Unauthenticated, NotFound, InvalidArgument, Conflict, IngestSetupRefused, Unavailable, DeadlineExceeded]
+      list_project_sinks:
+        docs: List the Project sinks the current user can see in the installation, read from the Catalog.
+        method: POST
+        path: /api/project-sinks/list
+        request: ListProjectSinksRequest
+        response: ProjectSinkPage
+        pagination:
+          requestToken: pageToken
+          responseToken: nextPageToken
+          items: sinks
+        errors: [Unauthenticated, NotFound, InvalidArgument, Unavailable, DeadlineExceeded]
+      get_project_sink:
+        docs: Read a Project sink's Tables from the Catalog with the current delegated user's authority.
+        method: GET
+        path: /api/projects/{project_id}/sink
+        pathParameters:
+          project_id: string
+        response: ProjectSink
+        errors: [Unauthenticated, NotFound, Unavailable, DeadlineExceeded]
+      check_project_sink_arrivals:
+        docs: Check, with the current delegated user's authority, whether rows have reached the Project sink's logs Table since a time.
+        method: POST
+        path: /api/projects/{project_id}/sink/arrivals
+        pathParameters:
+          project_id: string
+        request: SinkArrivalsRequest
+        response: SinkArrivals
+        errors: [Unauthenticated, NotFound, InvalidArgument, Unavailable, DeadlineExceeded]
       propose_sink_ingest:
         docs: Propose, as a Spiral Action for the user to approve in Studio, the fold and maintenance Automations of every sink Table without a recorded fold, after checking current delegated write access to the sink. A retry returns the same pending request.
         method: POST

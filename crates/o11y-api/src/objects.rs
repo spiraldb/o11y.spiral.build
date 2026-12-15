@@ -1253,6 +1253,38 @@ impl<'de> DeserializeStrict<'de> for IngestRequestStatus {
     }
 }
 
+/// ListProjectSinksRequest contract value.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ListProjectSinksRequest {
+    /// Contract field pageSize.
+    #[serde(rename = "pageSize")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page_size: Option<i32>,
+    /// Contract field pageToken.
+    #[serde(rename = "pageToken")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page_token: Option<String>,
+}
+impl<'de> DeserializeStrict<'de> for ListProjectSinksRequest {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "pageSize")]
+            #[serde(default)]
+            page_size: Strict<Option<i32>>,
+            #[serde(rename = "pageToken")]
+            #[serde(default)]
+            page_token: Strict<Option<String>>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            page_size: wire.page_size.0,
+            page_token: wire.page_token.0,
+        })
+    }
+}
+
 /// ListSinksRequest contract value.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ListSinksRequest {
@@ -3565,6 +3597,148 @@ impl<'de> DeserializeStrict<'de> for PreviewAlertRuleResponse {
     }
 }
 
+/// An external identity a sink's producer Workload trusts: tokens from issuer, an HTTPS OpenID
+/// Connect issuer, whose claims equal every condition. Without audience, the token's audience must
+/// be Spiral's authorization server issuer.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProducerTrust {
+    /// Contract field audience.
+    #[serde(rename = "audience")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audience: Option<String>,
+    /// Contract field conditions.
+    #[serde(rename = "conditions")]
+    pub conditions: Vec<ProducerTrustCondition>,
+    /// Contract field issuer.
+    #[serde(rename = "issuer")]
+    pub issuer: String,
+}
+impl<'de> DeserializeStrict<'de> for ProducerTrust {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "audience")]
+            #[serde(default)]
+            audience: Strict<Option<String>>,
+            #[serde(rename = "conditions")]
+            conditions: Strict<Vec<ProducerTrustCondition>>,
+            #[serde(rename = "issuer")]
+            issuer: Strict<String>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            audience: wire.audience.0,
+            conditions: wire.conditions.0,
+            issuer: wire.issuer.0,
+        })
+    }
+}
+
+/// One claim of the producer's platform token, and the exact value it must have.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProducerTrustCondition {
+    /// Contract field key.
+    #[serde(rename = "key")]
+    pub key: String,
+    /// Contract field value.
+    #[serde(rename = "value")]
+    pub value: String,
+}
+impl<'de> DeserializeStrict<'de> for ProducerTrustCondition {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "key")]
+            key: Strict<String>,
+            #[serde(rename = "value")]
+            value: Strict<String>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            key: wire.key.0,
+            value: wire.value.0,
+        })
+    }
+}
+
+/// A sink on the hosted collector: a Project whose main branch holds the signal Tables named logs,
+/// traces and metrics, as the Catalog names them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectSink {
+    /// Contract field logsTableId.
+    #[serde(rename = "logsTableId")]
+    pub logs_table_id: Uuid,
+    /// Contract field metricsTableId.
+    #[serde(rename = "metricsTableId")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metrics_table_id: Option<Uuid>,
+    /// Contract field projectId.
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    /// Contract field tracesTableId.
+    #[serde(rename = "tracesTableId")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub traces_table_id: Option<Uuid>,
+}
+impl<'de> DeserializeStrict<'de> for ProjectSink {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "logsTableId")]
+            logs_table_id: Strict<Uuid>,
+            #[serde(rename = "metricsTableId")]
+            #[serde(default)]
+            metrics_table_id: Strict<Option<Uuid>>,
+            #[serde(rename = "projectId")]
+            project_id: Strict<String>,
+            #[serde(rename = "tracesTableId")]
+            #[serde(default)]
+            traces_table_id: Strict<Option<Uuid>>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            logs_table_id: wire.logs_table_id.0,
+            metrics_table_id: wire.metrics_table_id.0,
+            project_id: wire.project_id.0,
+            traces_table_id: wire.traces_table_id.0,
+        })
+    }
+}
+
+/// One page of the installation's Projects that the user can see, filtered to those that are sinks.
+/// A page may be short.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectSinkPage {
+    /// Contract field nextPageToken.
+    #[serde(rename = "nextPageToken")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_page_token: Option<String>,
+    /// Contract field sinks.
+    #[serde(rename = "sinks")]
+    pub sinks: Vec<ProjectSink>,
+}
+impl<'de> DeserializeStrict<'de> for ProjectSinkPage {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "nextPageToken")]
+            #[serde(default)]
+            next_page_token: Strict<Option<String>>,
+            #[serde(rename = "sinks")]
+            sinks: Strict<Vec<ProjectSink>>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            next_page_token: wire.next_page_token.0,
+            sinks: wire.sinks.0,
+        })
+    }
+}
+
 /// Evaluate an official PromQL instant vector at an explicit Unix millisecond timestamp over one
 /// raw OTLP metric universe. Every selector must select an official alias of that metric. Optional
 /// serviceName is an exact native input scope, separate from PromQL labels. Non-vector results and
@@ -4579,6 +4753,49 @@ impl<'de> DeserializeStrict<'de> for Sink {
     }
 }
 
+/// Whether the sink's logs Table holds rows the collector ingested at or after since, once folded
+/// into main.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SinkArrivals {
+    /// Contract field logs.
+    #[serde(rename = "logs")]
+    pub logs: bool,
+}
+impl<'de> DeserializeStrict<'de> for SinkArrivals {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "logs")]
+            logs: Strict<bool>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self { logs: wire.logs.0 })
+    }
+}
+
+/// since is Unix milliseconds.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SinkArrivalsRequest {
+    /// Contract field since.
+    #[serde(rename = "since")]
+    pub since: SafeUnsignedLong,
+}
+impl<'de> DeserializeStrict<'de> for SinkArrivalsRequest {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "since")]
+            since: Strict<SafeUnsignedLong>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            since: wire.since.0,
+        })
+    }
+}
+
 /// Globally unique sink identity; addressed requests derive its installation and destination.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -4713,6 +4930,34 @@ impl<'de> DeserializeStrict<'de> for SinkPage {
     }
 }
 
+/// The sink's producer Workload and the trust policy it holds, as the approved Action applied it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SinkProducer {
+    /// Contract field trust.
+    #[serde(rename = "trust")]
+    pub trust: ProducerTrust,
+    /// Contract field workloadId.
+    #[serde(rename = "workloadId")]
+    pub workload_id: String,
+}
+impl<'de> DeserializeStrict<'de> for SinkProducer {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "trust")]
+            trust: Strict<ProducerTrust>,
+            #[serde(rename = "workloadId")]
+            workload_id: Strict<String>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            trust: wire.trust.0,
+            workload_id: wire.workload_id.0,
+        })
+    }
+}
+
 /// A user-scoped Studio Action for a new sink. Only an approved choice with current delegated
 /// access returns a Project ID.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -4803,6 +5048,87 @@ impl<'de> DeserializeStrict<'de> for SinkRevision {
         Ok(Self(
             Strict::<SafeUnsignedLong>::deserialize(deserializer)?.0,
         ))
+    }
+}
+
+/// A user-scoped Studio Action that schedules the fold and maintenance Automations of a Project
+/// sink's Tables and creates its producer Workload. Only an approved request returns the producer;
+/// a rejected one is never retried under the same attempt.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SinkSetup {
+    /// Contract field producer.
+    #[serde(rename = "producer")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub producer: Option<SinkProducer>,
+    /// Contract field rejected.
+    #[serde(rename = "rejected")]
+    pub rejected: bool,
+    /// Contract field requestId.
+    #[serde(rename = "requestId")]
+    pub request_id: Uuid,
+    /// Contract field studioUrl.
+    #[serde(rename = "studioUrl")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub studio_url: Option<String>,
+}
+impl<'de> DeserializeStrict<'de> for SinkSetup {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "producer")]
+            #[serde(default)]
+            producer: Strict<Option<SinkProducer>>,
+            #[serde(rename = "rejected")]
+            rejected: Strict<bool>,
+            #[serde(rename = "requestId")]
+            request_id: Strict<Uuid>,
+            #[serde(rename = "studioUrl")]
+            #[serde(default)]
+            studio_url: Strict<Option<String>>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            producer: wire.producer.0,
+            rejected: wire.rejected.0,
+            request_id: wire.request_id.0,
+            studio_url: wire.studio_url.0,
+        })
+    }
+}
+
+/// What the app suggests for a sink's producer Workload. The suggestion only pre-fills Studio's
+/// trust form: the person approving chooses the policy. A suggestion has at most 16 distinct
+/// conditions and may have none. note is plain text of at most 280 characters shown beside the
+/// form.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SinkSetupRequest {
+    /// Contract field note.
+    #[serde(rename = "note")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    /// Contract field suggestedTrust.
+    #[serde(rename = "suggestedTrust")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suggested_trust: Option<ProducerTrust>,
+}
+impl<'de> DeserializeStrict<'de> for SinkSetupRequest {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "note")]
+            #[serde(default)]
+            note: Strict<Option<String>>,
+            #[serde(rename = "suggestedTrust")]
+            #[serde(default)]
+            suggested_trust: Strict<Option<ProducerTrust>>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            note: wire.note.0,
+            suggested_trust: wire.suggested_trust.0,
+        })
     }
 }
 

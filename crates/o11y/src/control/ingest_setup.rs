@@ -70,7 +70,7 @@ struct ProposedTable {
 }
 
 impl ControlPlane {
-    fn ingest_setup(&self) -> ControlResult<&IngestSetup> {
+    pub(super) fn ingest_setup(&self) -> ControlResult<&IngestSetup> {
         self.ingest_setup.as_ref().ok_or_else(unavailable)
     }
 
@@ -440,7 +440,7 @@ fn wire_status(record: &IngestRequestRecord) -> IngestRequestStatus {
 
 /// Spiral refuses a proposal whose Project the installation does not reach or whose Table it
 /// cannot see.
-fn proposal_error(error: CallError<ActionsError>) -> O11yError {
+pub(super) fn proposal_error(error: CallError<ActionsError>) -> O11yError {
     match &error {
         CallError::Service(failure) => match failure.declared() {
             Some(

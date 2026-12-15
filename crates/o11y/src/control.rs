@@ -3,6 +3,7 @@ mod ingest_setup;
 mod log_attributes;
 mod log_columns;
 mod log_summary;
+mod project_sinks;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -14,17 +15,19 @@ use o11y_api::objects::{
     DeleteAlertRuleRequest, DescribeMetricRequest, DiscoverMetricNamesRequest,
     DiscoverMetricNamesResponse, EditableSinkLifecycle, EnableMetricsRequest, EnableTracesRequest,
     Float64Bits, GetLogOtlpRequest, GetLogOtlpResponse, HealthResponse, HealthStatus,
-    IngestProposal, ListSinksRequest, LogOrder, LogResourceColumn, LogResourceColumnsResponse,
-    LogRow, LogTruncation, LogsBinding as WireLogsBinding, LookupTraceRequest,
-    MetricDefinitionResponse, MetricFamily, MetricOrder, MetricPoint, MetricTruncation,
-    MetricsDestination, O11yError, PreviewAlertRuleRequest, PreviewAlertRuleResponse,
-    QueryMetricInstantRequest, QueryMetricInstantResponse, QueryMetricRangeRequest,
-    QueryMetricRangeResponse, QueryMetricTimeseriesRequest, QueryMetricTimeseriesResponse,
-    SearchLogsRequest, SearchLogsResponse, SearchMetricPointsRequest, SearchMetricPointsResponse,
+    IngestProposal, ListProjectSinksRequest, ListSinksRequest, LogOrder, LogResourceColumn,
+    LogResourceColumnsResponse, LogRow, LogTruncation, LogsBinding as WireLogsBinding,
+    LookupTraceRequest, MetricDefinitionResponse, MetricFamily, MetricOrder, MetricPoint,
+    MetricTruncation, MetricsDestination, O11yError, PreviewAlertRuleRequest,
+    PreviewAlertRuleResponse, ProjectSink, ProjectSinkPage, QueryMetricInstantRequest,
+    QueryMetricInstantResponse, QueryMetricRangeRequest, QueryMetricRangeResponse,
+    QueryMetricTimeseriesRequest, QueryMetricTimeseriesResponse, SearchLogsRequest,
+    SearchLogsResponse, SearchMetricPointsRequest, SearchMetricPointsResponse,
     SearchMetricSeriesRequest, SearchMetricSeriesResponse, SearchTracesRequest,
-    SearchTracesResponse, Sink, SinkId, SinkIngest, SinkLifecycle as WireLifecycle, SinkPage,
-    SpanRow, SummarizeLogsRequest, SummarizeLogsResponse, TraceDestination, TraceOrder,
-    TraceTruncation, UpdateAlertRuleRequest, UpdateSinkRequest,
+    SearchTracesResponse, Sink, SinkArrivals, SinkArrivalsRequest, SinkId, SinkIngest,
+    SinkLifecycle as WireLifecycle, SinkPage, SinkSetup, SinkSetupRequest, SpanRow,
+    SummarizeLogsRequest, SummarizeLogsResponse, TraceDestination, TraceOrder, TraceTruncation,
+    UpdateAlertRuleRequest, UpdateSinkRequest,
 };
 use o11y_auth::{DelegatedAuthError, DelegatedAuthenticator, DelegatedContext};
 use o11y_model::{
@@ -1100,6 +1103,45 @@ impl O11yApi for ControlPlane {
         attempt_id: Uuid,
     ) -> ApiResult<o11y_api::objects::SinkProjectChoice> {
         self.choose_sink_project_inner(auth, attempt_id)
+            .await
+            .map_err(Into::into)
+    }
+    async fn set_up_project_sink(
+        &self,
+        auth: AuthHeader,
+        project_id: String,
+        attempt_id: Uuid,
+        request: SinkSetupRequest,
+    ) -> ApiResult<SinkSetup> {
+        self.set_up_project_sink_inner(auth, project_id, attempt_id, request)
+            .await
+            .map_err(Into::into)
+    }
+    async fn list_project_sinks(
+        &self,
+        auth: AuthHeader,
+        request: ListProjectSinksRequest,
+    ) -> ApiResult<ProjectSinkPage> {
+        self.list_project_sinks_inner(auth, request)
+            .await
+            .map_err(Into::into)
+    }
+    async fn get_project_sink(
+        &self,
+        auth: AuthHeader,
+        project_id: String,
+    ) -> ApiResult<ProjectSink> {
+        self.get_project_sink_inner(auth, project_id)
+            .await
+            .map_err(Into::into)
+    }
+    async fn check_project_sink_arrivals(
+        &self,
+        auth: AuthHeader,
+        project_id: String,
+        request: SinkArrivalsRequest,
+    ) -> ApiResult<SinkArrivals> {
+        self.check_project_sink_arrivals_inner(auth, project_id, request)
             .await
             .map_err(Into::into)
     }

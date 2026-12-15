@@ -69,6 +69,8 @@ export type O11yIngestRequest = { id: string; status: O11yIngestRequestStatus; }
 
 export type O11yIngestRequestStatus = "pending" | "completed" | "rejected" | (string & {});
 
+export type O11yListProjectSinksRequest = { pageSize?: (number) | (null); pageToken?: (string) | (null); };
+
 export type O11yListSinksRequest = { pageSize?: (number) | (null); pageToken?: (string) | (null); };
 
 export type O11yLogAttributeFilter = { attribute: O11yLogAttributeRef; operator: O11yLogAttributeOperator; value: O11yLogAttributeLiteral; };
@@ -157,6 +159,14 @@ export type O11yPreviewAlertRuleRequest = { timeUnixMillis: string; };
 
 export type O11yPreviewAlertRuleResponse = { result: O11yQueryMetricInstantResponse; ruleRevision: O11yAlertRuleRevision; };
 
+export type O11yProducerTrust = { audience?: (string) | (null); conditions: Array<O11yProducerTrustCondition>; issuer: string; };
+
+export type O11yProducerTrustCondition = { key: string; value: string; };
+
+export type O11yProjectSink = { logsTableId: string; metricsTableId?: (string) | (null); projectId: string; tracesTableId?: (string) | (null); };
+
+export type O11yProjectSinkPage = { nextPageToken?: (string) | (null); sinks: Array<O11yProjectSink>; };
+
 export type O11yQueryMetricInstantRequest = { metricName: string; query: string; serviceName?: (string) | (null); timeUnixMillis: string; };
 
 export type O11yQueryMetricInstantResponse = { engine: string; infos: Array<string>; mapping: string; protocolVersion: number; tableId: string; vector: Array<O11yMetricInstantSample>; versionId: string; warnings: Array<string>; };
@@ -189,6 +199,10 @@ export type O11ySignal = "logs" | "metrics" | "traces" | (string & {});
 
 export type O11ySink = { allowedProducerIds: Array<string>; id: O11ySinkId; lifecycle: O11ySinkLifecycle; logsBinding: O11yLogsBinding; logsTableId: string; metrics?: (O11yMetricsDestination) | (null); name: string; revision: O11ySinkRevision; traces?: (O11yTraceDestination) | (null); };
 
+export type O11ySinkArrivals = { logs: boolean; };
+
+export type O11ySinkArrivalsRequest = { since: string; };
+
 export type O11ySinkId = string;
 
 export type O11ySinkIngest = { folds: Array<O11yTableFold>; latestRequest?: (O11yIngestRequest) | (null); };
@@ -197,11 +211,17 @@ export type O11ySinkLifecycle = "active" | "suspended" | "deleted" | "uninstalle
 
 export type O11ySinkPage = { nextPageToken?: (string) | (null); sinks: Array<O11ySink>; };
 
+export type O11ySinkProducer = { trust: O11yProducerTrust; workloadId: string; };
+
 export type O11ySinkProjectChoice = { projectId?: (string) | (null); rejected: boolean; requestId: string; studioUrl?: (string) | (null); };
 
 export type O11ySinkReference = { id: O11ySinkId; revision: O11ySinkRevision; };
 
 export type O11ySinkRevision = string;
+
+export type O11ySinkSetup = { producer?: (O11ySinkProducer) | (null); rejected: boolean; requestId: string; studioUrl?: (string) | (null); };
+
+export type O11ySinkSetupRequest = { note?: (string) | (null); suggestedTrust?: (O11yProducerTrust) | (null); };
 
 export type O11ySpanRow = { endTimeUnixNano: string; flags: number; ingestedAtUnixNano: string; kind: number; name: string; parentSpanId: string; serviceName?: (string) | (null); spanId: string; startTimeUnixNano: string; statusCode?: (number) | (null); statusMessage?: (string) | (null); traceId: string; };
 
