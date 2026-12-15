@@ -23,6 +23,7 @@ import { errorMessage } from "./errors.ts";
 import { useScopedQuery } from "./queries.ts";
 import { projectSinkPath } from "./routes.ts";
 import { PROJECT_SINK_REVISION } from "./browser-query/directories.ts";
+import { ProjectResourceColumns } from "./project-resource-columns.tsx";
 import { SinkQueries } from "./sink-queries.ts";
 import { CopyButton, DataArrival, SetupProgress } from "./sink-settings.tsx";
 import { useSave } from "./sink-save.ts";
@@ -167,10 +168,12 @@ export function ProjectSinkManage({
   runtime,
   sink,
   installationAccess,
+  onChanged,
 }: {
   runtime: BrowserRuntime;
   sink: Objects.O11yProjectSink;
   installationAccess: ReactNode;
+  onChanged: (sink: Objects.O11yProjectSink) => void;
 }) {
   const installation = useInstallation();
   const active = installation.data?.installation;
@@ -204,6 +207,7 @@ export function ProjectSinkManage({
           <Button onClick={() => setVerifying(true)}>Verify data</Button>
         )}
       </Card>
+      <ProjectResourceColumns runtime={runtime} sink={sink} onChanged={onChanged} />
       <ConnectCollector
         runtime={runtime}
         storageKey={draftKey(user.userId, user.organizationId, active.id)}

@@ -70,6 +70,45 @@ impl O11yClient {
         self.http = http.into();
         self
     }
+    /// Add a resource column to a Project sink's logs Table with the current delegated user's
+    /// authority, then return the sink. Adding a column the sink already maps returns the sink
+    /// unchanged. A sink that already maps sixteen resource columns, or whose resource columns are
+    /// misconfigured (one is not nullable UTF8, has an empty or overlong key, or there are more
+    /// than sixteen), is a conflict, since the hosted collector writes no rows to a misconfigured
+    /// logs Table.
+    pub async fn add_project_sink_resource_column_http(
+        &self,
+        auth_header: AuthHeader,
+        project_id: String,
+        request: AddProjectSinkResourceColumnRequest,
+    ) -> Result<ProjectSink, CallError<O11yError>> {
+        let mut url = self.base.clone();
+        {
+            let mut path = url.path_segments_mut().map_err(|_| {
+                CallError::<O11yError>::protocol("base URL cannot contain path segments")
+            })?;
+            path.pop_if_empty();
+            path.push("api");
+            path.push("projects");
+            let segment = project_id.to_string();
+            if matches!(segment.as_str(), "." | "..") {
+                return Err(CallError::<O11yError>::protocol("dot path segment"));
+            }
+            path.push(&segment);
+            path.push("sink");
+            path.push("resource-columns");
+        }
+        let builder = self.http.post(url).header("accept", "application/json");
+        let builder = builder.header("authorization", auth_header.as_str());
+        let builder = builder
+            .header("content-type", "application/json")
+            .json(&request);
+        let response = self.send(builder, "application/json").await?;
+        let status = response.status().as_u16();
+        let bytes = bounded_body(response, 8 * 1024 * 1024).await?;
+        serde_json::from_slice(&bytes)
+            .map_err(|_| CallError::protocol_response(status, "invalid JSON response"))
+    }
     /// Start or resume a createProject Action that also accepts an eligible existing Project.
     /// Repeat the same browser attempt to read the outcome.
     pub async fn choose_sink_project_http(
@@ -1509,6 +1548,17 @@ async fn bounded_body(
 
 #[async_trait]
 impl O11yApi for O11yClient {
+    async fn add_project_sink_resource_column(
+        &self,
+        auth_header: AuthHeader,
+        project_id: String,
+        request: AddProjectSinkResourceColumnRequest,
+    ) -> Result<ProjectSink, CallError<O11yError>> {
+        let response =
+            Self::add_project_sink_resource_column_http(self, auth_header, project_id, request)
+                .await?;
+        Ok(response)
+    }
     async fn choose_sink_project(
         &self,
         auth_header: AuthHeader,

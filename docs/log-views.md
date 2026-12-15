@@ -12,6 +12,17 @@ Column choices come from the last successful log-search response. Editing or imp
 
 **Native resource values** in each record show stored strings in quotes and native null as `null`. Empty and whitespace strings remain distinguishable. A missing returned field is labelled separately from null. Null can represent missing/non-string source data, an earlier revision or an unfilled column. It does not prove backfill coverage or the absence of the original resource attribute. A compatible column adopted for future writes can contain older values unrelated to its current mapping. Record details show the original row's exact sink revision; snapshot details identify the selected configuration revision/definitions and immutable native Table/version.
 
+### Resource columns on the hosted collector
+
+A sink on the hosted collector maps a resource attribute by column name: a nullable string
+column named `resource.<attribute key>` on its `logs` Table, such as
+`resource.k8s.namespace.name`, holds that attribute's string value. Add one under **Resource
+columns** in the sink's **Manage** view; the column is added to the Table with your own
+authority, and rows written before it hold null. A sink maps at most 16. The collector writes
+no rows while any `resource.` column is misconfigured (not a nullable string, an empty key or
+one longer than 1,024 bytes, or more than 16 of them), and the editor refuses to add a column
+to such a Table.
+
 ## Zoom the time window
 
 The volume chart above the results is a wall-clock axis. A cursor follows the pointer and

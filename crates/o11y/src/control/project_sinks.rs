@@ -11,25 +11,28 @@
 //! same request that creates its Project, so the Project is chosen first
 //! (`choose_sink_project`) and this request names it.
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use o11y_api::objects::{
-    ListProjectSinksRequest, LogResourceColumn, O11yError, ProducerTrust, ProducerTrustCondition,
-    ProjectSink, ProjectSinkPage, QueryCredential, QueryMetricTimeseriesRequest,
-    QueryMetricTimeseriesResponse, SinkProducer, SinkSetup, SinkSetupRequest,
+    AddProjectSinkResourceColumnRequest, ListProjectSinksRequest, LogResourceColumn, O11yError,
+    ProducerTrust, ProducerTrustCondition, ProjectSink, ProjectSinkPage, QueryCredential,
+    QueryMetricTimeseriesRequest, QueryMetricTimeseriesResponse, SinkProducer, SinkSetup,
+    SinkSetupRequest,
 };
 use o11y_auth::DelegatedContext;
 use o11y_model::{Signal, TableId, VersionId};
 use o11y_storage::{
-    PROJECT_SINK_BRANCH, PROJECT_SINK_SIGNALS, SignalLayout, SpiralMetricSeries,
-    project_sink_table, resource_columns,
+    MAX_RESOURCE_COLUMNS, PROJECT_SINK_BRANCH, PROJECT_SINK_SIGNALS, SignalLayout,
+    SpiralMetricSeries, project_sink_table, resource_column, resource_columns,
 };
 use ring::digest::{SHA256, digest};
+use spiral::arrow_schema::Schema;
 use spiral::resources::actions::{
     ActionOutcome, ActionStepOutput, CreateActionRequest, PickedProject, ProposeCreateWorkloadStep,
     ProposeTableIngestStep, ProposedActionStep, ProposedStepOperation, TrustCondition, TrustPolicy,
     WorkloadProject,
 };
-use spiral::{BranchHead, Error as SdkError, Project, PublishError, Table};
+use spiral::{BranchHead, Error as SdkError, Project, PublishError, SchemaChange, Table};
 use spiral_contract::auth::AuthHeader;
 use uuid::Uuid;
 
@@ -186,6 +189,51 @@ impl ControlPlane {
         credentials.issue(&auth, &project_id).await
     }
 
+    /// Add a `resource.<key>` column to the sink's logs Table with the user's authority. The
+    /// collector maps the attribute from the next schema it reads; earlier rows hold null.
+    pub(super) async fn add_project_sink_resource_column_inner(
+        &self,
+        auth: AuthHeader,
+        project_id: String,
+        request: AddProjectSinkResourceColumnRequest,
+    ) -> ControlResult<ProjectSink> {
+        let field = resource_column(&request.attribute_key).map_err(|_| invalid())?;
+        let context = self.context(&auth).await?;
+        let project = sink_project(&context, &project_id)?;
+        // Keep the head the schema change is published to.
+        let head = project
+            .branch(PROJECT_SINK_BRANCH)
+            .await
+            .map_err(sdk_error)?;
+        let mut sink = sink_tables(&head).await?;
+        let logs = sink.table(Signal::Logs).cloned().ok_or_else(not_found)?;
+        authorize_write(&context, &project, &logs).await?;
+        let schema = logs.schema().await.map_err(sdk_error)?;
+        // Refuse what the collector would refuse to write: a misconfigured set, or a
+        // seventeenth column. A column the set already maps is returned unchanged.
+        let mapped = resource_columns(&schema).map_err(|_| O11yError::Conflict {})?;
+        if mapped.iter().any(|(name, _)| name == field.name()) {
+            return project_sink(&project_id, sink).ok_or_else(not_found);
+        }
+        if mapped.len() >= MAX_RESOURCE_COLUMNS {
+            return Err(O11yError::Conflict {});
+        }
+        let next = logs
+            .alter_schema([SchemaChange::AddColumn {
+                field: Arc::new(field),
+                after: None,
+            }])
+            .await
+            .map_err(sdk_error)?;
+        let mut commit = head.commit();
+        commit.update_table(&next).map_err(|_| unavailable())?;
+        commit.publish().await.map_err(publication_error)?;
+        let schema = next.schema().await.map_err(sdk_error)?;
+        sink.log_resource_columns = log_resource_columns(&schema);
+        sink.replace(Signal::Logs, next);
+        project_sink(&project_id, sink).ok_or_else(not_found)
+    }
+
     pub(super) async fn query_project_sink_metric_timeseries_inner(
         &self,
         auth: AuthHeader,
@@ -221,11 +269,16 @@ async fn read_project_sink(project: &Project, project_id: &str) -> ControlResult
         .branch(PROJECT_SINK_BRANCH)
         .await
         .map_err(sdk_error)?;
-    let tables = match existing_tables(&head).await {
-        Err(O11yError::Conflict {}) => return Err(not_found()),
-        tables => tables?,
-    };
-    project_sink(project_id, tables).ok_or_else(not_found)
+    project_sink(project_id, sink_tables(&head).await?).ok_or_else(not_found)
+}
+
+/// The sink Tables on `head`. A Project whose sink Tables another tool owns is not a sink, and
+/// reads answer as they do for a missing one.
+async fn sink_tables(head: &BranchHead) -> ControlResult<SinkTables> {
+    match existing_tables(head).await {
+        Err(O11yError::Conflict {}) => Err(not_found()),
+        tables => tables,
+    }
 }
 
 /// The Project of a sink address. An ID no Project can have names a missing sink.
@@ -246,11 +299,41 @@ struct SinkTables {
     log_resource_columns: Vec<LogResourceColumn>,
 }
 
+impl SinkTables {
+    fn table(&self, wanted: Signal) -> Option<&Table> {
+        self.tables
+            .iter()
+            .find(|(signal, _)| *signal == wanted)
+            .and_then(|(_, table)| table.as_ref())
+    }
+
+    fn replace(&mut self, wanted: Signal, table: Table) {
+        for (signal, existing) in &mut self.tables {
+            if *signal == wanted {
+                *existing = Some(table.clone());
+            }
+        }
+    }
+}
+
+/// The logs Table's resource columns, as its column names map them. A misconfigured set, which
+/// the collector refuses to write, maps none: the views still read the Table's own columns.
+fn log_resource_columns(schema: &Schema) -> Vec<LogResourceColumn> {
+    resource_columns(schema)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(column_name, attribute_key)| LogResourceColumn {
+            column_name,
+            attribute_key,
+        })
+        .collect()
+}
+
 /// Each signal's Table on the branch, if it exists. A Table under a sink name that cannot take
 /// that signal's rows belongs to something else, and the Project cannot be a sink.
 async fn existing_tables(head: &BranchHead) -> ControlResult<SinkTables> {
     let mut tables = Vec::with_capacity(PROJECT_SINK_SIGNALS.len());
-    let mut log_resource_columns = Vec::new();
+    let mut columns = Vec::new();
     for signal in PROJECT_SINK_SIGNALS {
         let name = project_sink_table(&signal).map_err(|_| unavailable())?;
         let table = match head.table(name).await {
@@ -267,31 +350,19 @@ async fn existing_tables(head: &BranchHead) -> ControlResult<SinkTables> {
             return Err(O11yError::Conflict {});
         }
         if signal == Signal::Logs {
-            log_resource_columns = resource_columns(&schema)
-                .into_iter()
-                .map(|(column_name, attribute_key)| LogResourceColumn {
-                    column_name,
-                    attribute_key,
-                })
-                .collect();
+            columns = log_resource_columns(&schema);
         }
         tables.push((signal, Some(table)));
     }
     Ok(SinkTables {
         tables,
-        log_resource_columns,
+        log_resource_columns: columns,
     })
 }
 
 /// A sink needs its logs Table; traces and metrics are optional.
 fn project_sink(project_id: &str, sink: SinkTables) -> Option<ProjectSink> {
-    let id = |wanted: Signal| {
-        sink.tables
-            .iter()
-            .find(|(signal, _)| *signal == wanted)
-            .and_then(|(_, table)| table.as_ref())
-            .map(|table| table.identity().resource_id)
-    };
+    let id = |wanted: Signal| sink.table(wanted).map(|table| table.identity().resource_id);
     Some(ProjectSink {
         project_id: project_id.to_owned(),
         logs_table_id: id(Signal::Logs)?,

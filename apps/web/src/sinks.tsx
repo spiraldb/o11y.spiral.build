@@ -367,6 +367,9 @@ export function SinkWorkspace({
                 runtime={runtime}
                 sink={currentProjectSink}
                 installationAccess={installationAccess}
+                onChanged={(sink) =>
+                  cache.setQueryData([...scope.key, "o11y", "project-sink", sink.projectId], sink)
+                }
               />
             }
           />

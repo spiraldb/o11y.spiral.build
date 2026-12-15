@@ -84,3 +84,6 @@ A sink on the hosted collector is addressed by its Project.
 the Project's `logs` Table on `main`, and the browser reads its `logs`, `traces` and `metrics`
 Tables, whose rows carry the Project ID as `sink_id`. Their time-bucketed metric values come from
 `POST /api/projects/{project_id}/sink/metrics/timeseries`; alerts and PromQL are not offered.
+`POST /api/projects/{project_id}/sink/resource-columns` adds a `resource.<attribute key>` column
+to the `logs` Table, publishing the schema change with the delegated user's authority after
+checking that they may write the Table.

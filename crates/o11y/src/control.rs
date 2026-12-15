@@ -11,9 +11,9 @@ use std::time::{Duration, Instant};
 use async_trait::async_trait;
 use o11y_api::O11yApi;
 use o11y_api::objects::{
-    AlertRule, AlertRuleEvaluationResponse, AlertRuleId, AlertRulesResponse,
-    ConfigureLogResourceColumnRequest, CreateAlertRuleRequest, CreateSinkRequest,
-    DeleteAlertRuleRequest, DescribeMetricRequest, DiscoverMetricNamesRequest,
+    AddProjectSinkResourceColumnRequest, AlertRule, AlertRuleEvaluationResponse, AlertRuleId,
+    AlertRulesResponse, ConfigureLogResourceColumnRequest, CreateAlertRuleRequest,
+    CreateSinkRequest, DeleteAlertRuleRequest, DescribeMetricRequest, DiscoverMetricNamesRequest,
     DiscoverMetricNamesResponse, EditableSinkLifecycle, EnableMetricsRequest, EnableTracesRequest,
     Float64Bits, GetLogOtlpRequest, GetLogOtlpResponse, HealthResponse, HealthStatus,
     IngestProposal, ListProjectSinksRequest, ListSinksRequest, LogOrder, LogResourceColumn,
@@ -1163,6 +1163,16 @@ impl O11yApi for ControlPlane {
         project_id: String,
     ) -> ApiResult<QueryCredential> {
         self.create_project_sink_query_credential_inner(auth, project_id)
+            .await
+            .map_err(Into::into)
+    }
+    async fn add_project_sink_resource_column(
+        &self,
+        auth: AuthHeader,
+        project_id: String,
+        request: AddProjectSinkResourceColumnRequest,
+    ) -> ApiResult<ProjectSink> {
+        self.add_project_sink_resource_column_inner(auth, project_id, request)
             .await
             .map_err(Into::into)
     }

@@ -160,14 +160,18 @@ types:
     docs: >-
       A sink on the hosted collector: a Project whose main branch holds the signal Tables named logs,
       traces and metrics, as the Catalog names them. logResourceColumns are the logs Table's
-      resource columns, read from each column's o11y.resource_attribute field metadata: at most
-      sixteen, the first in schema order.
+      resource columns: nullable UTF8 columns named resource.<attribute key>, at most sixteen, in
+      schema order. A misconfigured set, which the hosted collector refuses, maps none.
     fields:
       projectId: string
       logsTableId: uuid
       tracesTableId: optional<uuid>
       metricsTableId: optional<uuid>
       logResourceColumns: list<LogResourceColumn>
+  AddProjectSinkResourceColumnRequest:
+    docs: Map one exact OTLP resource attribute key, nonempty with at most 1024 UTF8 bytes and no control characters, to a new nullable UTF8 logs column named resource.<attribute key>. Existing rows hold null in it.
+    fields:
+      attributeKey: string
   ListProjectSinksRequest:
     fields:
       pageSize: optional<int32>
@@ -979,6 +983,16 @@ services:
           project_id: string
         response: QueryCredential
         errors: [Unauthenticated, NotFound, Unavailable]
+      add_project_sink_resource_column:
+        docs: Add a resource column to a Project sink's logs Table with the current delegated user's authority, then return the sink. Adding a column the sink already maps returns the sink unchanged. A sink that already maps sixteen resource columns, or whose resource columns are misconfigured (one is not nullable UTF8, has an empty or overlong key, or there are more than sixteen), is a conflict, since the hosted collector writes no rows to a misconfigured logs Table.
+        method: POST
+        path: /api/projects/{project_id}/sink/resource-columns
+        pathParameters:
+          project_id: string
+        request: AddProjectSinkResourceColumnRequest
+        response: ProjectSink
+        paginationExemption: At most sixteen resource columns, the first in the logs Table's schema order.
+        errors: [Unauthenticated, NotFound, InvalidArgument, Conflict, Unavailable, DeadlineExceeded]
       query_project_sink_metric_timeseries:
         docs: Aggregate one metric of a Project sink into time buckets, as query_metric_timeseries does for a sink, using the current delegated user credential and one immutable Table version.
         method: POST

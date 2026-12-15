@@ -1,7 +1,7 @@
 //! Sinks on the hosted collector: a Project whose main branch names its signal Tables `logs`,
 //! `traces` and `metrics`. The collector writes them; setup creates and reads them.
 
-use arrow_schema::{DataType, Schema};
+use arrow_schema::{DataType, Field, Schema};
 use o11y_model::Signal;
 
 use crate::{SignalLayout, StorageError};
@@ -33,71 +33,109 @@ impl SignalLayout {
     }
 }
 
-/// The field metadata key that maps a logs column to the resource attribute it holds.
-pub const RESOURCE_ATTRIBUTE_KEY: &str = "o11y.resource_attribute";
-/// The resource columns a Project sink's views read, as the app's own sinks allow.
+/// The prefix that makes a logs column a resource column: `resource.<attribute key>` holds that
+/// resource attribute's string value. The column name is the whole mapping, and Spiral stores
+/// names verbatim.
+pub const RESOURCE_COLUMN_PREFIX: &str = "resource.";
+/// The resource columns a Project sink maps, as the app's own sinks allow.
 pub const MAX_RESOURCE_COLUMNS: usize = 16;
+/// The longest attribute key a resource column may name.
+const MAX_ATTRIBUTE_KEY_BYTES: usize = 1024;
 
-/// The logs Table's resource columns as `(column, attribute key)`, in schema order: nullable
-/// UTF-8 `attr_` columns whose field metadata names an attribute, as the hosted collector
-/// writes them. Only the first [`MAX_RESOURCE_COLUMNS`] are returned.
-pub fn resource_columns(schema: &Schema) -> Vec<(String, String)> {
-    schema
-        .fields()
-        .iter()
-        .filter(|field| {
-            field.name().starts_with("attr_")
-                && field.is_nullable()
-                && *field.data_type() == DataType::Utf8
-        })
-        .filter_map(|field| {
-            let key = field.metadata().get(RESOURCE_ATTRIBUTE_KEY)?;
-            (!key.is_empty()).then(|| (field.name().clone(), key.clone()))
-        })
-        .take(MAX_RESOURCE_COLUMNS)
-        .collect()
+/// The logs Table's resource columns as `(column, attribute key)`, in schema order: every
+/// column named `resource.<attribute key>`. As the hosted collector reads them, a schema whose
+/// resource column is not nullable UTF-8, has an empty or overlong key, or that maps more than
+/// [`MAX_RESOURCE_COLUMNS`], is misconfigured: no row can be written to it.
+pub fn resource_columns(schema: &Schema) -> Result<Vec<(String, String)>, StorageError> {
+    let mut columns = Vec::new();
+    for field in schema.fields() {
+        let Some(key) = field.name().strip_prefix(RESOURCE_COLUMN_PREFIX) else {
+            continue;
+        };
+        if !field.is_nullable()
+            || *field.data_type() != DataType::Utf8
+            || key.is_empty()
+            || key.len() > MAX_ATTRIBUTE_KEY_BYTES
+            || columns.iter().any(|(name, _)| name == field.name())
+        {
+            return Err(StorageError::Invalid);
+        }
+        columns.push((field.name().clone(), key.to_owned()));
+    }
+    if columns.len() > MAX_RESOURCE_COLUMNS {
+        return Err(StorageError::Invalid);
+    }
+    Ok(columns)
+}
+
+/// The logs column that holds resource attribute `attribute_key`.
+pub fn resource_column(attribute_key: &str) -> Result<Field, StorageError> {
+    if attribute_key.is_empty()
+        || attribute_key.len() > MAX_ATTRIBUTE_KEY_BYTES
+        || attribute_key.chars().any(char::is_control)
+    {
+        return Err(StorageError::Invalid);
+    }
+    Ok(Field::new(
+        format!("{RESOURCE_COLUMN_PREFIX}{attribute_key}"),
+        DataType::Utf8,
+        true,
+    ))
 }
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
-
-    use arrow_schema::Field;
-
     use super::*;
 
     const INGESTED_AT: &str = "ingested_at_unix_nano";
 
     #[test]
-    fn resource_columns_are_annotated_nullable_utf8_attr_columns() {
-        let annotated = |name: &str, data_type: DataType, nullable: bool, key: &str| {
-            Field::new(name, data_type, nullable).with_metadata(HashMap::from([(
-                RESOURCE_ATTRIBUTE_KEY.to_owned(),
-                key.to_owned(),
-            )]))
+    fn resource_columns_are_named_after_their_attribute_and_malformed_ones_are_refused() {
+        let base = || {
+            vec![
+                Field::new("attr_region", DataType::Utf8, true),
+                resource_column("cloud.region").unwrap(),
+            ]
         };
-        let mut fields = vec![
-            annotated("attr_region", DataType::Utf8, true, "cloud.region"),
-            Field::new("attr_plain", DataType::Utf8, true),
-            annotated("attr_count", DataType::Int64, true, "count"),
-            annotated("attr_required", DataType::Utf8, false, "required"),
-            annotated("region", DataType::Utf8, true, "host.name"),
-        ];
-        fields.extend((0..20).map(|i| {
-            annotated(
-                &format!("attr_{i:02}"),
-                DataType::Utf8,
-                true,
-                &format!("k{i}"),
-            )
-        }));
-        let columns = resource_columns(&Schema::new(fields));
-        assert_eq!(columns.len(), MAX_RESOURCE_COLUMNS);
         assert_eq!(
-            columns[0],
-            ("attr_region".to_owned(), "cloud.region".to_owned())
+            resource_columns(&Schema::new(base())).unwrap(),
+            [(
+                "resource.cloud.region".to_owned(),
+                "cloud.region".to_owned()
+            )]
         );
-        assert_eq!(columns[1].0, "attr_00");
+        let mut full = base();
+        full.extend((1..16).map(|i| resource_column(&format!("k{i:02}")).unwrap()));
+        assert_eq!(
+            resource_columns(&Schema::new(full.clone())).unwrap().len(),
+            16
+        );
+        full.push(resource_column("k16").unwrap());
+        let overlong = format!("resource.{}", "k".repeat(1025));
+        for (name, data_type, nullable) in [
+            ("resource.count", DataType::Int64, true),
+            ("resource.required", DataType::Utf8, false),
+            ("resource.", DataType::Utf8, true),
+            (overlong.as_str(), DataType::Utf8, true),
+        ] {
+            let mut fields = base();
+            fields.push(Field::new(name, data_type, nullable));
+            assert!(resource_columns(&Schema::new(fields)).is_err(), "{name}");
+        }
+        assert!(
+            resource_columns(&Schema::new(full)).is_err(),
+            "seventeen columns"
+        );
+    }
+
+    #[test]
+    fn a_resource_column_needs_a_bounded_printable_key() {
+        let field = resource_column("k8s.namespace.name").unwrap();
+        assert_eq!(field.name(), "resource.k8s.namespace.name");
+        assert!(field.is_nullable() && *field.data_type() == DataType::Utf8);
+        for key in [String::new(), "a\nb".to_owned(), "k".repeat(1025)] {
+            assert!(resource_column(&key).is_err(), "{key:?}");
+        }
     }
 
     #[test]

@@ -7,6 +7,8 @@ export type ErrorEnvelope = { errorCode: string; errorInstanceId: string; errorN
 
 export type O11y = null;
 
+export type O11yAddProjectSinkResourceColumnRequest = { attributeKey: string; };
+
 export type O11yAlertCondition = "pending" | "firing" | "resolved" | (string & {});
 
 export type O11yAlertEvaluationFailure = "invalid" | "not_found" | "inactive" | "unsupported" | "budget_exceeded" | "deadline_exceeded" | "unavailable" | "corrupt" | (string & {});

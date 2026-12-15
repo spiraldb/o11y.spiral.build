@@ -10,9 +10,9 @@ use async_trait::async_trait;
 use axum::Router;
 use o11y_api::O11yApi;
 use o11y_api::objects::{
-    AlertRule, AlertRuleEvaluationResponse, AlertRuleId, AlertRulesResponse,
-    ConfigureLogResourceColumnRequest, CreateAlertRuleRequest, CreateSinkRequest,
-    DeleteAlertRuleRequest, DescribeMetricRequest, DiscoverMetricNamesRequest,
+    AddProjectSinkResourceColumnRequest, AlertRule, AlertRuleEvaluationResponse, AlertRuleId,
+    AlertRulesResponse, ConfigureLogResourceColumnRequest, CreateAlertRuleRequest,
+    CreateSinkRequest, DeleteAlertRuleRequest, DescribeMetricRequest, DiscoverMetricNamesRequest,
     DiscoverMetricNamesResponse, EnableMetricsRequest, EnableTracesRequest, GetLogOtlpRequest,
     GetLogOtlpResponse, HealthResponse, HealthStatus, IngestProposal, ListProjectSinksRequest,
     ListSinksRequest, LogResourceColumnsResponse, LookupTraceRequest, MetricDefinitionResponse,
@@ -159,6 +159,14 @@ impl O11yApi for Application {
         _: AuthHeader,
         _: String,
     ) -> Result<QueryCredential, CallError<O11yError>> {
+        Err(O11yError::Unavailable {}.into())
+    }
+    async fn add_project_sink_resource_column(
+        &self,
+        _: AuthHeader,
+        _: String,
+        _: AddProjectSinkResourceColumnRequest,
+    ) -> Result<ProjectSink, CallError<O11yError>> {
         Err(O11yError::Unavailable {}.into())
     }
     async fn query_project_sink_metric_timeseries(

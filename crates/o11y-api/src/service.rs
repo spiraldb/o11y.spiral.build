@@ -9,6 +9,18 @@ use uuid::Uuid;
 /// Service implementations authenticate Authorization headers and enforce resource permissions.
 #[async_trait]
 pub trait O11yApi: Send + Sync + 'static {
+    /// Add a resource column to a Project sink's logs Table with the current delegated user's
+    /// authority, then return the sink. Adding a column the sink already maps returns the sink
+    /// unchanged. A sink that already maps sixteen resource columns, or whose resource columns are
+    /// misconfigured (one is not nullable UTF8, has an empty or overlong key, or there are more
+    /// than sixteen), is a conflict, since the hosted collector writes no rows to a misconfigured
+    /// logs Table.
+    async fn add_project_sink_resource_column(
+        &self,
+        auth_header: AuthHeader,
+        project_id: String,
+        request: AddProjectSinkResourceColumnRequest,
+    ) -> Result<ProjectSink, CallError<O11yError>>;
     /// Start or resume a createProject Action that also accepts an eligible existing Project.
     /// Repeat the same browser attempt to read the outcome.
     async fn choose_sink_project(

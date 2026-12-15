@@ -9,6 +9,11 @@ export class O11yClient extends RawClient {
     super(baseUrl, options, decodeO11yError);
   }
 
+  /** POST /api/projects/{project_id}/sink/resource-columns. */
+  addProjectSinkResourceColumn(projectId: string, request: Types.O11yAddProjectSinkResourceColumnRequest, options: CallOptions = {}): Promise<Types.O11yProjectSink> {
+    return this.request<Types.O11yProjectSink>("POST", `/api/projects/${encodePathSegment(String(projectId))}/sink/resource-columns`, request, { ...options, authenticated: true });
+  }
+
   /** POST /api/sink-projects/{attempt_id}. */
   chooseSinkProject(attemptId: string, options: CallOptions = {}): Promise<Types.O11ySinkProjectChoice> {
     return this.request<Types.O11ySinkProjectChoice>("POST", `/api/sink-projects/${encodePathSegment(String(attemptId))}`, undefined, { ...options, authenticated: true });

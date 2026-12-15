@@ -74,6 +74,20 @@
     "o11y.()": {
       "type": "null"
     },
+    "o11y.AddProjectSinkResourceColumnRequest": {
+      "additionalProperties": false,
+      "description": "Map one exact OTLP resource attribute key, nonempty with at most 1024 UTF8 bytes and no control characters, to a new nullable UTF8 logs column named resource.<attribute key>. Existing rows hold null in it.",
+      "properties": {
+        "attributeKey": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "attributeKey"
+      ],
+      "type": "object",
+      "x-spiral-kind": "object"
+    },
     "o11y.AlertCondition": {
       "enum": [
         "pending",
@@ -2715,7 +2729,7 @@
     },
     "o11y.ProjectSink": {
       "additionalProperties": false,
-      "description": "A sink on the hosted collector: a Project whose main branch holds the signal Tables named logs, traces and metrics, as the Catalog names them. logResourceColumns are the logs Table's resource columns, read from each column's o11y.resource_attribute field metadata: at most sixteen, the first in schema order.",
+      "description": "A sink on the hosted collector: a Project whose main branch holds the signal Tables named logs, traces and metrics, as the Catalog names them. logResourceColumns are the logs Table's resource columns: nullable UTF8 columns named resource.<attribute key>, at most sixteen, in schema order. A misconfigured set, which the hosted collector refuses, maps none.",
       "properties": {
         "logResourceColumns": {
           "items": {
@@ -4607,6 +4621,33 @@
   "services": [
     {
       "endpoints": [
+        {
+          "auth": "bearer",
+          "description": "Add a resource column to a Project sink's logs Table with the current delegated user's authority, then return the sink. Adding a column the sink already maps returns the sink unchanged. A sink that already maps sixteen resource columns, or whose resource columns are misconfigured (one is not nullable UTF8, has an empty or overlong key, or there are more than sixteen), is a conflict, since the hosted collector writes no rows to a misconfigured logs Table.",
+          "error": "O11YError",
+          "errors": [
+            "O11Y:Unauthenticated",
+            "O11Y:NotFound",
+            "O11Y:InvalidArgument",
+            "O11Y:Conflict",
+            "O11Y:Unavailable",
+            "O11Y:DeadlineExceeded"
+          ],
+          "method": "POST",
+          "name": "add_project_sink_resource_column",
+          "paginationExemption": "At most sixteen resource columns, the first in the logs Table's schema order.",
+          "path": "/api/projects/{project_id}/sink/resource-columns",
+          "pathParameters": [
+            {
+              "name": "project_id",
+              "type": "String"
+            }
+          ],
+          "request": "AddProjectSinkResourceColumnRequest",
+          "requestBody": "json",
+          "response": "ProjectSink",
+          "responseBody": "json"
+        },
         {
           "auth": "bearer",
           "description": "Start or resume a createProject Action that also accepts an eligible existing Project. Repeat the same browser attempt to read the outcome.",

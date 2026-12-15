@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { draftKey } from "./project-sink-setup.tsx";
@@ -296,4 +296,34 @@ it("manages a Project sink: its Tables, arriving data and Collector setup", asyn
   fireEvent.click(screen.getByRole("button", { name: "Verify data" }));
   expect(await screen.findAllByText(/Waiting for the first record/)).toHaveLength(3);
   expect(screen.getByText("Where does your Collector run?")).toBeTruthy();
+});
+
+it("adds a resource column to a Project sink's logs Table", async () => {
+  window.history.replaceState(null, "", `/project-sinks/${project}/manage`);
+  const column = { columnName: "resource.k8s.namespace.name", attributeKey: "k8s.namespace.name" };
+  const f = fixture(signedIn, async (input, init) => {
+    if (path(input) === "/api/project-sinks/list") return Response.json({ sinks: [projectSink] });
+    if (path(input) === `/api/projects/${project}/sink/resource-columns`) {
+      expect(JSON.parse(String(init?.body))).toEqual({ attributeKey: column.attributeKey });
+      return Response.json({ ...projectSink, logResourceColumns: [column] });
+    }
+    return projectReads(input, () => false) ?? platformResponse(input);
+  }, environment);
+  show(f.runtime);
+  await screen.findByText("No resource columns.");
+  const key = screen.getByLabelText(/Resource attribute key/);
+  // What the collector would refuse is never sent.
+  fireEvent.change(key, { target: { value: "bad\u0007key" } });
+  fireEvent.click(screen.getByRole("button", { name: "Add column" }));
+  await screen.findByText("The key contains a control character.");
+  const adds = () =>
+    f.request.mock.calls.filter(([input]) => path(input).endsWith("/sink/resource-columns"));
+  expect(adds()).toHaveLength(0);
+  fireEvent.change(key, { target: { value: column.attributeKey } });
+  fireEvent.click(screen.getByRole("button", { name: "Add column" }));
+  await screen.findByText(`Added ${column.columnName}.`);
+  expect(adds()).toHaveLength(1);
+  expect(
+    within(screen.getByRole("list", { name: "Resource columns" })).getByText(column.columnName),
+  ).toBeTruthy();
 });

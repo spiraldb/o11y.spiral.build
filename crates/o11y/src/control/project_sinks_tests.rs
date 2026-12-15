@@ -1,16 +1,21 @@
 //! Project sinks' read routes against the public SDK's Catalog, Tables and ScanDAL services.
+use parking_lot::Mutex;
 use std::collections::HashMap;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use o11y_storage::{RESOURCE_ATTRIBUTE_KEY, logs_schema, metrics_schema};
+use o11y_storage::{logs_schema, metrics_schema};
 use spiral::TableSchema;
+use spiral::api::catalog::objects::{
+    OperationReceipt, Publication, PublishOperationRequest, PublishOperationResponse,
+};
 use spiral::api::scandal::objects::{
-    ArrowIpcSchema, DescribeTableRequest, PlanScanRequest, StoredColumn, TableColumn,
-    TableDescription,
+    ArrowIpcSchema, DescribeTableRequest, FinalizeWriteRequest, PlanScanRequest,
+    PreparedWriteReceipt, SchemaChange as WireSchemaChange, StoredColumn, TableColumn,
+    TableDescription, WriteBase,
 };
 use spiral::api::tables::objects::{
-    SecretToken, SignedAccess, StorageAccess, StorageBinding, StorageMode,
+    CreateVersionResponse, SecretToken, SignedAccess, StorageAccess, StorageBinding, StorageMode,
 };
 use spiral::arrow_schema::{DataType, Field, Schema, SchemaRef};
 use url::form_urlencoded;
@@ -26,6 +31,7 @@ struct SinkTables {
     logs: TableId,
     metrics: TableId,
     foreign_logs: TableId,
+    described: Described,
 }
 
 /// ScanDAL's description of `schema`: every field carries a host field ID.
@@ -53,17 +59,19 @@ fn description(schema: &Schema) -> TableDescription {
     }
 }
 
-/// A logs Table with one annotated resource column.
-fn annotated_logs() -> SchemaRef {
+/// A logs Table with `columns` added.
+fn logs_with(columns: impl IntoIterator<Item = Field>) -> SchemaRef {
     let mut fields = logs_schema().fields().to_vec();
-    fields.push(Arc::new(
-        Field::new("attr_region", DataType::Utf8, true).with_metadata(HashMap::from([(
-            RESOURCE_ATTRIBUTE_KEY.to_owned(),
-            "cloud.region".to_owned(),
-        )])),
-    ));
+    fields.extend(columns.into_iter().map(Arc::new));
     Arc::new(Schema::new(fields))
 }
+
+fn resource(key: &str) -> Field {
+    Field::new(format!("resource.{key}"), DataType::Utf8, true)
+}
+
+/// The schema each Table version describes; a version's ID names it.
+type Described = Arc<Mutex<HashMap<Uuid, SchemaRef>>>;
 
 async fn resolve(fixture: &Fixture, project: &str, name: &str, table: Option<&TableId>) {
     Mock::given(method("POST"))
@@ -95,11 +103,12 @@ async fn resolve(fixture: &Fixture, project: &str, name: &str, table: Option<&Ta
 
 /// `PROJECT` is a sink with `logs` and `metrics` Tables; `FOREIGN` names a `logs` Table of
 /// another layout. Each Table's version ID is its resource ID.
-async fn project_sinks(fixture: &Fixture) -> SinkTables {
+async fn project_sinks(fixture: &Fixture, logs: SchemaRef) -> SinkTables {
     let tables = SinkTables {
         logs: TableId(Uuid::new_v4()),
         metrics: TableId(Uuid::new_v4()),
         foreign_logs: TableId(Uuid::new_v4()),
+        described: Described::default(),
     };
     Mock::given(method("GET"))
         .and(path(format!(
@@ -165,20 +174,21 @@ async fn project_sinks(fixture: &Fixture) -> SinkTables {
             .mount(&fixture.platform)
             .await;
     }
-    let schemas = HashMap::from([
-        (tables.logs.0, annotated_logs()),
+    tables.described.lock().extend([
+        (tables.logs.0, logs),
         (tables.metrics.0, metrics_schema()),
         (
             tables.foreign_logs.0,
             Arc::new(Schema::new(vec![Field::new("line", DataType::Utf8, false)])),
         ),
     ]);
+    let described = Arc::clone(&tables.described);
     Mock::given(method("POST"))
         .and(path("/tables/describe"))
         .respond_with(move |request: &MockRequest| {
             let request: DescribeTableRequest = serde_json::from_slice(&request.body).unwrap();
-            ResponseTemplate::new(200)
-                .set_body_json(description(&schemas[&request.table.resource_id]))
+            let schema = described.lock()[&request.table.version_id].clone();
+            ResponseTemplate::new(200).set_body_json(description(&schema))
         })
         .mount(&fixture.platform)
         .await;
@@ -218,9 +228,9 @@ fn timeseries() -> QueryMetricTimeseriesRequest {
 }
 
 #[tokio::test]
-async fn a_project_sink_names_its_tables_and_annotated_resource_columns() {
+async fn a_project_sink_names_its_tables_and_resource_columns() {
     let fixture = Fixture::new_with_remote_scandal().await;
-    let tables = project_sinks(&fixture).await;
+    let tables = project_sinks(&fixture, logs_with([resource("cloud.region")])).await;
     let sink = fixture
         .client
         .get_project_sink(auth("delegate-a"), PROJECT.into())
@@ -232,7 +242,7 @@ async fn a_project_sink_names_its_tables_and_annotated_resource_columns() {
     assert_eq!(
         sink.log_resource_columns,
         [LogResourceColumn {
-            column_name: "attr_region".into(),
+            column_name: "resource.cloud.region".into(),
             attribute_key: "cloud.region".into(),
         }]
     );
@@ -241,7 +251,7 @@ async fn a_project_sink_names_its_tables_and_annotated_resource_columns() {
 #[tokio::test]
 async fn query_credentials_read_only_the_sink_project() {
     let fixture = Fixture::new_with_remote_scandal().await;
-    project_sinks(&fixture).await;
+    project_sinks(&fixture, logs_schema()).await;
     Mock::given(method("POST"))
         .and(path("/oauth/token"))
         .and(body_string_contains("authorization_details"))
@@ -279,7 +289,7 @@ async fn query_credentials_read_only_the_sink_project() {
 #[tokio::test]
 async fn foreign_hidden_and_impossible_projects_are_missing_sinks() {
     let fixture = Fixture::new_with_remote_scandal().await;
-    let tables = project_sinks(&fixture).await;
+    let tables = project_sinks(&fixture, logs_schema()).await;
     // delegate-b cannot see the sink Project's branch.
     Mock::given(method("GET"))
         .and(path(format!(
@@ -342,7 +352,7 @@ async fn foreign_hidden_and_impossible_projects_are_missing_sinks() {
 #[tokio::test]
 async fn metric_timeseries_scan_the_metrics_table_for_rows_keyed_by_the_project() {
     let fixture = Fixture::new_with_remote_scandal().await;
-    let tables = project_sinks(&fixture).await;
+    let tables = project_sinks(&fixture, logs_schema()).await;
     // The plan is refused: the request it carries is what this test checks.
     Mock::given(method("POST"))
         .and(path("/scans/plan"))
@@ -397,4 +407,226 @@ async fn metric_timeseries_scan_the_metrics_table_for_rows_keyed_by_the_project(
         ),
         400
     );
+}
+
+/// Accept one schema edit of the sink's logs Table that adds `added`, publishing version `next`.
+async fn schema_edit(fixture: &Fixture, tables: &SinkTables, next: Uuid, added: Field) {
+    let table = tables.logs.0;
+    let base = table;
+    Mock::given(method("POST"))
+        .and(path(format!("/api/catalog/projects/{PROJECT}/initialize")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(Branch {
+            branch_id: fixture.branch,
+            created_at_micros: 1_i64.into(),
+            deleted_at_micros: None,
+            head_commit_id: fixture.commit,
+            last_branch_event_id: BranchEventId(Uuid::now_v7()),
+            name: BranchName("main".into()),
+        }))
+        .mount(&fixture.platform)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("/api/tables/{table}/versions/{next}")))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(ReadVersionResponse {
+                parent_version_id: Some(base),
+                project_id: PROJECT.into(),
+                root_uri: "s3://fixture/root".into(),
+                seq_no: 2_u64.into(),
+                state: None,
+            }),
+        )
+        .mount(&fixture.platform)
+        .await;
+    let described = Arc::clone(&tables.described);
+    Mock::given(method("POST"))
+        .and(path("/writes/finalize"))
+        .respond_with(move |request: &MockRequest| {
+            let request: FinalizeWriteRequest = serde_json::from_slice(&request.body).unwrap();
+            let WriteBase::Edit(edit) = request.base else {
+                panic!("expected a schema edit")
+            };
+            assert_eq!(edit.version_id, base);
+            let changes = edit.schema_changes.unwrap();
+            let [WireSchemaChange::AddColumn(add)] = changes.as_slice() else {
+                panic!("expected one column addition")
+            };
+            let field: Field = serde_json::from_value(add.field.0.clone()).unwrap();
+            assert_eq!(field, added);
+            let mut described = described.lock();
+            let mut fields = described[&base].fields().to_vec();
+            fields.push(Arc::new(field));
+            described.insert(next, Arc::new(Schema::new(fields)));
+            ResponseTemplate::new(200).set_body_json(PreparedWriteReceipt {
+                base_version: Some(base),
+                resource_id: table,
+                sequence: 2_u64.into(),
+                version_id: next,
+                written: None,
+            })
+        })
+        .mount(&fixture.platform)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(format!("/api/tables/{table}/versions")))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(CreateVersionResponse {
+                parent_version_id: Some(base),
+                seq_no: 2_u64.into(),
+                version_id: next,
+            }),
+        )
+        .mount(&fixture.platform)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(format!(
+            "/api/catalog/projects/{PROJECT}/operations/publish"
+        )))
+        .respond_with(move |request: &MockRequest| {
+            let request: PublishOperationRequest = serde_json::from_slice(&request.body).unwrap();
+            ResponseTemplate::new(200).set_body_json(PublishOperationResponse::Published(
+                OperationReceipt {
+                    operation: request.operation,
+                    publication: Publication {
+                        commit_id: CommitId(Uuid::now_v7()),
+                        parent_commit_id: request.publication.base_commit_id,
+                    },
+                },
+            ))
+        })
+        .mount(&fixture.platform)
+        .await;
+}
+
+fn add(key: &str) -> AddProjectSinkResourceColumnRequest {
+    AddProjectSinkResourceColumnRequest {
+        attribute_key: key.into(),
+    }
+}
+
+fn publications(requests: &[MockRequest]) -> usize {
+    requests
+        .iter()
+        .filter(|r| {
+            r.url.path().starts_with("/writes/") || r.url.path().ends_with("/operations/publish")
+        })
+        .count()
+}
+
+#[tokio::test]
+async fn adding_a_resource_column_publishes_it_on_the_logs_table() {
+    let fixture = Fixture::new_with_remote_scandal().await;
+    let tables = project_sinks(&fixture, logs_schema()).await;
+    let next = Uuid::new_v4();
+    schema_edit(&fixture, &tables, next, resource("k8s.namespace.name")).await;
+    let sink = fixture
+        .client
+        .add_project_sink_resource_column(
+            auth("delegate-a"),
+            PROJECT.into(),
+            add("k8s.namespace.name"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(sink.logs_table_id, tables.logs.0);
+    assert_eq!(
+        sink.log_resource_columns,
+        [LogResourceColumn {
+            column_name: "resource.k8s.namespace.name".into(),
+            attribute_key: "k8s.namespace.name".into(),
+        }]
+    );
+    let requests = fixture.platform.received_requests().await.unwrap();
+    let published = requests
+        .iter()
+        .find(|r| r.url.path().ends_with("/operations/publish"))
+        .expect("the schema change is published");
+    // The Catalog change carries the caller's own authority.
+    assert_eq!(
+        published.headers.get("authorization").unwrap(),
+        "Bearer delegate-a"
+    );
+}
+
+#[tokio::test]
+async fn a_mapped_column_is_returned_and_a_full_or_misconfigured_sink_conflicts() {
+    let fixture = Fixture::new_with_remote_scandal().await;
+    let full: Vec<Field> = (0..16).map(|i| resource(&format!("k{i:02}"))).collect();
+    project_sinks(&fixture, logs_with(full)).await;
+    let client = &fixture.client;
+    let sink = client
+        .add_project_sink_resource_column(auth("delegate-a"), PROJECT.into(), add("k00"))
+        .await
+        .unwrap();
+    assert_eq!(sink.log_resource_columns.len(), 16);
+    assert_eq!(
+        error_status(
+            client
+                .add_project_sink_resource_column(auth("delegate-a"), PROJECT.into(), add("next"))
+                .await
+        ),
+        409,
+        "a seventeenth column"
+    );
+
+    let misconfigured = Fixture::new_with_remote_scandal().await;
+    project_sinks(
+        &misconfigured,
+        logs_with([Field::new("resource.required", DataType::Utf8, false)]),
+    )
+    .await;
+    // The collector writes no rows to it, so the views map no columns and nothing is added.
+    let sink = misconfigured
+        .client
+        .get_project_sink(auth("delegate-a"), PROJECT.into())
+        .await
+        .unwrap();
+    assert!(sink.log_resource_columns.is_empty());
+    for key in ["required", "host.name"] {
+        assert_eq!(
+            error_status(
+                misconfigured
+                    .client
+                    .add_project_sink_resource_column(auth("delegate-a"), PROJECT.into(), add(key))
+                    .await
+            ),
+            409,
+            "{key}"
+        );
+    }
+    for fixture in [&fixture, &misconfigured] {
+        let requests = fixture.platform.received_requests().await.unwrap();
+        assert_eq!(publications(&requests), 0);
+    }
+}
+
+#[tokio::test]
+async fn resource_columns_need_a_valid_key_write_authority_and_a_sink() {
+    let fixture = Fixture::new_with_remote_scandal().await;
+    project_sinks(&fixture, logs_schema()).await;
+    let client = &fixture.client;
+    for key in [String::new(), "a\u{7}b".to_owned(), "k".repeat(1025)] {
+        assert_eq!(
+            error_status(
+                client
+                    .add_project_sink_resource_column(auth("delegate-a"), PROJECT.into(), add(&key))
+                    .await
+            ),
+            400
+        );
+    }
+    // delegate-b may read the Project but not write its Tables.
+    for (token, project) in [("delegate-b", PROJECT), ("delegate-a", FOREIGN)] {
+        assert_eq!(
+            error_status(
+                client
+                    .add_project_sink_resource_column(auth(token), project.into(), add("host.name"))
+                    .await
+            ),
+            404,
+            "{token} adding to {project}"
+        );
+    }
+    let requests = fixture.platform.received_requests().await.unwrap();
+    assert_eq!(publications(&requests), 0);
 }

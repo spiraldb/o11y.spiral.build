@@ -19,6 +19,10 @@ use uuid::Uuid;
 pub fn router<S: O11yApi + ?Sized>(service: Arc<S>) -> Router {
     Router::new()
         .route(
+            "/api/projects/{project_id}/sink/resource-columns",
+            post(handle_add_project_sink_resource_column::<S>),
+        )
+        .route(
             "/api/sink-projects/{attempt_id}",
             post(handle_choose_sink_project::<S>),
         )
@@ -162,6 +166,18 @@ pub fn router<S: O11yApi + ?Sized>(service: Arc<S>) -> Router {
         )
         .route("/api/sinks/{sink_id}", patch(handle_update_sink::<S>))
         .with_state(service)
+}
+
+async fn handle_add_project_sink_resource_column<S: O11yApi + ?Sized>(
+    State(service): State<Arc<S>>,
+    Authorization(auth_header): Authorization,
+    ContractPath((project_id,)): ContractPath<(String,)>,
+    StrictJson(request): StrictJson<AddProjectSinkResourceColumnRequest>,
+) -> Result<Response, RequestError> {
+    let result = service
+        .add_project_sink_resource_column(auth_header, project_id, request)
+        .await;
+    Ok(json_response(result))
 }
 
 async fn handle_choose_sink_project<S: O11yApi + ?Sized>(

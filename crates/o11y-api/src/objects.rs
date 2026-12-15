@@ -11,6 +11,30 @@ use std::error::Error as StdError;
 use std::fmt::{self, Display, Formatter};
 use uuid::Uuid;
 
+/// Map one exact OTLP resource attribute key, nonempty with at most 1024 UTF8 bytes and no control
+/// characters, to a new nullable UTF8 logs column named resource.<attribute key>. Existing rows
+/// hold null in it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AddProjectSinkResourceColumnRequest {
+    /// Contract field attributeKey.
+    #[serde(rename = "attributeKey")]
+    pub attribute_key: String,
+}
+impl<'de> DeserializeStrict<'de> for AddProjectSinkResourceColumnRequest {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "attributeKey")]
+            attribute_key: Strict<String>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            attribute_key: wire.attribute_key.0,
+        })
+    }
+}
+
 /// AlertCondition contract value.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AlertCondition {
@@ -3665,8 +3689,8 @@ impl<'de> DeserializeStrict<'de> for ProducerTrustCondition {
 
 /// A sink on the hosted collector: a Project whose main branch holds the signal Tables named logs,
 /// traces and metrics, as the Catalog names them. logResourceColumns are the logs Table's resource
-/// columns, read from each column's o11y.resource_attribute field metadata: at most sixteen, the
-/// first in schema order.
+/// columns: nullable UTF8 columns named resource.<attribute key>, at most sixteen, in schema order.
+/// A misconfigured set, which the hosted collector refuses, maps none.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectSink {
     /// Contract field logResourceColumns.
