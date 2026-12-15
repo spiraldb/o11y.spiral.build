@@ -49,7 +49,7 @@ it("proposes one request for the Project, its Tables and a producer suggested fr
     signedIn,
     async (input, init) => {
       if (path(input).startsWith("/api/project-sink-setups/") && init?.method === "POST")
-        return Response.json({ requestId: setupRequest, rejected: false, studioUrl });
+        return Response.json({ requestId: setupRequest, studioUrl });
       if (path(input) === "/api/project-sinks/list") return Response.json({ sinks: [] });
       return platformResponse(input);
     },
@@ -121,7 +121,10 @@ it("replays the tab's own request after approval and shows a keyless configurati
     signedIn,
     async (input) => {
       if (path(input) === `/api/project-sink-setups/${attempt}`)
-        return Response.json({ requestId: setupRequest, rejected: false, producer });
+        return Response.json({
+          requestId: setupRequest,
+          outcome: { type: "completed", completed: producer },
+        });
       if (path(input) === "/api/project-sinks/list") return Response.json({ sinks: [] });
       return projectReads(input, () => logsArrived) ?? platformResponse(input);
     },
@@ -179,7 +182,7 @@ it("ignores a return that does not match this tab's request", async () => {
   expect(f.request.mock.calls.some(([input]) => path(input).includes("sink-setups"))).toBe(false);
 });
 
-it("reports a declined approval and offers a fresh attempt", async () => {
+function resumeEnded(outcome: unknown) {
   sessionStorage.setItem(
     storageKey,
     JSON.stringify({ attempt, requestId: setupRequest, request: { projectId: null } }),
@@ -187,14 +190,44 @@ it("reports a declined approval and offers a fresh attempt", async () => {
   window.history.replaceState(null, "", `/setup?state=${attempt}&request_id=${setupRequest}`);
   const f = fixture(signedIn, async (input) => {
     if (path(input).startsWith("/api/project-sink-setups/"))
-      return Response.json({ requestId: setupRequest, rejected: true });
+      return Response.json({ requestId: setupRequest, outcome });
     if (path(input) === "/api/project-sinks/list") return Response.json({ sinks: [] });
     return platformResponse(input);
   }, environment);
   show(f.runtime);
-  // Spiral reports only that the request ended; its page in Studio says which step failed.
-  await screen.findByText(/declined, it expired, or one of its steps failed/);
+}
+
+it("reports a declined approval and offers a fresh attempt", async () => {
+  resumeEnded({ type: "rejected", rejected: {} });
+  await screen.findByText(/declined in Spiral, or it expired/);
   expect(screen.getByRole("button", { name: "Set up in Spiral" })).toBeTruthy();
+});
+
+it("names each failed step and why", async () => {
+  resumeEnded({
+    type: "failed",
+    failed: {
+      steps: [
+        { step: "table", signal: "traces", failure: "table_schema_conflict" },
+        { step: "table", signal: "logs", failure: "table_initialization_expired" },
+        { step: "producer" },
+      ],
+    },
+  });
+  const traces = await screen.findByText("The traces Table");
+  expect(traces.parentElement?.textContent).toMatch(/whose columns differ from the ones o11y writes/);
+  expect(screen.getByText("The logs Table").parentElement?.textContent).toMatch(
+    /needs a Worker to initialize Tables/,
+  );
+  expect(screen.getByText("The Collector’s Workload").parentElement?.textContent).toMatch(
+    /request in Spiral shows why/,
+  );
+  expect(screen.getByRole("button", { name: "Set up in Spiral" })).toBeTruthy();
+});
+
+it("sends an ending it does not recognize to the request in Spiral", async () => {
+  resumeEnded({ type: "withdrawn", withdrawn: {} });
+  await screen.findByText(/Check the request in Spiral/);
 });
 
 it("pages past Projects without sinks, then opens the first sink's logs", async () => {
@@ -288,7 +321,7 @@ it("manages a Project sink: its Tables, arriving data and Collector setup", asyn
   const f = fixture(signedIn, async (input) => {
     if (path(input) === "/api/project-sinks/list") return Response.json({ sinks: [projectSink] });
     if (path(input).startsWith("/api/project-sink-setups/"))
-      return Response.json({ requestId: setupRequest, rejected: false, studioUrl });
+      return Response.json({ requestId: setupRequest, studioUrl });
     return projectReads(input, () => false) ?? platformResponse(input);
   }, environment);
   const assign = vi.fn();

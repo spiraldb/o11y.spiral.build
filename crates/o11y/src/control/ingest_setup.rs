@@ -384,7 +384,8 @@ async fn record_outcome(
                 .map_err(state_error)?;
             Ok(IngestRequestStatus::Completed)
         }
-        ActionOutcome::Rejected(_) => {
+        // The status reports a failed step as rejected, as its contract documents.
+        ActionOutcome::Rejected(_) | ActionOutcome::Failed(_) => {
             store
                 .reject_ingest_request(record.request_id)
                 .await

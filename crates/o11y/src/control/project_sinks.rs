@@ -11,10 +11,12 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use o11y_api::objects::{
-    AddProjectSinkResourceColumnRequest, ListProjectSinksRequest, LogResourceColumn,
-    MisconfiguredResourceColumn, O11yError, ProducerTrust, ProducerTrustCondition, ProjectSink,
-    ProjectSinkPage, QueryCredential, QueryMetricTimeseriesRequest, QueryMetricTimeseriesResponse,
-    ResourceColumnFault, SinkProducer, SinkSetup, SinkSetupRequest,
+    AddProjectSinkResourceColumnRequest, FailedSetupStep, ListProjectSinksRequest,
+    LogResourceColumn, MisconfiguredResourceColumn, O11yError, ProducerTrust,
+    ProducerTrustCondition, ProjectSink, ProjectSinkPage, QueryCredential,
+    QueryMetricTimeseriesRequest, QueryMetricTimeseriesResponse, ResourceColumnFault, SetupStep,
+    SetupStepFailure, SinkProducer, SinkSetup, SinkSetupEnded, SinkSetupFailure, SinkSetupOutcome,
+    SinkSetupRequest,
 };
 use o11y_auth::DelegatedContext;
 use o11y_model::{Signal, TableId, VersionId};
@@ -27,13 +29,17 @@ use ring::digest::{SHA256, digest};
 use spiral::api::scandal::objects::ArrowIpcSchema as ScandalArrowIpcSchema;
 use spiral::arrow_schema::Schema;
 use spiral::resources::actions::{
-    ActionOutcome, ActionStepOutput, ArrowIpcSchema, CreateActionRequest, CreateTableV1Inputs,
-    PickedProject, ProjectStepOutputRef, ProposeBoundTableIngestStep, ProposeCreateProjectStep,
-    ProposeCreateWorkloadStep, ProposeTableIngestStep, ProposedActionStep, ProposedStepOperation,
-    ProposedTable, StepProject, TableStepOutputName, TableStepOutputRef, TrustCondition,
-    TrustPolicy,
+    ActionOutcome, ActionStepFailure, ActionStepOutput, ArrowIpcSchema, CreateActionRequest,
+    CreateTableV1Inputs, FailedActionStep, PickedProject, ProjectStepOutputRef,
+    ProposeBoundTableIngestStep, ProposeCreateProjectStep, ProposeCreateWorkloadStep,
+    ProposeTableIngestStep, ProposedActionStep, ProposedStepOperation, ProposedTable, StepProject,
+    TableLayout, TablePartitionColumn, TableSortColumn, TableStepOutputName, TableStepOutputRef,
+    TrustCondition, TrustPolicy,
 };
-use spiral::{BranchHead, Error as SdkError, Project, PublishError, SchemaChange, Table};
+use spiral::{
+    BranchHead, Error as SdkError, PartitionColumn, Project, PublishError, SchemaChange,
+    SortColumn, Table,
+};
 use spiral_contract::auth::AuthHeader;
 use uuid::Uuid;
 
@@ -118,23 +124,32 @@ impl ControlPlane {
         let mut result = SinkSetup {
             request_id: response.id,
             studio_url: None,
-            rejected: false,
-            producer: None,
+            outcome: None,
         };
         match response.outcome {
             None => result.studio_url = response.interaction.map(|link| link.studio_url),
-            // Declined, expired, or a step failed. Studio says which and why; the app is not told.
-            Some(ActionOutcome::Rejected(_)) => result.rejected = true,
             Some(ActionOutcome::Completed(completed)) => {
-                result.producer = Some(applied_sink(
+                result.outcome = Some(SinkSetupOutcome::Completed(applied_sink(
                     &destination,
                     &proposal.steps,
                     &completed.outputs,
-                )?);
+                )?));
+            }
+            Some(ActionOutcome::Rejected(_)) => {
+                result.outcome = Some(SinkSetupOutcome::Rejected(SinkSetupEnded {}));
+            }
+            Some(ActionOutcome::Failed(failed)) => {
+                result.outcome = Some(match failed_steps(&failed.steps) {
+                    Some(steps) => SinkSetupOutcome::Failed(SinkSetupFailure { steps }),
+                    None => {
+                        tracing::warn!(request_id = %response.id, "a failed step this app did not propose");
+                        SinkSetupOutcome::Unrecognized(SinkSetupEnded {})
+                    }
+                });
             }
             Some(ActionOutcome::Unknown { tag, .. }) => {
                 tracing::warn!(request_id = %response.id, tag, "unknown Action outcome");
-                return Err(unavailable());
+                result.outcome = Some(SinkSetupOutcome::Unrecognized(SinkSetupEnded {}));
             }
         }
         Ok(result)
@@ -510,6 +525,7 @@ fn setup_steps(
                             name: name.to_owned(),
                             project: project.clone(),
                             schema: signal_schema(&signal)?,
+                            layout: Some(signal_layout(&signal)?),
                         }),
                     }),
                 });
@@ -549,6 +565,86 @@ fn signal_schema(signal: &Signal) -> ControlResult<ArrowIpcSchema> {
     let layout = SignalLayout::new(signal).map_err(|_| unavailable())?;
     let encoded = ScandalArrowIpcSchema::from_schema(&layout.schema).map_err(|_| unavailable())?;
     Ok(ArrowIpcSchema(encoded.0))
+}
+
+/// The partitioning and ordering that the app's own sinks set on a new Table for `signal`.
+fn signal_layout(signal: &Signal) -> ControlResult<TableLayout> {
+    let layout = SignalLayout::new(signal).map_err(|_| unavailable())?;
+    Ok(TableLayout {
+        partitioning: layout
+            .partitioning
+            .into_iter()
+            .map(|PartitionColumn { path, transform }| TablePartitionColumn { path, transform })
+            .collect(),
+        ordering: layout
+            .ordering
+            .into_iter()
+            .map(
+                |SortColumn {
+                     path,
+                     transform,
+                     descending,
+                     nulls_first,
+                 }| TableSortColumn {
+                    path,
+                    transform,
+                    descending,
+                    nulls_first,
+                },
+            )
+            .collect(),
+    })
+}
+
+/// Names each failed step by what it does and the signal whose Table it concerns. `None` when a
+/// step is not one this app proposes.
+fn failed_steps(steps: &[FailedActionStep]) -> Option<Vec<FailedSetupStep>> {
+    steps
+        .iter()
+        .map(|failed| {
+            let (step, signal) = setup_step(&failed.id)?;
+            Some(FailedSetupStep {
+                step,
+                signal,
+                failure: failed.failure.as_ref().and_then(step_failure),
+            })
+        })
+        .collect()
+}
+
+fn setup_step(id: &str) -> Option<(SetupStep, Option<Signal>)> {
+    if id == PROJECT_STEP {
+        return Some((SetupStep::Project, None));
+    }
+    if id == PRODUCER_STEP {
+        return Some((SetupStep::Producer, None));
+    }
+    PROJECT_SINK_SIGNALS.into_iter().find_map(|signal| {
+        let name = project_sink_table(&signal).ok()?;
+        if id == name {
+            Some((SetupStep::Table, Some(signal)))
+        } else if id == ingest_step(name) {
+            Some((SetupStep::TableIngest, Some(signal)))
+        } else {
+            None
+        }
+    })
+}
+
+/// A reason this app does not know is reported without one; the request in Spiral shows it.
+fn step_failure(failure: &ActionStepFailure) -> Option<SetupStepFailure> {
+    match failure {
+        ActionStepFailure::TableSchemaConflict => Some(SetupStepFailure::TableSchemaConflict),
+        ActionStepFailure::TableLayoutInvalid => Some(SetupStepFailure::TableLayoutInvalid),
+        ActionStepFailure::TableInitializationExpired => {
+            Some(SetupStepFailure::TableInitializationExpired)
+        }
+        ActionStepFailure::TableInitializationFailed => {
+            Some(SetupStepFailure::TableInitializationFailed)
+        }
+        ActionStepFailure::TableNameTaken => Some(SetupStepFailure::TableNameTaken),
+        ActionStepFailure::Unknown(_) => None,
+    }
 }
 
 /// The key binds the proposal to this user's browser attempt and hashes everything it proposes,
@@ -769,7 +865,28 @@ mod tests {
             let schema = ScandalArrowIpcSchema(table.schema.0.clone())
                 .to_schema()
                 .unwrap();
-            assert_eq!(&schema, SignalLayout::new(signal).unwrap().schema.as_ref());
+            let layout = SignalLayout::new(signal).unwrap();
+            assert_eq!(&schema, layout.schema.as_ref());
+            // And the layout the app's own sinks set: day partitions, then the signal's sort.
+            let proposed = table.layout.as_ref().unwrap();
+            assert_eq!(
+                proposed.partitioning,
+                [TablePartitionColumn {
+                    path: vec!["timestamp".into()],
+                    transform: "day".into(),
+                }]
+            );
+            let sort: Vec<_> = layout
+                .ordering
+                .iter()
+                .map(|column| TableSortColumn {
+                    path: column.path.clone(),
+                    transform: None,
+                    descending: false,
+                    nulls_first: false,
+                })
+                .collect();
+            assert_eq!(proposed.ordering, sort);
             let ProposedStepOperation::ScheduleBoundTableIngest(ingest) =
                 &request.steps[2 + 2 * index].operation
             else {

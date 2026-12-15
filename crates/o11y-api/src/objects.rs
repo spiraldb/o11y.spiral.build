@@ -996,6 +996,45 @@ impl<'de> DeserializeStrict<'de> for EnableTracesRequest {
     }
 }
 
+/// One failed step: what it does, the signal whose Table it concerns, and why it failed when Spiral
+/// says. A failure without a reason is one Spiral did not explain or this app does not know.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FailedSetupStep {
+    /// Contract field failure.
+    #[serde(rename = "failure")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure: Option<SetupStepFailure>,
+    /// Contract field signal.
+    #[serde(rename = "signal")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signal: Option<Signal>,
+    /// Contract field step.
+    #[serde(rename = "step")]
+    pub step: SetupStep,
+}
+impl<'de> DeserializeStrict<'de> for FailedSetupStep {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "failure")]
+            #[serde(default)]
+            failure: Strict<Option<SetupStepFailure>>,
+            #[serde(rename = "signal")]
+            #[serde(default)]
+            signal: Strict<Option<Signal>>,
+            #[serde(rename = "step")]
+            step: Strict<SetupStep>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            failure: wire.failure.0,
+            signal: wire.signal.0,
+            step: wire.step.0,
+        })
+    }
+}
+
 /// Exact IEEE-754 binary64 bits encoded as a decimal uint64 string. Decode with integer/bit
 /// operations; preserves NaN payloads, infinities and negative zero without JSON number coercion.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -4818,6 +4857,139 @@ impl<'de> DeserializeStrict<'de> for SearchTracesResponse {
     }
 }
 
+/// What a setup step does. project creates or picks the Project. table creates a signal's Table.
+/// table_ingest schedules a Table's fold and maintenance Automations. producer creates the producer
+/// Workload.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SetupStep {
+    /// A known contract value.
+    Project,
+    /// A known contract value.
+    Table,
+    /// A known contract value.
+    TableIngest,
+    /// A known contract value.
+    Producer,
+    /// A value introduced by a newer server.
+    Unknown(String),
+}
+impl Serialize for SetupStep {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(match self {
+            Self::Project => "project",
+            Self::Table => "table",
+            Self::TableIngest => "table_ingest",
+            Self::Producer => "producer",
+            Self::Unknown(value) => value,
+        })
+    }
+}
+impl<'de> Deserialize<'de> for SetupStep {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(match String::deserialize(deserializer)?.as_str() {
+            "project" => Self::Project,
+            "table" => Self::Table,
+            "table_ingest" => Self::TableIngest,
+            "producer" => Self::Producer,
+            value => Self::Unknown(value.to_owned()),
+        })
+    }
+}
+impl<'de> DeserializeStrict<'de> for SetupStep {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        enum __Known {
+            #[serde(rename = "project")]
+            Project,
+            #[serde(rename = "table")]
+            Table,
+            #[serde(rename = "table_ingest")]
+            TableIngest,
+            #[serde(rename = "producer")]
+            Producer,
+        }
+        Ok(match __Known::deserialize(deserializer)? {
+            __Known::Project => Self::Project,
+            __Known::Table => Self::Table,
+            __Known::TableIngest => Self::TableIngest,
+            __Known::Producer => Self::Producer,
+        })
+    }
+}
+
+/// Why a step failed. table_schema_conflict means a Table already has the name with other columns.
+/// table_layout_invalid means Spiral refused the Table's partitioning or ordering.
+/// table_initialization_expired means no Worker of the Project initialized the Table in time, as
+/// when the Project has no Worker provider. table_initialization_failed means the Task that
+/// initializes the Table failed. table_name_taken means something other than a Table has the name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SetupStepFailure {
+    /// A known contract value.
+    TableSchemaConflict,
+    /// A known contract value.
+    TableLayoutInvalid,
+    /// A known contract value.
+    TableInitializationExpired,
+    /// A known contract value.
+    TableInitializationFailed,
+    /// A known contract value.
+    TableNameTaken,
+    /// A value introduced by a newer server.
+    Unknown(String),
+}
+impl Serialize for SetupStepFailure {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(match self {
+            Self::TableSchemaConflict => "table_schema_conflict",
+            Self::TableLayoutInvalid => "table_layout_invalid",
+            Self::TableInitializationExpired => "table_initialization_expired",
+            Self::TableInitializationFailed => "table_initialization_failed",
+            Self::TableNameTaken => "table_name_taken",
+            Self::Unknown(value) => value,
+        })
+    }
+}
+impl<'de> Deserialize<'de> for SetupStepFailure {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(match String::deserialize(deserializer)?.as_str() {
+            "table_schema_conflict" => Self::TableSchemaConflict,
+            "table_layout_invalid" => Self::TableLayoutInvalid,
+            "table_initialization_expired" => Self::TableInitializationExpired,
+            "table_initialization_failed" => Self::TableInitializationFailed,
+            "table_name_taken" => Self::TableNameTaken,
+            value => Self::Unknown(value.to_owned()),
+        })
+    }
+}
+impl<'de> DeserializeStrict<'de> for SetupStepFailure {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[allow(
+            clippy::enum_variant_names,
+            reason = "Variants mirror the contract's wire names"
+        )]
+        enum __Known {
+            #[serde(rename = "table_schema_conflict")]
+            TableSchemaConflict,
+            #[serde(rename = "table_layout_invalid")]
+            TableLayoutInvalid,
+            #[serde(rename = "table_initialization_expired")]
+            TableInitializationExpired,
+            #[serde(rename = "table_initialization_failed")]
+            TableInitializationFailed,
+            #[serde(rename = "table_name_taken")]
+            TableNameTaken,
+        }
+        Ok(match __Known::deserialize(deserializer)? {
+            __Known::TableSchemaConflict => Self::TableSchemaConflict,
+            __Known::TableLayoutInvalid => Self::TableLayoutInvalid,
+            __Known::TableInitializationExpired => Self::TableInitializationExpired,
+            __Known::TableInitializationFailed => Self::TableInitializationFailed,
+            __Known::TableNameTaken => Self::TableNameTaken,
+        })
+    }
+}
+
 /// Signal contract value.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Signal {
@@ -5207,19 +5379,16 @@ impl<'de> DeserializeStrict<'de> for SinkRevision {
 
 /// A user-scoped Studio Action that sets up a sink on the hosted collector in one approval: it
 /// creates or picks the Project, creates its missing logs, traces and metrics Tables with the
-/// columns the collector writes, schedules their fold and maintenance Automations, and creates the
-/// producer Workload. Only an approved request returns the producer. A rejected request was
-/// declined, expired or failed a step; Studio shows which step and why. It is never retried under
+/// columns and layout the collector writes, schedules their fold and maintenance Automations, and
+/// creates the producer Workload. Without an outcome the request is still pending, and studioUrl,
+/// when present, is where the person approves it. A request that has ended is never retried under
 /// the same attempt.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SinkSetup {
-    /// Contract field producer.
-    #[serde(rename = "producer")]
+    /// Contract field outcome.
+    #[serde(rename = "outcome")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub producer: Option<SinkProducer>,
-    /// Contract field rejected.
-    #[serde(rename = "rejected")]
-    pub rejected: bool,
+    pub outcome: Option<SinkSetupOutcome>,
     /// Contract field requestId.
     #[serde(rename = "requestId")]
     pub request_id: Uuid,
@@ -5233,11 +5402,9 @@ impl<'de> DeserializeStrict<'de> for SinkSetup {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
         struct __Wire {
-            #[serde(rename = "producer")]
+            #[serde(rename = "outcome")]
             #[serde(default)]
-            producer: Strict<Option<SinkProducer>>,
-            #[serde(rename = "rejected")]
-            rejected: Strict<bool>,
+            outcome: Strict<Option<SinkSetupOutcome>>,
             #[serde(rename = "requestId")]
             request_id: Strict<Uuid>,
             #[serde(rename = "studioUrl")]
@@ -5246,10 +5413,232 @@ impl<'de> DeserializeStrict<'de> for SinkSetup {
         }
         let wire = __Wire::deserialize(deserializer)?;
         Ok(Self {
-            producer: wire.producer.0,
-            rejected: wire.rejected.0,
+            outcome: wire.outcome.0,
             request_id: wire.request_id.0,
             studio_url: wire.studio_url.0,
+        })
+    }
+}
+
+/// SinkSetupEnded contract value.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SinkSetupEnded {}
+impl<'de> DeserializeStrict<'de> for SinkSetupEnded {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {}
+        __Wire::deserialize(deserializer)?;
+        Ok(Self {})
+    }
+}
+
+/// The steps that failed, in request order.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SinkSetupFailure {
+    /// Contract field steps.
+    #[serde(rename = "steps")]
+    pub steps: Vec<FailedSetupStep>,
+}
+impl<'de> DeserializeStrict<'de> for SinkSetupFailure {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "steps")]
+            steps: Strict<Vec<FailedSetupStep>>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            steps: wire.steps.0,
+        })
+    }
+}
+
+/// How the request ended. completed carries the sink's producer. rejected means it was declined or
+/// expired. failed names the steps that failed. unrecognized is an ending this app does not know;
+/// the request's page in Spiral shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SinkSetupOutcome {
+    /// A known union arm.
+    Completed(SinkProducer),
+    /// A known union arm.
+    Failed(SinkSetupFailure),
+    /// A known union arm.
+    Rejected(SinkSetupEnded),
+    /// A known union arm.
+    Unrecognized(SinkSetupEnded),
+    /// An unknown discriminator and its complete wire object.
+    Unknown { tag: String, value: Value },
+}
+impl Serialize for SinkSetupOutcome {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Completed(value) => {
+                let mut object = serde_json::Map::new();
+                object.insert("type".into(), Value::String("completed".into()));
+                object.insert(
+                    "completed".into(),
+                    serde_json::to_value(value).map_err(serde::ser::Error::custom)?,
+                );
+                Value::Object(object).serialize(serializer)
+            }
+            Self::Failed(value) => {
+                let mut object = serde_json::Map::new();
+                object.insert("type".into(), Value::String("failed".into()));
+                object.insert(
+                    "failed".into(),
+                    serde_json::to_value(value).map_err(serde::ser::Error::custom)?,
+                );
+                Value::Object(object).serialize(serializer)
+            }
+            Self::Rejected(value) => {
+                let mut object = serde_json::Map::new();
+                object.insert("type".into(), Value::String("rejected".into()));
+                object.insert(
+                    "rejected".into(),
+                    serde_json::to_value(value).map_err(serde::ser::Error::custom)?,
+                );
+                Value::Object(object).serialize(serializer)
+            }
+            Self::Unrecognized(value) => {
+                let mut object = serde_json::Map::new();
+                object.insert("type".into(), Value::String("unrecognized".into()));
+                object.insert(
+                    "unrecognized".into(),
+                    serde_json::to_value(value).map_err(serde::ser::Error::custom)?,
+                );
+                Value::Object(object).serialize(serializer)
+            }
+            Self::Unknown { tag, value } => {
+                if value.get("type").and_then(Value::as_str) != Some(tag.as_str()) {
+                    return Err(serde::ser::Error::custom(
+                        "unknown union discriminator mismatch",
+                    ));
+                }
+                value.serialize(serializer)
+            }
+        }
+    }
+}
+impl<'de> Deserialize<'de> for SinkSetupOutcome {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = Value::deserialize(deserializer)?;
+        let tag = value
+            .get("type")
+            .and_then(Value::as_str)
+            .ok_or_else(|| serde::de::Error::custom("union requires type"))?;
+        match tag {
+            "completed" => Ok(Self::Completed(
+                serde_json::from_value(
+                    value
+                        .get("completed")
+                        .cloned()
+                        .ok_or_else(|| serde::de::Error::custom("union requires matching arm"))?,
+                )
+                .map_err(serde::de::Error::custom)?,
+            )),
+            "failed" => Ok(Self::Failed(
+                serde_json::from_value(
+                    value
+                        .get("failed")
+                        .cloned()
+                        .ok_or_else(|| serde::de::Error::custom("union requires matching arm"))?,
+                )
+                .map_err(serde::de::Error::custom)?,
+            )),
+            "rejected" => Ok(Self::Rejected(
+                serde_json::from_value(
+                    value
+                        .get("rejected")
+                        .cloned()
+                        .ok_or_else(|| serde::de::Error::custom("union requires matching arm"))?,
+                )
+                .map_err(serde::de::Error::custom)?,
+            )),
+            "unrecognized" => Ok(Self::Unrecognized(
+                serde_json::from_value(
+                    value
+                        .get("unrecognized")
+                        .cloned()
+                        .ok_or_else(|| serde::de::Error::custom("union requires matching arm"))?,
+                )
+                .map_err(serde::de::Error::custom)?,
+            )),
+            tag => Ok(Self::Unknown {
+                tag: tag.to_owned(),
+                value,
+            }),
+        }
+    }
+}
+impl<'de> DeserializeStrict<'de> for SinkSetupOutcome {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        enum __Tag0 {
+            #[serde(rename = "completed")]
+            Value,
+        }
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Arm0 {
+            #[serde(rename = "type")]
+            _tag: __Tag0,
+            #[serde(rename = "completed")]
+            value: Strict<SinkProducer>,
+        }
+        #[derive(Deserialize)]
+        enum __Tag1 {
+            #[serde(rename = "failed")]
+            Value,
+        }
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Arm1 {
+            #[serde(rename = "type")]
+            _tag: __Tag1,
+            #[serde(rename = "failed")]
+            value: Strict<SinkSetupFailure>,
+        }
+        #[derive(Deserialize)]
+        enum __Tag2 {
+            #[serde(rename = "rejected")]
+            Value,
+        }
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Arm2 {
+            #[serde(rename = "type")]
+            _tag: __Tag2,
+            #[serde(rename = "rejected")]
+            value: Strict<SinkSetupEnded>,
+        }
+        #[derive(Deserialize)]
+        enum __Tag3 {
+            #[serde(rename = "unrecognized")]
+            Value,
+        }
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Arm3 {
+            #[serde(rename = "type")]
+            _tag: __Tag3,
+            #[serde(rename = "unrecognized")]
+            value: Strict<SinkSetupEnded>,
+        }
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum __Known {
+            Completed(Box<__Arm0>),
+            Failed(Box<__Arm1>),
+            Rejected(Box<__Arm2>),
+            Unrecognized(Box<__Arm3>),
+        }
+        Ok(match __Known::deserialize(deserializer)? {
+            __Known::Completed(arm) => Self::Completed(arm.value.0),
+            __Known::Failed(arm) => Self::Failed(arm.value.0),
+            __Known::Rejected(arm) => Self::Rejected(arm.value.0),
+            __Known::Unrecognized(arm) => Self::Unrecognized(arm.value.0),
         })
     }
 }

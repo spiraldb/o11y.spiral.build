@@ -155,15 +155,54 @@ types:
     docs: >-
       A user-scoped Studio Action that sets up a sink on the hosted collector in one approval: it
       creates or picks the Project, creates its missing logs, traces and metrics Tables with the
-      columns the collector writes, schedules their fold and maintenance Automations, and creates
-      the producer Workload. Only an approved request returns the producer. A rejected request was
-      declined, expired or failed a step; Studio shows which step and why. It is never retried
-      under the same attempt.
+      columns and layout the collector writes, schedules their fold and maintenance Automations,
+      and creates the producer Workload. Without an outcome the request is still pending, and
+      studioUrl, when present, is where the person approves it. A request that has ended is never
+      retried under the same attempt.
     fields:
       requestId: uuid
       studioUrl: optional<string>
-      rejected: boolean
-      producer: optional<SinkProducer>
+      outcome: optional<SinkSetupOutcome>
+  SinkSetupOutcome:
+    docs: >-
+      How the request ended. completed carries the sink's producer. rejected means it was
+      declined or expired. failed names the steps that failed. unrecognized is an ending this app
+      does not know; the request's page in Spiral shows it.
+    union:
+      completed: SinkProducer
+      rejected: SinkSetupEnded
+      failed: SinkSetupFailure
+      unrecognized: SinkSetupEnded
+  SinkSetupEnded:
+    fields: {}
+  SinkSetupFailure:
+    docs: The steps that failed, in request order.
+    fields:
+      steps: list<FailedSetupStep>
+  FailedSetupStep:
+    docs: >-
+      One failed step: what it does, the signal whose Table it concerns, and why it failed when
+      Spiral says. A failure without a reason is one Spiral did not explain or this app does not
+      know.
+    fields:
+      step: SetupStep
+      signal: optional<Signal>
+      failure: optional<SetupStepFailure>
+  SetupStep:
+    docs: >-
+      What a setup step does. project creates or picks the Project. table creates a signal's
+      Table. table_ingest schedules a Table's fold and maintenance Automations. producer creates
+      the producer Workload.
+    enum: [project, table, table_ingest, producer]
+  SetupStepFailure:
+    docs: >-
+      Why a step failed. table_schema_conflict means a Table already has the name with other
+      columns. table_layout_invalid means Spiral refused the Table's partitioning or ordering.
+      table_initialization_expired means no Worker of the Project initialized the Table in time,
+      as when the Project has no Worker provider. table_initialization_failed means the Task that
+      initializes the Table failed. table_name_taken means something other than a Table has the
+      name.
+    enum: [table_schema_conflict, table_layout_invalid, table_initialization_expired, table_initialization_failed, table_name_taken]
   ProjectSink:
     docs: >-
       A sink on the hosted collector: a Project whose main branch holds the signal Tables named logs,

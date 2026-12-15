@@ -90,11 +90,13 @@ pub enum StorageError {
 pub struct SignalLayout {
     pub suffix: &'static str,
     pub schema: SchemaRef,
-    pub changes: [SchemaChange; 2],
+    /// Each fragment belongs to one UTC day of the timestamp, or the null partition.
+    pub partitioning: Vec<PartitionColumn>,
+    /// Ascending, most significant column first.
+    pub ordering: Vec<SortColumn>,
 }
 
 impl SignalLayout {
-    /// Each fragment belongs to one UTC day or the null partition.
     pub fn new(signal: &Signal) -> Result<Self, StorageError> {
         let (suffix, schema, keys): (_, _, &[&str]) = match signal {
             Signal::Logs => ("logs", logs_schema(), &[TIMESTAMP_COLUMN]),
@@ -109,14 +111,8 @@ impl SignalLayout {
         Ok(Self {
             suffix,
             schema,
-            changes: [
-                SchemaChange::SetPartitioning {
-                    partitioning: vec![PartitionColumn::day(TIMESTAMP_COLUMN)],
-                },
-                SchemaChange::SetOrdering {
-                    ordering: keys.iter().copied().map(SortColumn::ascending).collect(),
-                },
-            ],
+            partitioning: vec![PartitionColumn::day(TIMESTAMP_COLUMN)],
+            ordering: keys.iter().copied().map(SortColumn::ascending).collect(),
         })
     }
 
@@ -129,7 +125,14 @@ impl SignalLayout {
         project
             .write_table(RecordBatch::new_empty(self.schema))
             .await?
-            .alter_schema(self.changes)
+            .alter_schema([
+                SchemaChange::SetPartitioning {
+                    partitioning: self.partitioning,
+                },
+                SchemaChange::SetOrdering {
+                    ordering: self.ordering,
+                },
+            ])
             .await
     }
 }

@@ -28,7 +28,7 @@ use wiremock::{
 
 use super::*;
 use crate::testing::Database;
-use spiral::{PartitionColumn, SchemaChange, SortColumn};
+use spiral::{PartitionColumn, SortColumn};
 
 const PROJECT: &str = "project_control";
 fn scope() -> InstallationScope {
@@ -1162,14 +1162,7 @@ fn new_table_layouts_partition_on_native_time_and_sort_by_signal() {
     ] {
         let layout = SignalLayout::new(&signal).unwrap();
         assert_eq!(layout.suffix, suffix);
-        let [
-            SchemaChange::SetPartitioning { partitioning },
-            SchemaChange::SetOrdering { ordering: keys },
-        ] = layout.changes
-        else {
-            panic!("each new Table needs partitioning and ordering");
-        };
-        assert_eq!(partitioning, [PartitionColumn::day("timestamp")]);
+        assert_eq!(layout.partitioning, [PartitionColumn::day("timestamp")]);
         assert_eq!(
             layout
                 .schema
@@ -1179,13 +1172,13 @@ fn new_table_layouts_partition_on_native_time_and_sort_by_signal() {
             &o11y_storage::log_timestamp_type()
         );
         assert_eq!(
-            keys,
+            layout.ordering,
             expected
                 .into_iter()
                 .map(SortColumn::ascending)
                 .collect::<Vec<_>>()
         );
-        for key in keys {
+        for key in &layout.ordering {
             assert!(layout.schema.field_with_name(&key.path[0]).is_ok());
         }
     }

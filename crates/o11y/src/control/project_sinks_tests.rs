@@ -4,7 +4,10 @@ use std::collections::{BTreeMap, HashMap};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use o11y_api::objects::{MisconfiguredResourceColumn, ResourceColumnFault, SinkSetupRequest};
+use o11y_api::objects::{
+    FailedSetupStep, MisconfiguredResourceColumn, ResourceColumnFault, SetupStep, SetupStepFailure,
+    SinkSetupEnded, SinkSetupFailure, SinkSetupOutcome, SinkSetupRequest,
+};
 use o11y_storage::{logs_schema, metrics_schema};
 use spiral::TableSchema;
 use spiral::api::catalog::objects::{
@@ -20,8 +23,9 @@ use spiral::api::tables::objects::{
 };
 use spiral::arrow_schema::{DataType, Field, Schema, SchemaRef};
 use spiral::resources::actions::{
-    ActionCompleted, ActionOutcome, ActionStepOutput, CreateWorkloadV1Result,
-    ProposedStepOperation, ScheduleTableIngestV1Result, TableOnBranch, TrustPolicy,
+    ActionCompleted, ActionFailed, ActionOutcome, ActionStepFailure, ActionStepOutput,
+    CreateWorkloadV1Result, Empty, FailedActionStep, ProposedStepOperation,
+    ScheduleTableIngestV1Result, TableOnBranch, TrustPolicy,
 };
 use url::form_urlencoded;
 use wiremock::matchers::body_string_contains;
@@ -702,7 +706,7 @@ async fn setting_up_an_existing_sink_schedules_its_tables_and_proposes_the_missi
         .set_up_project_sink(auth("delegate-a"), attempt, request(PROJECT))
         .await
         .unwrap();
-    assert!(pending.studio_url.is_some() && pending.producer.is_none());
+    assert!(pending.studio_url.is_some() && pending.outcome.is_none());
     let proposed = fixture.actions.proposed.lock()[0].clone();
     let ids: Vec<&str> = proposed.steps.iter().map(|step| step.id.as_str()).collect();
     assert_eq!(
@@ -771,7 +775,9 @@ async fn setting_up_an_existing_sink_schedules_its_tables_and_proposes_the_missi
         .await
         .unwrap();
     assert_eq!(done.request_id, pending.request_id);
-    let producer = done.producer.unwrap();
+    let Some(SinkSetupOutcome::Completed(producer)) = done.outcome else {
+        panic!("the approved request returns the producer");
+    };
     assert_eq!(
         (producer.project_id.as_str(), producer.workload_id.as_str()),
         (PROJECT, "work_collector")
@@ -785,4 +791,71 @@ async fn setting_up_an_existing_sink_schedules_its_tables_and_proposes_the_missi
         .await;
     assert_eq!(error_status(foreign), 409);
     assert_eq!(fixture.actions.proposed.lock().len(), before);
+}
+
+#[tokio::test]
+async fn a_failed_setup_names_each_step_and_an_unknown_ending_points_to_spiral() {
+    let fixture = Fixture::new_with_remote_scandal().await;
+    let request = SinkSetupRequest {
+        project_id: None,
+        suggested_trust: None,
+        note: None,
+    };
+    let failed = |id: &str, failure| FailedActionStep {
+        id: id.into(),
+        failure,
+    };
+    fixture.actions.create_outcomes.lock().extend([
+        Some(ActionOutcome::Failed(ActionFailed {
+            steps: vec![
+                failed("traces", Some(ActionStepFailure::TableSchemaConflict)),
+                failed(
+                    "logs-ingest",
+                    Some(ActionStepFailure::Unknown("new".into())),
+                ),
+                failed("collector", None),
+            ],
+        })),
+        Some(ActionOutcome::Unknown {
+            tag: "withdrawn".into(),
+            value: serde_json::json!({"type": "withdrawn"}),
+        }),
+        Some(ActionOutcome::Rejected(Empty {})),
+    ]);
+    let set_up = async || {
+        fixture
+            .client
+            .set_up_project_sink(auth("delegate-a"), Uuid::new_v4(), request.clone())
+            .await
+            .unwrap()
+            .outcome
+    };
+
+    let step = |step, signal, failure| FailedSetupStep {
+        step,
+        signal,
+        failure,
+    };
+    assert_eq!(
+        set_up().await,
+        Some(SinkSetupOutcome::Failed(SinkSetupFailure {
+            steps: vec![
+                step(
+                    SetupStep::Table,
+                    Some(Signal::Traces),
+                    Some(SetupStepFailure::TableSchemaConflict)
+                ),
+                step(SetupStep::TableIngest, Some(Signal::Logs), None),
+                step(SetupStep::Producer, None, None),
+            ],
+        }))
+    );
+    assert_eq!(
+        set_up().await,
+        Some(SinkSetupOutcome::Unrecognized(SinkSetupEnded {}))
+    );
+    assert_eq!(
+        set_up().await,
+        Some(SinkSetupOutcome::Rejected(SinkSetupEnded {}))
+    );
 }

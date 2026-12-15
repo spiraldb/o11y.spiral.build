@@ -55,6 +55,8 @@ export type O11yEnableMetricsRequest = { expectedRevision: O11ySinkRevision; };
 
 export type O11yEnableTracesRequest = { expectedRevision: O11ySinkRevision; };
 
+export type O11yFailedSetupStep = { failure?: (O11ySetupStepFailure) | (null); signal?: (O11ySignal) | (null); step: O11ySetupStep; };
+
 export type O11yFloat64Bits = string;
 
 export type O11yGetLogOtlpRequest = { commitId: string; rowId: string; versionId: string; };
@@ -203,6 +205,10 @@ export type O11ySearchTracesRequest = { endTimeUnixNano: string; limit?: (number
 
 export type O11ySearchTracesResponse = { order: O11yTraceOrder; spans: Array<O11ySpanRow>; tableId: string; truncation?: (O11yTraceTruncation) | (null); versionId: string; };
 
+export type O11ySetupStep = "project" | "table" | "table_ingest" | "producer" | (string & {});
+
+export type O11ySetupStepFailure = "table_schema_conflict" | "table_layout_invalid" | "table_initialization_expired" | "table_initialization_failed" | "table_name_taken" | (string & {});
+
 export type O11ySignal = "logs" | "metrics" | "traces" | (string & {});
 
 export type O11ySink = { allowedProducerIds: Array<string>; id: O11ySinkId; lifecycle: O11ySinkLifecycle; logsBinding: O11yLogsBinding; logsTableId: string; metrics?: (O11yMetricsDestination) | (null); name: string; revision: O11ySinkRevision; traces?: (O11yTraceDestination) | (null); };
@@ -223,7 +229,13 @@ export type O11ySinkReference = { id: O11ySinkId; revision: O11ySinkRevision; };
 
 export type O11ySinkRevision = string;
 
-export type O11ySinkSetup = { producer?: (O11ySinkProducer) | (null); rejected: boolean; requestId: string; studioUrl?: (string) | (null); };
+export type O11ySinkSetup = { outcome?: (O11ySinkSetupOutcome) | (null); requestId: string; studioUrl?: (string) | (null); };
+
+export type O11ySinkSetupEnded = Record<string, never>;
+
+export type O11ySinkSetupFailure = { steps: Array<O11yFailedSetupStep>; };
+
+export type O11ySinkSetupOutcome = ({ completed: O11ySinkProducer; type: "completed"; }) | ({ failed: O11ySinkSetupFailure; type: "failed"; }) | ({ rejected: O11ySinkSetupEnded; type: "rejected"; }) | ({ type: "unrecognized"; unrecognized: O11ySinkSetupEnded; }) | { type: string; [key: string]: unknown };
 
 export type O11ySinkSetupRequest = { note?: (string) | (null); projectId?: (string) | (null); suggestedTrust?: (O11yProducerTrust) | (null); };
 

@@ -115,7 +115,8 @@ can then use the next free name. Resource owners handle cleanup. Uninstall prese
 
 New Tables partition by UTC day of `timestamp` and set ascending fragment ordering in
 the same edit before Catalog publication. Logs sort by `timestamp`, points by
-`metric_name, series_key, timestamp`, and spans by `trace_id, timestamp`. For points
+`metric_name, series_key, timestamp`, and spans by `trace_id, timestamp`. A Project
+sink's setup Action proposes its new Tables with the same layout. For points
 and spans this nullable timestamp projects the observation or span start respectively.
 Zero and values above signed nanosecond range have a null layout key. Original
 unsigned clocks remain authoritative for metric and trace queries. Scan result order

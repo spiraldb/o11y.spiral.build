@@ -30,6 +30,8 @@ import { useSave } from "./sink-save.ts";
 
 type SetupRequest = Objects.O11ySinkSetupRequest;
 type Producer = Objects.O11ySinkProducer;
+/** How a request ended other than by completing. */
+type Ending = Exclude<Objects.O11ySinkSetupOutcome, { type: "completed" }>;
 
 const COLLECTOR_IMAGE = "otel/opentelemetry-collector-contrib:0.165.0";
 const CREDENTIALS_GUIDE =
@@ -250,12 +252,76 @@ function SetupFlow({
 
 type LocationKind = CollectorLocation["kind"];
 
-/**
- * Spiral tells the app only that a request ended without completing. Studio's request page
- * names the step that failed and why, such as a Table name already in use.
- */
-const NOT_COMPLETED =
-  "Spiral didn’t complete the request: it was declined, it expired, or one of its steps failed. The request in Spiral shows which step failed and why. Try again to continue.";
+/** Why the request in Spiral ended without setting up the sink, and what to do next. */
+function SetupEnded({ ending }: { ending: Ending }) {
+  switch (ending.type) {
+    case "rejected":
+      return (
+        <p role="status">
+          The request was declined in Spiral, or it expired before anyone approved it. Try again
+          to continue.
+        </p>
+      );
+    case "failed": {
+      const { steps } = ending.failed as Objects.O11ySinkSetupFailure;
+      return (
+        <Callout tone="error" title="Spiral could not set up the sink">
+          <ul>
+            {steps.map((step, index) => (
+              <li key={index}>
+                <strong>{stepName(step)}</strong>: {failureReason(step)}
+              </li>
+            ))}
+          </ul>
+          <p>Fix this in Spiral, then try again.</p>
+        </Callout>
+      );
+    }
+    // "unrecognized", and any ending added to the API after this app was built.
+    default:
+      return (
+        <p role="status">
+          The request ended in a way this app does not recognize. Check the request in Spiral,
+          then try again.
+        </p>
+      );
+  }
+}
+
+/** The step that failed, by what it sets up. */
+function stepName({ step, signal }: Objects.O11yFailedSetupStep): string {
+  switch (step) {
+    case "project":
+      return "The Project";
+    case "table":
+      return `The ${signal} Table`;
+    case "table_ingest":
+      return `Ingest and maintenance for the ${signal} Table`;
+    case "producer":
+      return "The Collector’s Workload";
+    // A step added to the API after this app was built.
+    default:
+      return `The ${step} step`;
+  }
+}
+
+function failureReason({ signal, failure }: Objects.O11yFailedSetupStep): string {
+  switch (failure) {
+    case "table_schema_conflict":
+      return `the Project already has a Table named ${signal} whose columns differ from the ones o11y writes. Rename or remove that Table, or choose another Project.`;
+    case "table_name_taken":
+      return `something other than a Table already has the name ${signal} in the Project. Rename or remove it, or choose another Project.`;
+    case "table_initialization_expired":
+      return "no Worker initialized the Table in time. The Project needs a Worker to initialize Tables; check that it has a Worker provider.";
+    case "table_initialization_failed":
+      return "the Task that initializes the Table failed. Its logs in Spiral say why.";
+    case "table_layout_invalid":
+      return "Spiral refused the Table’s partitioning or sort order.";
+    // No reason given, or one added to the API after this app was built.
+    default:
+      return "the request in Spiral shows why.";
+  }
+}
 
 /**
  * Proposes the setup request and shows the Collector configuration once it is approved. Without
@@ -285,6 +351,7 @@ function ConnectCollector({
 }) {
   const save = useSave();
   const [message, setMessage] = useState<string>();
+  const [ended, setEnded] = useState<Ending>();
   const [result, setResult] = useState<Producer>();
   const replay = useScopedQuery(
     ["project-sink-setup", storageKey, resumed?.attempt],
@@ -298,7 +365,10 @@ function ConnectCollector({
     !!resumed,
     { retry: false, gcTime: 0, refetchOnWindowFocus: false },
   );
-  const producer = result ?? replay.data?.producer ?? undefined;
+  const replayed = replay.data?.outcome ?? undefined;
+  const producer =
+    result ?? (replayed?.type === "completed" ? (replayed.completed as Producer) : undefined);
+  const ending = ended ?? (replayed?.type === "completed" ? undefined : replayed);
   useEffect(() => {
     if (producer) onReady?.(producer.projectId);
   }, [producer, onReady]);
@@ -315,11 +385,13 @@ function ConnectCollector({
     const attempt = crypto.randomUUID();
     const request = { ...suggestion, projectId: projectId ?? null };
     setMessage(undefined);
+    setEnded(undefined);
     void save.run(
       (signal) => runtime.api.setUpProjectSink(attempt, request, { signal }),
       (setup) => {
-        if (setup.rejected) setMessage(NOT_COMPLETED);
-        else if (setup.producer) setResult(setup.producer);
+        const outcome = setup.outcome ?? undefined;
+        if (outcome?.type === "completed") setResult(outcome.completed as Producer);
+        else if (outcome) setEnded(outcome);
         else if (setup.studioUrl) {
           const draft: Draft = { attempt, requestId: setup.requestId, request };
           if (!saveDraft(storageKey, draft))
@@ -329,7 +401,7 @@ function ConnectCollector({
       },
     );
   };
-  const waiting = replay.isSuccess && !replay.data.rejected;
+  const waiting = replay.isSuccess && !replay.data.outcome;
   return (
     <Card title="Where does your Collector run?">
       <p className="hint">
@@ -342,7 +414,7 @@ function ConnectCollector({
         )}
       </p>
       {replay.isPending && resumed ? <p role="status">Checking approval…</p> : null}
-      {replay.data?.rejected ? <p role="status">{NOT_COMPLETED}</p> : null}
+      {ending ? <SetupEnded ending={ending} /> : null}
       {waiting ? (
         <div className="inline-actions">
           {replay.data.studioUrl ? (
