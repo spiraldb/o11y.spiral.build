@@ -760,7 +760,7 @@ function DataArrival({ sink, runtime }: { sink: Sink; runtime: BrowserRuntime })
           sink={sink}
           started={started}
           check={async (signal) =>
-            (await runtime.api.searchLogs(sink.id, { ...lookback(), limit: 1 }, { signal }))
+            (await runtime.queries.searchLogs(sink.id, { ...lookback(), limit: 1 }, { signal }))
               .rows.length > 0
           }
         />

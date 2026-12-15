@@ -11,9 +11,15 @@ import { BrowserRouter } from "react-router";
 import { AppTheme } from "@spiraldb/appkit";
 import { type AuthState } from "@spiraldb/sdk";
 import { vi } from "vitest";
-import type { Objects } from "@o11y/api";
+import {
+  decodeErrorEnvelope,
+  decodeO11yError,
+  HttpError,
+  type Objects,
+} from "@o11y/api";
 
 import { App } from "./App.tsx";
+import type { SignalQueries } from "./browser-query/index.ts";
 import {
   configuration,
   createRuntime,
@@ -180,6 +186,7 @@ export function fixture(
     }
     return request(input, init);
   });
+  runtime.queries = routeQueries(runtime.auth.sessionFetch, window.location.origin);
   created.push(runtime);
   let state = initial;
   const listeners = new Set<() => void>();
@@ -207,6 +214,38 @@ export function fixture(
       emit({ status: "signed-out" });
     });
   return { runtime, request, emit, signIn, signOut };
+}
+/**
+ * Browser queries answered by `fetcher` at the routes the o11y service once served them on, so
+ * view tests describe responses as plain JSON. Browser-query tests cover the reads themselves.
+ */
+export function routeQueries(fetcher: typeof fetch, origin: string): SignalQueries {
+  const post =
+    (route: string) =>
+    async (sinkId: string, request: unknown, options: { signal?: AbortSignal } = {}) => {
+      const response = await fetcher(`${origin}/api/sinks/${encodeURIComponent(sinkId)}/${route}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(request),
+        signal: options.signal,
+      });
+      const text = await response.text();
+      if (response.ok) return JSON.parse(text);
+      let envelope;
+      try {
+        envelope = decodeErrorEnvelope(JSON.parse(text));
+      } catch {
+        envelope = undefined;
+      }
+      throw envelope
+        ? decodeO11yError(response.status, envelope)
+        : new HttpError(response.status, text);
+    };
+  return {
+    searchLogs: post("logs/search"),
+    summarizeLogs: post("logs/summary"),
+    getLogOtlp: post("logs/otlp"),
+  } as SignalQueries;
 }
 export function show(runtime?: BrowserRuntime) {
   return render(

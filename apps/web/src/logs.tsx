@@ -263,7 +263,7 @@ export function LogsExplorer({
   }, [filters, timeWindow, autoSearch]);
   const results = useScopedQuery(
     ["logs", sink.id, selection],
-    (signal) => runtime.api.searchLogs(sink.id, selection!.request, { signal }),
+    (signal) => runtime.queries.searchLogs(sink.id, selection!.request, { signal }),
     selection !== undefined,
     explicitQueryPolicy,
   );
@@ -546,7 +546,7 @@ export function LogsExplorer({
   const counted = selection && !searchDenied ? summaryRequest(selection.request) : undefined;
   const summary = useScopedQuery(
     ["logs-summary", sink.id, selection?.invocation, counted],
-    (signal) => runtime.api.summarizeLogs(sink.id, counted!, { signal }),
+    (signal) => runtime.queries.summarizeLogs(sink.id, counted!, { signal }),
     counted !== undefined,
     explicitQueryPolicy,
   );
