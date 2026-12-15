@@ -44,8 +44,9 @@ usable by independently authorized SDK clients, other apps and forks.
 
 Spiral holds a sink's state. One approved Action creates its Tables, Automations and producer
 Workload, and the Catalog names them, so the app keeps no configuration store of its own.
-Resource-column mappings live in the log Table's schema: each mapped native column names its
-resource attribute in field metadata, so the collector reads mappings with the schema.
+Resource-column mappings live in the log Table's schema: a native column named
+`resource.<attribute key>` holds that resource attribute, so the collector reads mappings from
+the column names it writes against. Names are the one part of a field Spiral stores verbatim.
 
 The Action carries the Workload's Project and, optionally, a suggested identity and a note
 on where the Collector runs. The person approving it chooses the identity the Workload trusts in
