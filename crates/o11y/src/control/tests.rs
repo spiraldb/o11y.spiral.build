@@ -270,7 +270,13 @@ impl Fixture {
         let actions = Arc::new(FakeActions::default());
         let backend = Arc::new(
             ControlPlane::new(authenticator, db.clone())
-                .with_ingest_setup(actions.clone(), "https://o11y.example".into()),
+                .with_ingest_setup(actions.clone(), "https://o11y.example".into())
+                .with_query_credentials(QueryCredentials::new(
+                    reqwest::Client::new(),
+                    &platform.uri(),
+                    &platform.uri(),
+                    "https://scandal.example.test",
+                )),
         );
         let service = backend.clone();
         let server = tokio::spawn(async move {
@@ -1111,6 +1117,9 @@ mod log_otlp_tests;
 
 #[path = "ingest_setup_tests.rs"]
 mod ingest_setup_tests;
+
+#[path = "project_sinks_tests.rs"]
+mod project_sinks_tests;
 pub(super) use ingest_setup_tests::FakeActions;
 
 #[test]
