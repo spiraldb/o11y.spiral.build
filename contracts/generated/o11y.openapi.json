@@ -3739,6 +3739,45 @@
         "type": "object",
         "x-spiral-kind": "object"
       },
+      "o11y.SinkProjectChoice": {
+        "additionalProperties": false,
+        "description": "A user-scoped Studio Action for a new sink. Only an approved choice with current delegated access returns a Project ID.",
+        "properties": {
+          "projectId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rejected": {
+            "type": "boolean"
+          },
+          "requestId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "studioUrl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "rejected",
+          "requestId"
+        ],
+        "type": "object",
+        "x-spiral-kind": "object"
+      },
       "o11y.SinkReference": {
         "additionalProperties": false,
         "description": "One immutable configuration revision, including processor version, signal schema contract, and destination bindings. Implementations must retain this snapshot while accepted backlog or publication recovery references it, including after sink deletion. A retained configuration does not extend current installation or producer authority.",
@@ -5066,6 +5105,114 @@
         "x-spiral-request-type": null,
         "x-spiral-response-body": "json",
         "x-spiral-response-type": "()"
+      }
+    },
+    "/api/sink-projects/{attempt_id}": {
+      "post": {
+        "description": "Start or resume a createProject Action that also accepts an eligible existing Project. Repeat the same browser attempt to read the outcome.",
+        "operationId": "o11y.choose_sink_project",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "attempt_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/o11y.SinkProjectChoice"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:InvalidArgument"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:Unauthenticated"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:NotFound"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:Conflict"
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:IngestSetupRefused"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:Unavailable"
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:DeadlineExceeded"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-spiral-request-body": "json",
+        "x-spiral-request-type": null,
+        "x-spiral-response-body": "json",
+        "x-spiral-response-type": "SinkProjectChoice"
       }
     },
     "/api/sinks/list": {

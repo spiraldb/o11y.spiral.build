@@ -78,8 +78,9 @@ export function Documentation() {
               select <strong>New sink</strong>.
             </li>
             <li>
-              In <strong>Create a logs sink</strong>, enter a
-              {" "}<strong>Sink name</strong> and choose an approved Project.
+              Enter a <strong>Sink name</strong> and select <strong>Choose Project in Spiral</strong>.
+              Pick an existing Project or create one if your permissions allow it.
+              Approve the choice and return to confirm the destination.
             </li>
             <li>
               Select <strong>Create sink</strong>. The new sink accepts no

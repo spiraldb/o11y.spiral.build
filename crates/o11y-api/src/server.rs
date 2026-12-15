@@ -13,10 +13,15 @@ use spiral_contract_axum::{
     Authorization, ContractPath, EmptyRequest, RequestError, StrictJson, json_response,
 };
 use std::sync::Arc;
+use uuid::Uuid;
 
 /// Mount declared endpoints and forward their declared Authorization header.
 pub fn router<S: O11yApi + ?Sized>(service: Arc<S>) -> Router {
     Router::new()
+        .route(
+            "/api/sink-projects/{attempt_id}",
+            post(handle_choose_sink_project::<S>),
+        )
         .route(
             "/api/sinks/{sink_id}/logs/columns/{column_name}",
             put(handle_configure_log_resource_column::<S>),
@@ -133,6 +138,16 @@ pub fn router<S: O11yApi + ?Sized>(service: Arc<S>) -> Router {
         )
         .route("/api/sinks/{sink_id}", patch(handle_update_sink::<S>))
         .with_state(service)
+}
+
+async fn handle_choose_sink_project<S: O11yApi + ?Sized>(
+    State(service): State<Arc<S>>,
+    Authorization(auth_header): Authorization,
+    ContractPath((attempt_id,)): ContractPath<(Uuid,)>,
+    _: EmptyRequest,
+) -> Result<Response, RequestError> {
+    let result = service.choose_sink_project(auth_header, attempt_id).await;
+    Ok(json_response(result))
 }
 
 async fn handle_configure_log_resource_column<S: O11yApi + ?Sized>(

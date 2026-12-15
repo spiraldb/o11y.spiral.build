@@ -5,6 +5,7 @@ use crate::http::default_http_client;
 use crate::objects::*;
 use reqwest::Url;
 use reqwest_middleware::ClientWithMiddleware;
+use uuid::Uuid;
 
 use crate::service::O11yApi;
 use async_trait::async_trait;
@@ -68,6 +69,35 @@ impl O11yClient {
     pub fn with_http(mut self, http: impl Into<ClientWithMiddleware>) -> Self {
         self.http = http.into();
         self
+    }
+    /// Start or resume a createProject Action that also accepts an eligible existing Project.
+    /// Repeat the same browser attempt to read the outcome.
+    pub async fn choose_sink_project_http(
+        &self,
+        auth_header: AuthHeader,
+        attempt_id: Uuid,
+    ) -> Result<SinkProjectChoice, CallError<O11yError>> {
+        let mut url = self.base.clone();
+        {
+            let mut path = url.path_segments_mut().map_err(|_| {
+                CallError::<O11yError>::protocol("base URL cannot contain path segments")
+            })?;
+            path.pop_if_empty();
+            path.push("api");
+            path.push("sink-projects");
+            let segment = attempt_id.to_string();
+            if matches!(segment.as_str(), "." | "..") {
+                return Err(CallError::<O11yError>::protocol("dot path segment"));
+            }
+            path.push(&segment);
+        }
+        let builder = self.http.post(url).header("accept", "application/json");
+        let builder = builder.header("authorization", auth_header.as_str());
+        let response = self.send(builder, "application/json").await?;
+        let status = response.status().as_u16();
+        let bytes = bounded_body(response, 8 * 1024 * 1024).await?;
+        serde_json::from_slice(&bytes)
+            .map_err(|_| CallError::protocol_response(status, "invalid JSON response"))
     }
     /// Add a resource-string column after current delegated logs Table write authority. Publish the
     /// nullable schema addition before retaining the new app revision. If config persistence fails,
@@ -1245,6 +1275,14 @@ async fn bounded_body(
 
 #[async_trait]
 impl O11yApi for O11yClient {
+    async fn choose_sink_project(
+        &self,
+        auth_header: AuthHeader,
+        attempt_id: Uuid,
+    ) -> Result<SinkProjectChoice, CallError<O11yError>> {
+        let response = Self::choose_sink_project_http(self, auth_header, attempt_id).await?;
+        Ok(response)
+    }
     async fn configure_log_resource_column(
         &self,
         auth_header: AuthHeader,

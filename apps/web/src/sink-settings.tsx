@@ -596,7 +596,7 @@ ${config}`;
       <SetupProgress step="connect" />
       <SettingsSection
         title="How your data reaches main"
-        description="For higher volumes, you can schedule publication every minute and periodic compaction in Studio. Direct writes continue until approval."
+        description="Approve one-minute publication and hourly compaction in Spiral. Until then, writes stay direct."
       >
         <IngestSetup sink={sink} runtime={runtime} editable={editable} />
       </SettingsSection>

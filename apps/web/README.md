@@ -43,7 +43,7 @@ binding. Logout clears the active cookies and attempts issuer revocation. A copi
 refresh token can be redeemed directly at Spiral until the issuer expires or revokes it.
 The seven-day deadline limits the o11y cookies. Rotating
 the sealing key invalidates cookies encrypted under the old key. Session handling creates no
-SQL rows. The public Spiral Project picker uses the same-origin credential adapters.
+SQL rows.
 
 Verify the registered callback, credential sizes, sign-in, renewal and logout on the hosted
 origin when rolling out the paired images. A later rollout can authenticate these requests
@@ -78,7 +78,7 @@ Vite listens on `http://127.0.0.1:5183` and forwards backend requests to `O11Y_A
 (default `http://127.0.0.1:8080`). `VITE_O11Y_ORIGIN` sets the public Collector address.
 The Rust backend handles the OAuth callback and returns the user to the requested workspace.
 The browser sends same-origin session cookies for generated app and platform requests. `SpiralProvider`
-and its public hooks supply auth, profile, installation and authorized Project choices.
+and its public hooks supply auth, profile and installation information.
 Organization membership enumeration is first-party only, so Change Organization
 returns to Spiral's supported consent/sign-in flow rather than inventing a membership
 API. Installation setup links come from the verified API response. Returning from
@@ -95,7 +95,9 @@ committed log/span search and a metrics explorer. The expandable [metric alert p
 explicit draft/saved previews and separately loaded durable evaluation status. Firing condition
 and evaluation health are distinct; notification delivery is not available yet.
 The [metrics UI guide](../../docs/metrics-ui.md) describes the explorer. Create the first sink from the initial form.
-Choose a name and an approved Project. With a single Project the app preselects it.
+Enter a name and select **Choose Project in Spiral**. In Studio, select an eligible
+Project or create one if permitted. Approve the choice, return to the same tab and
+confirm the destination with **Create sink**.
 Under **Collector**, optionally approve scheduled ingest in Studio, allow the Workload,
 copy the configuration or coding agent prompt, then select **Verify data** to check
 for recent records. Enable metrics under **General** and refresh the configuration

@@ -69,8 +69,8 @@ segments once the user approves their fold and maintenance Automations through
 Spiral Actions. In the sink's
 Settings, **Set up ingest** proposes one Action request with a `scheduleTableIngest`
 step for each of the sink's Tables without a recorded fold. The user reviews it in
-Studio and chooses the maintenance interval. Spiral then creates, with the user's own
-credential, a fold every 60 seconds named `table-fold:<tableId>` and a maintenance
+Studio. On approval Spiral uses the user's credential to create a fold every
+60 seconds named `table-fold:<tableId>` and an hourly maintenance
 Automation named `table-maintenance:<tableId>`. Approving a Table again keeps the
 Automations it already has. Studio offers a link back to `/ingest-setup`, which opens
 the sink's Settings; they read the request's outcome and record each reported fold in

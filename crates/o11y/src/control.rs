@@ -1094,6 +1094,15 @@ impl O11yApi for ControlPlane {
             .await
             .map_err(Into::into)
     }
+    async fn choose_sink_project(
+        &self,
+        auth: AuthHeader,
+        attempt_id: Uuid,
+    ) -> ApiResult<o11y_api::objects::SinkProjectChoice> {
+        self.choose_sink_project_inner(auth, attempt_id)
+            .await
+            .map_err(Into::into)
+    }
     async fn propose_sink_ingest(&self, auth: AuthHeader, id: SinkId) -> ApiResult<IngestProposal> {
         self.propose_sink_ingest_inner(auth, id)
             .await

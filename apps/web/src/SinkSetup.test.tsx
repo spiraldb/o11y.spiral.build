@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
-import { createAgent } from "@ui-sdk/react/agent";
 import type { Objects } from "@o11y/api";
 import { afterEach, expect, it, vi } from "vitest";
 
@@ -26,38 +25,54 @@ const traces = {
   binding: { ...sink.logsBinding, path: "spans" },
 };
 
-it("requires an explicit destination when several approved Projects are available", async () => {
-  const agent = createAgent();
-  const f = fixture(signedIn, async (input) => {
-    if (String(input).includes("/projects/list"))
-      return Response.json({
-        projects: [
-          { id: "project_one", organizationId: "org_one", description: "Production" },
-          { id: "project_two", organizationId: "org_one", description: "Testing" },
-        ],
-      });
+const storageKey = JSON.stringify(["o11y-project", "user_one", "org_one", "inst_one"]);
+const requestId = "00000000-0000-4000-8000-000000000085";
+const attempt = "00000000-0000-4000-8000-000000000086";
+
+function returnFromStudio(state = attempt) {
+  sessionStorage.setItem(storageKey, JSON.stringify({ name: "Production", attempt, requestId, sinkId: sink.id }));
+  window.history.replaceState(null, "", `/setup?state=${state}&request_id=${requestId}&projectId=forged`);
+}
+
+it("asks Studio for a Project without fetching Projects or creating a sink", async () => {
+  const f = fixture(signedIn, async input => {
+    if (String(input).includes("/sink-projects/")) return Response.json({ requestId, rejected: true });
     return platformResponse(input);
   });
   show(f.runtime);
   fireEvent.change(await screen.findByLabelText("Sink name"), { target: { value: "Checkout" } });
-  const project = await waitFor(() => {
-    const field = screen.getByRole<HTMLButtonElement>("combobox", { name: "Project" });
-    expect(field.disabled).toBe(false);
-    return field;
-  });
-  const create = screen.getByRole<HTMLButtonElement>("button", { name: "Create sink" });
-  expect(create.disabled).toBe(true);
-  expect(agent.snapshot().map((entry) => entry.label)).toContain("Project");
-  fireEvent.keyDown(project, { key: "ArrowDown" });
-  fireEvent.click(await screen.findByRole("option", { name: /Testing.*project_two/ }));
-  await waitFor(() => expect(create.disabled).toBe(false));
+  fireEvent.click(screen.getByRole("button", {name: "Choose Project in Spiral"}));
+  await screen.findByText(/Project selection was declined/);
+  expect(screen.queryByRole("button", {name: "Create sink"})).toBeNull();
+  expect(f.request.mock.calls.some(([i, init]) => String(i).includes("/projects/list") || init?.method === "PUT")).toBe(false);
+});
+
+it("ignores an unrelated return without reading its Project or restoring a name", async () => {
+  returnFromStudio("unrelated");
+  const f = fixture(signedIn, async input => platformResponse(input));
+  show(f.runtime);
+  await screen.findByText(/doesn’t match/);
+  expect(screen.getByLabelText<HTMLInputElement>("Sink name").value).toBe("");
+  expect(f.request.mock.calls.some(([i]) => String(i).includes("/sink-projects/"))).toBe(false);
+});
+
+it("does not accept another Action receipt for the same tab", async () => {
+  returnFromStudio();
+  const f = fixture(signedIn, async input => String(input).includes("/sink-projects/")
+    ? Response.json({requestId: attempt, projectId: "foreign", rejected: false}) : platformResponse(input));
+  show(f.runtime);
+  await screen.findByText("Could not select Project");
+  expect(screen.queryByText("foreign")).toBeNull();
+  expect(screen.queryByRole("button", {name:"Create sink"})).toBeNull();
 });
 
 it("creates without a producer, then allows a Workload without leaving Collector setup", async () => {
+  returnFromStudio();
   let current: Objects.O11ySink | undefined;
   const writes: unknown[] = [];
   const f = fixture(signedIn, async (input, init) => {
     const path = new URL(String(input)).pathname;
+    if (path === `/api/sink-projects/${attempt}`) return Response.json({requestId, projectId: "project_one", rejected: false});
     if (path === "/api/sinks/list")
       return Response.json({ sinks: current ? [current] : [] });
     if (init?.method === "PUT" || init?.method === "PATCH") {
@@ -72,7 +87,8 @@ it("creates without a producer, then allows a Workload without leaving Collector
   });
   show(f.runtime);
   await screen.findByRole("heading", { name: "Create a logs sink" });
-  fireEvent.change(screen.getByLabelText("Sink name"), { target: { value: "Production" } });
+  await screen.findByText("project_one");
+  expect(screen.getByLabelText<HTMLInputElement>("Sink name").value).toBe("Production");
   const create = screen.getByRole<HTMLButtonElement>("button", { name: "Create sink" });
   await waitFor(() => expect(create.disabled).toBe(false));
   expect(screen.queryByRole("checkbox")).toBeNull();

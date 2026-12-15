@@ -98,6 +98,13 @@ types:
     fields:
       request: IngestRequest
       studioUrl: optional<string>
+  SinkProjectChoice:
+    docs: A user-scoped Studio Action for a new sink. Only an approved choice with current delegated access returns a Project ID.
+    fields:
+      requestId: uuid
+      studioUrl: optional<string>
+      projectId: optional<string>
+      rejected: boolean
   CreateSinkRequest:
     docs: Create a logs sink and stable customer-owned Table in an approved Project. Reuse the addressed sink ID when retrying.
     fields:
@@ -842,6 +849,14 @@ services:
         response: SinkIngest
         paginationExemption: At most one fold per signal Table of the sink.
         errors: [Unauthenticated, NotFound, Unavailable, DeadlineExceeded]
+      choose_sink_project:
+        docs: Start or resume a createProject Action that also accepts an eligible existing Project. Repeat the same browser attempt to read the outcome.
+        method: POST
+        path: /api/sink-projects/{attempt_id}
+        pathParameters:
+          attempt_id: uuid
+        response: SinkProjectChoice
+        errors: [Unauthenticated, NotFound, InvalidArgument, Conflict, IngestSetupRefused, Unavailable, DeadlineExceeded]
       propose_sink_ingest:
         docs: Propose, as a Spiral Action for the user to approve in Studio, the fold and maintenance Automations of every sink Table without a recorded fold, after checking current delegated write access to the sink. A retry returns the same pending request.
         method: POST

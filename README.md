@@ -26,10 +26,15 @@ Authenticated intake also shares configurable process-local input byte-rate budg
 signals/transports; attempted bytes and retryable pressure are separate from billable usage.
 
 The browser signs in through the Rust OAuth callback and uses same-origin HttpOnly cookies.
-It uses the public `@spiraldb/sdk` and `@spiraldb/react` components for installation setup, Project selection, sink management, log/trace exploration and
+It uses the public `@spiraldb/sdk` and `@spiraldb/react` components for installation setup, sink management, log/trace exploration and
 raw metric observations. The raw chart uses the public ScatterPlot; evaluated ranges use
 TimeSeriesView/Plot. Metrics views load only for an enabled metrics sink. App-owned requests use the generated `@o11y/api` client and the same delegated user credential.
-Interactive requests never use the broader background installation credential.
+Interactive data queries use only delegated user authority.
+
+To set up a sink, name it and choose its Project in Studio. The app proposes a
+`createProject` Action with `allowExisting` enabled. After approval, confirm the
+destination in o11y to create the sink. Studio also shows the proposed ingest schedule
+for approval. New Tables publish every minute and compact hourly once scheduled.
 
 Trace-ID lookup includes a [bounded waterfall](docs/trace-ui.md) alongside the stored-order
 span table, with exact timing details, retained duplicate rows and incomplete-parent states.

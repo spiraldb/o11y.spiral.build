@@ -83,6 +83,16 @@ cross-service transaction or a fence.
 
 ## Creation, changes and retries
 
+The wizard calls `chooseSinkProject` (`POST /api/sink-projects/{attempt_id}`) with a
+fresh UUID. The installation proposes one `createProject` Action with `allowExisting`
+enabled. A retry by the same user and installation reuses that request. Studio lets
+the user choose an eligible existing Project or create one when permitted.
+
+On return to `/setup`, the browser matches the request ID and state against its
+tab-local draft and repeats the call to read the result. The server accepts the
+Project ID only from the approved Action receipt and checks access to `main` under
+the delegated user credential. The user confirms the destination before creation.
+
 A client chooses one Sink UUID and calls the generated create operation with a name,
 approved Project and producer allowlist. On `main`, the app joins lowercased words in
 the name with underscores, keeping up to 220 bytes at a UTF-8 boundary. For example,

@@ -81,9 +81,11 @@ describe("browser-authenticated application", () => {
 
   it("uses verified installation setup links and the cookie binding for platform requests", async () => {
     const f = fixture(signedIn, async (input) =>
-      String(input).includes("/projects/list") ? Response.json({ projects: [] }) : platformResponse(input),
+      String(input).includes("/sink-projects/") ? new Response(null, {status: 412}) : platformResponse(input),
     );
     show(f.runtime);
+    fireEvent.change(await screen.findByLabelText("Sink name"), { target: {value:"Production"} });
+    fireEvent.click(screen.getByRole("button", {name: "Choose Project in Spiral"}));
     const setup = await screen.findByRole("link", { name: "Configure access" });
     expect(setup.getAttribute("href")).toBe(installation.configurationUrl);
     const calls = f.request.mock.calls.filter(([input]) =>

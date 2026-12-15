@@ -431,7 +431,7 @@ it.each([
       fireEvent.click(
         within(await openSinkMenu()).getByRole("menuitem", { name: "New sink" }),
       );
-      await screen.findByRole("button", { name: "Create sink" });
+      await screen.findByRole("button", { name: "Choose Project in Spiral" });
       fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
       await openSinkView("Logs");
     }

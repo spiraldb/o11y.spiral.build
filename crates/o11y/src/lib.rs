@@ -116,6 +116,13 @@ impl O11yApi for Application {
     ) -> Result<SinkIngest, CallError<O11yError>> {
         Err(O11yError::Unavailable {}.into())
     }
+    async fn choose_sink_project(
+        &self,
+        _: AuthHeader,
+        _: uuid::Uuid,
+    ) -> Result<o11y_api::objects::SinkProjectChoice, CallError<O11yError>> {
+        Err(O11yError::Unavailable {}.into())
+    }
     async fn propose_sink_ingest(
         &self,
         _: AuthHeader,

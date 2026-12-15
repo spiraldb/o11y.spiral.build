@@ -62,6 +62,69 @@ impl InstallationActions for FakeActions {
 }
 
 #[tokio::test]
+async fn project_choice_resumes_only_the_callers_proposal_and_accepts_either_receipt() {
+    use spiral::resources::actions::{CreateProjectV1Result, PickedProject};
+    let fixture = Fixture::new().await;
+    let id = Uuid::new_v4();
+    let choose = |actor| fixture.client.choose_sink_project(auth(actor), id);
+    let first = choose("delegate-a").await.unwrap();
+    assert!(first.studio_url.is_some());
+    assert_eq!(first.project_id, None);
+    assert_ne!(
+        choose("delegate-b").await.unwrap().request_id,
+        first.request_id
+    );
+    {
+        let calls = fixture.actions.proposed.lock();
+        let call = &calls[0];
+        assert_eq!(
+            call.return_uri.as_deref(),
+            Some("https://o11y.example/setup")
+        );
+        assert_eq!(call.state, Some(id.to_string()));
+        let ProposedStepOperation::CreateProject(input) = &call.steps[0].operation else {
+            panic!("createProject")
+        };
+        assert_eq!(input.allow_existing, Some(true));
+    }
+    for output in [
+        ActionStepOutput::PickedProject(PickedProject {
+            project_id: PROJECT.into(),
+        }),
+        ActionStepOutput::Project(CreateProjectV1Result {
+            project_id: PROJECT.into(),
+            managed_worker_provider_id: "workers".into(),
+        }),
+    ] {
+        fixture
+            .actions
+            .create_outcomes
+            .lock()
+            .push_back(Some(ActionOutcome::Completed(ActionCompleted {
+                outputs: BTreeMap::from([("destination".to_owned(), output)]),
+            })));
+        let choice = choose("delegate-a").await.unwrap();
+        assert_eq!(choice.request_id, first.request_id);
+        assert_eq!(choice.project_id.as_deref(), Some(PROJECT));
+        assert!(choice.studio_url.is_none());
+    }
+    fixture
+        .actions
+        .create_outcomes
+        .lock()
+        .push_back(Some(ActionOutcome::Rejected(Empty {})));
+    assert!(choose("delegate-a").await.unwrap().rejected);
+    fixture
+        .actions
+        .create_outcomes
+        .lock()
+        .push_back(Some(ActionOutcome::Completed(ActionCompleted {
+            outputs: BTreeMap::new(),
+        })));
+    assert!(choose("delegate-a").await.is_err());
+}
+
+#[tokio::test]
 async fn approved_requests_record_folds_for_the_sinks_proposed_tables_only() {
     let fixture = Fixture::new().await;
     let sink = fixture.named[1].clone();
@@ -122,6 +185,7 @@ async fn approved_requests_record_folds_for_the_sinks_proposed_tables_only() {
         let ProposedStepOperation::ScheduleTableIngest(input) = &step.operation else {
             panic!("a table ingest step");
         };
+        assert_eq!(input.suggested_maintenance_interval_seconds, Some(3600));
         assert_eq!(
             (input.project_id.as_str(), input.table_id),
             (PROJECT, table.0)

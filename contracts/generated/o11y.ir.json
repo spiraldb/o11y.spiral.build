@@ -3784,6 +3784,45 @@
       "type": "object",
       "x-spiral-kind": "object"
     },
+    "o11y.SinkProjectChoice": {
+      "additionalProperties": false,
+      "description": "A user-scoped Studio Action for a new sink. Only an approved choice with current delegated access returns a Project ID.",
+      "properties": {
+        "projectId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rejected": {
+          "type": "boolean"
+        },
+        "requestId": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "studioUrl": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "rejected",
+        "requestId"
+      ],
+      "type": "object",
+      "x-spiral-kind": "object"
+    },
     "o11y.SinkReference": {
       "additionalProperties": false,
       "description": "One immutable configuration revision, including processor version, signal schema contract, and destination bindings. Implementations must retain this snapshot while accepted backlog or publication recovery references it, including after sink deletion. A retained configuration does not extend current installation or producer authority.",
@@ -4298,6 +4337,33 @@
   "services": [
     {
       "endpoints": [
+        {
+          "auth": "bearer",
+          "description": "Start or resume a createProject Action that also accepts an eligible existing Project. Repeat the same browser attempt to read the outcome.",
+          "error": "O11YError",
+          "errors": [
+            "O11Y:Unauthenticated",
+            "O11Y:NotFound",
+            "O11Y:InvalidArgument",
+            "O11Y:Conflict",
+            "O11Y:IngestSetupRefused",
+            "O11Y:Unavailable",
+            "O11Y:DeadlineExceeded"
+          ],
+          "method": "POST",
+          "name": "choose_sink_project",
+          "path": "/api/sink-projects/{attempt_id}",
+          "pathParameters": [
+            {
+              "name": "attempt_id",
+              "type": "Uuid"
+            }
+          ],
+          "request": null,
+          "requestBody": "json",
+          "response": "SinkProjectChoice",
+          "responseBody": "json"
+        },
         {
           "auth": "bearer",
           "description": "Add a resource-string column after current delegated logs Table write authority. Publish the nullable schema addition before retaining the new app revision. If config persistence fails, a nullable unconfigured column may remain; an exact retry is safe. No historical backfill or cross-store atomicity is implied.",

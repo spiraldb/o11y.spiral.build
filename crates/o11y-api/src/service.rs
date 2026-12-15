@@ -5,9 +5,17 @@ use crate::objects::*;
 use async_trait::async_trait;
 use spiral_contract::auth::AuthHeader;
 use spiral_contract::call::CallError;
+use uuid::Uuid;
 /// Service implementations authenticate Authorization headers and enforce resource permissions.
 #[async_trait]
 pub trait O11yApi: Send + Sync + 'static {
+    /// Start or resume a createProject Action that also accepts an eligible existing Project.
+    /// Repeat the same browser attempt to read the outcome.
+    async fn choose_sink_project(
+        &self,
+        auth_header: AuthHeader,
+        attempt_id: Uuid,
+    ) -> Result<SinkProjectChoice, CallError<O11yError>>;
     /// Add a resource-string column after current delegated logs Table write authority. Publish the
     /// nullable schema addition before retaining the new app revision. If config persistence fails,
     /// a nullable unconfigured column may remain; an exact retry is safe. No historical backfill or

@@ -1,10 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import type { Objects } from "@o11y/api";
 import { useSpiralQueryScope } from "@spiraldb/react/spiral";
 
 import { errorMessage } from "./errors.ts";
 
-type Sink = Objects.O11ySink;
 
 export function producerIds(text: string): string[] {
   const ids = [...new Set(text.split(/[\s,]+/).filter(Boolean))];
@@ -25,9 +23,9 @@ export function useSave() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   useEffect(() => () => pending.current?.abort(), []);
-  const run = async (
-    operation: (signal: AbortSignal) => Promise<Sink>,
-    success: (sink: Sink) => void,
+  const run = async <T>(
+    operation: (signal: AbortSignal) => Promise<T>,
+    success: (result: T) => void,
   ) => {
     pending.current?.abort();
     const controller = new AbortController();
