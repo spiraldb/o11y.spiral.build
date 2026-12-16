@@ -103,23 +103,38 @@ pub(crate) fn project_resource_columns<'a>(
     values: &[ResourceStringPromotion],
 ) -> Result<RecordBatch, StorageError> {
     validate_log_resource_columns(schema, values)?;
-    if values.is_empty() {
+    let mappings = values
+        .iter()
+        .map(|value| (value.column_name.as_str(), value.attribute_key.as_str()))
+        .collect::<Vec<_>>();
+    project_mapped_columns(logs, batch, schema, &mappings)
+}
+
+/// Add each `(column, attribute key)` mapping's resource strings to `batch`, then align it to
+/// `schema`, which holds every mapped column as nullable UTF-8. The caller validates mappings.
+pub(crate) fn project_mapped_columns<'a>(
+    logs: impl IntoIterator<Item = &'a Logs>,
+    batch: RecordBatch,
+    schema: &SchemaRef,
+    mappings: &[(&str, &str)],
+) -> Result<RecordBatch, StorageError> {
+    if mappings.is_empty() {
         return align_batch(batch, Arc::clone(schema));
     }
     // Borrow once per Resource, then append columnar string buffers in the same resource/scope/
     // record order as project_logs. No owned row objects or protobuf scalar decoding loop.
     let mut groups = Vec::new();
-    let mut column_bytes = vec![0usize; values.len()];
+    let mut column_bytes = vec![0usize; mappings.len()];
     let mut rows = 0usize;
     for request in logs {
-        rows += collect_promotion_groups(request, values, &mut column_bytes, &mut groups)?;
+        rows += collect_promotion_groups(request, mappings, &mut column_bytes, &mut groups)?;
     }
     if rows != batch.num_rows() {
         return Err(StorageError::Invalid);
     }
     let mut columns = batch.columns().to_vec();
     let mut fields = batch.schema().fields().to_vec();
-    for (index, value) in values.iter().enumerate() {
+    for (index, (column_name, _)) in mappings.iter().enumerate() {
         let mut builder = StringBuilder::with_capacity(batch.num_rows(), column_bytes[index]);
         for group in &groups {
             for _ in 0..group.rows {
@@ -129,7 +144,7 @@ pub(crate) fn project_resource_columns<'a>(
         let column: ArrayRef = Arc::new(builder.finish());
         fields.push(Arc::new(
             schema
-                .field_with_name(&value.column_name)
+                .field_with_name(column_name)
                 .map_err(|_| StorageError::Unavailable)?
                 .clone(),
         ));
@@ -149,7 +164,7 @@ struct PromotionGroup<'a> {
 
 fn collect_promotion_groups<'a>(
     logs: &'a Logs,
-    values: &[ResourceStringPromotion],
+    values: &[(&str, &str)],
     column_bytes: &mut [usize],
     groups: &mut Vec<PromotionGroup<'a>>,
 ) -> Result<usize, StorageError> {
@@ -165,8 +180,8 @@ fn collect_promotion_groups<'a>(
         }
         rows += count;
         let mut strings = Vec::with_capacity(values.len());
-        for (index, value) in values.iter().enumerate() {
-            let string = selected(group.resource.as_ref(), &value.attribute_key)?;
+        for (index, (_, attribute_key)) in values.iter().enumerate() {
+            let string = selected(group.resource.as_ref(), attribute_key)?;
             let copied = string.map_or(0, str::len) * count;
             // Eight bytes for the offset and one for validity conservatively cover each row.
             bytes += copied + 9 * count;

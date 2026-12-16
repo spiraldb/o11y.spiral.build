@@ -23,6 +23,7 @@ use o11y_telemetry::{
 use prost::Message;
 
 use crate::projection::{signal_timestamps, timestamp_type};
+use crate::provenance::Provenance;
 use crate::{StorageError, TIMESTAMP_COLUMN};
 const MAX_BYTES: usize = 16 * 1024 * 1024;
 const MAX_POINTS: usize = 10_000;
@@ -336,12 +337,18 @@ pub fn project_metrics(
     snapshot: &SinkSnapshot,
     ingested_at_unix_nanos: u64,
 ) -> Result<RecordBatch, StorageError> {
-    snapshot.validate().map_err(|_| StorageError::Invalid)?;
-    let destination = snapshot
-        .destinations
-        .iter()
-        .find(|v| v.signal == Signal::Metrics)
-        .ok_or(StorageError::Invalid)?;
+    project_metrics_with(
+        metrics,
+        &Provenance::of(snapshot, &Signal::Metrics)?,
+        ingested_at_unix_nanos,
+    )
+}
+
+pub(crate) fn project_metrics_with(
+    metrics: &Metrics,
+    provenance: &Provenance,
+    ingested_at_unix_nanos: u64,
+) -> Result<RecordBatch, StorageError> {
     if metrics.raw().len() > MAX_BYTES {
         return Err(StorageError::Invalid);
     }
@@ -493,6 +500,7 @@ pub fn project_metrics(
         .iter()
         .map(|r| r.context.scope.map(Message::encode_to_vec))
         .collect::<Vec<_>>();
+    let [sink_id, sink_revision, schema_revision, processor_revision] = provenance.columns(count);
     let columns: Vec<ArrayRef> = vec![
         Arc::new(StringArray::from_iter(
             rows.iter().map(|r| service_name(r.context)),
@@ -555,28 +563,10 @@ pub fn project_metrics(
         Arc::new(StringArray::from_iter_values(
             rows.iter().map(|r| r.context.scope_schema_url),
         )),
-        Arc::new(StringArray::from(vec![
-            snapshot.reference.id.to_string();
-            count
-        ])),
-        Arc::new(UInt64Array::from(vec![
-            snapshot.reference.revision.0.0;
-            count
-        ])),
-        Arc::new(StringArray::from(vec![
-            destination
-                .processing
-                .schema
-                .to_string();
-            count
-        ])),
-        Arc::new(StringArray::from(vec![
-            destination
-                .processing
-                .processor
-                .to_string();
-            count
-        ])),
+        sink_id,
+        sink_revision,
+        schema_revision,
+        processor_revision,
         Arc::new(ListArray::from_iter_primitive::<UInt64Type, _, _>(
             rows.iter().map(|r| {
                 r.point

@@ -31,9 +31,10 @@ use o11y_api::objects::{
 };
 use o11y_auth::{DelegatedAuthError, DelegatedAuthenticator, DelegatedContext};
 use o11y_model::{
-    ContractVersion, CurrentSink, DomainError, LOGS_PROCESSOR_V1, ProcessingRevision,
-    ProjectCommitId, Signal, SignalDestination, SinkLifecycle, SinkReference, SinkRevision,
-    SinkSnapshot, TableId, VersionId, WorkloadId,
+    ContractVersion, CurrentSink, DomainError, LOGS_PROCESSOR_V1, LOGS_SCHEMA_V1,
+    METRICS_PROCESSOR_V1, METRICS_SCHEMA_V1, ProcessingRevision, ProjectCommitId, Signal,
+    SignalDestination, SinkLifecycle, SinkReference, SinkRevision, SinkSnapshot,
+    TRACES_PROCESSOR_V1, TRACES_SCHEMA_V1, TableId, VersionId, WorkloadId,
 };
 use o11y_query::QueryHost;
 use o11y_state::{LogsBinding, NamedSink, PostgresSinkDatabase};
@@ -60,14 +61,6 @@ type ApiResult<T> = Result<T, CallError<O11yError>>;
 type ControlResult<T> = Result<T, O11yError>;
 const MAX_SEARCH_BYTES: usize = 4 * 1024 * 1024;
 const MAX_LOG_OTLP_BYTES: usize = 4 * 1024 * 1024;
-// App-owned identities for the fixed storage::logs_schema and initial OTLP projection.
-// Change deliberately when those definitions change, not on each sink or retry.
-const LOGS_SCHEMA_V1: Uuid = Uuid::from_u128(0x914b1e43_7696_4dbb_9b65_6137b10f753c);
-const TRACES_SCHEMA_V1: Uuid = Uuid::from_u128(0x5033820e_b9a8_41f6_a061_4ee5183b1782);
-const TRACES_PROCESSOR_V1: Uuid = Uuid::from_u128(0x72b875f0_0d89_4340_8f86_8675d8ebc39b);
-const METRICS_SCHEMA_V1: Uuid = Uuid::from_u128(0xad721eff_bf34_4ae2_9c0b_1d073219a0e9);
-const METRICS_PROCESSOR_V1: Uuid = Uuid::from_u128(0x9f20d645_588c_4fd7_81f9_d63a7cba2795);
-
 /// One configured backend. Database lookup is never authorization: every resource request
 /// builds a fresh delegated context and uses its SAME SDK connection for platform reads/writes.
 pub struct ControlPlane {

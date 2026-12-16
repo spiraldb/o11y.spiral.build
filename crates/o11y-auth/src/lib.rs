@@ -5,12 +5,14 @@
 
 mod delegated;
 mod installation;
+mod workload_tokens;
 
 pub use delegated::{
     ConfigurationWritePermit, DelegatedAuthError, DelegatedAuthenticator, DelegatedContext,
     InstallationSetup,
 };
 pub use installation::SpiralInstallationAdmission;
+pub use workload_tokens::WorkloadTokens;
 
 use std::time::{SystemTime, UNIX_EPOCH};
 

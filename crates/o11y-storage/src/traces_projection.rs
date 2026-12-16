@@ -12,6 +12,7 @@ use o11y_telemetry::{
 use prost::Message;
 
 use crate::projection::{signal_timestamps, timestamp_type};
+use crate::provenance::Provenance;
 use crate::{StorageError, TIMESTAMP_COLUMN};
 
 const MAX_REQUEST_BYTES: usize = 16 * 1024 * 1024;
@@ -57,12 +58,18 @@ pub fn project_traces(
     snapshot: &SinkSnapshot,
     ingested_at_unix_nanos: u64,
 ) -> Result<RecordBatch, StorageError> {
-    snapshot.validate().map_err(|_| StorageError::Invalid)?;
-    let destination = snapshot
-        .destinations
-        .iter()
-        .find(|v| v.signal == Signal::Traces)
-        .ok_or(StorageError::Invalid)?;
+    project_traces_with(
+        traces,
+        &Provenance::of(snapshot, &Signal::Traces)?,
+        ingested_at_unix_nanos,
+    )
+}
+
+pub(crate) fn project_traces_with(
+    traces: &Traces,
+    provenance: &Provenance,
+    ingested_at_unix_nanos: u64,
+) -> Result<RecordBatch, StorageError> {
     if traces.raw().len() > MAX_REQUEST_BYTES {
         return Err(StorageError::Invalid);
     }
@@ -97,6 +104,7 @@ pub fn project_traces(
         .iter()
         .map(|(context, _)| context.scope.map(Message::encode_to_vec))
         .collect::<Vec<_>>();
+    let [sink_id, sink_revision, schema_revision, processor_revision] = provenance.columns(count);
     let columns: Vec<ArrayRef> = vec![
         Arc::new(BinaryArray::from_iter_values(
             spans.iter().map(|(_, span)| span.trace_id.as_slice()),
@@ -151,28 +159,10 @@ pub fn project_traces(
         Arc::new(BinaryArray::from_iter(
             scope_bytes.iter().map(Option::as_deref),
         )),
-        Arc::new(StringArray::from(vec![
-            snapshot.reference.id.to_string();
-            count
-        ])),
-        Arc::new(UInt64Array::from(vec![
-            snapshot.reference.revision.0.0;
-            count
-        ])),
-        Arc::new(StringArray::from(vec![
-            destination
-                .processing
-                .schema
-                .to_string();
-            count
-        ])),
-        Arc::new(StringArray::from(vec![
-            destination
-                .processing
-                .processor
-                .to_string();
-            count
-        ])),
+        sink_id,
+        sink_revision,
+        schema_revision,
+        processor_revision,
         signal_timestamps(spans.iter().map(|(_, span)| span.start_time_unix_nano)),
     ];
     RecordBatch::try_new(traces_schema(), columns).map_err(|_| StorageError::Invalid)

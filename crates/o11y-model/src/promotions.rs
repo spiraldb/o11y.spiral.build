@@ -56,18 +56,27 @@ pub fn validate_resource_string_promotions(
 /// strings, each prefixed by its unsigned 64-bit big-endian byte length. No credentials enter it.
 pub fn logs_processor_revision(values: &[ResourceStringPromotion]) -> Result<Uuid, DomainError> {
     validate_resource_string_promotions(values)?;
-    if values.is_empty() {
-        return Ok(LOGS_PROCESSOR_V1);
+    Ok(mapped_logs_processor_revision(values.iter().map(|value| {
+        (value.column_name.as_str(), value.attribute_key.as_str())
+    })))
+}
+
+/// The logs processor revision for resource columns mapped as `(column, attribute key)`, the
+/// same content hash [`logs_processor_revision`] gives promotions. A Project sink's
+/// `resource.<key>` columns are named by the Table schema rather than validated promotions.
+pub fn mapped_logs_processor_revision<'a>(
+    mappings: impl IntoIterator<Item = (&'a str, &'a str)>,
+) -> Uuid {
+    let mut sorted = mappings.into_iter().collect::<Vec<_>>();
+    if sorted.is_empty() {
+        return LOGS_PROCESSOR_V1;
     }
-    let mut sorted = values.iter().collect::<Vec<_>>();
-    sorted.sort_by(|a, b| {
-        (&a.column_name, &a.attribute_key).cmp(&(&b.column_name, &b.attribute_key))
-    });
+    sorted.sort_unstable();
     let mut hash = Sha256::new();
     hash.update(b"o11y.logs.resource-string-promotions.v1\0");
     hash.update((sorted.len() as u64).to_be_bytes());
-    for value in sorted {
-        for part in [&value.column_name, &value.attribute_key] {
+    for (column, attribute_key) in sorted {
+        for part in [column, attribute_key] {
             hash.update((part.len() as u64).to_be_bytes());
             hash.update(part.as_bytes());
         }
@@ -77,7 +86,7 @@ pub fn logs_processor_revision(values: &[ResourceStringPromotion]) -> Result<Uui
     bytes.copy_from_slice(&digest[..16]);
     bytes[6] = (bytes[6] & 0x0f) | 0x80;
     bytes[8] = (bytes[8] & 0x3f) | 0x80;
-    Ok(Uuid::from_bytes(bytes))
+    Uuid::from_bytes(bytes)
 }
 
 #[cfg(test)]
