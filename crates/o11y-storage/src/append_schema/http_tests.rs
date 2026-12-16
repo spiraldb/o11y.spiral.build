@@ -853,3 +853,23 @@ async fn a_project_sink_writer_ingests_into_the_signal_table_named_on_main() {
         }));
     }
 }
+
+#[tokio::test]
+async fn a_project_sink_table_unlike_what_o11y_writes_is_refused_before_writing() {
+    let mut fields = logs_schema().fields().to_vec();
+    fields.push(Arc::new(Field::new("resource.", DataType::Utf8, true)));
+    let fixture = Fixture::at("logs", Signal::Logs, Arc::new(Schema::new(fields)), 200).await;
+    let writer = crate::ProjectSinkWriter::new(fixture.client.project(PROJECT).unwrap());
+    let logs = Logs::decode(include_bytes!("../../../../fixtures/otel/logs.pb").to_vec()).unwrap();
+    assert_eq!(
+        writer.write(crate::SinkTelemetry::Logs(&logs)).await,
+        Err(StorageError::Mismatched)
+    );
+    let requests = fixture.server.received_requests().await.unwrap();
+    assert!(
+        !requests
+            .iter()
+            .any(|r| r.url.path().starts_with("/writes/")
+                || r.url.path().ends_with("/ingest-writers"))
+    );
+}

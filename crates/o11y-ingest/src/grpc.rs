@@ -339,6 +339,9 @@ fn publication(error: PublishError) -> Status {
         PublishError::Invalid => Status::invalid_argument("invalid telemetry"),
         PublishError::Unauthorized => Status::unauthenticated("invalid producer credential"),
         PublishError::NotFound => Status::not_found("resource not found or not authorized"),
+        PublishError::Mismatched => {
+            Status::failed_precondition("the sink's Table does not match what o11y writes")
+        }
         PublishError::Unavailable | PublishError::Ambiguous => {
             Status::unavailable("publication unavailable; outcome may be unknown")
         }

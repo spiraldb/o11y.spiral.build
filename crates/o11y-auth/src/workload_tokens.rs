@@ -142,21 +142,20 @@ struct OAuthError {
 /// Only the OAuth error code is logged, never the response or the token.
 fn exchange_error(error: CredentialError) -> AdmissionError {
     let CredentialError::Rejected { status, body, .. } = &error else {
+        tracing::warn!("workload token exchange could not reach the token endpoint");
         return AdmissionError::Unavailable;
     };
     let code = serde_json::from_str::<OAuthError>(body)
         .map(|refusal| refusal.error)
         .unwrap_or_default();
-    if status.is_client_error()
-        && matches!(
-            code.as_str(),
-            "invalid_grant" | "invalid_client" | "unauthorized_client"
-        )
-    {
-        return AdmissionError::Unauthorized;
-    }
     tracing::warn!(status = status.as_u16(), error = %code, "workload token exchange failed");
-    AdmissionError::Unavailable
+    // Spiral refused this token for this Workload: resending it cannot succeed. Throttling and
+    // server failures may pass.
+    if status.is_client_error() && status.as_u16() != 429 {
+        AdmissionError::Unauthorized
+    } else {
+        AdmissionError::Unavailable
+    }
 }
 
 #[cfg(test)]
@@ -222,6 +221,27 @@ mod tests {
                 .unwrap();
             assert_eq!(token.expose_secret(), issued);
         }
+    }
+
+    #[tokio::test]
+    async fn any_oauth_refusal_is_unauthorized_so_the_sender_stops() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/oauth/token"))
+            .respond_with(
+                ResponseTemplate::new(400).set_body_json(json!({"error": "invalid_target"})),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        assert_eq!(
+            tokens(&server)
+                .await
+                .token("wl_collector", "platform-token")
+                .await
+                .unwrap_err(),
+            AdmissionError::Unauthorized
+        );
     }
 
     #[tokio::test]

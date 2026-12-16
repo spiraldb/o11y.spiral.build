@@ -87,6 +87,10 @@ pub enum StorageError {
     Unavailable,
     #[error("publication outcome unknown; retry may duplicate telemetry")]
     Ambiguous,
+    /// The destination Table's layout, schema or resource columns differ from what o11y writes.
+    /// Retrying cannot help until the Table is fixed.
+    #[error("the sink's Table does not match what o11y writes")]
+    Mismatched,
 }
 
 /// The initial schema and physical layout shared by sink creation and fold qualification.

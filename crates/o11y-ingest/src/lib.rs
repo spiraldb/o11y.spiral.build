@@ -48,6 +48,10 @@ pub enum PublishError {
     Unavailable,
     #[error("publication outcome is unknown")]
     Ambiguous,
+    /// The destination Table's layout, schema or resource columns differ from what o11y
+    /// writes, so resending cannot succeed until the Table is fixed.
+    #[error("the sink's Table does not match what o11y writes")]
+    Mismatched,
 }
 
 /// A host supplies the durable acceptance boundary for the checked sink. Success means
@@ -876,6 +880,10 @@ fn publication_failure(error: PublishError) -> Response {
         PublishError::Invalid => failure(StatusCode::BAD_REQUEST, "invalid telemetry"),
         PublishError::Unauthorized => admission_failure(AdmissionError::Unauthorized),
         PublishError::NotFound => admission_failure(AdmissionError::NotFound),
+        PublishError::Mismatched => failure(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "the sink's Table does not match what o11y writes",
+        ),
         PublishError::Unavailable | PublishError::Ambiguous => failure(
             StatusCode::SERVICE_UNAVAILABLE,
             "publication unavailable; outcome may be unknown",
@@ -925,6 +933,7 @@ fn failure(status: StatusCode, message: &str) -> Response {
                 StatusCode::BAD_REQUEST => Code::InvalidArgument,
                 StatusCode::UNAUTHORIZED => Code::Unauthenticated,
                 StatusCode::NOT_FOUND => Code::NotFound,
+                StatusCode::UNPROCESSABLE_ENTITY => Code::FailedPrecondition,
                 StatusCode::METHOD_NOT_ALLOWED | StatusCode::UNSUPPORTED_MEDIA_TYPE => {
                     Code::Unimplemented
                 }

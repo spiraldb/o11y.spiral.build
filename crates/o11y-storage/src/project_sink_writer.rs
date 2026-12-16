@@ -81,9 +81,9 @@ impl ProjectSinkWriter {
     }
 
     /// Project `telemetry` into its signal Table's schema and store it as one ingest segment.
-    /// A Table whose columns cannot take the rows, such as misconfigured resource columns, is
-    /// [`StorageError::Unavailable`]: its owner can fix it, so the sender should retry. A failed
-    /// segment write may have been stored; retrying it may duplicate rows.
+    /// A Table whose layout, schema or resource columns differ from what o11y writes is
+    /// [`StorageError::Mismatched`], which retrying cannot fix. A failed segment write may have
+    /// been stored; retrying it may duplicate rows.
     pub async fn write(&self, telemetry: SinkTelemetry<'_>) -> Result<(), StorageError> {
         let held = self.held(&telemetry).await?;
         let ingested_at = u64::try_from(
@@ -165,10 +165,10 @@ impl ProjectSinkWriter {
         .instrument(tracing::info_span!(target: "o11y::self_trace", "o11y.logs.metadata"))
         .await?;
         if !SignalLayout::new(signal)?.accepts(&schema) {
-            return Err(StorageError::Unavailable);
+            return Err(StorageError::Mismatched);
         }
         let mappings = match signal {
-            Signal::Logs => resource_columns(&schema).map_err(|_| StorageError::Unavailable)?,
+            Signal::Logs => resource_columns(&schema).map_err(|_| StorageError::Mismatched)?,
             _ => Vec::new(),
         };
         Ok(HeldSinkTable {

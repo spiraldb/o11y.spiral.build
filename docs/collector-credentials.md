@@ -81,7 +81,7 @@ A top-level, nullable UTF-8 `logs` column named `resource.<attribute key>`, such
 `resource.deployment.environment`, holds that resource attribute's string value, or null when
 the attribute is absent or not a string. The name is the whole mapping. A key that is empty,
 longer than 1024 bytes or contains a control character makes the column misconfigured, and the
-intake then writes no logs to the Table. The intake reads the mappings from the Table's
+intake then refuses logs for the Table with 422. The intake reads the mappings from the Table's
 columns at most a minute old, so adding one needs no restart.
 
 ### Endpoint
@@ -116,10 +116,11 @@ batches below the limit.
 |---|---|---|
 | 200 | Written and committed | |
 | 400, gRPC `InvalidArgument` | The telemetry or the identifiers in the URL cannot be used | Drops it |
-| 401, gRPC `Unauthenticated` | No token, or Spiral refused to exchange the platform token (`invalid_grant`, `invalid_client`) | Drops it |
+| 401, gRPC `Unauthenticated` | No token, or Spiral refused to exchange the platform token (any 4xx but 429) | Drops it |
+| 422, gRPC `FailedPrecondition` | The sink's Table does not match what o11y writes: another layout or schema, or misconfigured resource columns | Drops it; fix the Table |
 | 404, gRPC `NotFound` | The Project or a Table does not exist, or the credential may not write it | Drops it |
 | 413, 415 | Over 1 MiB, or not uncompressed protobuf | Drops it |
-| 429, 503, gRPC `Unavailable` | Not written: overloaded, the token endpoint failed, or a transient Spiral failure | Retries |
+| 429, 503, gRPC `Unavailable` | Not written: overloaded, the token endpoint failed or throttled, or a transient Spiral failure | Retries |
 
 ### Platform identity
 

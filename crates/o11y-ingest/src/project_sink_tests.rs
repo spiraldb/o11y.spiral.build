@@ -122,7 +122,7 @@ async fn project_routes_write_with_the_presented_credential_for_the_named_projec
 }
 
 #[tokio::test]
-async fn refused_credentials_are_unauthorized_and_unknown_signals_not_found() {
+async fn refused_credentials_mismatched_tables_and_unknown_signals_are_not_retried() {
     let refused = project_fixture(Sinks {
         error: Some(PublishError::Unauthorized),
         ..Sinks::default()
@@ -150,6 +150,19 @@ async fn refused_credentials_are_unauthorized_and_unknown_signals_not_found() {
         StatusCode::SERVICE_UNAVAILABLE,
     )
     .await;
+    let mismatched = project_fixture(Sinks {
+        error: Some(PublishError::Mismatched),
+        ..Sinks::default()
+    })
+    .await;
+    let refusal = status(
+        mismatched
+            .send(project_request("/projects/proj_a/v1/logs", payload()))
+            .await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+    )
+    .await;
+    assert_eq!(refusal.code, Code::FailedPrecondition as i32);
     let sinks = Sinks::default();
     let fixture = project_fixture(sinks.clone()).await;
     status(

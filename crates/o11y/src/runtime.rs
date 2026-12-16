@@ -662,6 +662,7 @@ fn publish_error(error: StorageError) -> PublishError {
         StorageError::NotFound => PublishError::NotFound,
         StorageError::Unavailable => PublishError::Unavailable,
         StorageError::Ambiguous => PublishError::Ambiguous,
+        StorageError::Mismatched => PublishError::Mismatched,
     }
 }
 
