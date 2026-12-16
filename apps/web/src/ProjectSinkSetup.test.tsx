@@ -18,7 +18,7 @@ afterEach(() => {
   resetRuntimeFixtures();
 });
 
-const environment = { VITE_O11Y_COLLECTOR_URL: "https://collector.example" };
+const environment = { VITE_O11Y_ORIGIN: "https://o11y.example" };
 const storageKey = draftKey("user_one", "org_one", "inst_one");
 const setupRequest = "00000000-0000-4000-8000-0000000000a2";
 const attempt = "00000000-0000-4000-8000-0000000000a3";
@@ -135,7 +135,7 @@ it("replays the tab's own request after approval and shows a keyless configurati
   const config = document.querySelector(".collector-config")!.textContent!;
   expect(config).toContain("bearertokenauth");
   expect(config).toContain(
-    '"https://collector.example/projects/observability-12/workloads/work_collector"',
+    '"https://o11y.example/projects/observability-12/workloads/work_collector"',
   );
   expect(config).not.toMatch(/\.pem|client_secret|key_id/i);
   fireEvent.click(screen.getByRole("radio", { name: "Pod spec" }));

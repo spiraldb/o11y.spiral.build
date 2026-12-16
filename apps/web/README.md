@@ -60,11 +60,10 @@ Configure public build-time settings before running Vite or building the static 
 | `VITE_SPIRAL_AUTH_URL`     | Authorization server base URL; defaults to `https://auth.spiraldb.com`.                              |
 | `VITE_O11Y_ORIGIN`         | HTTPS ingest origin; defaults to the page origin. Set for an HTTP UI to backend `O11Y_PUBLIC_ORIGIN`. |
 | `VITE_O11Y_APP_AUDIENCE`   | Collector token audience; defaults to `https://api.spiraldb.dev/apps/<VITE_SPIRAL_CLIENT_ID>`. Match the backend's `O11Y_APP_AUDIENCE`. |
-| `VITE_O11Y_COLLECTOR_URL`  | Hosted o11y collector origin. When set, new sinks are Projects that a stock Collector writes keylessly through it ([sinks on the hosted collector](../../docs/collector-credentials.md)); unset keeps the app's own intake. |
 
 Use the same Application ID in `VITE_SPIRAL_CLIENT_ID` and `O11Y_APP_CLIENT_ID`. Its approved
 scopes must cover `openid profile email projects:read catalog:read catalog:write tables:read tables:write`.
-Proxy `/oauth/callback`, `/oauth/cookie/`, `/api/` and `/sinks/` to the backend. To test browser sign-in locally,
+Proxy `/oauth/callback`, `/oauth/cookie/`, `/api/`, `/sinks/` and `/projects/` to the backend. To test browser sign-in locally,
 serve the Vite app through an HTTPS origin matching the callback registered with Spiral.
 
 ```sh
@@ -107,7 +106,7 @@ after adding a signal. For additional sinks, open the sink menu and select **New
 The workspace uses browser routes under `/explore/{sink_id}/` for `logs`, `traces`,
 `metrics`, and `manage`. These links restore the sink and view on refresh and work
 with browser history. `/setup` opens the sink creation form. Serve these routes through
-the same static fallback as `/docs`. The `/sinks/` prefix belongs to Collector traffic.
+the same static fallback as `/docs`. The `/sinks/` and `/projects/` prefixes belong to Collector traffic.
 
 The generated **Collector setup** configuration targets OpenTelemetry Collector Contrib
 `v0.165.0`. Stock `oauth2client/spiral` signs a JWT bearer grant with a registered Workload RSA

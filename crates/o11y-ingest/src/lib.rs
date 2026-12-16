@@ -543,8 +543,8 @@ where
     let Ok(id) = Uuid::parse_str(&path) else {
         return failure(StatusCode::BAD_REQUEST, "invalid sink identifier");
     };
-    if let Err(response) = check_media(request.headers()) {
-        return response;
+    if let Err(refusal) = check_media(request.headers()) {
+        return refusal.response();
     }
     let Some(token) = bearer(request.headers()).map(str::to_owned) else {
         return admission_failure(AdmissionError::Unauthorized);
@@ -581,7 +581,7 @@ where
     };
     let telemetry = match receive(state, &key, request, &signal).await {
         Ok(telemetry) => telemetry,
-        Err(response) => return response,
+        Err(refusal) => return refusal.response(),
     };
     let result = match telemetry {
         Telemetry::Logs(logs) => state.publisher.publish(sink, logs).await,
@@ -681,8 +681,8 @@ where
     let Some(sinks) = state.project_sinks.as_ref() else {
         return admission_failure(AdmissionError::NotFound);
     };
-    if let Err(response) = check_media(request.headers()) {
-        return response;
+    if let Err(refusal) = check_media(request.headers()) {
+        return refusal.response();
     }
     let Some(token) = bearer(request.headers()).map(str::to_owned) else {
         return admission_failure(AdmissionError::Unauthorized);
@@ -706,7 +706,7 @@ where
     };
     let telemetry = match receive(state, &key, request, &signal).await {
         Ok(telemetry) => telemetry,
-        Err(response) => return response,
+        Err(refusal) => return refusal.response(),
     };
     exported(&signal, writer.write(telemetry).await)
 }
@@ -760,21 +760,52 @@ fn project_admission<R, I, P, T, M>(
     Some((key, permit))
 }
 
+/// Why a request body was refused before publication.
+enum BodyRefusal {
+    UnsupportedMedia,
+    Compressed,
+    TooLarge,
+    Unreceived,
+    Overloaded,
+    Invalid,
+    UnknownSignal,
+}
+
+impl BodyRefusal {
+    fn response(self) -> Response {
+        match self {
+            Self::UnsupportedMedia => failure(
+                StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                "only application/x-protobuf is supported",
+            ),
+            Self::Compressed => failure(
+                StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                "compressed requests are not supported",
+            ),
+            Self::TooLarge => failure(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "request body exceeds intake limit",
+            ),
+            Self::Unreceived => failure(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "request body could not be received",
+            ),
+            Self::Overloaded => overloaded(),
+            Self::Invalid => failure(StatusCode::BAD_REQUEST, "invalid OTLP protobuf"),
+            Self::UnknownSignal => admission_failure(AdmissionError::NotFound),
+        }
+    }
+}
+
 /// Refuse a body this intake does not decode: only uncompressed OTLP protobuf.
-fn check_media(headers: &HeaderMap) -> Result<(), Response> {
+fn check_media(headers: &HeaderMap) -> Result<(), BodyRefusal> {
     if !single_header(headers, header::CONTENT_TYPE, "application/x-protobuf") {
-        return Err(failure(
-            StatusCode::UNSUPPORTED_MEDIA_TYPE,
-            "only application/x-protobuf is supported",
-        ));
+        return Err(BodyRefusal::UnsupportedMedia);
     }
     if headers.contains_key(header::CONTENT_ENCODING)
         && !single_header(headers, header::CONTENT_ENCODING, "identity")
     {
-        return Err(failure(
-            StatusCode::UNSUPPORTED_MEDIA_TYPE,
-            "compressed requests are not supported",
-        ));
+        return Err(BodyRefusal::Compressed);
     }
     Ok(())
 }
@@ -785,7 +816,7 @@ async fn receive<R, I, P, T, M>(
     key: &AdmissionKey,
     request: Request,
     signal: &Signal,
-) -> Result<Telemetry, Response> {
+) -> Result<Telemetry, BodyRefusal> {
     let body = match to_bytes(request.into_body(), state.limits.max_body_bytes).await {
         Ok(body) => body,
         Err(error)
@@ -793,32 +824,23 @@ async fn receive<R, I, P, T, M>(
                 .source()
                 .is_some_and(|source| source.is::<LengthLimitError>()) =>
         {
-            return Err(failure(
-                StatusCode::PAYLOAD_TOO_LARGE,
-                "request body exceeds intake limit",
-            ));
+            return Err(BodyRefusal::TooLarge);
         }
-        Err(_) => {
-            return Err(failure(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "request body could not be received",
-            ));
-        }
+        Err(_) => return Err(BodyRefusal::Unreceived),
     };
-    let Ok(bytes) = u64::try_from(body.len()) else {
-        return Err(overloaded());
-    };
-    if state.byte_rate.try_charge(key, bytes).is_err() {
-        return Err(overloaded());
-    }
+    let bytes = u64::try_from(body.len()).map_err(|_| BodyRefusal::Overloaded)?;
+    state
+        .byte_rate
+        .try_charge(key, bytes)
+        .map_err(|_| BodyRefusal::Overloaded)?;
     // Keep the decoded official message and its original HTTP bytes together.
     let payload = match signal {
         Signal::Logs => Logs::decode(body.to_vec()).map(Telemetry::Logs),
         Signal::Traces => Traces::decode(body.to_vec()).map(Telemetry::Traces),
         Signal::Metrics => Metrics::decode(body.to_vec()).map(Telemetry::Metrics),
-        _ => return Err(admission_failure(AdmissionError::NotFound)),
+        _ => return Err(BodyRefusal::UnknownSignal),
     };
-    payload.map_err(|_| failure(StatusCode::BAD_REQUEST, "invalid OTLP protobuf"))
+    payload.map_err(|_| BodyRefusal::Invalid)
 }
 
 /// The response to a publication of `signal`: its empty export response once accepted.

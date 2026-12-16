@@ -5,6 +5,7 @@ import {
   GOOGLE_ISSUER,
   TOKEN_FILE,
   collectorSetup,
+  privateKeyConfig,
   suggestion,
   trustRequirements,
   trustedPlatform,
@@ -14,10 +15,10 @@ const AUTH = "https://auth.spiraldb.com";
 const base = {
   workloadId: "work_collector",
   projectId: "observability-12",
-  collectorUrl: "https://collector.example",
+  o11yOrigin: "https://o11y.example",
   authUrl: AUTH,
 };
-const endpoint = '"https://collector.example/projects/observability-12/workloads/work_collector"';
+const endpoint = '"https://o11y.example/projects/observability-12/workloads/work_collector"';
 const gke = "https://container.googleapis.com/v1/projects/p/locations/l/clusters/c";
 
 describe("suggestions", () => {
@@ -61,6 +62,7 @@ describe("Collector configuration from the applied trust", () => {
     expect(setup.config).toContain("googleclientauth:\n    token_type: id_token");
     expect(setup.config).toContain(`audience: "${AUTH}"`);
     expect(setup.config).toContain(`endpoint: ${endpoint}`);
+    expect(setup.config).toContain("compression: none");
     expect(setup.config).toContain("authenticator: googleclientauth");
     expect(setup.companion).toBeUndefined();
     const custom = collectorSetup({ ...base, trust: { ...trust, audience: "https://aud.example" } });
@@ -113,5 +115,22 @@ describe("Collector configuration from the applied trust", () => {
         AUTH,
       ),
     ).toEqual([`Issuer: ${GOOGLE_ISSUER}`, `Audience: ${AUTH}`, "Claim sub: 1234"]);
+  });
+});
+
+describe("private key alternative", () => {
+  it("exchanges its own assertion at Spiral and sends to the Project's address", () => {
+    const config = privateKeyConfig({
+      ...base,
+      appAudience: "https://api.example/apps/client_ui",
+    });
+    expect(config).toContain(`token_url: "${AUTH}/oauth/token"`);
+    expect(config).toContain('client_id: "work_collector"');
+    expect(config).toContain(
+      'resource: ["https://api.example", "https://scandal.spiraldb.dev"]',
+    );
+    expect(config).toContain('endpoint: "https://o11y.example/projects/observability-12"\n');
+    expect(config).toContain("authenticator: oauth2client/spiral");
+    expect(config).toContain("compression: none");
   });
 });

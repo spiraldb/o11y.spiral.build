@@ -12,8 +12,6 @@ ARG VITE_SPIRAL_AUTH_URL=https://auth.spiraldb.com
 ARG VITE_O11Y_ORIGIN
 # Empty selects https://api.spiraldb.dev/apps/<VITE_SPIRAL_CLIENT_ID>.
 ARG VITE_O11Y_APP_AUDIENCE
-# Empty keeps new sinks on the app's own intake rather than the hosted collector.
-ARG VITE_O11Y_COLLECTOR_URL
 RUN npm run typecheck && npm run build
 
 FROM nginxinc/nginx-unprivileged:stable-alpine@sha256:f5116ed4606f3eb015dd4a8e28cb9b351476dc0ad4bc6e9f93b19cec130cdf03 AS runtime

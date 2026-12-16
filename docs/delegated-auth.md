@@ -79,7 +79,7 @@ The rotating grant and installation credentials stay on the service. The service
 these reads remain and give the same answers; PromQL, metric definitions, time-bucketed values
 and alerts run only on the service.
 
-A sink on the hosted collector is addressed by its Project.
+A Project sink is addressed by its Project.
 `POST /api/projects/{project_id}/sink/query-credentials` issues the same credential after reading
 the Project's `logs` Table on `main`, and the browser reads its `logs`, `traces` and `metrics`
 Tables, whose rows carry the Project ID as `sink_id`. Their time-bucketed metric values come from

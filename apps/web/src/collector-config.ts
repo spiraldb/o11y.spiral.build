@@ -99,9 +99,25 @@ export function tokenAudience(trust: Trust, authUrl: string): string {
   return trust.audience || authUrl;
 }
 
-/** The hosted collector URL that exchanges a platform token for this Workload. */
-export function sinkEndpoint(collectorUrl: string, projectId: string, workloadId: string) {
-  return `${collectorUrl}/projects/${encodeURIComponent(projectId)}/workloads/${encodeURIComponent(workloadId)}`;
+/**
+ * ScanDAL's audience. The intake writes a Project's Tables through ScanDAL with the Collector's
+ * token, so that token names ScanDAL beside the stack API.
+ */
+export const SCANDAL_AUDIENCE = "https://scandal.spiraldb.dev";
+
+/** The OTLP base URL at which the intake exchanges a platform token for this Workload. */
+export function sinkEndpoint(o11yOrigin: string, projectId: string, workloadId: string) {
+  return `${projectEndpoint(o11yOrigin, projectId)}/workloads/${encodeURIComponent(workloadId)}`;
+}
+
+/** The OTLP base URL at which the intake takes a Spiral token the Collector obtained itself. */
+export function projectEndpoint(o11yOrigin: string, projectId: string) {
+  return `${o11yOrigin}/projects/${encodeURIComponent(projectId)}`;
+}
+
+/** The stack API, the resource a Spiral token for the intake names: `appAudience`'s origin. */
+export function apiResource(appAudience: string): string {
+  return new URL(appAudience).origin;
 }
 
 export type CollectorSetup = {
@@ -114,25 +130,25 @@ export type CollectorSetup = {
 
 /**
  * A stock OpenTelemetry Collector Contrib configuration that attaches the platform token the
- * applied trust policy admits. The hosted collector exchanges it for the Workload; no key or
- * secret is involved.
+ * applied trust policy admits. The o11y intake exchanges it for the Workload; no key or secret
+ * is involved.
  */
 export function collectorSetup({
   trust,
   workloadId,
   projectId,
-  collectorUrl,
+  o11yOrigin,
   authUrl,
 }: {
   trust: Trust;
   workloadId: string;
   projectId: string;
-  collectorUrl: string;
+  o11yOrigin: string;
   authUrl: string;
 }): CollectorSetup {
   const platform = trustedPlatform(trust);
   const audience = tokenAudience(trust, authUrl);
-  const endpoint = sinkEndpoint(collectorUrl, projectId, workloadId);
+  const endpoint = sinkEndpoint(o11yOrigin, projectId, workloadId);
   const [extension, settings] =
     platform.kind === "gcp"
       ? [
@@ -146,7 +162,50 @@ export function collectorSetup({
   const config = `extensions:
   ${extension}:
 ${settings}
-receivers:
+${exporterAndPipelines(endpoint, extension)}`;
+  return { platform, config, companion: companion(platform, trust, audience) };
+}
+
+/**
+ * The alternative without a platform identity: the Collector signs an assertion with a private
+ * key registered on the Workload, exchanges it at Spiral's token endpoint itself and sends the
+ * Spiral token to the Project's intake address.
+ */
+export function privateKeyConfig({
+  workloadId,
+  projectId,
+  o11yOrigin,
+  authUrl,
+  appAudience,
+}: {
+  workloadId: string;
+  projectId: string;
+  o11yOrigin: string;
+  authUrl: string;
+  appAudience: string;
+}): string {
+  const extension = "oauth2client/spiral";
+  return `extensions:
+  ${extension}:
+    token_url: ${JSON.stringify(`${authUrl}/oauth/token`)}
+    grant_type: urn:ietf:params:oauth:grant-type:jwt-bearer
+    client_id: ${JSON.stringify(workloadId)}
+    client_certificate_key_file: /etc/otelcol/collector.pem
+    client_certificate_key_id: "\${env:SPIRAL_WORKLOAD_KEY_ID}"
+    audience: ${JSON.stringify(authUrl)}
+    expiry_buffer: 10s
+    endpoint_params:
+      resource: [${JSON.stringify(apiResource(appAudience))}, ${JSON.stringify(SCANDAL_AUDIENCE)}]
+${exporterAndPipelines(projectEndpoint(o11yOrigin, projectId), extension)}`;
+}
+
+/**
+ * Receivers, the intake exporter and every signal's pipeline. The intake takes uncompressed
+ * OTLP protobuf and commits each request before answering, so the exporter neither compresses
+ * nor queues.
+ */
+function exporterAndPipelines(endpoint: string, extension: string): string {
+  return `receivers:
   otlp:
     protocols:
       grpc:
@@ -156,8 +215,11 @@ receivers:
 exporters:
   otlp_http/o11y:
     endpoint: ${JSON.stringify(endpoint)}
+    compression: none
     auth:
       authenticator: ${extension}
+    sending_queue:
+      enabled: false
 service:
   extensions: [${extension}]
   pipelines:
@@ -171,7 +233,6 @@ service:
       receivers: [otlp]
       exporters: [otlp_http/o11y]
 `;
-  return { platform, config, companion: companion(platform, trust, audience) };
 }
 
 function companion(

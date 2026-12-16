@@ -1,4 +1,4 @@
-//! Sinks on the hosted collector: a Project whose main branch names its signal Tables `logs`,
+//! Project sinks: a Project whose main branch names its signal Tables `logs`,
 //! `traces` and `metrics`. The collector writes them; setup creates and reads them.
 
 use arrow_schema::{DataType, Field, Schema};
@@ -6,12 +6,12 @@ use o11y_model::Signal;
 
 use crate::{SignalLayout, StorageError};
 
-/// The branch the hosted collector writes.
+/// The branch the o11y intake writes.
 pub const PROJECT_SINK_BRANCH: &str = "main";
 /// A Project sink's signals, in the order setup creates their Tables.
 pub const PROJECT_SINK_SIGNALS: [Signal; 3] = [Signal::Logs, Signal::Traces, Signal::Metrics];
 
-/// The Catalog name of `signal`'s Table in a Project sink, as the hosted collector resolves it.
+/// The Catalog name of `signal`'s Table in a Project sink, as the o11y intake resolves it.
 pub fn project_sink_table(signal: &Signal) -> Result<&'static str, StorageError> {
     match signal {
         Signal::Logs => Ok("logs"),
@@ -42,7 +42,7 @@ pub const MAX_RESOURCE_COLUMNS: usize = 16;
 /// The longest attribute key a resource column may name.
 const MAX_ATTRIBUTE_KEY_BYTES: usize = 1024;
 
-/// Why the hosted collector refuses a logs Table's resource columns.
+/// Why the o11y intake refuses a logs Table's resource columns.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ResourceColumnFault {
     /// The column is not nullable UTF-8.
@@ -67,7 +67,7 @@ pub struct MisconfiguredResourceColumn {
 }
 
 /// The logs Table's resource columns as `(column, attribute key)`, in schema order: every
-/// column named `resource.<attribute key>`. As the hosted collector reads them, one column that
+/// column named `resource.<attribute key>`. As the o11y intake reads them, one column that
 /// is not nullable UTF-8, has an empty, overlong or control-character key, repeats a name, or
 /// is past [`MAX_RESOURCE_COLUMNS`] misconfigures the set: no row can be written to the Table.
 pub fn resource_columns(

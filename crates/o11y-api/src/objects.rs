@@ -3609,8 +3609,8 @@ impl<'de> DeserializeStrict<'de> for MetricsDestination {
     }
 }
 
-/// The first resource column, in schema order, that keeps the hosted collector from writing to the
-/// logs Table, and why. Fix or drop it.
+/// The first resource column, in schema order, that keeps the o11y intake from writing to the logs
+/// Table, and why. Fix or drop it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MisconfiguredResourceColumn {
     /// Contract field columnName.
@@ -3755,11 +3755,11 @@ impl<'de> DeserializeStrict<'de> for ProducerTrustCondition {
     }
 }
 
-/// A sink on the hosted collector: a Project whose main branch holds the signal Tables named logs,
-/// traces and metrics, as the Catalog names them. logResourceColumns are the logs Table's resource
-/// columns: nullable UTF8 columns named resource.<attribute key>, at most sixteen, in schema order.
-/// A misconfigured set, which the hosted collector refuses to write to, maps none and names its
-/// first offending column in misconfiguredResourceColumn.
+/// A Project sink: a Project whose main branch holds the signal Tables named logs, traces and
+/// metrics, as the Catalog names them. logResourceColumns are the logs Table's resource columns:
+/// nullable UTF8 columns named resource.<attribute key>, at most sixteen, in schema order. A
+/// misconfigured set, which the o11y intake refuses to write to, maps none and names its first
+/// offending column in misconfiguredResourceColumn.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectSink {
     /// Contract field logResourceColumns.
@@ -4293,7 +4293,7 @@ impl<'de> DeserializeStrict<'de> for QueryMetricTimeseriesResponse {
     }
 }
 
-/// Why the hosted collector refuses a logs Table's resource columns. not_nullable_string means the
+/// Why the o11y intake refuses a logs Table's resource columns. not_nullable_string means the
 /// column is not nullable UTF8; empty_key, that it is named only resource.; key_too_long, that its
 /// attribute key is longer than 1024 UTF8 bytes; control_character, that the key holds a control
 /// character (C0, DEL or C1); duplicate, that another column has its name; too_many, that it is
@@ -5378,12 +5378,11 @@ impl<'de> DeserializeStrict<'de> for SinkRevision {
     }
 }
 
-/// A user-scoped Studio Action that sets up a sink on the hosted collector in one approval: it
-/// creates or picks the Project, creates its missing logs, traces and metrics Tables with the
-/// columns and layout the collector writes, schedules their fold and maintenance Automations, and
-/// creates the producer Workload. Without an outcome the request is still pending, and studioUrl,
-/// when present, is where the person approves it. A request that has ended is never retried under
-/// the same attempt.
+/// A user-scoped Studio Action that sets up a Project sink in one approval: it creates or picks the
+/// Project, creates its missing logs, traces and metrics Tables with the columns and layout the
+/// o11y intake writes, schedules their fold and maintenance Automations, and creates the producer
+/// Workload. Without an outcome the request is still pending, and studioUrl, when present, is where
+/// the person approves it. A request that has ended is never retried under the same attempt.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SinkSetup {
     /// Contract field outcome.

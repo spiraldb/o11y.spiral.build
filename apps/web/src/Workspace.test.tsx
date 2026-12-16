@@ -322,65 +322,6 @@ describe("sink and logs workspace", () => {
     ]);
   });
 
-  it("preserves the creation ID across an unchanged retry and sends no credentials in the payload", async () => {
-    const requests: { id: string; body: unknown }[] = [];
-    const projects = deferred<Response>();
-    let projectRequests = 0;
-    let created = false;
-    const f = fixture(signedIn, async (input, init) => {
-      const path = new URL(String(input)).pathname;
-      if (path.startsWith("/api/sink-projects/")) {
-        projectRequests += 1;
-        return projects.promise;
-      }
-      if (path === "/api/sinks/list")
-        return Response.json({ sinks: created ? [sink] : [] });
-      if (init?.method === "PUT" && path.startsWith("/api/sinks/")) {
-        requests.push({
-          id: path.split("/").at(-1)!,
-          body: JSON.parse(String(init.body)),
-        });
-        if (requests.length === 1)
-          return new Response("unavailable", {
-            status: 503,
-            headers: { "retry-after": "120" },
-          });
-        created = true;
-        return Response.json({ ...sink, id: requests[0].id });
-      }
-      if (path.startsWith("/api/sinks/") && init?.method === "GET")
-        return Response.json({ ...sink, id: requests[0]?.id ?? sink.id });
-      if (path.endsWith("/logs/search")) return Response.json(logResponse());
-      return platformResponse(input);
-    });
-    show(f.runtime);
-    await screen.findByRole("heading", { name: "Create a logs sink" });
-    fireEvent.change(screen.getByLabelText("Sink name"), {
-      target: { value: "Production" },
-    });
-    const select = screen.getByRole<HTMLButtonElement>("button", {name: "Choose Project in Spiral"});
-    fireEvent.click(select);
-    await waitFor(() => expect(select.disabled).toBe(true));
-    expect(requests).toHaveLength(0);
-    projects.resolve(Response.json({requestId: sink.id, projectId: "project_one", rejected: false}));
-    await screen.findByRole("button", {name: "Create sink"});
-    expect(projectRequests).toBe(1);
-    fireEvent.click(screen.getByRole("button", { name: "Create sink" }));
-    await screen.findByText("Could not create sink");
-    fireEvent.click(screen.getByRole("button", { name: "Create sink" }));
-    await screen.findByRole("heading", { name: "Collector setup" });
-    expect(window.location.pathname).toBe(
-      `/explore/${requests[0].id}/manage/collector`,
-    );
-    expect(screen.queryByRole("heading", { name: "Explore logs" })).toBeNull();
-    expect(requests).toHaveLength(2);
-    expect(requests[1].id).toBe(requests[0].id);
-    expect(requests[0].body).toEqual({
-      name: "Production",
-      projectId: "project_one",
-      allowedProducerIds: [],
-    });
-  });
 });
 
 describe("search and producer input semantics", () => {

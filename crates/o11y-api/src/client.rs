@@ -74,8 +74,8 @@ impl O11yClient {
     /// authority, then return the sink. Adding a column the sink already maps returns the sink
     /// unchanged. A sink that already maps sixteen resource columns, or whose resource columns are
     /// misconfigured (one is not nullable UTF8, has an empty or overlong key, or there are more
-    /// than sixteen), is a conflict, since the hosted collector writes no rows to a misconfigured
-    /// logs Table.
+    /// than sixteen), is a conflict, since the o11y intake writes no rows to a misconfigured logs
+    /// Table.
     pub async fn add_project_sink_resource_column_http(
         &self,
         auth_header: AuthHeader,
@@ -1346,10 +1346,10 @@ impl O11yClient {
         serde_json::from_slice(&bytes)
             .map_err(|_| CallError::protocol_response(status, "invalid JSON response"))
     }
-    /// Start or resume the user-scoped Studio Action that sets up a sink on the hosted collector.
-    /// Setting up an existing sink reads its Tables on main with the current delegated user's
-    /// authority and proposes only the missing ones. Repeat the same browser attempt with the same
-    /// request to read the outcome.
+    /// Start or resume the user-scoped Studio Action that sets up a Project sink. Setting up an
+    /// existing sink reads its Tables on main with the current delegated user's authority and
+    /// proposes only the missing ones. Repeat the same browser attempt with the same request to
+    /// read the outcome.
     pub async fn set_up_project_sink_http(
         &self,
         auth_header: AuthHeader,

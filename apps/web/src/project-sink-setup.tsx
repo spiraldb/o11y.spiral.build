@@ -15,6 +15,7 @@ import { useInstallation } from "@spiraldb/react/spiral";
 import type { BrowserRuntime } from "./auth.ts";
 import {
   collectorSetup,
+  privateKeyConfig,
   suggestion,
   trustRequirements,
   type CollectorLocation,
@@ -36,8 +37,7 @@ type Ending = Exclude<Objects.O11ySinkSetupOutcome, { type: "completed" }>;
 const COLLECTOR_IMAGE = "otel/opentelemetry-collector-contrib:0.165.0";
 const CREDENTIALS_GUIDE =
   "https://github.com/spiraldb/o11y.spiral.build/blob/develop/docs/collector-credentials.md";
-// The section arrives with the hosted collector (o11y.spiral.build#164).
-const PRIVATE_KEY_GUIDE = `${CREDENTIALS_GUIDE}#sinks-on-the-hosted-collector`;
+const PRIVATE_KEY_GUIDE = `${CREDENTIALS_GUIDE}#a-private-key-instead`;
 
 /**
  * A tab's pending Studio request. Studio returns to /setup with `state` and `request_id`; only
@@ -81,7 +81,7 @@ function saveDraft(storageKey: string, draft: Draft): boolean {
 }
 
 /**
- * New-sink setup on the hosted collector: say where the Collector runs, then approve one Studio
+ * New-sink setup: say where the Collector runs, then approve one Studio
  * request that creates or picks the Project, its Tables and the producer Workload.
  */
 export function ProjectSinkSetup({
@@ -113,7 +113,7 @@ export function ProjectSinkSetup({
   );
 }
 
-/** A sink on the hosted collector as the views read a sink. Its ID is its Project's. */
+/** A Project sink as the views read a sink. Its ID is its Project's. */
 export function projectSinkAsSink(sink: Objects.O11yProjectSink): Objects.O11ySink {
   const binding = (path: string) => ({ projectId: sink.projectId, branch: "main", path });
   return {
@@ -550,7 +550,7 @@ function LocationForm({
   );
 }
 
-type ConfigTab = "collector" | "companion" | "docker";
+type ConfigTab = "collector" | "companion" | "docker" | "private-key";
 
 /** The stock Collector configuration for the trust the approved Action applied. */
 export function CollectorReady({
@@ -562,14 +562,13 @@ export function CollectorReady({
   projectId: string;
   producer: Producer;
 }) {
-  const { collectorUrl, authUrl } = runtime.config;
+  const { o11yOrigin, authUrl, appAudience } = runtime.config;
   const [tab, setTab] = useState<ConfigTab>("collector");
-  if (!collectorUrl) return null;
   const setup = collectorSetup({
     trust: producer.trust,
     workloadId: producer.workloadId,
     projectId,
-    collectorUrl,
+    o11yOrigin,
     authUrl,
   });
   const docker = `docker run --rm -p 127.0.0.1:4317:4317 -p 127.0.0.1:4318:4318 \\
@@ -579,13 +578,22 @@ export function CollectorReady({
     { value: "collector" as const, label: "Collector" },
     ...(setup.companion ? [{ value: "companion" as const, label: setup.companion.title }] : []),
     ...(setup.platform.kind === "gcp" ? [{ value: "docker" as const, label: "Docker" }] : []),
+    { value: "private-key" as const, label: "Private key" },
   ];
   const shown =
     tab === "companion" && setup.companion
       ? setup.companion.text
       : tab === "docker"
         ? docker
-        : setup.config;
+        : tab === "private-key"
+          ? privateKeyConfig({
+              workloadId: producer.workloadId,
+              projectId,
+              o11yOrigin,
+              authUrl,
+              appAudience,
+            })
+          : setup.config;
   return (
     <Card title="Configure your Collector">
       <dl className="setup-facts">
@@ -620,9 +628,9 @@ export function CollectorReady({
         copied={tab === "collector" ? "Configuration copied." : "Copied."}
       />
       <p className="hint">
-        No platform identity? Use a Workload{" "}
+        No platform identity? The Private key configuration signs in with a{" "}
         <a className="sp-link" href={PRIVATE_KEY_GUIDE} target="_blank" rel="noopener noreferrer">
-          private key
+          key you add to the Workload
         </a>{" "}
         instead.
       </p>

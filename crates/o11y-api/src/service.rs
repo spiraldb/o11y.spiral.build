@@ -13,8 +13,8 @@ pub trait O11yApi: Send + Sync + 'static {
     /// authority, then return the sink. Adding a column the sink already maps returns the sink
     /// unchanged. A sink that already maps sixteen resource columns, or whose resource columns are
     /// misconfigured (one is not nullable UTF8, has an empty or overlong key, or there are more
-    /// than sixteen), is a conflict, since the hosted collector writes no rows to a misconfigured
-    /// logs Table.
+    /// than sixteen), is a conflict, since the o11y intake writes no rows to a misconfigured logs
+    /// Table.
     async fn add_project_sink_resource_column(
         &self,
         auth_header: AuthHeader,
@@ -291,10 +291,10 @@ pub trait O11yApi: Send + Sync + 'static {
         sink_id: SinkId,
         request: SearchTracesRequest,
     ) -> Result<SearchTracesResponse, CallError<O11yError>>;
-    /// Start or resume the user-scoped Studio Action that sets up a sink on the hosted collector.
-    /// Setting up an existing sink reads its Tables on main with the current delegated user's
-    /// authority and proposes only the missing ones. Repeat the same browser attempt with the same
-    /// request to read the outcome.
+    /// Start or resume the user-scoped Studio Action that sets up a Project sink. Setting up an
+    /// existing sink reads its Tables on main with the current delegated user's authority and
+    /// proposes only the missing ones. Repeat the same browser attempt with the same request to
+    /// read the outcome.
     async fn set_up_project_sink(
         &self,
         auth_header: AuthHeader,

@@ -1,12 +1,12 @@
 // The two kinds of sink the browser reads. The app's own sinks are records in o11y's database;
-// sinks on the hosted collector are Projects whose main branch names their signal Tables.
+// Project sinks are Projects whose main branch names their signal Tables.
 import type { O11yClient } from "@o11y/api";
 
 import { notFound } from "./errors.ts";
 import { sinkBinding, type LogSink, type SignalName, type SinkDirectory } from "./session.ts";
 import type * as Wire from "./types.ts";
 
-/** The branch the hosted collector writes; its signal Tables are named after the signal. */
+/** The branch the o11y intake writes; its signal Tables are named after the signal. */
 const PROJECT_SINK_BRANCH = "main";
 /**
  * A Project sink has no app revision: its configuration is its Tables' schemas, and its rows
@@ -39,7 +39,7 @@ export function appSinks(api: O11yClient): SinkDirectory {
   };
 }
 
-/** Sinks on the hosted collector, addressed by their Project ID, which their rows carry. */
+/** Project sinks, addressed by their Project ID, which their rows carry. */
 export function projectSinks(api: O11yClient): SinkDirectory {
   const read = (projectId: string, abort?: AbortSignal) =>
     api.getProjectSink(projectId, { signal: abort });

@@ -6,14 +6,14 @@ import { useSpiralQueryScope } from "@spiraldb/react/spiral";
 import type { BrowserRuntime } from "./auth.ts";
 import { errorMessage } from "./errors.ts";
 
-/** The hosted collector fills at most this many resource columns. */
+/** The intake fills at most this many resource columns. */
 export const MAX_PROJECT_RESOURCE_COLUMNS = 16;
 const MAX_KEY_BYTES = 1024;
 const PREFIX = "resource.";
 
 /**
- * Why the collector could not map `key`, or undefined if it can. Mirrors the service and the
- * collector, which refuse an empty, overlong or control-character key.
+ * Why the intake could not map `key`, or undefined if it can. Mirrors the service and the
+ * intake, which refuse an empty, overlong or control-character key.
  */
 export function attributeKeyProblem(key: string): string | undefined {
   if (!key) return "Enter a resource attribute key.";
@@ -33,7 +33,7 @@ const FAULTS: Record<string, string> = {
 };
 
 /**
- * Says that the hosted collector writes no logs to this sink until the named column is fixed
+ * Says that the intake writes no logs to this sink until the named column is fixed
  * or dropped. Shown in the Manage and Logs views.
  */
 export function MisconfiguredResourceColumnNotice({
@@ -43,12 +43,12 @@ export function MisconfiguredResourceColumnNotice({
   column: Objects.O11yMisconfiguredResourceColumn;
   onManage?: () => void;
 }) {
-  const reason = FAULTS[column.fault] ?? `the collector reports ${JSON.stringify(column.fault)}`;
+  const reason = FAULTS[column.fault] ?? `the intake reports ${JSON.stringify(column.fault)}`;
   return (
-    <Callout tone="error" title="The collector is not writing logs to this sink">
+    <Callout tone="error" title="o11y is not writing logs to this sink">
       <p>
-        Fix or drop the logs column <code>{column.columnName}</code>: {reason}. The hosted
-        collector refuses to write logs until it is fixed, and no resource columns are mapped.
+        Fix or drop the logs column <code>{column.columnName}</code>: {reason}. o11y refuses to
+        write logs until it is fixed, and no resource columns are mapped.
       </p>
       {onManage ? <Button onClick={onManage}>Manage sink</Button> : null}
     </Callout>
@@ -56,9 +56,9 @@ export function MisconfiguredResourceColumnNotice({
 }
 
 /**
- * The resource columns of a sink on the hosted collector. A column named `resource.<key>` on
+ * The resource columns of a Project sink. A column named `resource.<key>` on
  * the logs Table is the whole mapping: adding one changes the Table's schema with the user's
- * own authority, and the collector fills it from the next schema it reads.
+ * own authority, and the intake fills it from the next schema it reads.
  */
 export function ProjectResourceColumns({
   runtime,

@@ -17,7 +17,7 @@ type WorkspaceRoute =
   /** Studio's return after an ingest setup request; `state` names the sink. */
   | { kind: "ingestReturn" }
   | { kind: "sink"; sinkId: string; view: SinkView; section?: SettingsSection }
-  /** A sink on the hosted collector, addressed by its Project. */
+  /** A Project sink, addressed by its Project. */
   | { kind: "projectSink"; projectId: string; view: SinkView }
   | { kind: "unknown" };
 
@@ -39,7 +39,7 @@ export function sinkPath(
 
 const projectSinkRoute = "/project-sinks/:projectId/:view";
 
-/** A view of a sink on the hosted collector. Its Manage view holds the Collector setup. */
+/** A view of a Project sink. Its Manage view holds the Collector setup. */
 export function projectSinkPath(projectId: string, view: SinkView = "Logs"): string {
   return `/project-sinks/${encodeURIComponent(projectId)}/${view.toLowerCase()}`;
 }

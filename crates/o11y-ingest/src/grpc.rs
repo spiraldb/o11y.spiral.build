@@ -145,7 +145,7 @@ const WORKLOAD: &str = "x-o11y-workload";
 /// Project sink with the request's own credential.
 #[derive(Clone)]
 enum Admitted {
-    App(AuthenticatedSink),
+    App(Box<AuthenticatedSink>),
     Project(Arc<dyn ProjectSinkWrite>),
 }
 
@@ -202,7 +202,7 @@ where
     let permit = tracing::info_span!(target: "o11y::self_trace", "o11y.logs.admission")
         .in_scope(|| state.admission.try_acquire(key.clone()))
         .map_err(|_| Status::unavailable("intake temporarily overloaded"))?;
-    Ok((Admitted::App(sink), key, permit))
+    Ok((Admitted::App(Box::new(sink)), key, permit))
 }
 
 async fn admit_project<R, I, P, T, M>(
@@ -266,7 +266,7 @@ where
         let logs = Logs::decode(request.into_inner().encode_to_vec())
             .map_err(|_| Status::invalid_argument("invalid telemetry"))?;
         match admitted {
-            Admitted::App(sink) => self.0.publisher.publish(sink, logs).await,
+            Admitted::App(sink) => self.0.publisher.publish(*sink, logs).await,
             Admitted::Project(writer) => writer.write(Telemetry::Logs(logs)).await,
         }
         .map_err(publication)?;
@@ -292,7 +292,7 @@ where
         let traces = Traces::decode(request.into_inner().encode_to_vec())
             .map_err(|_| Status::invalid_argument("invalid telemetry"))?;
         match admitted {
-            Admitted::App(sink) => self.0.traces.publish(sink, traces).await,
+            Admitted::App(sink) => self.0.traces.publish(*sink, traces).await,
             Admitted::Project(writer) => writer.write(Telemetry::Traces(traces)).await,
         }
         .map_err(publication)?;
@@ -318,7 +318,7 @@ where
         let metrics = Metrics::decode(request.into_inner().encode_to_vec())
             .map_err(|_| Status::invalid_argument("invalid telemetry"))?;
         match admitted {
-            Admitted::App(sink) => self.0.metrics.publish(sink, metrics).await,
+            Admitted::App(sink) => self.0.metrics.publish(*sink, metrics).await,
             Admitted::Project(writer) => writer.write(Telemetry::Metrics(metrics)).await,
         }
         .map_err(publication)?;

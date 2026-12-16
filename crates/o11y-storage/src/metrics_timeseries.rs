@@ -422,7 +422,7 @@ impl SpiralMetricSeries {
             .await
     }
 
-    /// Bucket one metric's values in a sink on the hosted collector. Its rows carry the
+    /// Bucket one metric's values in a Project sink. Its rows carry the
     /// Project ID as `sink_id`, and the Table this series reads is the Project's `metrics`.
     pub async fn project_timeseries(
         &self,

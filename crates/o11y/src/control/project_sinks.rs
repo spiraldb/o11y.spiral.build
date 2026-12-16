@@ -1,9 +1,9 @@
-//! Sinks on the hosted collector, whose state lives in Spiral rather than the app database.
+//! Project sinks, whose state lives in Spiral rather than the app database.
 //!
 //! A Project sink is a Project whose main branch names its signal Tables `logs`, `traces` and
 //! `metrics`. Setup is one Spiral Action: it creates or picks the Project, creates the missing
-//! Tables with the columns the hosted collector writes, schedules their fold and maintenance
-//! Automations, and creates the producer Workload the collector writes as. The person approving
+//! Tables with the columns the o11y intake writes, schedules their fold and maintenance
+//! Automations, and creates the producer Workload the Collector writes as. The person approving
 //! it chooses, in Studio, the Project and which platform identity the Workload trusts; the app
 //! only suggests one. The Catalog names the sinks, and the Action's result carries the Project,
 //! the Workload and its trust policy.
@@ -227,7 +227,7 @@ impl ControlPlane {
     }
 
     /// Add a `resource.<key>` column to the sink's logs Table with the user's authority. The
-    /// collector maps the attribute from the next schema it reads; earlier rows hold null.
+    /// intake maps the attribute from the next schema it reads; earlier rows hold null.
     pub(super) async fn add_project_sink_resource_column_inner(
         &self,
         auth: AuthHeader,
@@ -559,7 +559,7 @@ fn ingest_step(table: &str) -> String {
     format!("{table}-ingest")
 }
 
-/// The columns the hosted collector and the app's intake write for `signal`, as a schema-only
+/// The columns the o11y intake writes for `signal` to app and Project sinks, as a schema-only
 /// Arrow IPC stream.
 fn signal_schema(signal: &Signal) -> ControlResult<ArrowIpcSchema> {
     let layout = SignalLayout::new(signal).map_err(|_| unavailable())?;
