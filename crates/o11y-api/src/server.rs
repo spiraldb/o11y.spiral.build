@@ -19,12 +19,8 @@ use uuid::Uuid;
 pub fn router<S: O11yApi + ?Sized>(service: Arc<S>) -> Router {
     Router::new()
         .route(
-            "/api/projects/{project_id}/sink/resource-columns",
+            "/api/projects/{project_id}/sinks/{tag}/resource-columns",
             post(handle_add_project_sink_resource_column::<S>),
-        )
-        .route(
-            "/api/sink-projects/{attempt_id}",
-            post(handle_choose_sink_project::<S>),
         )
         .route(
             "/api/sinks/{sink_id}/logs/columns/{column_name}",
@@ -35,7 +31,7 @@ pub fn router<S: O11yApi + ?Sized>(service: Arc<S>) -> Router {
             put(handle_create_alert_rule::<S>),
         )
         .route(
-            "/api/projects/{project_id}/sink/query-credentials",
+            "/api/projects/{project_id}/sinks/{tag}/query-credentials",
             post(handle_create_project_sink_query_credential::<S>),
         )
         .route(
@@ -82,7 +78,7 @@ pub fn router<S: O11yApi + ?Sized>(service: Arc<S>) -> Router {
             post(handle_get_log_otlp::<S>),
         )
         .route(
-            "/api/projects/{project_id}/sink",
+            "/api/projects/{project_id}/sinks/{tag}",
             get(handle_get_project_sink::<S>),
         )
         .route("/api/readiness", get(handle_get_readiness::<S>))
@@ -129,8 +125,12 @@ pub fn router<S: O11yApi + ?Sized>(service: Arc<S>) -> Router {
             post(handle_query_metric_timeseries::<S>),
         )
         .route(
-            "/api/projects/{project_id}/sink/metrics/timeseries",
+            "/api/projects/{project_id}/sinks/{tag}/metrics/timeseries",
             post(handle_query_project_sink_metric_timeseries::<S>),
+        )
+        .route(
+            "/api/projects/{project_id}/sinks/{tag}",
+            patch(handle_rename_project_sink::<S>),
         )
         .route(
             "/api/browser/session",
@@ -171,22 +171,12 @@ pub fn router<S: O11yApi + ?Sized>(service: Arc<S>) -> Router {
 async fn handle_add_project_sink_resource_column<S: O11yApi + ?Sized>(
     State(service): State<Arc<S>>,
     Authorization(auth_header): Authorization,
-    ContractPath((project_id,)): ContractPath<(String,)>,
+    ContractPath((project_id, tag)): ContractPath<(String, String)>,
     StrictJson(request): StrictJson<AddProjectSinkResourceColumnRequest>,
 ) -> Result<Response, RequestError> {
     let result = service
-        .add_project_sink_resource_column(auth_header, project_id, request)
+        .add_project_sink_resource_column(auth_header, project_id, tag, request)
         .await;
-    Ok(json_response(result))
-}
-
-async fn handle_choose_sink_project<S: O11yApi + ?Sized>(
-    State(service): State<Arc<S>>,
-    Authorization(auth_header): Authorization,
-    ContractPath((attempt_id,)): ContractPath<(Uuid,)>,
-    _: EmptyRequest,
-) -> Result<Response, RequestError> {
-    let result = service.choose_sink_project(auth_header, attempt_id).await;
     Ok(json_response(result))
 }
 
@@ -217,11 +207,11 @@ async fn handle_create_alert_rule<S: O11yApi + ?Sized>(
 async fn handle_create_project_sink_query_credential<S: O11yApi + ?Sized>(
     State(service): State<Arc<S>>,
     Authorization(auth_header): Authorization,
-    ContractPath((project_id,)): ContractPath<(String,)>,
+    ContractPath((project_id, tag)): ContractPath<(String, String)>,
     _: EmptyRequest,
 ) -> Result<Response, RequestError> {
     let result = service
-        .create_project_sink_query_credential(auth_header, project_id)
+        .create_project_sink_query_credential(auth_header, project_id, tag)
         .await;
     Ok(json_response(result))
 }
@@ -360,10 +350,10 @@ async fn handle_get_log_otlp<S: O11yApi + ?Sized>(
 async fn handle_get_project_sink<S: O11yApi + ?Sized>(
     State(service): State<Arc<S>>,
     Authorization(auth_header): Authorization,
-    ContractPath((project_id,)): ContractPath<(String,)>,
+    ContractPath((project_id, tag)): ContractPath<(String, String)>,
     _: EmptyRequest,
 ) -> Result<Response, RequestError> {
-    let result = service.get_project_sink(auth_header, project_id).await;
+    let result = service.get_project_sink(auth_header, project_id, tag).await;
     Ok(json_response(result))
 }
 
@@ -506,11 +496,23 @@ async fn handle_query_metric_timeseries<S: O11yApi + ?Sized>(
 async fn handle_query_project_sink_metric_timeseries<S: O11yApi + ?Sized>(
     State(service): State<Arc<S>>,
     Authorization(auth_header): Authorization,
-    ContractPath((project_id,)): ContractPath<(String,)>,
+    ContractPath((project_id, tag)): ContractPath<(String, String)>,
     StrictJson(request): StrictJson<QueryMetricTimeseriesRequest>,
 ) -> Result<Response, RequestError> {
     let result = service
-        .query_project_sink_metric_timeseries(auth_header, project_id, request)
+        .query_project_sink_metric_timeseries(auth_header, project_id, tag, request)
+        .await;
+    Ok(json_response(result))
+}
+
+async fn handle_rename_project_sink<S: O11yApi + ?Sized>(
+    State(service): State<Arc<S>>,
+    Authorization(auth_header): Authorization,
+    ContractPath((project_id, tag)): ContractPath<(String, String)>,
+    StrictJson(request): StrictJson<UpdateProjectSinkRequest>,
+) -> Result<Response, RequestError> {
+    let result = service
+        .rename_project_sink(auth_header, project_id, tag, request)
         .await;
     Ok(json_response(result))
 }

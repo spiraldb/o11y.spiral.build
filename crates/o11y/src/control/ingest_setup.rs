@@ -15,15 +15,14 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use async_trait::async_trait;
 use o11y_api::objects::{
     IngestProposal, IngestRequest, IngestRequestStatus, O11yError, SinkId, SinkIngest,
-    SinkProjectChoice, TableFold as WireTableFold,
+    TableFold as WireTableFold,
 };
 use o11y_model::{ClientId, Signal, TableId};
 use o11y_state::{IngestOutcome, IngestRequestRecord, NamedSink, PostgresSinkStore, TableFold};
 use ring::digest::{SHA256, digest};
 use spiral::resources::actions::{
     ActionCompleted, ActionOutcome, ActionRequest, ActionStepOutput, ActionsError,
-    CreateActionRequest, ProposeCreateProjectStep, ProposeTableIngestStep, ProposedActionStep,
-    ProposedStepOperation,
+    CreateActionRequest, ProposeTableIngestStep, ProposedActionStep, ProposedStepOperation,
 };
 use spiral_contract::auth::AuthHeader;
 use spiral_contract::call::CallError;
@@ -72,81 +71,6 @@ struct ProposedTable {
 impl ControlPlane {
     pub(super) fn ingest_setup(&self) -> ControlResult<&IngestSetup> {
         self.ingest_setup.as_ref().ok_or_else(unavailable)
-    }
-
-    /// A repeat POST retrieves the same installation-scoped Action, including its terminal
-    /// receipt. Never fetch an arbitrary request ID or trust a Project named by a redirect.
-    pub(super) async fn choose_sink_project_inner(
-        &self,
-        auth: AuthHeader,
-        attempt_id: Uuid,
-    ) -> ControlResult<SinkProjectChoice> {
-        if attempt_id.is_nil() {
-            return Err(super::invalid());
-        }
-        let context = self.context(&auth).await?;
-        let scope = context.require_installation().map_err(auth_error)?;
-        let setup = self.ingest_setup()?;
-        let origin = setup.browser_origin.trim_end_matches('/');
-        let binding = format!("{}:{attempt_id}", context.user_id());
-        let key = super::hex_id(digest(&SHA256, binding.as_bytes()).as_ref());
-        let request = CreateActionRequest {
-            idempotency_key: format!("o11y-project-{key}"),
-            steps: vec![ProposedActionStep {
-                id: "destination".into(),
-                operation: ProposedStepOperation::CreateProject(ProposeCreateProjectStep {
-                    allow_existing: Some(true),
-                    suggested_id_prefix: Some("observability".into()),
-                    suggested_description: None,
-                }),
-            }],
-            state: Some(attempt_id.to_string()),
-            reason: Some("Choose where to store this sink’s logs.".into()),
-            return_uri: origin
-                .starts_with("https://")
-                .then(|| format!("{origin}/setup")),
-        };
-        let response = setup
-            .actions
-            .create_action_request(&scope.installation_id, request)
-            .await
-            .map_err(proposal_error)?;
-        let mut choice = SinkProjectChoice {
-            request_id: response.id,
-            studio_url: None,
-            project_id: None,
-            rejected: false,
-        };
-        match response.outcome {
-            None => choice.studio_url = response.interaction.map(|link| link.studio_url),
-            // A failed Project step ends the choice as a decline does: the user chooses again.
-            Some(ActionOutcome::Rejected(_) | ActionOutcome::Failed(_)) => choice.rejected = true,
-            Some(ActionOutcome::Completed(completed)) => {
-                if completed.outputs.len() != 1 {
-                    return Err(unavailable());
-                }
-                let project_id = match completed.outputs.get("destination") {
-                    Some(ActionStepOutput::PickedProject(p)) => &p.project_id,
-                    Some(ActionStepOutput::Project(p)) => &p.project_id,
-                    _ => return Err(unavailable()),
-                };
-                // Require fresh delegated visibility even when replaying an installation receipt.
-                context
-                    .client()
-                    .map_err(auth_error)?
-                    .project(project_id)
-                    .map_err(|_| super::not_found())?
-                    .branch("main")
-                    .await
-                    .map_err(super::sdk_error)?;
-                choice.project_id = Some(project_id.clone());
-            }
-            Some(ActionOutcome::Unknown { tag, .. }) => {
-                tracing::warn!(request_id = %response.id, tag, "unknown Action outcome");
-                return Err(unavailable());
-            }
-        }
-        Ok(choice)
     }
 
     pub(super) async fn get_sink_ingest_inner(
@@ -458,7 +382,7 @@ pub(super) fn proposal_error(error: CallError<ActionsError>) -> O11yError {
     }
 }
 
-fn now_ms() -> i64 {
+pub(super) fn now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_millis() as i64)

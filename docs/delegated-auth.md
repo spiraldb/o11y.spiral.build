@@ -79,11 +79,14 @@ The rotating grant and installation credentials stay on the service. The service
 these reads remain and give the same answers; PromQL, metric definitions, time-bucketed values
 and alerts run only on the service.
 
-A Project sink is addressed by its Project.
-`POST /api/projects/{project_id}/sink/query-credentials` issues the same credential after reading
-the Project's `logs` Table on `main`, and the browser reads its `logs`, `traces` and `metrics`
-Tables, whose rows carry the Project ID as `sink_id`. Their time-bucketed metric values come from
-`POST /api/projects/{project_id}/sink/metrics/timeseries`; alerts and PromQL are not offered.
-`POST /api/projects/{project_id}/sink/resource-columns` adds a `resource.<attribute key>` column
-to the `logs` Table, publishing the schema change with the delegated user's authority after
-checking that they may write the Table.
+A Project sink is addressed by its Project and tag.
+`POST /api/projects/{project_id}/sinks/{tag}/query-credentials` issues the same credential after
+reading the sink's `o11y_logs_{tag}` Table on `main`, and the browser reads its
+`o11y_logs_{tag}`, `o11y_traces_{tag}` and `o11y_metrics_{tag}` Tables, whose rows carry the
+Project ID as `sink_id`. Their time-bucketed metric values come from
+`POST /api/projects/{project_id}/sinks/{tag}/metrics/timeseries`; alerts and PromQL are not
+offered. `POST /api/projects/{project_id}/sinks/{tag}/resource-columns` adds a
+`resource.<attribute key>` column to the logs Table, publishing the schema change with the
+delegated user's authority after checking that they may write the Table.
+`PATCH /api/projects/{project_id}/sinks/{tag}` renames the sink after the same write check; the
+name is stored only in o11y's database.

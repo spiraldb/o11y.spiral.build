@@ -1,12 +1,14 @@
-//! Project sinks, whose state lives in Spiral rather than the app database.
+//! Project sinks, whose Tables live in Spiral and whose display names live in the app database.
 //!
-//! A Project sink is a Project whose main branch names its signal Tables `logs`, `traces` and
-//! `metrics`. Setup is one Spiral Action: it creates or picks the Project, creates the missing
+//! A Project sink is the Tables `o11y_logs_<tag>`, `o11y_traces_<tag>` and `o11y_metrics_<tag>`
+//! on a Project's main branch, where the tag tells it apart from the other sinks in that
+//! Project. Setup is one Spiral Action: it creates or picks the Project, creates the missing
 //! Tables with the columns the o11y intake writes, schedules their fold and maintenance
 //! Automations, and creates the producer Workload the Collector writes as. The person approving
 //! it chooses, in Studio, the Project and which platform identity the Workload trusts; the app
 //! only suggests one. The Catalog names the sinks, and the Action's result carries the Project,
-//! the Workload and its trust policy.
+//! the Workload and its trust policy. The app names each sink it sees with a generated name the
+//! user can change.
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -16,16 +18,19 @@ use o11y_api::objects::{
     ProducerTrustCondition, ProjectSink, ProjectSinkPage, QueryCredential,
     QueryMetricTimeseriesRequest, QueryMetricTimeseriesResponse, ResourceColumnFault, SetupStep,
     SetupStepFailure, SinkProducer, SinkSetup, SinkSetupEnded, SinkSetupFailure, SinkSetupOutcome,
-    SinkSetupRequest,
+    SinkSetupRequest, UpdateProjectSinkRequest,
 };
 use o11y_auth::DelegatedContext;
-use o11y_model::{Signal, TableId, VersionId};
+use o11y_model::{Signal, SinkTag, TableId, VersionId};
+use o11y_state::{ProjectSinkName, project_sink_name};
 use o11y_storage::{
     MAX_RESOURCE_COLUMNS, MisconfiguredResourceColumn as SchemaMisconfiguration,
     PROJECT_SINK_BRANCH, PROJECT_SINK_SIGNALS, ResourceColumnFault as SchemaFault, SignalLayout,
-    SpiralMetricSeries, project_sink_table, resource_column, resource_columns,
+    SpiralMetricSeries, project_sink_logs_tag, project_sink_table, resource_column,
+    resource_columns,
 };
 use ring::digest::{SHA256, digest};
+use ring::rand::{SecureRandom, SystemRandom};
 use spiral::api::scandal::objects::ArrowIpcSchema as ScandalArrowIpcSchema;
 use spiral::arrow_schema::Schema;
 use spiral::resources::actions::{
@@ -43,17 +48,17 @@ use spiral::{
 use spiral_contract::auth::AuthHeader;
 use uuid::Uuid;
 
-use super::ingest_setup::proposal_error;
+use super::ingest_setup::{now_ms, proposal_error};
 use super::metric_timeseries::{bounded, series_error, timeseries_request, timeseries_response};
 use super::{
     ControlPlane, ControlResult, auth_error, domain_error, hex_id, invalid, not_found,
-    publication_error, sdk_error, unavailable,
+    publication_error, sdk_error, state_error, unavailable,
 };
 
 /// The producer Workload's name in its Project. Approving setup again reuses the Workload.
 pub(super) const PRODUCER_NAME: &str = "o11y-collector";
-/// The step that creates the producer Workload. Each Table's step is named after it, and its
-/// ingest step after that.
+/// The step that creates the producer Workload. Each Table's step is named after its signal, and
+/// its ingest step after that.
 const PRODUCER_STEP: &str = "collector";
 /// The step that creates or picks a new sink's Project.
 const PROJECT_STEP: &str = "project";
@@ -88,17 +93,20 @@ impl ControlPlane {
         let context = self.context(&auth).await?;
         let scope = context.require_installation().map_err(auth_error)?;
         let setup = self.ingest_setup()?;
-        let destination = match request.project_id {
-            None => Destination::Chosen,
-            Some(project_id) => {
-                let project = sink_project(&context, &project_id)?;
+        let destination = match request.sink {
+            None => Destination::Chosen {
+                tag: setup_tag(context.user_id().as_ref(), attempt_id)?,
+            },
+            Some(sink) => {
+                let (project, tag) = sink_project(&context, &sink.project_id, &sink.tag)?;
                 let head = project
                     .branch(PROJECT_SINK_BRANCH)
                     .await
                     .map_err(sdk_error)?;
                 Destination::Existing {
-                    tables: existing_tables(&head).await?.tables,
-                    project_id,
+                    tables: existing_tables(&head, &tag).await?.tables,
+                    project_id: sink.project_id,
+                    tag,
                 }
             }
         };
@@ -129,11 +137,23 @@ impl ControlPlane {
         match response.outcome {
             None => result.studio_url = response.interaction.map(|link| link.studio_url),
             Some(ActionOutcome::Completed(completed)) => {
-                result.outcome = Some(SinkSetupOutcome::Completed(applied_sink(
-                    &destination,
-                    &proposal.steps,
-                    &completed.outputs,
-                )?));
+                let applied = applied_sink(&destination, &proposal.steps, &completed.outputs)?;
+                // The sink is named the first time the app sees it, here or in a listing.
+                let name = self
+                    .sink_names(
+                        &context,
+                        &[(applied.project_id.clone(), applied.tag.clone())],
+                    )
+                    .await?
+                    .pop()
+                    .ok_or_else(unavailable)?;
+                result.outcome = Some(SinkSetupOutcome::Completed(SinkProducer {
+                    project_id: applied.project_id,
+                    tag: applied.tag.to_string(),
+                    name,
+                    workload_id: applied.workload_id,
+                    trust: wire_trust(&applied.trust),
+                }));
             }
             Some(ActionOutcome::Rejected(_)) => {
                 result.outcome = Some(SinkSetupOutcome::Rejected(SinkSetupEnded {}));
@@ -159,10 +179,42 @@ impl ControlPlane {
         &self,
         auth: AuthHeader,
         project_id: String,
+        tag: String,
     ) -> ControlResult<ProjectSink> {
         let context = self.context(&auth).await?;
-        let project = sink_project(&context, &project_id)?;
-        read_project_sink(&project, &project_id).await
+        let (project, tag) = sink_project(&context, &project_id, &tag)?;
+        let tables = read_project_sink(&project, &tag).await?;
+        self.named_sink(&context, project_id, tag, tables).await
+    }
+
+    /// Rename a sink the user can write. Only the app's name changes; its Tables keep theirs.
+    pub(super) async fn rename_project_sink_inner(
+        &self,
+        auth: AuthHeader,
+        project_id: String,
+        tag: String,
+        request: UpdateProjectSinkRequest,
+    ) -> ControlResult<ProjectSink> {
+        let name = project_sink_name(&request.name).map_err(|_| invalid())?;
+        let context = self.context(&auth).await?;
+        let scope = context.require_installation().map_err(auth_error)?;
+        let (project, tag) = sink_project(&context, &project_id, &tag)?;
+        let tables = read_project_sink(&project, &tag).await?;
+        let logs = tables.table(Signal::Logs).ok_or_else(not_found)?;
+        authorize_write(&context, &project, logs).await?;
+        self.database
+            .installation(scope.clone())
+            .rename_project_sink(
+                &ProjectSinkName {
+                    project_id: project_id.clone(),
+                    tag: tag.clone(),
+                    name: name.clone(),
+                },
+                now_ms(),
+            )
+            .await
+            .map_err(state_error)?;
+        project_sink(project_id, &tag, name, tables).ok_or_else(not_found)
     }
 
     pub(super) async fn list_project_sinks_inner(
@@ -191,7 +243,7 @@ impl ControlPlane {
         }
         // The Projects the user and the installation both reach; a page of sinks may be short.
         let page = projects.send().await.map_err(sdk_error)?;
-        let mut sinks = Vec::new();
+        let mut found = Vec::new();
         for project in page.items {
             let project_id = project.id().to_string();
             let head = match project.branch(PROJECT_SINK_BRANCH).await {
@@ -199,13 +251,35 @@ impl ControlPlane {
                 Err(SdkError::NotFound(_)) => continue,
                 Err(error) => return Err(sdk_error(error)),
             };
-            // A Project whose `logs` Table another tool owns is not a sink.
-            match existing_tables(&head).await {
-                Ok(tables) => sinks.extend(project_sink(&project_id, tables)),
-                Err(O11yError::Conflict {}) => {}
-                Err(error) => return Err(error),
+            // A sink is found by its logs Table, which every sink has.
+            let tags = head
+                .table_names()
+                .await
+                .map_err(sdk_error)?
+                .iter()
+                .filter_map(|name| project_sink_logs_tag(name))
+                .collect::<Vec<_>>();
+            for tag in tags {
+                // A sink whose Tables another tool owns is not a sink.
+                match existing_tables(&head, &tag).await {
+                    Ok(tables) => found.push((project_id.clone(), tag, tables)),
+                    Err(O11yError::Conflict {}) => {}
+                    Err(error) => return Err(error),
+                }
             }
         }
+        let addresses: Vec<_> = found
+            .iter()
+            .map(|(project_id, tag, _)| (project_id.clone(), tag.clone()))
+            .collect();
+        let names = self.sink_names(&context, &addresses).await?;
+        let sinks = found
+            .into_iter()
+            .zip(names)
+            .filter_map(|((project_id, tag, tables), name)| {
+                project_sink(project_id, &tag, name, tables)
+            })
+            .collect();
         Ok(ProjectSinkPage {
             sinks,
             next_page_token: page.next_page_token,
@@ -218,11 +292,12 @@ impl ControlPlane {
         &self,
         auth: AuthHeader,
         project_id: String,
+        tag: String,
     ) -> ControlResult<QueryCredential> {
         let credentials = self.query_credentials.as_ref().ok_or_else(unavailable)?;
         let context = self.context(&auth).await?;
-        let project = sink_project(&context, &project_id)?;
-        read_project_sink(&project, &project_id).await?;
+        let (project, tag) = sink_project(&context, &project_id, &tag)?;
+        read_project_sink(&project, &tag).await?;
         credentials.issue(&auth, &project_id).await
     }
 
@@ -232,18 +307,19 @@ impl ControlPlane {
         &self,
         auth: AuthHeader,
         project_id: String,
+        tag: String,
         request: AddProjectSinkResourceColumnRequest,
     ) -> ControlResult<ProjectSink> {
         let field = resource_column(&request.attribute_key).map_err(|_| invalid())?;
         let context = self.context(&auth).await?;
-        let project = sink_project(&context, &project_id)?;
+        let (project, tag) = sink_project(&context, &project_id, &tag)?;
         // The intake's appends move main, so a lost race reads the branch again.
         for _ in 0..PUBLICATION_ROUNDS {
             let head = project
                 .branch(PROJECT_SINK_BRANCH)
                 .await
                 .map_err(sdk_error)?;
-            let mut sink = sink_tables(&head).await?;
+            let mut sink = sink_tables(&head, &tag).await?;
             let logs = sink.table(Signal::Logs).cloned().ok_or_else(not_found)?;
             authorize_write(&context, &project, &logs).await?;
             let schema = logs.schema().await.map_err(sdk_error)?;
@@ -251,7 +327,7 @@ impl ControlPlane {
             // seventeenth column. A column the set already maps is returned unchanged.
             let mapped = resource_columns(&schema).map_err(|_| O11yError::Conflict {})?;
             if mapped.iter().any(|(name, _)| name == field.name()) {
-                return project_sink(&project_id, sink).ok_or_else(not_found);
+                return self.named_sink(&context, project_id, tag, sink).await;
             }
             if mapped.len() >= MAX_RESOURCE_COLUMNS {
                 return Err(O11yError::Conflict {});
@@ -270,7 +346,7 @@ impl ControlPlane {
                     let schema = next.schema().await.map_err(sdk_error)?;
                     sink.log_resource_columns = log_resource_columns(&schema);
                     sink.replace(Signal::Logs, next);
-                    return project_sink(&project_id, sink).ok_or_else(not_found);
+                    return self.named_sink(&context, project_id, tag, sink).await;
                 }
                 // The next round finds the column if the publication landed.
                 Err(PublishError::Unknown { commit, .. }) => {
@@ -287,18 +363,22 @@ impl ControlPlane {
         &self,
         auth: AuthHeader,
         project_id: String,
+        tag: String,
         request: QueryMetricTimeseriesRequest,
     ) -> ControlResult<QueryMetricTimeseriesResponse> {
         let request = timeseries_request(request)?;
         let context = self.context(&auth).await?;
-        let project = sink_project(&context, &project_id)?;
-        let sink = read_project_sink(&project, &project_id).await?;
-        let table_id = sink.metrics_table_id.ok_or_else(not_found)?;
-        let table = project_sink_table(&Signal::Metrics).map_err(|_| unavailable())?;
+        let (project, tag) = sink_project(&context, &project_id, &tag)?;
+        let sink = read_project_sink(&project, &tag).await?;
+        let table_id = sink
+            .table(Signal::Metrics)
+            .map(|table| table.identity().resource_id)
+            .ok_or_else(not_found)?;
+        let table = project_sink_table(&Signal::Metrics, &tag).map_err(|_| unavailable())?;
         let series = SpiralMetricSeries::new(
             project,
             PROJECT_SINK_BRANCH.to_owned(),
-            table.to_owned(),
+            table,
             context.require_installation().map_err(auth_error)?.clone(),
             TableId(table_id),
         )
@@ -309,41 +389,91 @@ impl ControlPlane {
             .map_err(series_error)?;
         bounded(timeseries_response(result)?)
     }
+
+    /// The display names of these sinks in the user's installation, in order. A sink the app
+    /// has not named yet gets a generated name.
+    async fn sink_names(
+        &self,
+        context: &DelegatedContext,
+        sinks: &[(String, SinkTag)],
+    ) -> ControlResult<Vec<String>> {
+        let scope = context.require_installation().map_err(auth_error)?;
+        let candidates = sinks
+            .iter()
+            .map(|(project_id, tag)| {
+                Ok(ProjectSinkName {
+                    project_id: project_id.clone(),
+                    tag: tag.clone(),
+                    name: generated_name()?,
+                })
+            })
+            .collect::<ControlResult<Vec<_>>>()?;
+        let named = self
+            .database
+            .installation(scope.clone())
+            .name_project_sinks(&candidates, now_ms())
+            .await
+            .map_err(state_error)?;
+        Ok(named.into_iter().map(|sink| sink.name).collect())
+    }
+
+    /// The sink `tag` in `project_id` with its Tables and display name.
+    async fn named_sink(
+        &self,
+        context: &DelegatedContext,
+        project_id: String,
+        tag: SinkTag,
+        tables: SinkTables,
+    ) -> ControlResult<ProjectSink> {
+        let name = self
+            .sink_names(context, &[(project_id.clone(), tag.clone())])
+            .await?
+            .pop()
+            .ok_or_else(unavailable)?;
+        project_sink(project_id, &tag, name, tables).ok_or_else(not_found)
+    }
 }
 
-/// The Project sink as its main branch names it now. A Project whose sink Tables another tool
-/// owns is not a sink, and reads answer as they do for a missing one.
-async fn read_project_sink(project: &Project, project_id: &str) -> ControlResult<ProjectSink> {
+/// The sink `tag`'s Tables as its Project's main branch names them now.
+async fn read_project_sink(project: &Project, tag: &SinkTag) -> ControlResult<SinkTables> {
     let head = project
         .branch(PROJECT_SINK_BRANCH)
         .await
         .map_err(sdk_error)?;
-    project_sink(project_id, sink_tables(&head).await?).ok_or_else(not_found)
+    sink_tables(&head, tag).await
 }
 
-/// The sink Tables on `head`. A Project whose sink Tables another tool owns is not a sink, and
-/// reads answer as they do for a missing one.
-async fn sink_tables(head: &BranchHead) -> ControlResult<SinkTables> {
-    match existing_tables(head).await {
+/// The sink `tag`'s Tables on `head`. Without its logs Table there is no sink, and a sink whose
+/// Tables another tool owns is not one either: reads answer as they do for a missing sink.
+async fn sink_tables(head: &BranchHead, tag: &SinkTag) -> ControlResult<SinkTables> {
+    match existing_tables(head, tag).await {
         Err(O11yError::Conflict {}) => Err(not_found()),
+        Ok(tables) if tables.table(Signal::Logs).is_none() => Err(not_found()),
         tables => tables,
     }
 }
 
-/// The Project of a sink address. An ID no Project can have names a missing sink.
-fn sink_project(context: &DelegatedContext, project_id: &str) -> ControlResult<Project> {
+/// The Project and tag of a sink address. An ID no Project can have, or a tag no sink can
+/// have, names a missing sink.
+fn sink_project(
+    context: &DelegatedContext,
+    project_id: &str,
+    tag: &str,
+) -> ControlResult<(Project, SinkTag)> {
     if project_id.is_empty() || project_id.len() > 256 {
         return Err(not_found());
     }
-    context
+    let tag = tag.parse::<SinkTag>().map_err(|_| not_found())?;
+    let project = context
         .client()
         .map_err(auth_error)?
         .project(project_id)
-        .map_err(|_| not_found())
+        .map_err(|_| not_found())?;
+    Ok((project, tag))
 }
 
-/// A Project's sink Tables on main, and the resource columns of its `logs` Table, or the
-/// column that keeps the intake from writing to it.
+/// A sink's Tables on main, and the resource columns of its logs Table, or the column that
+/// keeps the intake from writing to it.
 struct SinkTables {
     tables: Vec<(Signal, Option<Table>)>,
     log_resource_columns: Result<Vec<LogResourceColumn>, MisconfiguredResourceColumn>,
@@ -397,14 +527,14 @@ fn wire_fault(fault: SchemaFault) -> ResourceColumnFault {
     }
 }
 
-/// Each signal's Table on the branch, if it exists. A Table under a sink name that cannot take
-/// that signal's rows belongs to something else, and the Project cannot be a sink.
-async fn existing_tables(head: &BranchHead) -> ControlResult<SinkTables> {
+/// Each of the sink `tag`'s signal Tables on the branch, if it exists. A Table under a sink
+/// name that cannot take that signal's rows belongs to something else, and is a conflict.
+async fn existing_tables(head: &BranchHead, tag: &SinkTag) -> ControlResult<SinkTables> {
     let mut tables = Vec::with_capacity(PROJECT_SINK_SIGNALS.len());
     let mut columns = Ok(Vec::new());
     for signal in PROJECT_SINK_SIGNALS {
-        let name = project_sink_table(&signal).map_err(|_| unavailable())?;
-        let table = match head.table(name).await {
+        let name = project_sink_table(&signal, tag).map_err(|_| unavailable())?;
+        let table = match head.table(&name).await {
             Ok(table) => table,
             Err(SdkError::NotFound(_)) => {
                 tables.push((signal, None));
@@ -429,10 +559,17 @@ async fn existing_tables(head: &BranchHead) -> ControlResult<SinkTables> {
 }
 
 /// A sink needs its logs Table; traces and metrics are optional.
-fn project_sink(project_id: &str, sink: SinkTables) -> Option<ProjectSink> {
+fn project_sink(
+    project_id: String,
+    tag: &SinkTag,
+    name: String,
+    sink: SinkTables,
+) -> Option<ProjectSink> {
     let id = |wanted: Signal| sink.table(wanted).map(|table| table.identity().resource_id);
     Some(ProjectSink {
-        project_id: project_id.to_owned(),
+        project_id,
+        tag: tag.to_string(),
+        name,
         logs_table_id: id(Signal::Logs)?,
         traces_table_id: id(Signal::Traces),
         metrics_table_id: id(Signal::Metrics),
@@ -461,14 +598,59 @@ async fn authorize_write(
     Ok(())
 }
 
-/// Where setup puts the sink: a Project the person approving creates or picks, or an existing
-/// sink's Project and the Tables its main branch already has.
+/// Where setup puts the sink: a new sink under a fresh tag, in a Project the person approving
+/// creates or picks, or an existing sink under its own tag, with the Tables its Project's main
+/// branch already has.
 enum Destination {
-    Chosen,
+    Chosen {
+        tag: SinkTag,
+    },
     Existing {
         project_id: String,
+        tag: SinkTag,
         tables: Vec<(Signal, Option<Table>)>,
     },
+}
+
+impl Destination {
+    fn tag(&self) -> &SinkTag {
+        match self {
+            Self::Chosen { tag } | Self::Existing { tag, .. } => tag,
+        }
+    }
+}
+
+/// A new sink's tag, drawn from the user and the browser attempt: repeating the attempt
+/// proposes the same Tables, and a new attempt, such as a retry after a Table name was taken,
+/// proposes fresh ones.
+fn setup_tag(user_id: &str, attempt_id: Uuid) -> ControlResult<SinkTag> {
+    let content = format!("o11y-sink-tag:{user_id}:{attempt_id}");
+    SinkTag::from_entropy(digest(&SHA256, content.as_bytes()).as_ref()).map_err(|_| unavailable())
+}
+
+/// Words of generated sink names: an adjective and an animal, as in `brisk-heron`.
+const NAME_ADJECTIVES: [&str; 32] = [
+    "amber", "bold", "brisk", "calm", "clever", "cosmic", "crisp", "daring", "eager", "fleet",
+    "gentle", "golden", "hardy", "jolly", "keen", "lively", "lucid", "mellow", "nimble", "noble",
+    "plucky", "proud", "quick", "quiet", "rapid", "serene", "sleek", "steady", "sunny", "swift",
+    "tidy", "vivid",
+];
+const NAME_ANIMALS: [&str; 32] = [
+    "badger", "bison", "crane", "dingo", "egret", "falcon", "ferret", "gecko", "heron", "ibis",
+    "jackal", "koala", "lemur", "lynx", "marten", "newt", "ocelot", "otter", "panda", "puffin",
+    "quail", "raven", "robin", "salmon", "seal", "stoat", "tapir", "trout", "viper", "walrus",
+    "wombat", "yak",
+];
+
+/// A random human-readable name for a sink the app has not named yet, such as `brisk-heron`.
+fn generated_name() -> ControlResult<String> {
+    let mut bytes = [0_u8; 2];
+    SystemRandom::new()
+        .fill(&mut bytes)
+        .map_err(|_| unavailable())?;
+    let adjective = NAME_ADJECTIVES[usize::from(bytes[0]) % NAME_ADJECTIVES.len()];
+    let animal = NAME_ANIMALS[usize::from(bytes[1]) % NAME_ANIMALS.len()];
+    Ok(format!("{adjective}-{animal}"))
 }
 
 /// One Action: the Project unless the sink has one, each missing Table with the intake's
@@ -483,7 +665,7 @@ fn setup_steps(
 ) -> ControlResult<Vec<ProposedActionStep>> {
     let mut steps = Vec::new();
     let project = match destination {
-        Destination::Chosen => {
+        Destination::Chosen { .. } => {
             steps.push(ProposedActionStep {
                 id: PROJECT_STEP.to_owned(),
                 operation: ProposedStepOperation::CreateProject(ProposeCreateProjectStep {
@@ -501,9 +683,10 @@ fn setup_steps(
         }),
     };
     for signal in PROJECT_SINK_SIGNALS {
-        let name = project_sink_table(&signal).map_err(|_| unavailable())?;
+        let step = table_step(&signal)?;
+        let name = project_sink_table(&signal, destination.tag()).map_err(|_| unavailable())?;
         let existing = match destination {
-            Destination::Chosen => None,
+            Destination::Chosen { .. } => None,
             Destination::Existing { tables, .. } => tables
                 .iter()
                 .find(|(each, _)| *each == signal)
@@ -519,10 +702,10 @@ fn setup_steps(
             }
             _ => {
                 steps.push(ProposedActionStep {
-                    id: name.to_owned(),
+                    id: step.to_owned(),
                     operation: ProposedStepOperation::CreateTable(CreateTableV1Inputs {
                         proposed: Some(ProposedTable {
-                            name: name.to_owned(),
+                            name,
                             project: project.clone(),
                             schema: signal_schema(&signal)?,
                             layout: Some(signal_layout(&signal)?),
@@ -531,7 +714,7 @@ fn setup_steps(
                 });
                 ProposedStepOperation::ScheduleBoundTableIngest(ProposeBoundTableIngestStep {
                     table: TableStepOutputRef {
-                        step_id: name.to_owned(),
+                        step_id: step.to_owned(),
                         output: TableStepOutputName::Table,
                     },
                     suggested_maintenance_interval_seconds: Some(SUGGESTED_MAINTENANCE_SECONDS),
@@ -539,7 +722,7 @@ fn setup_steps(
             }
         };
         steps.push(ProposedActionStep {
-            id: ingest_step(name),
+            id: ingest_step(step),
             operation: ingest,
         });
     }
@@ -555,8 +738,19 @@ fn setup_steps(
     Ok(steps)
 }
 
-fn ingest_step(table: &str) -> String {
-    format!("{table}-ingest")
+/// The step that creates `signal`'s Table, named after the signal rather than the Table so a
+/// failed step names its signal whatever the sink's tag.
+fn table_step(signal: &Signal) -> ControlResult<&'static str> {
+    match signal {
+        Signal::Logs => Ok("logs"),
+        Signal::Traces => Ok("traces"),
+        Signal::Metrics => Ok("metrics"),
+        _ => Err(unavailable()),
+    }
+}
+
+fn ingest_step(table_step: &str) -> String {
+    format!("{table_step}-ingest")
 }
 
 /// The columns the o11y intake writes for `signal` to app and Project sinks, as a schema-only
@@ -620,7 +814,7 @@ fn setup_step(id: &str) -> Option<(SetupStep, Option<Signal>)> {
         return Some((SetupStep::Producer, None));
     }
     PROJECT_SINK_SIGNALS.into_iter().find_map(|signal| {
-        let name = project_sink_table(&signal).ok()?;
+        let name = table_step(&signal).ok()?;
         if id == name {
             Some((SetupStep::Table, Some(signal)))
         } else if id == ingest_step(name) {
@@ -663,17 +857,26 @@ fn setup_key(
     ))
 }
 
-/// The sink the approved request set up: its Project, and the Workload it created there. Every
-/// proposed step reports an output in that Project, so a receipt for another Project or a
-/// missing step is never taken for this sink.
+/// The sink an approved request set up, before the app names it.
+#[derive(Debug)]
+struct AppliedSink {
+    project_id: String,
+    tag: SinkTag,
+    workload_id: String,
+    trust: TrustPolicy,
+}
+
+/// The sink the approved request set up: its Project and tag, and the Workload it created
+/// there. Every proposed step reports an output in that Project, so a receipt for another
+/// Project or a missing step is never taken for this sink.
 fn applied_sink(
     destination: &Destination,
     steps: &[ProposedActionStep],
     outputs: &BTreeMap<String, ActionStepOutput>,
-) -> ControlResult<SinkProducer> {
+) -> ControlResult<AppliedSink> {
     let project_id = match destination {
         Destination::Existing { project_id, .. } => project_id.clone(),
-        Destination::Chosen => match outputs.get(PROJECT_STEP) {
+        Destination::Chosen { .. } => match outputs.get(PROJECT_STEP) {
             Some(ActionStepOutput::Project(project)) => project.project_id.clone(),
             Some(ActionStepOutput::PickedProject(project)) => project.project_id.clone(),
             _ => return Err(unavailable()),
@@ -690,10 +893,11 @@ fn applied_sink(
             Some(ActionStepOutput::ProposedTable(table)) => &table.project_id,
             Some(ActionStepOutput::TableIngest(ingest)) => &ingest.project_id,
             Some(ActionStepOutput::Workload(workload)) if step.id == PRODUCER_STEP => {
-                producer = Some(SinkProducer {
+                producer = Some(AppliedSink {
                     project_id: workload.project_id.clone(),
+                    tag: destination.tag().clone(),
                     workload_id: workload.workload_id.clone(),
-                    trust: wire_trust(&workload.trust),
+                    trust: workload.trust.clone(),
                 });
                 &workload.project_id
             }
@@ -795,6 +999,14 @@ mod tests {
 
     const PROJECT: &str = "observability-1234";
 
+    fn tag() -> SinkTag {
+        "k3x9".parse().unwrap()
+    }
+
+    fn chosen() -> Destination {
+        Destination::Chosen { tag: tag() }
+    }
+
     fn condition(key: &str, value: &str) -> ProducerTrustCondition {
         ProducerTrustCondition {
             key: key.into(),
@@ -813,7 +1025,7 @@ mod tests {
     fn proposal(note: Option<&str>) -> CreateActionRequest {
         CreateActionRequest {
             steps: setup_steps(
-                &Destination::Chosen,
+                &chosen(),
                 Some(suggested_trust(google()).unwrap()),
                 note.map(str::to_owned),
             )
@@ -859,7 +1071,9 @@ mod tests {
             else {
                 panic!("a proposed Table");
             };
-            assert_eq!(table.name, project_sink_table(signal).unwrap());
+            // Each Table is named after its signal and the sink's tag; its step after the signal.
+            assert_eq!(table.name, project_sink_table(signal, &tag()).unwrap());
+            assert_eq!(request.steps[1 + 2 * index].id, table_step(signal).unwrap());
             assert_eq!(table.project, from_project);
             // The Table gets exactly the columns the intake writes.
             let schema = ScandalArrowIpcSchema(table.schema.0.clone())
@@ -892,7 +1106,7 @@ mod tests {
             else {
                 panic!("the Table's ingest");
             };
-            assert_eq!(ingest.table.step_id, table.name);
+            assert_eq!(ingest.table.step_id, request.steps[1 + 2 * index].id);
             assert_eq!(ingest.table.output, TableStepOutputName::Table);
         }
         let ProposedStepOperation::CreateWorkload(workload) = &request.steps[7].operation else {
@@ -914,6 +1128,7 @@ mod tests {
     fn an_existing_sink_schedules_its_tables_and_proposes_only_missing_ones() {
         let destination = Destination::Existing {
             project_id: PROJECT.into(),
+            tag: tag(),
             tables: PROJECT_SINK_SIGNALS
                 .iter()
                 .map(|signal| (signal.clone(), None))
@@ -932,6 +1147,8 @@ mod tests {
             panic!("a proposed Table");
         };
         assert_eq!(table.project, existing);
+        // Missing Tables keep the sink's own tag.
+        assert_eq!(table.name, "o11y_logs_k3x9");
         let ProposedStepOperation::CreateWorkload(workload) = &steps[6].operation else {
             panic!("a createWorkload step");
         };
@@ -951,6 +1168,20 @@ mod tests {
         ] {
             assert_ne!(key, other.unwrap());
         }
+    }
+
+    #[test]
+    fn a_new_sinks_tag_is_fixed_by_its_attempt_and_its_name_is_two_words() {
+        let attempt = Uuid::new_v4();
+        let first = setup_tag("user_a", attempt).unwrap();
+        assert_eq!(first, setup_tag("user_a", attempt).unwrap());
+        assert_eq!(first.as_str().parse::<SinkTag>().unwrap(), first);
+        // A new attempt draws another tag; among a few, at least one differs.
+        assert!((0..4).any(|_| setup_tag("user_a", Uuid::new_v4()).unwrap() != first));
+        let name = generated_name().unwrap();
+        let (adjective, animal) = name.split_once('-').unwrap();
+        assert!(NAME_ADJECTIVES.contains(&adjective) && NAME_ANIMALS.contains(&animal));
+        assert_eq!(project_sink_name(&name).unwrap(), name);
     }
 
     #[test]
@@ -1046,11 +1277,11 @@ mod tests {
                 .collect::<BTreeMap<_, _>>()
         };
         for picked in [false, true] {
-            let producer =
-                applied_sink(&Destination::Chosen, &steps, &outputs(PROJECT, picked)).unwrap();
-            assert_eq!(producer.project_id, PROJECT);
-            assert_eq!(producer.workload_id, "work_collector");
-            assert_eq!(producer.trust, wire_trust(&trust));
+            let applied = applied_sink(&chosen(), &steps, &outputs(PROJECT, picked)).unwrap();
+            assert_eq!(applied.project_id, PROJECT);
+            assert_eq!(applied.tag, tag());
+            assert_eq!(applied.workload_id, "work_collector");
+            assert_eq!(applied.trust, trust);
         }
         // A step reported in another Project, or not at all, is not this sink's.
         let mut elsewhere = outputs(PROJECT, false);
@@ -1058,9 +1289,9 @@ mod tests {
             PRODUCER_STEP.into(),
             outputs("other", false)[PRODUCER_STEP].clone(),
         );
-        assert!(applied_sink(&Destination::Chosen, &steps, &elsewhere).is_err());
+        assert!(applied_sink(&chosen(), &steps, &elsewhere).is_err());
         let mut missing = outputs(PROJECT, false);
         missing.remove("traces-ingest");
-        assert!(applied_sink(&Destination::Chosen, &steps, &missing).is_err());
+        assert!(applied_sink(&chosen(), &steps, &missing).is_err());
     }
 }

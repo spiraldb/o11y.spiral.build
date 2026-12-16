@@ -9,14 +9,9 @@ export class O11yClient extends RawClient {
     super(baseUrl, options, decodeO11yError);
   }
 
-  /** POST /api/projects/{project_id}/sink/resource-columns. */
-  addProjectSinkResourceColumn(projectId: string, request: Types.O11yAddProjectSinkResourceColumnRequest, options: CallOptions = {}): Promise<Types.O11yProjectSink> {
-    return this.request<Types.O11yProjectSink>("POST", `/api/projects/${encodePathSegment(String(projectId))}/sink/resource-columns`, request, { ...options, authenticated: true });
-  }
-
-  /** POST /api/sink-projects/{attempt_id}. */
-  chooseSinkProject(attemptId: string, options: CallOptions = {}): Promise<Types.O11ySinkProjectChoice> {
-    return this.request<Types.O11ySinkProjectChoice>("POST", `/api/sink-projects/${encodePathSegment(String(attemptId))}`, undefined, { ...options, authenticated: true });
+  /** POST /api/projects/{project_id}/sinks/{tag}/resource-columns. */
+  addProjectSinkResourceColumn(projectId: string, tag: string, request: Types.O11yAddProjectSinkResourceColumnRequest, options: CallOptions = {}): Promise<Types.O11yProjectSink> {
+    return this.request<Types.O11yProjectSink>("POST", `/api/projects/${encodePathSegment(String(projectId))}/sinks/${encodePathSegment(String(tag))}/resource-columns`, request, { ...options, authenticated: true });
   }
 
   /** PUT /api/sinks/{sink_id}/logs/columns/{column_name}. */
@@ -29,9 +24,9 @@ export class O11yClient extends RawClient {
     return this.request<Types.O11yAlertRule>("PUT", `/api/alert-rules/${encodePathSegment(String(ruleId))}`, request, { ...options, authenticated: true });
   }
 
-  /** POST /api/projects/{project_id}/sink/query-credentials. */
-  createProjectSinkQueryCredential(projectId: string, options: CallOptions = {}): Promise<Types.O11yQueryCredential> {
-    return this.request<Types.O11yQueryCredential>("POST", `/api/projects/${encodePathSegment(String(projectId))}/sink/query-credentials`, undefined, { ...options, authenticated: true });
+  /** POST /api/projects/{project_id}/sinks/{tag}/query-credentials. */
+  createProjectSinkQueryCredential(projectId: string, tag: string, options: CallOptions = {}): Promise<Types.O11yQueryCredential> {
+    return this.request<Types.O11yQueryCredential>("POST", `/api/projects/${encodePathSegment(String(projectId))}/sinks/${encodePathSegment(String(tag))}/query-credentials`, undefined, { ...options, authenticated: true });
   }
 
   /** POST /api/sinks/{sink_id}/query-credentials. */
@@ -99,9 +94,9 @@ export class O11yClient extends RawClient {
     return this.request<Types.O11yGetLogOtlpResponse>("POST", `/api/sinks/${encodePathSegment(String(sinkId))}/logs/otlp`, request, { ...options, authenticated: true });
   }
 
-  /** GET /api/projects/{project_id}/sink. */
-  getProjectSink(projectId: string, options: CallOptions = {}): Promise<Types.O11yProjectSink> {
-    return this.request<Types.O11yProjectSink>("GET", `/api/projects/${encodePathSegment(String(projectId))}/sink`, undefined, { ...options, authenticated: true });
+  /** GET /api/projects/{project_id}/sinks/{tag}. */
+  getProjectSink(projectId: string, tag: string, options: CallOptions = {}): Promise<Types.O11yProjectSink> {
+    return this.request<Types.O11yProjectSink>("GET", `/api/projects/${encodePathSegment(String(projectId))}/sinks/${encodePathSegment(String(tag))}`, undefined, { ...options, authenticated: true });
   }
 
   /** GET /api/readiness. */
@@ -207,9 +202,14 @@ export class O11yClient extends RawClient {
     return this.request<Types.O11yQueryMetricTimeseriesResponse>("POST", `/api/sinks/${encodePathSegment(String(sinkId))}/metrics/timeseries`, request, { ...options, authenticated: true });
   }
 
-  /** POST /api/projects/{project_id}/sink/metrics/timeseries. */
-  queryProjectSinkMetricTimeseries(projectId: string, request: Types.O11yQueryMetricTimeseriesRequest, options: CallOptions = {}): Promise<Types.O11yQueryMetricTimeseriesResponse> {
-    return this.request<Types.O11yQueryMetricTimeseriesResponse>("POST", `/api/projects/${encodePathSegment(String(projectId))}/sink/metrics/timeseries`, request, { ...options, authenticated: true });
+  /** POST /api/projects/{project_id}/sinks/{tag}/metrics/timeseries. */
+  queryProjectSinkMetricTimeseries(projectId: string, tag: string, request: Types.O11yQueryMetricTimeseriesRequest, options: CallOptions = {}): Promise<Types.O11yQueryMetricTimeseriesResponse> {
+    return this.request<Types.O11yQueryMetricTimeseriesResponse>("POST", `/api/projects/${encodePathSegment(String(projectId))}/sinks/${encodePathSegment(String(tag))}/metrics/timeseries`, request, { ...options, authenticated: true });
+  }
+
+  /** PATCH /api/projects/{project_id}/sinks/{tag}. */
+  renameProjectSink(projectId: string, tag: string, request: Types.O11yUpdateProjectSinkRequest, options: CallOptions = {}): Promise<Types.O11yProjectSink> {
+    return this.request<Types.O11yProjectSink>("PATCH", `/api/projects/${encodePathSegment(String(projectId))}/sinks/${encodePathSegment(String(tag))}`, request, { ...options, authenticated: true });
   }
 
   /** POST /api/browser/session. */

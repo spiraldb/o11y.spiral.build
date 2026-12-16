@@ -15,7 +15,7 @@ Column choices come from the last successful log-search response. Editing or imp
 ### Resource columns on Project sinks
 
 A Project sink maps a resource attribute by column name: a nullable string
-column named `resource.<attribute key>` on its `logs` Table, such as
+column named `resource.<attribute key>` on its logs Table (`o11y_logs_TAG`), such as
 `resource.k8s.namespace.name`, holds that attribute's string value. Add one under **Resource
 columns** in the sink's **Manage** view; the column is added to the Table with your own
 authority, and rows written before it hold null. A sink maps at most 16. The intake writes

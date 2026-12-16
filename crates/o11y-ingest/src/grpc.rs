@@ -34,8 +34,8 @@ use tokio::time::timeout;
 use uuid::Uuid;
 
 use super::{
-    Intake, IntakeState, LogsPublisher, MetricsPublisher, ProjectSinkWrite, PublishError,
-    Telemetry, TracesPublisher, bearer, project_admission, project_sink_request,
+    INVALID_PROJECT_SINK, Intake, IntakeState, LogsPublisher, MetricsPublisher, ProjectSinkWrite,
+    PublishError, Telemetry, TracesPublisher, bearer, project_admission, project_sink_request,
 };
 
 pub(super) fn router<R, I, P, T, M>(
@@ -139,6 +139,7 @@ where
 
 const SINK_ID: &str = "x-o11y-sink-id";
 const PROJECT: &str = "x-o11y-project";
+const PROJECT_SINK: &str = "x-o11y-sink";
 const WORKLOAD: &str = "x-o11y-workload";
 
 /// The checked destination of one request: an app sink's immutable revision, or a writer of a
@@ -220,13 +221,16 @@ async fn admit_project<R, I, P, T, M>(
         .as_ref()
         .ok_or_else(|| admission(AdmissionError::NotFound))?;
     let project = single_metadata(headers, PROJECT)?.unwrap_or_default();
+    let tag = single_metadata(headers, PROJECT_SINK)?
+        .ok_or_else(|| Status::invalid_argument(format!("one {PROJECT_SINK} is required")))?;
     let workload = single_metadata(headers, WORKLOAD)?;
     let request = project_sink_request(
         project.to_owned(),
+        tag,
         workload.map(str::to_owned),
         token.to_owned(),
     )
-    .ok_or_else(|| Status::invalid_argument("invalid Project or Workload identifier"))?;
+    .ok_or_else(|| Status::invalid_argument(INVALID_PROJECT_SINK))?;
     let (key, permit) = project_admission(state, &request.project)
         .ok_or_else(|| Status::unavailable("intake temporarily overloaded"))?;
     let writer = sinks

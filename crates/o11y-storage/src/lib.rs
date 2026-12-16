@@ -37,8 +37,8 @@ mod project_sink;
 mod project_sink_writer;
 pub use project_sink::{
     MAX_RESOURCE_COLUMNS, MisconfiguredResourceColumn, PROJECT_SINK_BRANCH, PROJECT_SINK_SIGNALS,
-    RESOURCE_COLUMN_PREFIX, ResourceColumnFault, project_sink_table, resource_column,
-    resource_columns,
+    RESOURCE_COLUMN_PREFIX, ResourceColumnFault, project_sink_logs_tag, project_sink_table,
+    resource_column, resource_columns,
 };
 pub use project_sink_writer::{ProjectSinkWriter, SinkTelemetry};
 mod projection;

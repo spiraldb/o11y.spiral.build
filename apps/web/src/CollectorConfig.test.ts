@@ -14,11 +14,12 @@ import {
 const AUTH = "https://auth.spiraldb.com";
 const base = {
   workloadId: "work_collector",
-  projectId: "observability-12",
+  sink: { projectId: "observability-12", tag: "k3x9" },
   o11yOrigin: "https://o11y.example",
   authUrl: AUTH,
 };
-const endpoint = '"https://o11y.example/projects/observability-12/workloads/work_collector"';
+const endpoint =
+  '"https://o11y.example/projects/observability-12/sinks/k3x9/workloads/work_collector"';
 const gke = "https://container.googleapis.com/v1/projects/p/locations/l/clusters/c";
 
 describe("suggestions", () => {
@@ -119,7 +120,7 @@ describe("Collector configuration from the applied trust", () => {
 });
 
 describe("private key alternative", () => {
-  it("exchanges its own assertion at Spiral and sends to the Project's address", () => {
+  it("exchanges its own assertion at Spiral and sends to the sink's address", () => {
     const config = privateKeyConfig({
       ...base,
       appAudience: "https://api.example/apps/client_ui",
@@ -129,7 +130,9 @@ describe("private key alternative", () => {
     expect(config).toContain(
       'resource: ["https://api.example", "https://scandal.spiraldb.dev"]',
     );
-    expect(config).toContain('endpoint: "https://o11y.example/projects/observability-12"\n');
+    expect(config).toContain(
+      'endpoint: "https://o11y.example/projects/observability-12/sinks/k3x9"\n',
+    );
     expect(config).toContain("authenticator: oauth2client/spiral");
     expect(config).toContain("compression: none");
   });

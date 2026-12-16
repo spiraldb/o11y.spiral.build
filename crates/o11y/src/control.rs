@@ -27,7 +27,8 @@ use o11y_api::objects::{
     SearchMetricSeriesRequest, SearchMetricSeriesResponse, SearchTracesRequest,
     SearchTracesResponse, Sink, SinkId, SinkIngest, SinkLifecycle as WireLifecycle, SinkPage,
     SinkSetup, SinkSetupRequest, SpanRow, SummarizeLogsRequest, SummarizeLogsResponse,
-    TraceDestination, TraceOrder, TraceTruncation, UpdateAlertRuleRequest, UpdateSinkRequest,
+    TraceDestination, TraceOrder, TraceTruncation, UpdateAlertRuleRequest,
+    UpdateProjectSinkRequest, UpdateSinkRequest,
 };
 use o11y_auth::{DelegatedAuthError, DelegatedAuthenticator, DelegatedContext};
 use o11y_model::{
@@ -1112,15 +1113,6 @@ impl O11yApi for ControlPlane {
             .await
             .map_err(Into::into)
     }
-    async fn choose_sink_project(
-        &self,
-        auth: AuthHeader,
-        attempt_id: Uuid,
-    ) -> ApiResult<o11y_api::objects::SinkProjectChoice> {
-        self.choose_sink_project_inner(auth, attempt_id)
-            .await
-            .map_err(Into::into)
-    }
     async fn set_up_project_sink(
         &self,
         auth: AuthHeader,
@@ -1144,8 +1136,20 @@ impl O11yApi for ControlPlane {
         &self,
         auth: AuthHeader,
         project_id: String,
+        tag: String,
     ) -> ApiResult<ProjectSink> {
-        self.get_project_sink_inner(auth, project_id)
+        self.get_project_sink_inner(auth, project_id, tag)
+            .await
+            .map_err(Into::into)
+    }
+    async fn rename_project_sink(
+        &self,
+        auth: AuthHeader,
+        project_id: String,
+        tag: String,
+        request: UpdateProjectSinkRequest,
+    ) -> ApiResult<ProjectSink> {
+        self.rename_project_sink_inner(auth, project_id, tag, request)
             .await
             .map_err(Into::into)
     }
@@ -1153,8 +1157,9 @@ impl O11yApi for ControlPlane {
         &self,
         auth: AuthHeader,
         project_id: String,
+        tag: String,
     ) -> ApiResult<QueryCredential> {
-        self.create_project_sink_query_credential_inner(auth, project_id)
+        self.create_project_sink_query_credential_inner(auth, project_id, tag)
             .await
             .map_err(Into::into)
     }
@@ -1162,9 +1167,10 @@ impl O11yApi for ControlPlane {
         &self,
         auth: AuthHeader,
         project_id: String,
+        tag: String,
         request: AddProjectSinkResourceColumnRequest,
     ) -> ApiResult<ProjectSink> {
-        self.add_project_sink_resource_column_inner(auth, project_id, request)
+        self.add_project_sink_resource_column_inner(auth, project_id, tag, request)
             .await
             .map_err(Into::into)
     }
@@ -1172,9 +1178,10 @@ impl O11yApi for ControlPlane {
         &self,
         auth: AuthHeader,
         project_id: String,
+        tag: String,
         request: QueryMetricTimeseriesRequest,
     ) -> ApiResult<QueryMetricTimeseriesResponse> {
-        self.query_project_sink_metric_timeseries_inner(auth, project_id, request)
+        self.query_project_sink_metric_timeseries_inner(auth, project_id, tag, request)
             .await
             .map_err(Into::into)
     }

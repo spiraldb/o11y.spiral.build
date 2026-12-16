@@ -23,7 +23,7 @@ use o11y_api::objects::{
     SearchMetricPointsRequest, SearchMetricPointsResponse, SearchMetricSeriesRequest,
     SearchMetricSeriesResponse, SearchTracesRequest, SearchTracesResponse, Sink, SinkId,
     SinkIngest, SinkPage, SinkSetup, SinkSetupRequest, SummarizeLogsRequest, SummarizeLogsResponse,
-    UpdateAlertRuleRequest, UpdateSinkRequest,
+    UpdateAlertRuleRequest, UpdateProjectSinkRequest, UpdateSinkRequest,
 };
 use o11y_api::server;
 use spiral_contract::auth::AuthHeader;
@@ -117,13 +117,6 @@ impl O11yApi for Application {
     ) -> Result<SinkIngest, CallError<O11yError>> {
         Err(O11yError::Unavailable {}.into())
     }
-    async fn choose_sink_project(
-        &self,
-        _: AuthHeader,
-        _: uuid::Uuid,
-    ) -> Result<o11y_api::objects::SinkProjectChoice, CallError<O11yError>> {
-        Err(O11yError::Unavailable {}.into())
-    }
     async fn propose_sink_ingest(
         &self,
         _: AuthHeader,
@@ -150,12 +143,23 @@ impl O11yApi for Application {
         &self,
         _: AuthHeader,
         _: String,
+        _: String,
+    ) -> Result<ProjectSink, CallError<O11yError>> {
+        Err(O11yError::Unavailable {}.into())
+    }
+    async fn rename_project_sink(
+        &self,
+        _: AuthHeader,
+        _: String,
+        _: String,
+        _: UpdateProjectSinkRequest,
     ) -> Result<ProjectSink, CallError<O11yError>> {
         Err(O11yError::Unavailable {}.into())
     }
     async fn create_project_sink_query_credential(
         &self,
         _: AuthHeader,
+        _: String,
         _: String,
     ) -> Result<QueryCredential, CallError<O11yError>> {
         Err(O11yError::Unavailable {}.into())
@@ -164,6 +168,7 @@ impl O11yApi for Application {
         &self,
         _: AuthHeader,
         _: String,
+        _: String,
         _: AddProjectSinkResourceColumnRequest,
     ) -> Result<ProjectSink, CallError<O11yError>> {
         Err(O11yError::Unavailable {}.into())
@@ -171,6 +176,7 @@ impl O11yApi for Application {
     async fn query_project_sink_metric_timeseries(
         &self,
         _: AuthHeader,
+        _: String,
         _: String,
         _: QueryMetricTimeseriesRequest,
     ) -> Result<QueryMetricTimeseriesResponse, CallError<O11yError>> {

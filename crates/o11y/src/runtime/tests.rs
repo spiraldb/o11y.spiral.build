@@ -1038,6 +1038,7 @@ async fn project_sinks_write_with_the_presented_or_exchanged_token_and_never_the
     let open = |credential| {
         sinks.open(ProjectSinkRequest {
             project: "proj_sink".into(),
+            tag: "a1b2".parse().unwrap(),
             credential,
         })
     };

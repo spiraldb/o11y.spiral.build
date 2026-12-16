@@ -34,6 +34,7 @@ import {
   ProjectSinkSetup,
   projectSinkAsSink,
 } from "./project-sink-setup.tsx";
+import { projectSinkKey } from "./browser-query/directories.ts";
 import { MisconfiguredResourceColumnNotice } from "./project-resource-columns.tsx";
 import { SinkQueries } from "./sink-queries.ts";
 import type { LogCorrelationSelection } from "./log-correlation.ts";
@@ -70,11 +71,15 @@ export function SinkWorkspace({
     (signal) => runtime.api.getSink(activeId!, { signal }),
     activeId !== undefined,
   );
-  const projectSinkId = route.kind === "projectSink" ? route.projectId : undefined;
+  const projectSinkAddress =
+    route.kind === "projectSink" ? { projectId: route.projectId, tag: route.tag } : undefined;
   const selectedProjectSink = useScopedQuery(
-    ["project-sink", projectSinkId],
-    (signal) => runtime.api.getProjectSink(projectSinkId!, { signal }),
-    projectSinkId !== undefined,
+    ["project-sink", projectSinkAddress?.projectId, projectSinkAddress?.tag],
+    (signal) =>
+      runtime.api.getProjectSink(projectSinkAddress!.projectId, projectSinkAddress!.tag, {
+        signal,
+      }),
+    projectSinkAddress !== undefined,
   );
   // One object per read, so views keyed on the sink see a stable value.
   const projectSinkView = useMemo(
@@ -100,9 +105,10 @@ export function SinkWorkspace({
       continuationToken(page.nextPageToken, previous),
   });
   const sinks = list.data?.pages.flatMap((page) => page.sinks) ?? [];
-  // Project sinks are Projects the Catalog names, not app database rows.
+  // Project sinks are Tables the Catalog names, not app database rows.
+  const projectSinksKey = [...scope.key, "o11y", "project-sinks"];
   const projectSinks = useInfiniteQuery({
-    queryKey: [...scope.key, "o11y", "project-sinks"],
+    queryKey: projectSinksKey,
     enabled: scope.enabled && route.kind !== "unknown",
     initialPageParam: undefined as string | undefined,
     queryFn: ({ signal, pageParam }) =>
@@ -147,7 +153,7 @@ export function SinkWorkspace({
           firstSink
             ? sinkPath(firstSink.id, "Logs")
             : firstProjectSink
-              ? projectSinkPath(firstProjectSink.projectId)
+              ? projectSinkPath(firstProjectSink)
               : "/setup"
         }
       />
@@ -160,7 +166,7 @@ export function SinkWorkspace({
       ? selectedProjectSink.data
       : undefined;
   if (route.kind === "projectSink" && route.view === "Traces" && currentProjectSink && !currentProjectSink.tracesTableId)
-    return <Navigate replace to={projectSinkPath(currentProjectSink.projectId, "Logs")} />;
+    return <Navigate replace to={projectSinkPath(currentProjectSink, "Logs")} />;
   if (route.kind === "sink" && route.view === "Traces" && currentSink && !currentSink.traces)
     return <Navigate replace to={sinkPath(currentSink.id, "Logs")} />;
   // A directly opened sink can fall outside the pages loaded in the picker.
@@ -221,7 +227,8 @@ export function SinkWorkspace({
     navigate("/setup", {
       state: { setupOpenedFromSink: route.kind === "sink" || route.kind === "projectSink" },
     });
-  const projectChoice = (projectId: string) => `project:${projectId}`;
+  const projectChoice = (sink: { projectId: string; tag: string }) =>
+    `project:${projectSinkKey(sink)}`;
   const switcherChoices = [
     ...choices.map((sink) => ({
       id: sink.id,
@@ -229,8 +236,11 @@ export function SinkWorkspace({
       detail: `${sink.logsBinding.projectId} / ${sink.logsBinding.branch}`,
     })),
     ...projectSinkChoices.map((sink) => ({
-      id: projectChoice(sink.projectId),
-      name: sink.projectId,
+      id: projectChoice(sink),
+      name:
+        currentProjectSink && projectChoice(currentProjectSink) === projectChoice(sink)
+          ? currentProjectSink.name
+          : sink.name,
       detail: `${sink.projectId} / main`,
     })),
   ];
@@ -243,31 +253,34 @@ export function SinkWorkspace({
           route.kind === "setup"
             ? "New sink"
             : route.kind === "projectSink"
-              ? route.projectId
+              ? (currentProjectSink?.name ??
+                (selectedProjectSink.isPending ? "Loading sink…" : "Selected sink unavailable"))
               : (currentSink?.name ??
                 (selected.isPending ? "Loading sink…" : "Selected sink unavailable"))
         }
         detail={
           route.kind === "sink" && currentSink
             ? `${currentSink.logsBinding.projectId} / ${currentSink.logsBinding.branch}`
-            : undefined
+            : route.kind === "projectSink"
+              ? `${route.projectId} / main`
+              : undefined
         }
         sinks={switcherChoices}
         currentId={
           route.kind === "sink" && hasActiveChoice
             ? activeId
             : route.kind === "projectSink"
-              ? projectChoice(route.projectId)
+              ? projectChoice(route)
               : undefined
         }
         onSelect={(sinkId) => {
           const projectSink = projectSinkChoices.find(
-            (sink) => projectChoice(sink.projectId) === sinkId,
+            (sink) => projectChoice(sink) === sinkId,
           );
           navigate(
             projectSink
               ? projectSinkPath(
-                  projectSink.projectId,
+                  projectSink,
                   route.kind === "sink" || route.kind === "projectSink" ? route.view : "Logs",
                 )
               : route.kind === "sink"
@@ -307,7 +320,7 @@ export function SinkWorkspace({
         route.kind === "sink" && currentSink
           ? (view) => sinkPath(currentSink.id, view)
           : currentProjectSink
-            ? (view) => projectSinkPath(currentProjectSink.projectId, view)
+            ? (view) => projectSinkPath(currentProjectSink, view)
             : undefined
       }
       current={
@@ -344,11 +357,11 @@ export function SinkWorkspace({
         // Its views read through Project-addressed credentials and routes.
         <SinkQueries.Provider value={runtime.projectQueries}>
           <SelectedSink
-            key={currentProjectSink.projectId}
+            key={projectSinkKey(currentProjectSink)}
             sink={projectSinkView}
             runtime={runtime}
             view={route.view}
-            viewPath={(view) => projectSinkPath(currentProjectSink.projectId, view)}
+            viewPath={(view) => projectSinkPath(currentProjectSink, view)}
             logsNotice={(onManage) =>
               currentProjectSink.misconfiguredResourceColumn ? (
                 <MisconfiguredResourceColumnNotice
@@ -362,9 +375,13 @@ export function SinkWorkspace({
                 runtime={runtime}
                 sink={currentProjectSink}
                 installationAccess={installationAccess}
-                onChanged={(sink) =>
-                  cache.setQueryData([...scope.key, "o11y", "project-sink", sink.projectId], sink)
-                }
+                onChanged={(sink) => {
+                  cache.setQueryData(
+                    [...scope.key, "o11y", "project-sink", sink.projectId, sink.tag],
+                    sink,
+                  );
+                  void cache.invalidateQueries({ queryKey: projectSinksKey });
+                }}
               />
             }
           />

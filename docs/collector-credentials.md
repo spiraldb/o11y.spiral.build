@@ -70,14 +70,18 @@ and a token renewal before retiring the previous configuration. No new Workload 
 
 ## Project sinks
 
-A Project sink is a Spiral Project holding three Tables on `main`, named `logs`, `traces` and
-`metrics`. One Spiral Action, approved in Studio, creates or picks the Project, creates its
-Tables with their fold and maintenance Automations, and creates the producer Workload. The o11y
+A Project sink is three Tables on a Spiral Project's `main` branch, named `o11y_logs_TAG`,
+`o11y_traces_TAG` and `o11y_metrics_TAG`. `TAG` is four lowercase letters or digits that o11y
+chooses when it proposes the sink and that tell the sink apart from others in the same Project.
+One Spiral Action, approved in Studio, creates or picks the Project, creates the Tables with
+their fold and maintenance Automations, and creates the producer Workload. o11y then gives the
+sink a random name, such as `brisk-heron`, which anyone who may write its Tables can change in
+o11y. The name is o11y's own: Spiral does not store it. The o11y
 intake writes each OTLP request into the signal's Table as one ingest segment, with the
 request's own credential, and responds only after the segment commits. The Table's fold
 Automation folds the segments into the Table; the intake submits no fold Tasks.
 
-A top-level, nullable UTF-8 `logs` column named `resource.<attribute key>`, such as
+A top-level, nullable UTF-8 logs Table column named `resource.<attribute key>`, such as
 `resource.deployment.environment`, holds that resource attribute's string value, or null when
 the attribute is absent or not a string. The name is the whole mapping. A key that is empty,
 longer than 1024 bytes or contains a control character makes the column misconfigured, and the
@@ -86,22 +90,24 @@ columns at most a minute old, so adding one needs no restart.
 
 ### Endpoint
 
-The sink's URL names its Project, and how the bearer token is treated. A stock `otlphttp`
+The sink's URL names its Project and tag, and how the bearer token is treated. A stock `otlphttp`
 exporter's `endpoint` is the sink's URL; the exporter appends `/v1/logs`, `/v1/traces` and
 `/v1/metrics`. `O11Y_HOST` is the app's public origin, the same one app sinks use.
 
 | Sink URL | Bearer token |
 |---|---|
-| `https://O11Y_HOST/projects/PROJECT_ID/workloads/WORKLOAD_ID` | A platform identity token. The intake exchanges it at Spiral's token endpoint with the [RFC 7523 JWT-bearer grant](https://www.rfc-editor.org/rfc/rfc7523#section-2.1) for the Workload, and caches the Spiral token until shortly before it expires. The Workload must trust the token's issuer and claims. |
-| `https://O11Y_HOST/projects/PROJECT_ID` | A Spiral access token the Collector obtained itself, used unchanged. |
+| `https://O11Y_HOST/projects/PROJECT_ID/sinks/TAG/workloads/WORKLOAD_ID` | A platform identity token. The intake exchanges it at Spiral's token endpoint with the [RFC 7523 JWT-bearer grant](https://www.rfc-editor.org/rfc/rfc7523#section-2.1) for the Workload, and caches the Spiral token until shortly before it expires. The Workload must trust the token's issuer and claims. |
+| `https://O11Y_HOST/projects/PROJECT_ID/sinks/TAG` | A Spiral access token the Collector obtained itself, used unchanged. |
 
 The intake never decodes or logs the presented token; the URL alone chooses how it is used.
 The exchange asks for a token whose resources are the stack API and ScanDAL, which the intake
 needs to resolve the Tables and write their segments. The Project is in the URL because a
-Workload token does not say which Project it may write; naming another Project fails closed.
+Workload token does not say which Project it may write; naming another Project fails closed. A
+tag that is not four lowercase letters or digits is refused with 400.
 
 gRPC method paths are fixed, so a gRPC exporter names the sink in metadata instead:
-`x-o11y-project: PROJECT_ID`, plus `x-o11y-workload: WORKLOAD_ID` for a platform token. A
+`x-o11y-project: PROJECT_ID` and `x-o11y-sink: TAG`, plus `x-o11y-workload: WORKLOAD_ID` for a
+platform token. A
 request that also names an app sink with `x-o11y-sink-id` is refused.
 
 ### Delivery
@@ -134,7 +140,7 @@ extensions:
     audience: "https://auth.spiraldb.com"
 exporters:
   otlp_http/o11y:
-    endpoint: "https://O11Y_HOST/projects/PROJECT_ID/workloads/WORKLOAD_ID"
+    endpoint: "https://O11Y_HOST/projects/PROJECT_ID/sinks/TAG/workloads/WORKLOAD_ID"
     compression: none
     auth:
       authenticator: googleclientauth
@@ -167,7 +173,7 @@ extensions:
     filename: /var/run/secrets/spiral/token
 exporters:
   otlp_http/o11y:
-    endpoint: "https://O11Y_HOST/projects/PROJECT_ID/workloads/WORKLOAD_ID"
+    endpoint: "https://O11Y_HOST/projects/PROJECT_ID/sinks/TAG/workloads/WORKLOAD_ID"
     compression: none
     auth:
       authenticator: bearertokenauth
@@ -199,7 +205,7 @@ extensions:
       resource: ["https://api.spiraldb.dev", "https://scandal.spiraldb.dev"]
 exporters:
   otlp_http/o11y:
-    endpoint: "https://O11Y_HOST/projects/PROJECT_ID"
+    endpoint: "https://O11Y_HOST/projects/PROJECT_ID/sinks/TAG"
     compression: none
     auth:
       authenticator: oauth2client/spiral

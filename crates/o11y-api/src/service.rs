@@ -19,15 +19,9 @@ pub trait O11yApi: Send + Sync + 'static {
         &self,
         auth_header: AuthHeader,
         project_id: String,
+        tag: String,
         request: AddProjectSinkResourceColumnRequest,
     ) -> Result<ProjectSink, CallError<O11yError>>;
-    /// Start or resume a createProject Action that also accepts an eligible existing Project.
-    /// Repeat the same browser attempt to read the outcome.
-    async fn choose_sink_project(
-        &self,
-        auth_header: AuthHeader,
-        attempt_id: Uuid,
-    ) -> Result<SinkProjectChoice, CallError<O11yError>>;
     /// Add a resource-string column after current delegated logs Table write authority. Publish the
     /// nullable schema addition before retaining the new app revision. If config persistence fails,
     /// a nullable unconfigured column may remain; an exact retry is safe. No historical backfill or
@@ -54,6 +48,7 @@ pub trait O11yApi: Send + Sync + 'static {
         &self,
         auth_header: AuthHeader,
         project_id: String,
+        tag: String,
     ) -> Result<QueryCredential, CallError<O11yError>>;
     /// Issue a short-lived read-only credential for the sink's Project after checking current
     /// delegated access to the sink and its Tables. Each call exchanges the current access token;
@@ -146,11 +141,13 @@ pub trait O11yApi: Send + Sync + 'static {
         sink_id: SinkId,
         request: GetLogOtlpRequest,
     ) -> Result<GetLogOtlpResponse, CallError<O11yError>>;
-    /// Read a Project sink's Tables from the Catalog with the current delegated user's authority.
+    /// Read a Project sink's Tables from the Catalog with the current delegated user's authority,
+    /// and its display name.
     async fn get_project_sink(
         &self,
         auth_header: AuthHeader,
         project_id: String,
+        tag: String,
     ) -> Result<ProjectSink, CallError<O11yError>>;
     /// Check that the configured application can read its PostgreSQL migration ledger through the
     /// application pool.
@@ -183,7 +180,8 @@ pub trait O11yApi: Send + Sync + 'static {
         auth_header: AuthHeader,
         sink_id: SinkId,
     ) -> Result<LogResourceColumnsResponse, CallError<O11yError>>;
-    /// List the Project sinks the current user can see in the installation, read from the Catalog.
+    /// List the Project sinks the current user can see in the installation, read from the Catalog,
+    /// with their display names.
     async fn list_project_sinks(
         &self,
         auth_header: AuthHeader,
@@ -251,8 +249,19 @@ pub trait O11yApi: Send + Sync + 'static {
         &self,
         auth_header: AuthHeader,
         project_id: String,
+        tag: String,
         request: QueryMetricTimeseriesRequest,
     ) -> Result<QueryMetricTimeseriesResponse, CallError<O11yError>>;
+    /// Change a Project sink's display name after checking current delegated write authority to its
+    /// logs Table, then return the sink. Only this app's name changes; the sink's Tables keep
+    /// theirs.
+    async fn rename_project_sink(
+        &self,
+        auth_header: AuthHeader,
+        project_id: String,
+        tag: String,
+        request: UpdateProjectSinkRequest,
+    ) -> Result<ProjectSink, CallError<O11yError>>;
     /// Restore a same-origin browser session, rotating the delegated grant when its access
     /// credential expires. The original seven-day deadline is fixed at sign-in.
     async fn restore_browser_session(
@@ -293,8 +302,9 @@ pub trait O11yApi: Send + Sync + 'static {
     ) -> Result<SearchTracesResponse, CallError<O11yError>>;
     /// Start or resume the user-scoped Studio Action that sets up a Project sink. Setting up an
     /// existing sink reads its Tables on main with the current delegated user's authority and
-    /// proposes only the missing ones. Repeat the same browser attempt with the same request to
-    /// read the outcome.
+    /// proposes only the missing ones. A new sink's tag derives from the user and the browser
+    /// attempt, so a new attempt proposes a fresh tag. Repeat the same browser attempt with the
+    /// same request to read the outcome.
     async fn set_up_project_sink(
         &self,
         auth_header: AuthHeader,

@@ -93,6 +93,7 @@ export function ProjectResourceColumns({
         () =>
           runtime.api.addProjectSinkResourceColumn(
             sink.projectId,
+            sink.tag,
             { attributeKey: key },
             { signal: controller.signal },
           ),

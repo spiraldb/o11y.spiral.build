@@ -1,8 +1,10 @@
-//! Project sinks: a Project whose main branch names its signal Tables `logs`,
-//! `traces` and `metrics`. The o11y intake writes them; setup creates and reads them.
+//! Project sinks: a Project whose main branch holds one sink's signal Tables, named
+//! `o11y_logs_<tag>`, `o11y_traces_<tag>` and `o11y_metrics_<tag>` after the sink's
+//! [`SinkTag`]. A Project may hold several sinks. The o11y intake writes them; setup creates
+//! and reads them.
 
 use arrow_schema::{DataType, Field, Schema};
-use o11y_model::Signal;
+use o11y_model::{Signal, SinkTag};
 
 use crate::{SignalLayout, StorageError};
 
@@ -10,15 +12,29 @@ use crate::{SignalLayout, StorageError};
 pub const PROJECT_SINK_BRANCH: &str = "main";
 /// A Project sink's signals, in the order setup creates their Tables.
 pub const PROJECT_SINK_SIGNALS: [Signal; 3] = [Signal::Logs, Signal::Traces, Signal::Metrics];
+/// What every Project sink Table's name starts with.
+const TABLE_PREFIX: &str = "o11y_";
 
-/// The Catalog name of `signal`'s Table in a Project sink, as the o11y intake resolves it.
-pub fn project_sink_table(signal: &Signal) -> Result<&'static str, StorageError> {
-    match signal {
-        Signal::Logs => Ok("logs"),
-        Signal::Traces => Ok("traces"),
-        Signal::Metrics => Ok("metrics"),
-        _ => Err(StorageError::Invalid),
-    }
+/// The Catalog name of `signal`'s Table in the Project sink `tag`, as the o11y intake
+/// resolves it.
+pub fn project_sink_table(signal: &Signal, tag: &SinkTag) -> Result<String, StorageError> {
+    let signal = match signal {
+        Signal::Logs => "logs",
+        Signal::Traces => "traces",
+        Signal::Metrics => "metrics",
+        _ => return Err(StorageError::Invalid),
+    };
+    Ok(format!("{TABLE_PREFIX}{signal}_{tag}"))
+}
+
+/// The tag of the Project sink whose logs Table is named `table`, if it names one. A sink is
+/// found by its logs Table, which every sink has.
+pub fn project_sink_logs_tag(table: &str) -> Option<SinkTag> {
+    table
+        .strip_prefix(TABLE_PREFIX)?
+        .strip_prefix("logs_")?
+        .parse()
+        .ok()
 }
 
 impl SignalLayout {
@@ -127,6 +143,29 @@ mod tests {
     use super::*;
 
     const INGESTED_AT: &str = "ingested_at_unix_nano";
+
+    #[test]
+    fn a_sinks_tables_are_named_after_their_signal_and_its_tag() {
+        let tag: SinkTag = "k3x9".parse().unwrap();
+        let names: Vec<_> = PROJECT_SINK_SIGNALS
+            .iter()
+            .map(|signal| project_sink_table(signal, &tag).unwrap())
+            .collect();
+        assert_eq!(
+            names,
+            ["o11y_logs_k3x9", "o11y_traces_k3x9", "o11y_metrics_k3x9"]
+        );
+        assert_eq!(project_sink_logs_tag(&names[0]), Some(tag));
+        for other in [
+            "o11y_traces_k3x9",
+            "logs",
+            "o11y_logs_K3X9",
+            "o11y_logs_k3x",
+            "o11y_logs_k3x9_",
+        ] {
+            assert_eq!(project_sink_logs_tag(other), None, "{other}");
+        }
+    }
 
     #[test]
     fn resource_columns_are_named_after_their_attribute_and_malformed_ones_are_refused() {

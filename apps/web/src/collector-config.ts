@@ -105,14 +105,17 @@ export function tokenAudience(trust: Trust, authUrl: string): string {
  */
 export const SCANDAL_AUDIENCE = "https://scandal.spiraldb.dev";
 
+/** A Project sink: its Project and the tag in its Tables' names. */
+export type SinkAddress = { projectId: string; tag: string };
+
 /** The OTLP base URL at which the intake exchanges a platform token for this Workload. */
-export function sinkEndpoint(o11yOrigin: string, projectId: string, workloadId: string) {
-  return `${projectEndpoint(o11yOrigin, projectId)}/workloads/${encodeURIComponent(workloadId)}`;
+export function sinkEndpoint(o11yOrigin: string, sink: SinkAddress, workloadId: string) {
+  return `${projectEndpoint(o11yOrigin, sink)}/workloads/${encodeURIComponent(workloadId)}`;
 }
 
 /** The OTLP base URL at which the intake takes a Spiral token the Collector obtained itself. */
-export function projectEndpoint(o11yOrigin: string, projectId: string) {
-  return `${o11yOrigin}/projects/${encodeURIComponent(projectId)}`;
+export function projectEndpoint(o11yOrigin: string, { projectId, tag }: SinkAddress) {
+  return `${o11yOrigin}/projects/${encodeURIComponent(projectId)}/sinks/${encodeURIComponent(tag)}`;
 }
 
 /** The stack API, the resource a Spiral token for the intake names: `appAudience`'s origin. */
@@ -136,19 +139,19 @@ export type CollectorSetup = {
 export function collectorSetup({
   trust,
   workloadId,
-  projectId,
+  sink,
   o11yOrigin,
   authUrl,
 }: {
   trust: Trust;
   workloadId: string;
-  projectId: string;
+  sink: SinkAddress;
   o11yOrigin: string;
   authUrl: string;
 }): CollectorSetup {
   const platform = trustedPlatform(trust);
   const audience = tokenAudience(trust, authUrl);
-  const endpoint = sinkEndpoint(o11yOrigin, projectId, workloadId);
+  const endpoint = sinkEndpoint(o11yOrigin, sink, workloadId);
   const [extension, settings] =
     platform.kind === "gcp"
       ? [
@@ -169,17 +172,17 @@ ${exporterAndPipelines(endpoint, extension)}`;
 /**
  * The alternative without a platform identity: the Collector signs an assertion with a private
  * key registered on the Workload, exchanges it at Spiral's token endpoint itself and sends the
- * Spiral token to the Project's intake address.
+ * Spiral token to the sink's intake address.
  */
 export function privateKeyConfig({
   workloadId,
-  projectId,
+  sink,
   o11yOrigin,
   authUrl,
   appAudience,
 }: {
   workloadId: string;
-  projectId: string;
+  sink: SinkAddress;
   o11yOrigin: string;
   authUrl: string;
   appAudience: string;
@@ -196,7 +199,7 @@ export function privateKeyConfig({
     expiry_buffer: 10s
     endpoint_params:
       resource: [${JSON.stringify(apiResource(appAudience))}, ${JSON.stringify(SCANDAL_AUDIENCE)}]
-${exporterAndPipelines(projectEndpoint(o11yOrigin, projectId), extension)}`;
+${exporterAndPipelines(projectEndpoint(o11yOrigin, sink), extension)}`;
 }
 
 /**

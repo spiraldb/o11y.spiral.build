@@ -6,6 +6,7 @@
 
 mod authority;
 mod buffer;
+mod project_sink;
 mod promotions;
 mod publication;
 mod query;
@@ -14,6 +15,7 @@ mod sink;
 pub use authority::*;
 pub use buffer::*;
 pub use o11y_api::objects::{Signal, SinkId, SinkReference, SinkRevision};
+pub use project_sink::*;
 pub use promotions::*;
 pub use publication::*;
 pub use query::*;

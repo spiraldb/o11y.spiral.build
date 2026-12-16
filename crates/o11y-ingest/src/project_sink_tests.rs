@@ -7,7 +7,7 @@ use o11y_telemetry::otlp::collector::logs::v1::{
 /// Project sinks that record each request and what was written for it.
 #[derive(Clone, Default)]
 struct Sinks {
-    opened: Arc<Mutex<Vec<(String, ProducerCredential)>>>,
+    opened: Arc<Mutex<Vec<(String, String, ProducerCredential)>>>,
     written: Arc<Mutex<Vec<(String, Signal)>>>,
     error: Option<PublishError>,
 }
@@ -24,9 +24,11 @@ impl ProjectSinks for Sinks {
             if let Some(error) = self.error {
                 return Err(error);
             }
-            self.opened
-                .lock()
-                .push((request.project.clone(), request.credential));
+            self.opened.lock().push((
+                request.project.clone(),
+                request.tag.to_string(),
+                request.credential,
+            ));
             Ok(Arc::new(Writer {
                 project: request.project,
                 written: self.written.clone(),
@@ -83,9 +85,12 @@ async fn project_routes_write_with_the_presented_credential_for_the_named_projec
     let sinks = Sinks::default();
     let fixture = project_fixture(sinks.clone()).await;
     for (path, body) in [
-        ("/projects/proj_a/workloads/wl_collector/v1/logs", payload()),
         (
-            "/projects/proj_b/v1/traces",
+            "/projects/proj_a/sinks/a1b2/workloads/wl_collector/v1/logs",
+            payload(),
+        ),
+        (
+            "/projects/proj_b/sinks/z9y8/v1/traces",
             super::grpc_tests::trace_payload(),
         ),
     ] {
@@ -97,6 +102,7 @@ async fn project_routes_write_with_the_presented_credential_for_the_named_projec
         [
             (
                 "proj_a".to_owned(),
+                "a1b2".to_owned(),
                 ProducerCredential::Platform {
                     workload: "wl_collector".into(),
                     token: "presented-token".into(),
@@ -104,6 +110,7 @@ async fn project_routes_write_with_the_presented_credential_for_the_named_projec
             ),
             (
                 "proj_b".to_owned(),
+                "z9y8".to_owned(),
                 ProducerCredential::Spiral {
                     token: "presented-token".into(),
                 }
@@ -131,7 +138,7 @@ async fn refused_credentials_mismatched_tables_and_unknown_signals_are_not_retri
     status(
         refused
             .send(project_request(
-                "/projects/proj_a/workloads/wl_collector/v1/logs",
+                "/projects/proj_a/sinks/a1b2/workloads/wl_collector/v1/logs",
                 payload(),
             ))
             .await,
@@ -145,7 +152,10 @@ async fn refused_credentials_mismatched_tables_and_unknown_signals_are_not_retri
     .await;
     status(
         unavailable
-            .send(project_request("/projects/proj_a/v1/logs", payload()))
+            .send(project_request(
+                "/projects/proj_a/sinks/a1b2/v1/logs",
+                payload(),
+            ))
             .await,
         StatusCode::SERVICE_UNAVAILABLE,
     )
@@ -157,7 +167,10 @@ async fn refused_credentials_mismatched_tables_and_unknown_signals_are_not_retri
     .await;
     let refusal = status(
         mismatched
-            .send(project_request("/projects/proj_a/v1/logs", payload()))
+            .send(project_request(
+                "/projects/proj_a/sinks/a1b2/v1/logs",
+                payload(),
+            ))
             .await,
         StatusCode::UNPROCESSABLE_ENTITY,
     )
@@ -167,11 +180,30 @@ async fn refused_credentials_mismatched_tables_and_unknown_signals_are_not_retri
     let fixture = project_fixture(sinks.clone()).await;
     status(
         fixture
-            .send(project_request("/projects/proj_a/v1/profiles", payload()))
+            .send(project_request(
+                "/projects/proj_a/sinks/a1b2/v1/profiles",
+                payload(),
+            ))
             .await,
         StatusCode::NOT_FOUND,
     )
     .await;
+    assert!(sinks.opened.lock().is_empty());
+}
+
+#[tokio::test]
+async fn a_tag_that_is_not_four_lowercase_letters_or_digits_is_a_bad_request() {
+    let sinks = Sinks::default();
+    let fixture = project_fixture(sinks.clone()).await;
+    for tag in ["abc", "abcde", "AB12", "ab_2", "ab%2D2"] {
+        for path in [
+            format!("/projects/proj_a/sinks/{tag}/v1/logs"),
+            format!("/projects/proj_a/sinks/{tag}/workloads/wl_collector/v1/logs"),
+        ] {
+            let response = fixture.send(project_request(&path, payload())).await;
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{path}");
+        }
+    }
     assert!(sinks.opened.lock().is_empty());
 }
 
@@ -193,22 +225,34 @@ async fn grpc_names_the_project_in_metadata_and_never_with_an_app_sink() {
     LogsServiceClient::new(channel.clone())
         .export(request(&[
             ("x-o11y-project", "proj_a"),
+            ("x-o11y-sink", "a1b2"),
             ("x-o11y-workload", "wl_collector"),
         ]))
         .await
         .unwrap();
-    let both = LogsServiceClient::new(channel)
-        .export(request(&[
+    let app_sink = fixture.snapshot.reference.id.to_string();
+    for refused in [
+        // A Project sink and an app sink at once.
+        vec![
             ("x-o11y-project", "proj_a"),
-            ("x-o11y-sink-id", &fixture.snapshot.reference.id.to_string()),
-        ]))
-        .await
-        .unwrap_err();
-    assert_eq!(both.code(), tonic::Code::InvalidArgument);
+            ("x-o11y-sink", "a1b2"),
+            ("x-o11y-sink-id", app_sink.as_str()),
+        ],
+        // A Project without its sink, or with an invalid tag.
+        vec![("x-o11y-project", "proj_a")],
+        vec![("x-o11y-project", "proj_a"), ("x-o11y-sink", "A1B2")],
+    ] {
+        let status = LogsServiceClient::new(channel.clone())
+            .export(request(&refused))
+            .await
+            .unwrap_err();
+        assert_eq!(status.code(), tonic::Code::InvalidArgument, "{refused:?}");
+    }
     assert_eq!(
         *sinks.opened.lock(),
         [(
             "proj_a".to_owned(),
+            "a1b2".to_owned(),
             ProducerCredential::Platform {
                 workload: "wl_collector".into(),
                 token: "presented-token".into(),

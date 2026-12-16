@@ -5,7 +5,7 @@ use arrow_schema::{DataType, Field, Schema, SchemaRef};
 use o11y_model::{
     ClientId, ContractVersion, InstallationScope, OrgId, ProcessingRevision,
     ResourceStringPromotion, Signal, SignalDestination, SinkId, SinkReference, SinkRevision,
-    SinkSnapshot, TableId, logs_processor_revision,
+    SinkSnapshot, SinkTag, TableId, logs_processor_revision,
 };
 use o11y_telemetry::{Logs, Metrics, Traces};
 use spiral::api::catalog::objects::{
@@ -789,9 +789,10 @@ async fn a_project_sink_writer_ingests_into_the_signal_table_named_on_main() {
     use spiral::api::tables::objects::IngestWriter;
     use spiral_contract::header::decode_header_request;
 
+    let tag: SinkTag = "k3x9".parse().unwrap();
     for (signal, schema) in schemas() {
-        let name = crate::project_sink_table(&signal).unwrap();
-        let fixture = Fixture::at(name, signal.clone(), schema, 200).await;
+        let name = crate::project_sink_table(&signal, &tag).unwrap();
+        let fixture = Fixture::at(&name, signal.clone(), schema, 200).await;
         let id = &fixture.snapshot.destinations[0].table_id;
         let table = id.0;
         let writer_id = Uuid::now_v7();
@@ -819,7 +820,8 @@ async fn a_project_sink_writer_ingests_into_the_signal_table_named_on_main() {
             .expect(2)
             .mount(&fixture.server)
             .await;
-        let writer = crate::ProjectSinkWriter::new(fixture.client.project(PROJECT).unwrap());
+        let writer =
+            crate::ProjectSinkWriter::new(fixture.client.project(PROJECT).unwrap(), tag.clone());
         let logs =
             Logs::decode(include_bytes!("../../../../fixtures/otel/logs.pb").to_vec()).unwrap();
         let traces =
@@ -858,8 +860,17 @@ async fn a_project_sink_writer_ingests_into_the_signal_table_named_on_main() {
 async fn a_project_sink_table_unlike_what_o11y_writes_is_refused_before_writing() {
     let mut fields = logs_schema().fields().to_vec();
     fields.push(Arc::new(Field::new("resource.", DataType::Utf8, true)));
-    let fixture = Fixture::at("logs", Signal::Logs, Arc::new(Schema::new(fields)), 200).await;
-    let writer = crate::ProjectSinkWriter::new(fixture.client.project(PROJECT).unwrap());
+    let fixture = Fixture::at(
+        "o11y_logs_k3x9",
+        Signal::Logs,
+        Arc::new(Schema::new(fields)),
+        200,
+    )
+    .await;
+    let writer = crate::ProjectSinkWriter::new(
+        fixture.client.project(PROJECT).unwrap(),
+        "k3x9".parse().unwrap(),
+    );
     let logs = Logs::decode(include_bytes!("../../../../fixtures/otel/logs.pb").to_vec()).unwrap();
     assert_eq!(
         writer.write(crate::SinkTelemetry::Logs(&logs)).await,

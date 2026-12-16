@@ -6,6 +6,7 @@
 mod codec;
 mod directory;
 mod ingest;
+mod project_sinks;
 mod rules;
 mod session;
 
@@ -15,6 +16,7 @@ mod test_database;
 
 pub use directory::PostgresSinkDirectory;
 pub use ingest::{IngestOutcome, IngestRequestRecord, TableFold};
+pub use project_sinks::{ProjectSinkName, project_sink_name};
 pub use rules::{PostgresRuleDirectory, PostgresRuleStore, RuleClaim, RuleStatus};
 
 use std::collections::BTreeMap;
@@ -128,6 +130,7 @@ const MIGRATIONS: &[(i32, &str)] = &[
     ),
     (4, include_str!("../migrations/004_alert_rules.sql")),
     (5, include_str!("../migrations/005_table_ingest.sql")),
+    (6, include_str!("../migrations/006_project_sinks.sql")),
 ];
 
 fn database_error(error: tokio_postgres::Error) -> DomainError {

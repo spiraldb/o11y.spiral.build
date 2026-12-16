@@ -17,8 +17,8 @@ type WorkspaceRoute =
   /** Studio's return after an ingest setup request; `state` names the sink. */
   | { kind: "ingestReturn" }
   | { kind: "sink"; sinkId: string; view: SinkView; section?: SettingsSection }
-  /** A Project sink, addressed by its Project. */
-  | { kind: "projectSink"; projectId: string; view: SinkView }
+  /** A Project sink, addressed by its Project and tag. */
+  | { kind: "projectSink"; projectId: string; tag: string; view: SinkView }
   | { kind: "unknown" };
 
 // /sinks/ is reserved for the Collector-facing OTLP endpoints.
@@ -37,11 +37,14 @@ export function sinkPath(
     : path;
 }
 
-const projectSinkRoute = "/project-sinks/:projectId/:view";
+const projectSinkRoute = "/project-sinks/:projectId/:tag/:view";
 
 /** A view of a Project sink. Its Manage view holds the Collector setup. */
-export function projectSinkPath(projectId: string, view: SinkView = "Logs"): string {
-  return `/project-sinks/${encodeURIComponent(projectId)}/${view.toLowerCase()}`;
+export function projectSinkPath(
+  { projectId, tag }: { projectId: string; tag: string },
+  view: SinkView = "Logs",
+): string {
+  return `/project-sinks/${encodeURIComponent(projectId)}/${encodeURIComponent(tag)}/${view.toLowerCase()}`;
 }
 
 export function workspaceRoute(pathname: string): WorkspaceRoute {
@@ -57,8 +60,13 @@ export function workspaceRoute(pathname: string): WorkspaceRoute {
     pathname,
   )?.params;
   const projectView = sinkViews.find((item) => item.toLowerCase() === projectSink?.view);
-  if (projectSink?.projectId && projectView)
-    return { kind: "projectSink", projectId: projectSink.projectId, view: projectView };
+  if (projectSink?.projectId && projectSink.tag && projectView)
+    return {
+      kind: "projectSink",
+      projectId: projectSink.projectId,
+      tag: projectSink.tag,
+      view: projectView,
+    };
   const settings = matchPath(
     { path: settingsRoute, caseSensitive: true },
     pathname,

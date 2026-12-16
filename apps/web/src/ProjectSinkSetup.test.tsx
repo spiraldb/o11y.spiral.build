@@ -23,6 +23,7 @@ const storageKey = draftKey("user_one", "org_one", "inst_one");
 const setupRequest = "00000000-0000-4000-8000-0000000000a2";
 const attempt = "00000000-0000-4000-8000-0000000000a3";
 const project = "observability-12";
+const tag = "k3x9";
 const studioUrl = "https://studio.example/actions/request";
 const suggested = {
   suggestedTrust: {
@@ -33,6 +34,8 @@ const suggested = {
 };
 const producer = {
   projectId: "observability-12",
+  tag,
+  name: "brisk-heron",
   workloadId: "work_collector",
   trust: {
     issuer: "https://container.googleapis.com/v1/projects/p/locations/l/clusters/c",
@@ -65,16 +68,15 @@ it("proposes one request for the Project, its Tables and a producer suggested fr
   });
   fireEvent.click(screen.getByRole("button", { name: "Set up in Spiral" }));
   await waitFor(() => expect(assign).toHaveBeenCalledWith(studioUrl));
-  // The Project is chosen in the same approval, so the request names none.
+  // The Project is chosen in the same approval and o11y names the sink, so the request names neither.
   const calls = f.request.mock.calls.filter(([input]) => path(input).startsWith("/api/project-sink-setups/"));
   expect(calls).toHaveLength(1);
-  const request = { ...suggested, projectId: null };
+  const request = { ...suggested, sink: null };
   expect(JSON.parse(String(calls[0]![1]?.body))).toEqual(request);
   const draft = JSON.parse(sessionStorage.getItem(storageKey)!);
   expect(draft).toMatchObject({ requestId: setupRequest, request });
   expect(path(calls[0]![0])).toBe(`/api/project-sink-setups/${draft.attempt}`);
-  // No Project is chosen in a separate request, and the old intake's sink store is never written.
-  expect(f.request.mock.calls.some(([input]) => path(input).startsWith("/api/sink-projects/"))).toBe(false);
+  // The old intake's sink store is never written.
   expect(f.request.mock.calls.some(([input, init]) =>
     path(input).startsWith("/api/sinks/") && init?.method === "PUT")).toBe(false);
 });
@@ -82,6 +84,8 @@ it("proposes one request for the Project, its Tables and a producer suggested fr
 const LOGS_TABLE = "00000000-0000-4000-8000-0000000000b1";
 const projectSink = {
   projectId: project,
+  tag,
+  name: "brisk-heron",
   logsTableId: LOGS_TABLE,
   tracesTableId: "00000000-0000-4000-8000-0000000000b2",
   metricsTableId: "00000000-0000-4000-8000-0000000000b3",
@@ -90,7 +94,7 @@ const projectSink = {
 
 /** A Project sink's reads, at the routes the test queries answer them on. */
 function projectReads(input: RequestInfo | URL, logsArrived: () => boolean) {
-  const root = `/api/projects/${project}/sink`;
+  const root = `/api/projects/${project}/sinks/${tag}`;
   if (path(input) === root) return Response.json(projectSink);
   if (path(input) === `${root}/logs/search`)
     return Response.json(logResponse(logsArrived() ? [row("arrived")] : []));
@@ -113,7 +117,7 @@ it("replays the tab's own request after approval and shows a keyless configurati
   vi.useFakeTimers({ shouldAdvanceTime: true });
   sessionStorage.setItem(
     storageKey,
-    JSON.stringify({ attempt, requestId: setupRequest, request: { ...suggested, projectId: null } }),
+    JSON.stringify({ attempt, requestId: setupRequest, request: { ...suggested, sink: null } }),
   );
   window.history.replaceState(null, "", `/setup?state=${attempt}&request_id=${setupRequest}`);
   let logsArrived = false;
@@ -135,7 +139,7 @@ it("replays the tab's own request after approval and shows a keyless configurati
   const config = document.querySelector(".collector-config")!.textContent!;
   expect(config).toContain("bearertokenauth");
   expect(config).toContain(
-    '"https://o11y.example/projects/observability-12/workloads/work_collector"',
+    '"https://o11y.example/projects/observability-12/sinks/k3x9/workloads/work_collector"',
   );
   expect(config).not.toMatch(/\.pem|client_secret|key_id/i);
   fireEvent.click(screen.getByRole("radio", { name: "Pod spec" }));
@@ -143,11 +147,11 @@ it("replays the tab's own request after approval and shows a keyless configurati
     "serviceAccountName: collector",
   );
   const setup = f.request.mock.calls.find(([input]) => path(input).startsWith("/api/project-sink-setups/"))!;
-  expect(JSON.parse(String(setup[1]?.body))).toEqual({ ...suggested, projectId: null });
+  expect(JSON.parse(String(setup[1]?.body))).toEqual({ ...suggested, sink: null });
 
   // Every signal is checked with one-row reads of the Project sink's own Tables.
   const reads = (suffix: string) =>
-    f.request.mock.calls.filter(([input]) => path(input) === `/api/projects/${project}/sink/${suffix}`);
+    f.request.mock.calls.filter(([input]) => path(input) === `/api/projects/${project}/sinks/${tag}/${suffix}`);
   await waitFor(() => expect(reads("metrics/names/search")).toHaveLength(1));
   expect(JSON.parse(String(reads("logs/search")[0]![1]?.body)).limit).toBe(1);
   expect(reads("traces/search")).toHaveLength(1);
@@ -157,7 +161,7 @@ it("replays the tab's own request after approval and shows a keyless configurati
     await vi.advanceTimersByTimeAsync(5_000);
   });
   const open = await screen.findByRole("link", { name: "Open in Logs" });
-  expect(open.getAttribute("href")).toBe(`/project-sinks/${project}/logs`);
+  expect(open.getAttribute("href")).toBe(`/project-sinks/${project}/${tag}/logs`);
   const settled = reads("logs/search").length;
   await act(async () => {
     await vi.advanceTimersByTimeAsync(15_000);
@@ -169,7 +173,7 @@ it("replays the tab's own request after approval and shows a keyless configurati
 it("ignores a return that does not match this tab's request", async () => {
   sessionStorage.setItem(
     storageKey,
-    JSON.stringify({ attempt, requestId: setupRequest, request: { ...suggested, projectId: null } }),
+    JSON.stringify({ attempt, requestId: setupRequest, request: { ...suggested, sink: null } }),
   );
   window.history.replaceState(null, "", `/setup?state=forged&request_id=${setupRequest}`);
   const f = fixture(signedIn, async (input) => {
@@ -185,7 +189,7 @@ it("ignores a return that does not match this tab's request", async () => {
 function resumeEnded(outcome: unknown) {
   sessionStorage.setItem(
     storageKey,
-    JSON.stringify({ attempt, requestId: setupRequest, request: { projectId: null } }),
+    JSON.stringify({ attempt, requestId: setupRequest, request: { sink: null } }),
   );
   window.history.replaceState(null, "", `/setup?state=${attempt}&request_id=${setupRequest}`);
   const f = fixture(signedIn, async (input) => {
@@ -239,11 +243,11 @@ it("pages past Projects without sinks, then opens the first sink's logs", async 
     return projectReads(input, () => true) ?? platformResponse(input);
   }, environment);
   show(f.runtime);
-  await waitFor(() => expect(window.location.pathname).toBe(`/project-sinks/${project}/logs`));
+  await waitFor(() => expect(window.location.pathname).toBe(`/project-sinks/${project}/${tag}/logs`));
   // The Logs view reads the Project sink's own Table.
   await screen.findByText("arrived");
   expect(
-    f.request.mock.calls.some(([input]) => path(input) === `/api/projects/${project}/sink/logs/search`),
+    f.request.mock.calls.some(([input]) => path(input) === `/api/projects/${project}/sinks/${tag}/logs/search`),
   ).toBe(true);
   // Nothing addresses it as one of the app's own sinks.
   expect(f.request.mock.calls.some(([input]) => path(input).startsWith(`/api/sinks/${project}`))).toBe(false);
@@ -259,9 +263,9 @@ it("draws a Project sink's metrics from its own timeseries route", async () => {
   window.history.replaceState(
     null,
     "",
-    `/project-sinks/${project}/metrics?metric=${metric}&from=1700000000000&to=1700000240000`,
+    `/project-sinks/${project}/${tag}/metrics?metric=${metric}&from=1700000000000&to=1700000240000`,
   );
-  const root = `/api/projects/${project}/sink`;
+  const root = `/api/projects/${project}/sinks/${tag}`;
   const version = "00000000-0000-4000-8000-0000000000c2";
   const definition = { metricName: metric, unit: "ms", family: "gauge", aggregationTemporality: 0 };
   const f = fixture(signedIn, async (input) => {
@@ -301,7 +305,7 @@ it("draws a Project sink's metrics from its own timeseries route", async () => {
 });
 
 it("opens a Project sink's traces", async () => {
-  window.history.replaceState(null, "", `/project-sinks/${project}/traces`);
+  window.history.replaceState(null, "", `/project-sinks/${project}/${tag}/traces`);
   const f = fixture(signedIn, async (input) => {
     if (path(input) === "/api/project-sinks/list") return Response.json({ sinks: [projectSink] });
     return projectReads(input, () => false) ?? platformResponse(input);
@@ -310,14 +314,14 @@ it("opens a Project sink's traces", async () => {
   fireEvent.click(await screen.findByRole("button", { name: "Search spans" }));
   await waitFor(() =>
     expect(
-      f.request.mock.calls.some(([input]) => path(input) === `/api/projects/${project}/sink/traces/search`),
+      f.request.mock.calls.some(([input]) => path(input) === `/api/projects/${project}/sinks/${tag}/traces/search`),
     ).toBe(true),
   );
   expect(f.request.mock.calls.some(([input]) => path(input).startsWith(`/api/sinks/${project}`))).toBe(false);
 });
 
 it("manages a Project sink: its Tables, arriving data and Collector setup", async () => {
-  window.history.replaceState(null, "", `/project-sinks/${project}/manage`);
+  window.history.replaceState(null, "", `/project-sinks/${project}/${tag}/manage`);
   const f = fixture(signedIn, async (input) => {
     if (path(input) === "/api/project-sinks/list") return Response.json({ sinks: [projectSink] });
     if (path(input).startsWith("/api/project-sink-setups/"))
@@ -327,29 +331,36 @@ it("manages a Project sink: its Tables, arriving data and Collector setup", asyn
   const assign = vi.fn();
   vi.spyOn(window, "location", "get").mockReturnValue({ ...window.location, assign });
   show(f.runtime);
-  await screen.findByRole("list", { name: "Sink Tables" });
+  const tables = await screen.findByRole("list", { name: "Sink Tables" });
   expect(screen.getByText(LOGS_TABLE)).toBeTruthy();
+  // The sink goes by the name o11y gave it; its Project and Table names are details.
+  expect(screen.getByRole("heading", { name: "brisk-heron" })).toBeTruthy();
+  expect(screen.getAllByText(project).length).toBeGreaterThan(0);
+  expect(within(tables).getByText("o11y_logs_k3x9")).toBeTruthy();
   // Checking for data reads every Table repeatedly, so it waits to be asked.
   expect(f.request.mock.calls.some(([input]) => path(input).endsWith("/logs/search"))).toBe(false);
   fireEvent.click(screen.getByRole("button", { name: "Verify data" }));
   expect(await screen.findAllByText(/Waiting for the first record/)).toHaveLength(3);
   expect(screen.getByText("Where does your Collector run?")).toBeTruthy();
-  // Setting it up again names the sink's Project.
+  // Setting it up again names the sink.
   fireEvent.change(screen.getByLabelText("Service account unique ID"), { target: { value: "1234" } });
   fireEvent.click(screen.getByRole("button", { name: "Set up in Spiral" }));
   await waitFor(() =>
     expect(f.request.mock.calls.some(([input]) => path(input).startsWith("/api/project-sink-setups/"))).toBe(true),
   );
   const setup = f.request.mock.calls.find(([input]) => path(input).startsWith("/api/project-sink-setups/"))!;
-  expect(JSON.parse(String(setup[1]?.body))).toEqual({ ...suggested, projectId: project });
+  expect(JSON.parse(String(setup[1]?.body))).toEqual({
+    ...suggested,
+    sink: { projectId: project, tag },
+  });
 });
 
 it("adds a resource column to a Project sink's logs Table", async () => {
-  window.history.replaceState(null, "", `/project-sinks/${project}/manage`);
+  window.history.replaceState(null, "", `/project-sinks/${project}/${tag}/manage`);
   const column = { columnName: "resource.k8s.namespace.name", attributeKey: "k8s.namespace.name" };
   const f = fixture(signedIn, async (input, init) => {
     if (path(input) === "/api/project-sinks/list") return Response.json({ sinks: [projectSink] });
-    if (path(input) === `/api/projects/${project}/sink/resource-columns`) {
+    if (path(input) === `/api/projects/${project}/sinks/${tag}/resource-columns`) {
       expect(JSON.parse(String(init?.body))).toEqual({ attributeKey: column.attributeKey });
       return Response.json({ ...projectSink, logResourceColumns: [column] });
     }
@@ -366,7 +377,7 @@ it("adds a resource column to a Project sink's logs Table", async () => {
     await screen.findByText("The key contains a control character.");
   }
   const adds = () =>
-    f.request.mock.calls.filter(([input]) => path(input).endsWith("/sink/resource-columns"));
+    f.request.mock.calls.filter(([input]) => path(input).endsWith("/resource-columns"));
   expect(adds()).toHaveLength(0);
   fireEvent.change(key, { target: { value: column.attributeKey } });
   fireEvent.click(screen.getByRole("button", { name: "Add column" }));
@@ -378,14 +389,14 @@ it("adds a resource column to a Project sink's logs Table", async () => {
 });
 
 it("filters a Project sink's logs on a resource column named after its key", async () => {
-  window.history.replaceState(null, "", `/project-sinks/${project}/logs`);
+  window.history.replaceState(null, "", `/project-sinks/${project}/${tag}/logs`);
   const column = "resource.k8s.namespace.name";
   const mapped = { ...projectSink, logResourceColumns: [{ columnName: column, attributeKey: "k8s.namespace.name" }] };
   const record = { ...row("in checkout"), resourceValues: { [column]: "checkout" } };
   const f = fixture(signedIn, async (input) => {
     if (path(input) === "/api/project-sinks/list") return Response.json({ sinks: [mapped] });
-    if (path(input) === `/api/projects/${project}/sink`) return Response.json(mapped);
-    if (path(input) === `/api/projects/${project}/sink/logs/search`)
+    if (path(input) === `/api/projects/${project}/sinks/${tag}`) return Response.json(mapped);
+    if (path(input) === `/api/projects/${project}/sinks/${tag}/logs/search`)
       return Response.json({
         ...logResponse([record]),
         resourceColumns: mapped.logResourceColumns,
@@ -401,7 +412,7 @@ it("filters a Project sink's logs on a resource column named after its key", asy
   fireEvent.change(screen.getByLabelText("Resource column 1"), { target: { value: column } });
   fireEvent.change(screen.getByLabelText("Exact resource value 1"), { target: { value: "checkout" } });
   const searches = () =>
-    f.request.mock.calls.filter(([input]) => path(input) === `/api/projects/${project}/sink/logs/search`);
+    f.request.mock.calls.filter(([input]) => path(input) === `/api/projects/${project}/sinks/${tag}/logs/search`);
   const before = searches().length;
   fireEvent.click(screen.getByRole("button", { name: "Search logs" }));
   await waitFor(() => expect(searches().length).toBe(before + 1));
@@ -417,10 +428,10 @@ it("names the resource column that keeps the intake from writing, in Manage and 
   };
   const respond = async (input: RequestInfo | URL) => {
     if (path(input) === "/api/project-sinks/list") return Response.json({ sinks: [broken] });
-    if (path(input) === `/api/projects/${project}/sink`) return Response.json(broken);
+    if (path(input) === `/api/projects/${project}/sinks/${tag}`) return Response.json(broken);
     return projectReads(input, () => false) ?? platformResponse(input);
   };
-  window.history.replaceState(null, "", `/project-sinks/${project}/manage`);
+  window.history.replaceState(null, "", `/project-sinks/${project}/${tag}/manage`);
   const manage = fixture(signedIn, respond, environment);
   show(manage.runtime);
   const notice = await screen.findByText(/it is not a nullable string column/);
@@ -429,12 +440,31 @@ it("names the resource column that keeps the intake from writing, in Manage and 
   expect(screen.queryByRole("button", { name: "Add column" })).toBeNull();
   cleanup();
 
-  window.history.replaceState(null, "", `/project-sinks/${project}/logs`);
+  window.history.replaceState(null, "", `/project-sinks/${project}/${tag}/logs`);
   const logs = fixture(signedIn, respond, environment);
   show(logs.runtime);
   expect((await screen.findByText(/it is not a nullable string column/)).textContent).toContain(
     "resource.required",
   );
   fireEvent.click(screen.getByRole("button", { name: "Manage sink" }));
-  await waitFor(() => expect(window.location.pathname).toBe(`/project-sinks/${project}/manage`));
+  await waitFor(() => expect(window.location.pathname).toBe(`/project-sinks/${project}/${tag}/manage`));
+});
+
+it("renames a Project sink with o11y's own name for it", async () => {
+  window.history.replaceState(null, "", `/project-sinks/${project}/${tag}/manage`);
+  const f = fixture(signedIn, async (input, init) => {
+    if (path(input) === "/api/project-sinks/list") return Response.json({ sinks: [projectSink] });
+    if (path(input) === `/api/projects/${project}/sinks/${tag}` && init?.method === "PATCH") {
+      expect(JSON.parse(String(init.body))).toEqual({ name: "Production collectors" });
+      return Response.json({ ...projectSink, name: "Production collectors" });
+    }
+    return projectReads(input, () => false) ?? platformResponse(input);
+  }, environment);
+  show(f.runtime);
+  const name = await screen.findByLabelText("Sink name");
+  expect((name as HTMLInputElement).value).toBe("brisk-heron");
+  fireEvent.change(name, { target: { value: "  Production collectors " } });
+  fireEvent.click(screen.getByRole("button", { name: "Rename" }));
+  await screen.findByText("Sink renamed.");
+  expect(screen.getByRole("heading", { name: "Production collectors" })).toBeTruthy();
 });

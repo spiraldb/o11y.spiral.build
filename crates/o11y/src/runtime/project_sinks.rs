@@ -1,5 +1,5 @@
 //! Project sinks as the intake writes them: each request's own credential, a Spiral token or a
-//! platform token exchanged for the sink's producer Workload, writes its Project's Tables.
+//! platform token exchanged for the sink's producer Workload, writes its sink's Tables.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -10,6 +10,7 @@ use o11y_auth::{AdmissionError, WorkloadTokens};
 use o11y_ingest::{
     ProducerCredential, ProjectSinkRequest, ProjectSinkWrite, ProjectSinks, PublishError, Telemetry,
 };
+use o11y_model::SinkTag;
 use o11y_storage::{ProjectSinkWriter, SinkTelemetry};
 use parking_lot::Mutex;
 use reqwest_middleware::ClientWithMiddleware;
@@ -21,14 +22,14 @@ use url::Url;
 
 use super::{RuntimeConfig, RuntimeError, publish_error};
 
-/// The most Project writers held at once, each one credential's view of one Project.
+/// The most sink writers held at once, each one credential's view of one Project sink.
 const MAX_WRITERS: usize = 1024;
 /// When the cache is full, writers unused this long go first; their credentials have likely
 /// been renewed.
 const WRITER_IDLE: Duration = Duration::from_secs(10 * 60);
 
-/// The intake's Project sinks. Writers are held per (Project, Spiral token), so a request is
-/// only ever served with the authority it brought.
+/// The intake's Project sinks. Writers are held per (Project, sink tag, Spiral token), so a
+/// request is only ever served with the authority it brought.
 pub(super) struct HostedProjectSinks {
     tokens: WorkloadTokens,
     api: Url,
@@ -83,9 +84,16 @@ impl HostedProjectSinks {
         }
     }
 
-    fn writer(&self, project: &str, token: Token) -> Result<Arc<ProjectSinkWriter>, PublishError> {
+    fn writer(
+        &self,
+        project: &str,
+        tag: &SinkTag,
+        token: Token,
+    ) -> Result<Arc<ProjectSinkWriter>, PublishError> {
         let mut key = Sha256::new();
         key.update(project.as_bytes());
+        key.update([0]);
+        key.update(tag.as_str().as_bytes());
         key.update([0]);
         key.update(token.expose_secret().as_bytes());
         let key: [u8; 32] = key.finalize().into();
@@ -106,7 +114,7 @@ impl HostedProjectSinks {
         let project = client
             .project(project)
             .map_err(|_| PublishError::NotFound)?;
-        let built = Arc::new(ProjectSinkWriter::new(project));
+        let built = Arc::new(ProjectSinkWriter::new(project, tag.clone()));
         // No Client is dropped inside the lock: evicted writers leave it first.
         let (selected, evicted) = {
             let mut writers = self.writers.lock();
@@ -144,7 +152,7 @@ impl ProjectSinks for HostedProjectSinks {
     ) -> BoxFuture<'_, Result<Arc<dyn ProjectSinkWrite>, PublishError>> {
         Box::pin(async move {
             let token = self.spiral_token(request.credential).await?;
-            let writer = self.writer(&request.project, token)?;
+            let writer = self.writer(&request.project, &request.tag, token)?;
             Ok(Arc::new(SinkWriter(writer)) as Arc<dyn ProjectSinkWrite>)
         })
     }

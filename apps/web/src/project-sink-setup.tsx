@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { useLocation } from "react-router";
 import type { Objects } from "@o11y/api";
 import {
@@ -23,14 +23,19 @@ import {
 import { errorMessage } from "./errors.ts";
 import { useScopedQuery } from "./queries.ts";
 import { projectSinkPath } from "./routes.ts";
-import { PROJECT_SINK_REVISION } from "./browser-query/directories.ts";
+import {
+  PROJECT_SINK_REVISION,
+  projectSinkKey,
+  projectSinkTable,
+} from "./browser-query/directories.ts";
 import { ProjectResourceColumns } from "./project-resource-columns.tsx";
 import { SinkQueries } from "./sink-queries.ts";
 import { CopyButton, DataArrival, SetupProgress } from "./sink-settings.tsx";
-import { useSave } from "./sink-save.ts";
+import { sinkName, useSave } from "./sink-save.ts";
 
 type SetupRequest = Objects.O11ySinkSetupRequest;
 type Producer = Objects.O11ySinkProducer;
+type SinkAddress = Objects.O11yProjectSinkAddress;
 /** How a request ended other than by completing. */
 type Ending = Exclude<Objects.O11ySinkSetupOutcome, { type: "completed" }>;
 
@@ -53,7 +58,7 @@ export function draftKey(
   return JSON.stringify(["o11y-project-sink", userId, organizationId, installationId]);
 }
 
-/** A callback can resume this tab's draft, never supply the Project or the result. */
+/** A callback can resume this tab's draft, never supply the sink or the result. */
 export function matchingDraft(storageKey: string, search: string): Draft | undefined {
   const params = new URLSearchParams(search);
   if (!params.has("request_id") || !params.has("state")) return;
@@ -81,8 +86,8 @@ function saveDraft(storageKey: string, draft: Draft): boolean {
 }
 
 /**
- * New-sink setup: say where the Collector runs, then approve one Studio
- * request that creates or picks the Project, its Tables and the producer Workload.
+ * New-sink setup: say where the Collector runs, then approve one Studio request that creates or
+ * picks the Project and creates the sink's Tables and the producer Workload. o11y names the sink.
  */
 export function ProjectSinkSetup({
   runtime,
@@ -113,12 +118,16 @@ export function ProjectSinkSetup({
   );
 }
 
-/** A Project sink as the views read a sink. Its ID is its Project's. */
+/** A Project sink as the views read a sink. Its ID is its `projectSinkKey`. */
 export function projectSinkAsSink(sink: Objects.O11yProjectSink): Objects.O11ySink {
-  const binding = (path: string) => ({ projectId: sink.projectId, branch: "main", path });
+  const binding = (signal: "logs" | "traces" | "metrics") => ({
+    projectId: sink.projectId,
+    branch: "main",
+    path: projectSinkTable(signal, sink.tag),
+  });
   return {
-    id: sink.projectId,
-    name: sink.projectId,
+    id: projectSinkKey(sink),
+    name: sink.name,
     revision: PROJECT_SINK_REVISION,
     lifecycle: "active",
     logsBinding: binding("logs"),
@@ -148,7 +157,7 @@ export function ProjectSinkArrivals({
       <DataArrival
         sink={projectSinkAsSink(sink)}
         runtime={runtime}
-        viewPath={(view) => projectSinkPath(sink.projectId, view)}
+        viewPath={(view) => projectSinkPath(sink, view)}
         expired={PROJECT_SINK_EXPIRED}
       />
     </SinkQueries.Provider>
@@ -180,18 +189,25 @@ export function ProjectSinkManage({
   if (installation.isError || active?.status !== "active" || user.status !== "signed-in")
     return installationAccess;
   const tables = [
-    ["Logs", sink.logsTableId],
-    ["Traces", sink.tracesTableId],
-    ["Metrics", sink.metricsTableId],
+    ["Logs", "logs", sink.logsTableId],
+    ["Traces", "traces", sink.tracesTableId],
+    ["Metrics", "metrics", sink.metricsTableId],
   ] as const;
   return (
     <section className="setup-guide" aria-label="Sink">
-      <Card title={sink.projectId}>
+      <Card title={sink.name}>
+        <dl className="setup-facts">
+          <dt>Project</dt>
+          <dd>
+            <code>{sink.projectId}</code>
+          </dd>
+        </dl>
         <ul className="settings-list" aria-label="Sink Tables">
-          {tables.map(([signal, tableId]) => (
+          {tables.map(([label, signal, tableId]) => (
             <li key={signal} className="settings-list-item">
               <div className="settings-list-main">
-                <strong>{signal}</strong>
+                <strong>{label}</strong>
+                <code>{projectSinkTable(signal, sink.tag)}</code>
                 <span>{tableId ? <code>{tableId}</code> : "Not set up"}</span>
               </div>
             </li>
@@ -203,14 +219,77 @@ export function ProjectSinkManage({
           <Button onClick={() => setVerifying(true)}>Verify data</Button>
         )}
       </Card>
+      <RenameSink runtime={runtime} sink={sink} onChanged={onChanged} />
       <ProjectResourceColumns runtime={runtime} sink={sink} onChanged={onChanged} />
       <ConnectCollector
         runtime={runtime}
         storageKey={draftKey(user.userId, user.organizationId, active.id)}
-        projectId={sink.projectId}
+        sink={{ projectId: sink.projectId, tag: sink.tag }}
         installationAccess={installationAccess}
       />
     </section>
+  );
+}
+
+/** o11y names each sink when it is set up; the name is o11y's own and anyone who may write it can change it. */
+function RenameSink({
+  runtime,
+  sink,
+  onChanged,
+}: {
+  runtime: BrowserRuntime;
+  sink: Objects.O11yProjectSink;
+  onChanged: (sink: Objects.O11yProjectSink) => void;
+}) {
+  const [name, setName] = useState(sink.name);
+  const [validation, setValidation] = useState<string>();
+  const [renamed, setRenamed] = useState(false);
+  const save = useSave();
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    if (save.busy) return;
+    setValidation(undefined);
+    setRenamed(false);
+    let request: Objects.O11yUpdateProjectSinkRequest;
+    try {
+      request = { name: sinkName(name) };
+    } catch (error) {
+      return setValidation(error instanceof Error ? error.message : "Check the sink name.");
+    }
+    void save.run(
+      (signal) => runtime.api.renameProjectSink(sink.projectId, sink.tag, request, { signal }),
+      (updated) => {
+        setName(updated.name);
+        setRenamed(true);
+        onChanged(updated);
+      },
+    );
+  };
+  return (
+    <Card title="Name">
+      <form className="settings-form" onSubmit={submit}>
+        <Field label="Sink name">
+          <TextField
+            value={name}
+            disabled={save.busy}
+            onChange={(event) => setName(event.target.value)}
+            required
+          />
+        </Field>
+        <div className="inline-actions">
+          <Button type="submit" loading={save.busy}>
+            Rename
+          </Button>
+        </div>
+      </form>
+      {validation ? <p role="alert">{validation}</p> : null}
+      {renamed ? <p role="status">Sink renamed.</p> : null}
+      {save.error ? (
+        <Callout tone="error" title="Could not rename the sink">
+          {save.error}
+        </Callout>
+      ) : null}
+    </Card>
   );
 }
 
@@ -228,22 +307,23 @@ function SetupFlow({
   onCancel?: () => void;
 }) {
   const [draft] = useState(() => matchingDraft(storageKey, search));
-  const [projectId, setProjectId] = useState<string>();
+  const [ready, setReady] = useState(false);
+  const onReady = useCallback(() => setReady(true), []);
   const unmatched = !draft && new URLSearchParams(search).has("request_id");
   return (
     <section className="setup-guide" aria-label="New sink">
-      <SetupProgress step={projectId ? "connect" : "create"} />
+      <SetupProgress step={ready ? "connect" : "create"} />
       {unmatched ? (
         <p role="alert">This return link doesn’t match a request in this tab. Start again.</p>
       ) : null}
       <ConnectCollector
         runtime={runtime}
         storageKey={storageKey}
-        projectId={draft?.request.projectId ?? undefined}
+        sink={draft?.request.sink ?? undefined}
         resumed={draft}
         checksArrivals
         installationAccess={installationAccess}
-        onReady={setProjectId}
+        onReady={onReady}
         onCancel={onCancel}
       />
     </section>
@@ -305,12 +385,13 @@ function stepName({ step, signal }: Objects.O11yFailedSetupStep): string {
   }
 }
 
-function failureReason({ signal, failure }: Objects.O11yFailedSetupStep): string {
+function failureReason({ failure }: Objects.O11yFailedSetupStep): string {
   switch (failure) {
+    // Names are proposed with a fresh tag on each new request, so trying again avoids the clash.
     case "table_schema_conflict":
-      return `the Project already has a Table named ${signal} whose columns differ from the ones o11y writes. Rename or remove that Table, or choose another Project.`;
+      return "the Project already has a Table of that name whose columns differ from the ones o11y writes. Try again: a new request proposes new Table names.";
     case "table_name_taken":
-      return `something other than a Table already has the name ${signal} in the Project. Rename or remove it, or choose another Project.`;
+      return "something other than a Table already has that name in the Project. Try again: a new request proposes new Table names.";
     case "table_initialization_expired":
       return "no Worker initialized the Table in time. The Project needs a Worker to initialize Tables; check that it has a Worker provider.";
     case "table_initialization_failed":
@@ -325,12 +406,12 @@ function failureReason({ signal, failure }: Objects.O11yFailedSetupStep): string
 
 /**
  * Proposes the setup request and shows the Collector configuration once it is approved. Without
- * a Project, the person approving creates or picks one in Studio.
+ * a sink, the person approving creates or picks the new sink's Project in Studio.
  */
 function ConnectCollector({
   runtime,
   storageKey,
-  projectId,
+  sink,
   resumed,
   installationAccess,
   onReady,
@@ -340,11 +421,11 @@ function ConnectCollector({
   runtime: BrowserRuntime;
   storageKey: string;
   /** The existing sink to set up again. */
-  projectId?: string;
+  sink?: SinkAddress;
   resumed?: Draft;
   installationAccess: ReactNode;
-  /** Called with the sink's Project once the request is approved. */
-  onReady?: (projectId: string) => void;
+  /** Called once the request is approved. */
+  onReady?: () => void;
   onCancel?: () => void;
   /** Whether to check for arriving data once the Collector is configured. */
   checksArrivals?: boolean;
@@ -370,20 +451,19 @@ function ConnectCollector({
     result ?? (replayed?.type === "completed" ? (replayed.completed as Producer) : undefined);
   const ending = ended ?? (replayed?.type === "completed" ? undefined : replayed);
   useEffect(() => {
-    if (producer) onReady?.(producer.projectId);
+    if (producer) onReady?.();
   }, [producer, onReady]);
   if (producer)
     return (
       <>
-        <CollectorReady runtime={runtime} projectId={producer.projectId} producer={producer} />
-        {checksArrivals ? (
-          <NewSinkArrivals runtime={runtime} projectId={producer.projectId} />
-        ) : null}
+        <CollectorReady runtime={runtime} producer={producer} />
+        {checksArrivals ? <NewSinkArrivals runtime={runtime} producer={producer} /> : null}
       </>
     );
+  // Each attempt is a new request; a new sink's Table names come from it.
   const propose = (suggestion: SetupRequest) => {
     const attempt = crypto.randomUUID();
-    const request = { ...suggestion, projectId: projectId ?? null };
+    const request = { ...suggestion, sink: sink ?? null };
     setMessage(undefined);
     setEnded(undefined);
     void save.run(
@@ -405,12 +485,12 @@ function ConnectCollector({
   return (
     <Card title="Where does your Collector run?">
       <p className="hint">
-        {projectId ? (
+        {sink ? (
           <>
-            Sending to <strong><bdi>{projectId}</bdi></strong>.
+            Sending to <strong><bdi>{sink.projectId}</bdi></strong>.
           </>
         ) : (
-          "Each sink is its own Spiral Project. In Spiral you create one, or pick an empty Project you already have, and approve its Tables and the Collector’s identity in one step."
+          "In Spiral you create a Project or pick one you have, and approve the sink’s Tables and the Collector’s identity in one step. A Project can hold several sinks."
         )}
       </p>
       {replay.isPending && resumed ? <p role="status">Checking approval…</p> : null}
@@ -555,19 +635,18 @@ type ConfigTab = "collector" | "companion" | "docker" | "private-key";
 /** The stock Collector configuration for the trust the approved Action applied. */
 export function CollectorReady({
   runtime,
-  projectId,
   producer,
 }: {
   runtime: BrowserRuntime;
-  projectId: string;
   producer: Producer;
 }) {
   const { o11yOrigin, authUrl, appAudience } = runtime.config;
   const [tab, setTab] = useState<ConfigTab>("collector");
+  const sink = { projectId: producer.projectId, tag: producer.tag };
   const setup = collectorSetup({
     trust: producer.trust,
     workloadId: producer.workloadId,
-    projectId,
+    sink,
     o11yOrigin,
     authUrl,
   });
@@ -588,7 +667,7 @@ export function CollectorReady({
         : tab === "private-key"
           ? privateKeyConfig({
               workloadId: producer.workloadId,
-              projectId,
+              sink,
               o11yOrigin,
               authUrl,
               appAudience,
@@ -597,6 +676,10 @@ export function CollectorReady({
   return (
     <Card title="Configure your Collector">
       <dl className="setup-facts">
+        <dt>Sink</dt>
+        <dd>
+          {producer.name} · <code>{producer.projectId}</code>
+        </dd>
         <dt>Workload</dt>
         <dd>
           <code>{producer.workloadId}</code>
@@ -652,9 +735,10 @@ function trustSummary(trust: Objects.O11yProducerTrust): string {
 }
 
 /** Data checks for the sink setup just configured; its Tables are read from the Catalog. */
-function NewSinkArrivals({ runtime, projectId }: { runtime: BrowserRuntime; projectId: string }) {
-  const sink = useScopedQuery(["project-sink", projectId], (signal) =>
-    runtime.api.getProjectSink(projectId, { signal }),
+function NewSinkArrivals({ runtime, producer }: { runtime: BrowserRuntime; producer: Producer }) {
+  const { projectId, tag } = producer;
+  const sink = useScopedQuery(["project-sink", projectId, tag], (signal) =>
+    runtime.api.getProjectSink(projectId, tag, { signal }),
   );
   if (sink.isPending) return <p role="status">Loading sink…</p>;
   if (sink.isError)

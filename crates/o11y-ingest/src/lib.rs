@@ -19,7 +19,7 @@ use o11y_admission::{
     ByteRateLimits,
 };
 use o11y_auth::{AdmissionError, AuthenticatedSink, InstallationAdmission, ProducerAuthenticator};
-use o11y_model::{ClientId, Signal, SinkId, SinkRepository};
+use o11y_model::{ClientId, Signal, SinkId, SinkRepository, SinkTag};
 use o11y_telemetry::otlp::collector::logs::v1::ExportLogsServiceResponse;
 use o11y_telemetry::otlp::collector::metrics::v1::ExportMetricsServiceResponse;
 use o11y_telemetry::otlp::collector::trace::v1::ExportTraceServiceResponse;
@@ -132,17 +132,19 @@ impl std::fmt::Debug for ProducerCredential {
 }
 
 /// A Project sink request's destination and credential, both taken from the request alone.
+/// The destination is the sink `tag` in `project`, whose Tables are `o11y_<signal>_<tag>`.
 #[derive(Debug)]
 pub struct ProjectSinkRequest {
     pub project: String,
+    pub tag: SinkTag,
     pub credential: ProducerCredential,
 }
 
-/// The host's Project sinks: a Project's `logs`, `traces` and `metrics` Tables, which the
+/// The host's Project sinks: one sink's `o11y_<signal>_<tag>` Tables in its Project, which the
 /// request's own credential writes. Nothing is shared between requests with different
 /// destinations or credentials.
 pub trait ProjectSinks: Send + Sync + 'static {
-    /// Resolve the request's credential to a writer of its Project's signal Tables, before
+    /// Resolve the request's credential to a writer of its sink's signal Tables, before
     /// the body is read. A refused credential is [`PublishError::Unauthorized`].
     fn open(
         &self,
@@ -360,14 +362,15 @@ where
 
 /// [`all_signals_router`] that also serves Project sinks, under the same bounds:
 ///
-/// - `POST /projects/{project}/workloads/{workload}/v1/{logs|traces|metrics}`, or gRPC with
-///   `x-o11y-project` and `x-o11y-workload` metadata: the bearer is the Collector's platform
-///   token, which the host exchanges for `workload`'s Spiral token.
-/// - `POST /projects/{project}/v1/{logs|traces|metrics}`, or gRPC with only `x-o11y-project`:
-///   the bearer is a Spiral token, used unchanged.
+/// - `POST /projects/{project}/sinks/{tag}/workloads/{workload}/v1/{logs|traces|metrics}`, or
+///   gRPC with `x-o11y-project`, `x-o11y-sink` and `x-o11y-workload` metadata: the bearer is
+///   the Collector's platform token, which the host exchanges for `workload`'s Spiral token.
+/// - `POST /projects/{project}/sinks/{tag}/v1/{logs|traces|metrics}`, or gRPC with only
+///   `x-o11y-project` and `x-o11y-sink`: the bearer is a Spiral token, used unchanged.
 ///
-/// Concurrency and byte-rate scopes key on the Project. A gRPC request names either a Project
-/// or an app sink (`x-o11y-sink-id`), never both.
+/// `tag` is exactly four characters from `[a-z0-9]`; any other is a bad request. Concurrency
+/// and byte-rate scopes key on the Project. A gRPC request names either a Project sink or an
+/// app sink (`x-o11y-sink-id`), never both.
 pub fn intake_router<R, I, P, T, M>(
     authenticator: ProducerAuthenticator<R, I>,
     publisher: P,
@@ -428,11 +431,11 @@ where
     if state.project_sinks.is_some() {
         router = router
             .route(
-                "/projects/{project}/v1/{signal}",
+                "/projects/{project}/sinks/{tag}/v1/{signal}",
                 post(export_project_spiral::<R, I, P, T, M>),
             )
             .route(
-                "/projects/{project}/workloads/{workload}/v1/{signal}",
+                "/projects/{project}/sinks/{tag}/workloads/{workload}/v1/{signal}",
                 post(export_project_platform::<R, I, P, T, M>),
             );
     }
@@ -597,24 +600,6 @@ where
 
 async fn export_project_spiral<R, I, P, T, M>(
     State(state): IntakeState<R, I, P, T, M>,
-    path: Result<Path<(String, String)>, PathRejection>,
-    request: Request,
-) -> Response
-where
-    R: SinkRepository + 'static,
-    I: InstallationAdmission + 'static,
-    P: LogsPublisher,
-    T: TracesPublisher,
-    M: MetricsPublisher,
-{
-    let Ok(Path((project, signal))) = path else {
-        return admission_failure(AdmissionError::NotFound);
-    };
-    export_project(state, project, None, signal, request).await
-}
-
-async fn export_project_platform<R, I, P, T, M>(
-    State(state): IntakeState<R, I, P, T, M>,
     path: Result<Path<(String, String, String)>, PathRejection>,
     request: Request,
 ) -> Response
@@ -625,15 +610,34 @@ where
     T: TracesPublisher,
     M: MetricsPublisher,
 {
-    let Ok(Path((project, workload, signal))) = path else {
+    let Ok(Path((project, tag, signal))) = path else {
         return admission_failure(AdmissionError::NotFound);
     };
-    export_project(state, project, Some(workload), signal, request).await
+    export_project(state, project, tag, None, signal, request).await
+}
+
+async fn export_project_platform<R, I, P, T, M>(
+    State(state): IntakeState<R, I, P, T, M>,
+    path: Result<Path<(String, String, String, String)>, PathRejection>,
+    request: Request,
+) -> Response
+where
+    R: SinkRepository + 'static,
+    I: InstallationAdmission + 'static,
+    P: LogsPublisher,
+    T: TracesPublisher,
+    M: MetricsPublisher,
+{
+    let Ok(Path((project, tag, workload, signal))) = path else {
+        return admission_failure(AdmissionError::NotFound);
+    };
+    export_project(state, project, tag, Some(workload), signal, request).await
 }
 
 async fn export_project<R, I, P, T, M>(
     state: Arc<Intake<R, I, P, T, M>>,
     project: String,
+    tag: String,
     workload: Option<String>,
     signal: String,
     request: Request,
@@ -656,7 +660,7 @@ where
     };
     match timeout(
         state.limits.request_timeout,
-        process_project(&state, project, workload, request, signal),
+        process_project(&state, project, tag, workload, request, signal),
     )
     .await
     {
@@ -671,6 +675,7 @@ where
 async fn process_project<R, I, P, T, M>(
     state: &Intake<R, I, P, T, M>,
     project: String,
+    tag: String,
     workload: Option<String>,
     request: Request,
     signal: Signal,
@@ -691,11 +696,8 @@ where
     let Some(token) = bearer(request.headers()).map(str::to_owned) else {
         return admission_failure(AdmissionError::Unauthorized);
     };
-    let Some(sink) = project_sink_request(project, workload, token) else {
-        return failure(
-            StatusCode::BAD_REQUEST,
-            "invalid Project or Workload identifier",
-        );
+    let Some(sink) = project_sink_request(project, &tag, workload, token) else {
+        return failure(StatusCode::BAD_REQUEST, INVALID_PROJECT_SINK);
     };
     let Some((key, _scope_permit)) = project_admission(state, &sink.project) else {
         return overloaded();
@@ -725,13 +727,19 @@ fn project_sink_signal(signal: &str) -> Option<Signal> {
     }
 }
 
-/// The request for `project`, with a platform credential for `workload` when it names one, or
-/// `None` when an identifier is not a plausible Spiral resource ID.
+/// Why a Project sink request's address was refused.
+const INVALID_PROJECT_SINK: &str = "invalid Project, sink tag or Workload identifier";
+
+/// The request for the sink `tag` in `project`, with a platform credential for `workload` when
+/// it names one, or `None` when the tag is not a sink tag or an identifier is not a plausible
+/// Spiral resource ID.
 fn project_sink_request(
     project: String,
+    tag: &str,
     workload: Option<String>,
     token: String,
 ) -> Option<ProjectSinkRequest> {
+    let tag = tag.parse::<SinkTag>().ok()?;
     let is_resource_id = |id: &str| {
         (1..=128).contains(&id.len())
             && id
@@ -747,6 +755,7 @@ fn project_sink_request(
     };
     Some(ProjectSinkRequest {
         project,
+        tag,
         credential,
     })
 }

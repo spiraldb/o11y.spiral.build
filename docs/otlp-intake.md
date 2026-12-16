@@ -30,11 +30,11 @@ destination grants before effects. The synchronous path waits for Catalog public
 Header credentials are never written to logs or returned in errors.
 
 `o11y-ingest::intake_router`, which the configured runtime mounts, adds Project sinks at
-`POST /projects/{project}/workloads/{workload}/v1/{signal}` (a platform token the intake
-exchanges for the Workload) and `POST /projects/{project}/v1/{signal}` (a Spiral token used
-unchanged), or over gRPC with `x-o11y-project` and, for a platform token, `x-o11y-workload`.
-Each request is written with its own credential to the Project's Table on `main` and answered
-after commit; see [Project sinks](collector-credentials.md#project-sinks).
+`POST /projects/{project}/sinks/{tag}/workloads/{workload}/v1/{signal}` (a platform token the
+intake exchanges for the Workload) and `POST /projects/{project}/sinks/{tag}/v1/{signal}` (a
+Spiral token used unchanged), or over gRPC with `x-o11y-project`, `x-o11y-sink` and, for a
+platform token, `x-o11y-workload`. Each request is written with its own credential to the
+sink's `o11y_{signal}_{tag}` Table on the Project's `main` and answered after commit; see [Project sinks](collector-credentials.md#project-sinks).
 Missing, denied, inactive and mismatched resources share an opaque 404 response.
 Invalid producer credentials return 401. The checked snapshot must include the requested
 signal destination; requesting a disabled signal cannot publish.

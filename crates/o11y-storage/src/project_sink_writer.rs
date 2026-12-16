@@ -7,7 +7,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use arrow_array::RecordBatch;
 use arrow_schema::SchemaRef;
 use o11y_model::{
-    LOGS_SCHEMA_V1, METRICS_PROCESSOR_V1, METRICS_SCHEMA_V1, ProcessingRevision, Signal,
+    LOGS_SCHEMA_V1, METRICS_PROCESSOR_V1, METRICS_SCHEMA_V1, ProcessingRevision, Signal, SinkTag,
     TRACES_PROCESSOR_V1, TRACES_SCHEMA_V1, mapped_logs_processor_revision,
 };
 use o11y_telemetry::{Logs, Metrics, Traces};
@@ -54,12 +54,13 @@ impl SinkTelemetry<'_> {
     }
 }
 
-/// A Project sink's `logs`, `traces` and `metrics` Tables on `main`, written through one
+/// A Project sink's `o11y_<signal>_<tag>` Tables on `main`, written through one
 /// [`Project`] client and so with exactly its credential. Each write is one ingest segment
 /// that is stored before [`write`](Self::write) returns; the sink's fold Automation appends
 /// segments to `main`, so the writer submits no Tasks. Writes to one Table wait for each other.
 pub struct ProjectSinkWriter {
     project: Project,
+    tag: SinkTag,
     held: [Mutex<Option<HeldSinkTable>>; 3],
 }
 
@@ -73,9 +74,11 @@ struct HeldSinkTable {
 }
 
 impl ProjectSinkWriter {
-    pub fn new(project: Project) -> Self {
+    /// The writer of the sink `tag` in `project`.
+    pub fn new(project: Project, tag: SinkTag) -> Self {
         Self {
             project,
+            tag,
             held: Default::default(),
         }
     }
@@ -156,7 +159,7 @@ impl ProjectSinkWriter {
                 .await
                 .map_err(storage_error)?;
             let table = head
-                .table(project_sink_table(signal)?)
+                .table(&project_sink_table(signal, &self.tag)?)
                 .await
                 .map_err(storage_error)?;
             let schema = input_schema(&table).await.map_err(storage_error)?;

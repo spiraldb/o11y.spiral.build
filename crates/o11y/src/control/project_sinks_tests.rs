@@ -5,13 +5,16 @@ use std::collections::{BTreeMap, HashMap};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use o11y_api::objects::{
-    FailedSetupStep, MisconfiguredResourceColumn, ResourceColumnFault, SetupStep, SetupStepFailure,
-    SinkSetupEnded, SinkSetupFailure, SinkSetupOutcome, SinkSetupRequest,
+    FailedSetupStep, MisconfiguredResourceColumn, ProjectSinkAddress, ResourceColumnFault,
+    SetupStep, SetupStepFailure, SinkSetupEnded, SinkSetupFailure, SinkSetupOutcome,
+    SinkSetupRequest,
 };
 use o11y_storage::{logs_schema, metrics_schema};
 use spiral::TableSchema;
+use spiral::api::apps::objects::{InstallationProject, InstallationProjectPage};
 use spiral::api::catalog::objects::{
-    CatalogError, OperationReceipt, Publication, PublishOperationRequest, PublishOperationResponse,
+    CatalogError, Empty as CatalogEmpty, NamespaceParent, OperationReceipt, Publication,
+    PublishOperationRequest, PublishOperationResponse, StateNamespaceEntry, StatePage,
 };
 use spiral::api::scandal::objects::{
     ArrowIpcSchema, DescribeTableRequest, FinalizeWriteRequest, PlanScanRequest,
@@ -24,7 +27,7 @@ use spiral::api::tables::objects::{
 use spiral::arrow_schema::{DataType, Field, Schema, SchemaRef};
 use spiral::resources::actions::{
     ActionCompleted, ActionFailed, ActionOutcome, ActionStepFailure, ActionStepOutput,
-    CreateWorkloadV1Result, Empty, FailedActionStep, ProposedStepOperation,
+    CreateTableV1Inputs, CreateWorkloadV1Result, Empty, FailedActionStep, ProposedStepOperation,
     ScheduleTableIngestV1Result, TableOnBranch, TrustPolicy,
 };
 use url::form_urlencoded;
@@ -32,8 +35,15 @@ use wiremock::matchers::body_string_contains;
 
 use super::*;
 
-/// A Project whose `logs` Table holds something other than log records.
+/// A Project whose sink logs Table holds something other than log records.
 const FOREIGN: &str = "project_foreign";
+/// The sink's tag in both Projects.
+const TAG: &str = "k3x9";
+
+/// The sink's `signal` Table name.
+fn table(signal: &str) -> String {
+    format!("o11y_{signal}_{TAG}")
+}
 
 /// The Tables a Project's main branch names, each with the schema ScanDAL describes.
 struct SinkTables {
@@ -110,8 +120,8 @@ async fn resolve(fixture: &Fixture, project: &str, name: &str, table: Option<&Ta
         .await;
 }
 
-/// `PROJECT` is a sink with `logs` and `metrics` Tables; `FOREIGN` names a `logs` Table of
-/// another layout. Each Table's version ID is its resource ID.
+/// `PROJECT` holds the sink `TAG` with logs and metrics Tables; `FOREIGN` names a sink logs
+/// Table of another layout. Each Table's version ID is its resource ID.
 async fn project_sinks(fixture: &Fixture, logs: SchemaRef) -> SinkTables {
     let tables = SinkTables {
         logs: TableId(Uuid::new_v4()),
@@ -133,12 +143,12 @@ async fn project_sinks(fixture: &Fixture, logs: SchemaRef) -> SinkTables {
         }))
         .mount(&fixture.platform)
         .await;
-    resolve(fixture, PROJECT, "logs", Some(&tables.logs)).await;
-    resolve(fixture, PROJECT, "traces", None).await;
-    resolve(fixture, PROJECT, "metrics", Some(&tables.metrics)).await;
-    resolve(fixture, FOREIGN, "logs", Some(&tables.foreign_logs)).await;
-    resolve(fixture, FOREIGN, "traces", None).await;
-    resolve(fixture, FOREIGN, "metrics", None).await;
+    resolve(fixture, PROJECT, &table("logs"), Some(&tables.logs)).await;
+    resolve(fixture, PROJECT, &table("traces"), None).await;
+    resolve(fixture, PROJECT, &table("metrics"), Some(&tables.metrics)).await;
+    resolve(fixture, FOREIGN, &table("logs"), Some(&tables.foreign_logs)).await;
+    resolve(fixture, FOREIGN, &table("traces"), None).await;
+    resolve(fixture, FOREIGN, &table("metrics"), None).await;
     // The SDK narrows the caller into a ScanDAL capability before describing a Table.
     Mock::given(method("POST"))
         .and(path("/oauth/token"))
@@ -242,7 +252,7 @@ async fn a_project_sink_names_its_tables_and_resource_columns() {
     let tables = project_sinks(&fixture, logs_with([resource("cloud.region")])).await;
     let sink = fixture
         .client
-        .get_project_sink(auth("delegate-a"), PROJECT.into())
+        .get_project_sink(auth("delegate-a"), PROJECT.into(), TAG.into())
         .await
         .unwrap();
     assert_eq!(sink.logs_table_id, tables.logs.0);
@@ -272,7 +282,7 @@ async fn query_credentials_read_only_the_sink_project() {
         .await;
     let credential = fixture
         .client
-        .create_project_sink_query_credential(auth("delegate-a"), PROJECT.into())
+        .create_project_sink_query_credential(auth("delegate-a"), PROJECT.into(), TAG.into())
         .await
         .unwrap();
     assert_eq!(credential.access_token, "project-read");
@@ -310,26 +320,49 @@ async fn foreign_hidden_and_impossible_projects_are_missing_sinks() {
         .mount(&fixture.platform)
         .await;
     let impossible = "p".repeat(257);
-    for (token, project) in [
-        ("delegate-a", FOREIGN),
-        ("delegate-b", PROJECT),
-        ("delegate-a", impossible.as_str()),
+    for (token, project, tag) in [
+        ("delegate-a", FOREIGN, TAG),
+        ("delegate-b", PROJECT, TAG),
+        ("delegate-a", impossible.as_str(), TAG),
+        // No sink has these tags: one names no Table, the others cannot be tags.
+        ("delegate-a", PROJECT, "a1b2"),
+        ("delegate-a", PROJECT, "K3X9"),
+        ("delegate-a", PROJECT, "k3x9x"),
     ] {
         let client = &fixture.client;
+        if tag == "a1b2" {
+            for signal in ["logs", "traces", "metrics"] {
+                resolve(&fixture, PROJECT, &format!("o11y_{signal}_{tag}"), None).await;
+            }
+        }
         let statuses = [
-            error_status(client.get_project_sink(auth(token), project.into()).await),
             error_status(
                 client
-                    .create_project_sink_query_credential(auth(token), project.into())
+                    .get_project_sink(auth(token), project.into(), tag.into())
                     .await,
             ),
             error_status(
                 client
-                    .query_project_sink_metric_timeseries(auth(token), project.into(), timeseries())
+                    .create_project_sink_query_credential(auth(token), project.into(), tag.into())
+                    .await,
+            ),
+            error_status(
+                client
+                    .query_project_sink_metric_timeseries(
+                        auth(token),
+                        project.into(),
+                        tag.into(),
+                        timeseries(),
+                    )
+                    .await,
+            ),
+            error_status(
+                client
+                    .rename_project_sink(auth(token), project.into(), tag.into(), rename("x"))
                     .await,
             ),
         ];
-        assert_eq!(statuses, [404; 3], "{token} reading {project}");
+        assert_eq!(statuses, [404; 4], "{token} reading {project}/{tag}");
     }
     // The foreign Project is refused for its `logs` layout, not for want of a Table.
     let described: Vec<DescribeTableRequest> = fixture
@@ -375,6 +408,7 @@ async fn metric_timeseries_scan_the_metrics_table_for_rows_keyed_by_the_project(
                 .query_project_sink_metric_timeseries(
                     auth("delegate-a"),
                     PROJECT.into(),
+                    TAG.into(),
                     timeseries()
                 )
                 .await
@@ -411,7 +445,12 @@ async fn metric_timeseries_scan_the_metrics_table_for_rows_keyed_by_the_project(
         error_status(
             fixture
                 .client
-                .query_project_sink_metric_timeseries(auth("delegate-a"), PROJECT.into(), invalid)
+                .query_project_sink_metric_timeseries(
+                    auth("delegate-a"),
+                    PROJECT.into(),
+                    TAG.into(),
+                    invalid
+                )
                 .await
         ),
         400
@@ -507,6 +546,10 @@ async fn schema_edit(fixture: &Fixture, tables: &SinkTables, next: Uuid, added: 
         .await;
 }
 
+fn rename(name: &str) -> UpdateProjectSinkRequest {
+    UpdateProjectSinkRequest { name: name.into() }
+}
+
 fn add(key: &str) -> AddProjectSinkResourceColumnRequest {
     AddProjectSinkResourceColumnRequest {
         attribute_key: key.into(),
@@ -533,6 +576,7 @@ async fn adding_a_resource_column_publishes_it_on_the_logs_table() {
         .add_project_sink_resource_column(
             auth("delegate-a"),
             PROJECT.into(),
+            TAG.into(),
             add("k8s.namespace.name"),
         )
         .await
@@ -582,7 +626,12 @@ async fn a_resource_column_lost_to_a_moved_branch_is_added_from_the_new_head() {
     schema_edit(&fixture, &tables, Uuid::new_v4(), resource("host.name")).await;
     let sink = fixture
         .client
-        .add_project_sink_resource_column(auth("delegate-a"), PROJECT.into(), add("host.name"))
+        .add_project_sink_resource_column(
+            auth("delegate-a"),
+            PROJECT.into(),
+            TAG.into(),
+            add("host.name"),
+        )
         .await
         .unwrap();
     assert_eq!(sink.log_resource_columns.len(), 1);
@@ -601,14 +650,24 @@ async fn a_mapped_column_is_returned_and_a_full_or_misconfigured_sink_conflicts(
     project_sinks(&fixture, logs_with(full)).await;
     let client = &fixture.client;
     let sink = client
-        .add_project_sink_resource_column(auth("delegate-a"), PROJECT.into(), add("k00"))
+        .add_project_sink_resource_column(
+            auth("delegate-a"),
+            PROJECT.into(),
+            TAG.into(),
+            add("k00"),
+        )
         .await
         .unwrap();
     assert_eq!(sink.log_resource_columns.len(), 16);
     assert_eq!(
         error_status(
             client
-                .add_project_sink_resource_column(auth("delegate-a"), PROJECT.into(), add("next"))
+                .add_project_sink_resource_column(
+                    auth("delegate-a"),
+                    PROJECT.into(),
+                    TAG.into(),
+                    add("next")
+                )
                 .await
         ),
         409,
@@ -625,7 +684,7 @@ async fn a_mapped_column_is_returned_and_a_full_or_misconfigured_sink_conflicts(
     // takes no more.
     let sink = misconfigured
         .client
-        .get_project_sink(auth("delegate-a"), PROJECT.into())
+        .get_project_sink(auth("delegate-a"), PROJECT.into(), TAG.into())
         .await
         .unwrap();
     assert!(sink.log_resource_columns.is_empty());
@@ -641,7 +700,12 @@ async fn a_mapped_column_is_returned_and_a_full_or_misconfigured_sink_conflicts(
             error_status(
                 misconfigured
                     .client
-                    .add_project_sink_resource_column(auth("delegate-a"), PROJECT.into(), add(key))
+                    .add_project_sink_resource_column(
+                        auth("delegate-a"),
+                        PROJECT.into(),
+                        TAG.into(),
+                        add(key)
+                    )
                     .await
             ),
             409,
@@ -669,7 +733,12 @@ async fn resource_columns_need_a_valid_key_write_authority_and_a_sink() {
         assert_eq!(
             error_status(
                 client
-                    .add_project_sink_resource_column(auth("delegate-a"), PROJECT.into(), add(&key))
+                    .add_project_sink_resource_column(
+                        auth("delegate-a"),
+                        PROJECT.into(),
+                        TAG.into(),
+                        add(&key)
+                    )
                     .await
             ),
             400
@@ -680,7 +749,12 @@ async fn resource_columns_need_a_valid_key_write_authority_and_a_sink() {
         assert_eq!(
             error_status(
                 client
-                    .add_project_sink_resource_column(auth(token), project.into(), add("host.name"))
+                    .add_project_sink_resource_column(
+                        auth(token),
+                        project.into(),
+                        TAG.into(),
+                        add("host.name")
+                    )
                     .await
             ),
             404,
@@ -696,7 +770,10 @@ async fn setting_up_an_existing_sink_schedules_its_tables_and_proposes_the_missi
     let fixture = Fixture::new_with_remote_scandal().await;
     let tables = project_sinks(&fixture, logs_schema()).await;
     let request = |project: &str| SinkSetupRequest {
-        project_id: Some(project.into()),
+        sink: Some(ProjectSinkAddress {
+            project_id: project.into(),
+            tag: TAG.into(),
+        }),
         suggested_trust: None,
         note: None,
     };
@@ -726,6 +803,14 @@ async fn setting_up_an_existing_sink_schedules_its_tables_and_proposes_the_missi
         (logs.project_id.as_str(), logs.table_id),
         (PROJECT, tables.logs.0)
     );
+    // The missing Table is proposed under the sink's own tag.
+    let ProposedStepOperation::CreateTable(CreateTableV1Inputs {
+        proposed: Some(traces),
+    }) = &proposed.steps[1].operation
+    else {
+        panic!("the missing traces Table is proposed");
+    };
+    assert_eq!(traces.name, table("traces"));
 
     // The approved request's outputs, every one in this Project.
     let ingest = |table_id| {
@@ -779,9 +864,21 @@ async fn setting_up_an_existing_sink_schedules_its_tables_and_proposes_the_missi
         panic!("the approved request returns the producer");
     };
     assert_eq!(
-        (producer.project_id.as_str(), producer.workload_id.as_str()),
-        (PROJECT, "work_collector")
+        (
+            producer.project_id.as_str(),
+            producer.tag.as_str(),
+            producer.workload_id.as_str()
+        ),
+        (PROJECT, TAG, "work_collector")
     );
+    // The app named the sink when it saw it set up, and reads keep that name.
+    assert!(!producer.name.is_empty());
+    let sink = fixture
+        .client
+        .get_project_sink(auth("delegate-a"), PROJECT.into(), TAG.into())
+        .await
+        .unwrap();
+    assert_eq!(sink.name, producer.name);
 
     // A Project whose logs Table holds something else is not a sink, and nothing is proposed.
     let before = fixture.actions.proposed.lock().len();
@@ -797,7 +894,7 @@ async fn setting_up_an_existing_sink_schedules_its_tables_and_proposes_the_missi
 async fn a_failed_setup_names_each_step_and_an_unknown_ending_points_to_spiral() {
     let fixture = Fixture::new_with_remote_scandal().await;
     let request = SinkSetupRequest {
-        project_id: None,
+        sink: None,
         suggested_trust: None,
         note: None,
     };
@@ -858,4 +955,172 @@ async fn a_failed_setup_names_each_step_and_an_unknown_ending_points_to_spiral()
         set_up().await,
         Some(SinkSetupOutcome::Rejected(SinkSetupEnded {}))
     );
+}
+
+#[tokio::test]
+async fn renaming_a_sink_needs_a_plain_name_and_write_authority() {
+    let fixture = Fixture::new_with_remote_scandal().await;
+    project_sinks(&fixture, logs_schema()).await;
+    let client = &fixture.client;
+    let first = client
+        .get_project_sink(auth("delegate-a"), PROJECT.into(), TAG.into())
+        .await
+        .unwrap()
+        .name;
+    for name in [String::new(), " ".into(), "a\u{7}b".into(), "n".repeat(257)] {
+        assert_eq!(
+            error_status(
+                client
+                    .rename_project_sink(
+                        auth("delegate-a"),
+                        PROJECT.into(),
+                        TAG.into(),
+                        rename(&name)
+                    )
+                    .await
+            ),
+            400,
+            "{name:?}"
+        );
+    }
+    // delegate-b may read the sink but not write its Tables.
+    assert_eq!(
+        error_status(
+            client
+                .rename_project_sink(
+                    auth("delegate-b"),
+                    PROJECT.into(),
+                    TAG.into(),
+                    rename("theirs")
+                )
+                .await
+        ),
+        404
+    );
+    let renamed = client
+        .rename_project_sink(
+            auth("delegate-a"),
+            PROJECT.into(),
+            TAG.into(),
+            rename("  Production collectors "),
+        )
+        .await
+        .unwrap();
+    assert_eq!(renamed.name, "Production collectors");
+    assert_ne!(renamed.name, first);
+    let read = client
+        .get_project_sink(auth("delegate-b"), PROJECT.into(), TAG.into())
+        .await
+        .unwrap();
+    assert_eq!(
+        (read.tag.as_str(), read.name.as_str()),
+        (TAG, "Production collectors")
+    );
+}
+
+/// The installation reaches `projects`; each one's main branch binds `tables` at its root.
+async fn installation_projects(fixture: &Fixture, projects: &[(&str, &[(&str, TableId)])]) {
+    Mock::given(method("POST"))
+        .and(path(
+            "/api/apps/user/installations/inst_control/projects/list",
+        ))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(InstallationProjectPage {
+                projects: projects
+                    .iter()
+                    .map(|(id, _)| InstallationProject {
+                        id: (*id).into(),
+                        organization_id: "org_control".into(),
+                        description: None,
+                    })
+                    .collect(),
+                next_page_token: None,
+            }),
+        )
+        .mount(&fixture.platform)
+        .await;
+    for (project, tables) in projects {
+        Mock::given(method("GET"))
+            .and(path(format!(
+                "/api/catalog/projects/{project}/commits/{}/state",
+                fixture.commit
+            )))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(StatePage {
+                    commit_id: fixture.commit,
+                    resources: vec![],
+                    namespace: tables
+                        .iter()
+                        .map(|(name, table)| StateNamespaceEntry {
+                            parent: NamespaceParent::ProjectRoot(CatalogEmpty {}),
+                            name: NamespaceSegment((*name).into()),
+                            resource: ResourceState {
+                                descriptor: ResourceDescriptor {
+                                    kind: ResourceKind("table".into()),
+                                    namespace_managed: false,
+                                    namespace_root: None,
+                                    resource_id: ResourceId(table.0),
+                                    service: ResourceServiceId("arbor".into()),
+                                },
+                                version_id: VersionId(table.0),
+                            },
+                        })
+                        .collect(),
+                    next_page_token: None,
+                }),
+            )
+            .mount(&fixture.platform)
+            .await;
+    }
+}
+
+#[tokio::test]
+async fn listing_finds_each_sink_by_its_logs_table_and_names_it_once() {
+    let fixture = Fixture::new_with_remote_scandal().await;
+    let tables = project_sinks(&fixture, logs_schema()).await;
+    let other = TableId(Uuid::new_v4());
+    installation_projects(
+        &fixture,
+        &[
+            (
+                PROJECT,
+                &[
+                    (&table("logs"), tables.logs.clone()),
+                    (&table("metrics"), tables.metrics.clone()),
+                    ("events", other.clone()),
+                ],
+            ),
+            // Its logs Table holds something else: not a sink.
+            (FOREIGN, &[(&table("logs"), tables.foreign_logs.clone())]),
+        ],
+    )
+    .await;
+    let list = async || {
+        fixture
+            .client
+            .list_project_sinks(
+                auth("delegate-a"),
+                ListProjectSinksRequest {
+                    page_size: None,
+                    page_token: None,
+                },
+            )
+            .await
+            .unwrap()
+    };
+    let page = list().await;
+    let [sink] = page.sinks.as_slice() else {
+        panic!("one sink, not {:?}", page.sinks);
+    };
+    assert_eq!(
+        (
+            sink.project_id.as_str(),
+            sink.tag.as_str(),
+            sink.logs_table_id
+        ),
+        (PROJECT, TAG, tables.logs.0)
+    );
+    assert!(!sink.name.is_empty());
+    // The name the app gave the sink stays until someone renames it.
+    assert_eq!(list().await.sinks[0].name, sink.name);
 }

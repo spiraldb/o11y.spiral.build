@@ -2736,7 +2736,7 @@
       },
       "o11y.ProjectSink": {
         "additionalProperties": false,
-        "description": "A Project sink: a Project whose main branch holds the signal Tables named logs, traces and metrics, as the Catalog names them. logResourceColumns are the logs Table's resource columns: nullable UTF8 columns named resource.<attribute key>, at most sixteen, in schema order. A misconfigured set, which the o11y intake refuses to write to, maps none and names its first offending column in misconfiguredResourceColumn.",
+        "description": "A Project sink: the signal Tables o11y_logs_<tag>, o11y_traces_<tag> and o11y_metrics_<tag> on its Project's main branch, as the Catalog names them. A Project may hold several sinks, each with its own tag. name is the display name this app keeps for the sink; a sink the app has not seen before gets a generated one. logResourceColumns are the logs Table's resource columns: nullable UTF8 columns named resource.<attribute key>, at most sixteen, in schema order. A misconfigured set, which the o11y intake refuses to write to, maps none and names its first offending column in misconfiguredResourceColumn.",
         "properties": {
           "logResourceColumns": {
             "items": {
@@ -2769,7 +2769,13 @@
               }
             ]
           },
+          "name": {
+            "type": "string"
+          },
           "projectId": {
+            "type": "string"
+          },
+          "tag": {
             "type": "string"
           },
           "tracesTableId": {
@@ -2787,14 +2793,34 @@
         "required": [
           "logResourceColumns",
           "logsTableId",
-          "projectId"
+          "name",
+          "projectId",
+          "tag"
+        ],
+        "type": "object",
+        "x-spiral-kind": "object"
+      },
+      "o11y.ProjectSinkAddress": {
+        "additionalProperties": false,
+        "description": "A Project sink: its Project and its tag, four characters from [a-z0-9] that tell it apart from the other sinks in that Project. Its Tables are o11y_logs_<tag>, o11y_traces_<tag> and o11y_metrics_<tag>.",
+        "properties": {
+          "projectId": {
+            "type": "string"
+          },
+          "tag": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "projectId",
+          "tag"
         ],
         "type": "object",
         "x-spiral-kind": "object"
       },
       "o11y.ProjectSinkPage": {
         "additionalProperties": false,
-        "description": "One page of the installation's Projects that the user can see, filtered to those that are sinks. A page may be short.",
+        "description": "The sinks in one page of the installation's Projects that the user can see. A page may be short or hold several sinks of one Project.",
         "properties": {
           "nextPageToken": {
             "anyOf": [
@@ -3884,7 +3910,7 @@
         "x-spiral-kind": "enum"
       },
       "o11y.SetupStepFailure": {
-        "description": "Why a step failed. table_schema_conflict means a Table already has the name with other columns. table_layout_invalid means Spiral refused the Table's partitioning or ordering. table_initialization_expired means no Worker of the Project initialized the Table in time, as when the Project has no Worker provider. table_initialization_failed means the Task that initializes the Table failed. table_name_taken means something other than a Table has the name.",
+        "description": "Why a step failed. table_schema_conflict means a Table already has the name with other columns; setting up again proposes Tables under a fresh tag. table_layout_invalid means Spiral refused the Table's partitioning or ordering. table_initialization_expired means no Worker of the Project initialized the Table in time, as when the Project has no Worker provider. table_initialization_failed means the Task that initializes the Table failed. table_name_taken means something other than a Table has the name; setting up again proposes a fresh tag.",
         "enum": [
           "table_schema_conflict",
           "table_layout_invalid",
@@ -4037,9 +4063,15 @@
       },
       "o11y.SinkProducer": {
         "additionalProperties": false,
-        "description": "The sink's Project, its producer Workload and the trust policy the Workload holds, as the approved Action applied them.",
+        "description": "The sink's Project and tag, its display name, its producer Workload and the trust policy the Workload holds, as the approved Action applied them. A new sink gets a generated name, which rename_project_sink changes.",
         "properties": {
+          "name": {
+            "type": "string"
+          },
           "projectId": {
+            "type": "string"
+          },
+          "tag": {
             "type": "string"
           },
           "trust": {
@@ -4050,48 +4082,11 @@
           }
         },
         "required": [
+          "name",
           "projectId",
+          "tag",
           "trust",
           "workloadId"
-        ],
-        "type": "object",
-        "x-spiral-kind": "object"
-      },
-      "o11y.SinkProjectChoice": {
-        "additionalProperties": false,
-        "description": "A user-scoped Studio Action for a new sink. Only an approved choice with current delegated access returns a Project ID. rejected means the request was declined, expired or its Project step failed.",
-        "properties": {
-          "projectId": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "rejected": {
-            "type": "boolean"
-          },
-          "requestId": {
-            "format": "uuid",
-            "type": "string"
-          },
-          "studioUrl": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          }
-        },
-        "required": [
-          "rejected",
-          "requestId"
         ],
         "type": "object",
         "x-spiral-kind": "object"
@@ -4135,7 +4130,7 @@
       },
       "o11y.SinkSetup": {
         "additionalProperties": false,
-        "description": "A user-scoped Studio Action that sets up a Project sink in one approval: it creates or picks the Project, creates its missing logs, traces and metrics Tables with the columns and layout the o11y intake writes, schedules their fold and maintenance Automations, and creates the producer Workload. Without an outcome the request is still pending, and studioUrl, when present, is where the person approves it. A request that has ended is never retried under the same attempt.",
+        "description": "A user-scoped Studio Action that sets up a Project sink in one approval: it creates or picks the Project, creates the sink's missing logs, traces and metrics Tables with the columns and layout the o11y intake writes, schedules their fold and maintenance Automations, and creates the producer Workload. Without an outcome the request is still pending, and studioUrl, when present, is where the person approves it. A request that has ended is never retried under the same attempt.",
         "properties": {
           "outcome": {
             "anyOf": [
@@ -4287,7 +4282,7 @@
       },
       "o11y.SinkSetupRequest": {
         "additionalProperties": false,
-        "description": "The sink to set up and what the app suggests for its producer Workload. Without projectId, the person approving creates a Project or picks one in Studio. With it, the request sets up that existing sink again. The suggestion only pre-fills Studio's trust form: the person approving chooses the policy. A suggestion has at most 16 distinct conditions and may have none. note is plain text of at most 280 characters shown beside the form.",
+        "description": "The sink to set up and what the app suggests for its producer Workload. Without sink, the app proposes a new sink with a fresh tag, and the person approving creates a Project or picks one in Studio. With it, the request sets up that existing sink again under its tag. The suggestion only pre-fills Studio's trust form: the person approving chooses the policy. A suggestion has at most 16 distinct conditions and may have none. note is plain text of at most 280 characters shown beside the form.",
         "properties": {
           "note": {
             "anyOf": [
@@ -4299,10 +4294,10 @@
               }
             ]
           },
-          "projectId": {
+          "sink": {
             "anyOf": [
               {
-                "type": "string"
+                "$ref": "#/components/schemas/o11y.ProjectSinkAddress"
               },
               {
                 "type": "null"
@@ -4763,6 +4758,20 @@
         "required": [
           "expectedRevision",
           "spec"
+        ],
+        "type": "object",
+        "x-spiral-kind": "object"
+      },
+      "o11y.UpdateProjectSinkRequest": {
+        "additionalProperties": false,
+        "description": "The sink's new display name, nonempty after trimming, at most 256 UTF8 bytes and without control characters.",
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
         ],
         "type": "object",
         "x-spiral-kind": "object"
@@ -5584,7 +5593,7 @@
     },
     "/api/project-sink-setups/{attempt_id}": {
       "post": {
-        "description": "Start or resume the user-scoped Studio Action that sets up a Project sink. Setting up an existing sink reads its Tables on main with the current delegated user's authority and proposes only the missing ones. Repeat the same browser attempt with the same request to read the outcome.",
+        "description": "Start or resume the user-scoped Studio Action that sets up a Project sink. Setting up an existing sink reads its Tables on main with the current delegated user's authority and proposes only the missing ones. A new sink's tag derives from the user and the browser attempt, so a new attempt proposes a fresh tag. Repeat the same browser attempt with the same request to read the outcome.",
         "operationId": "o11y.set_up_project_sink",
         "parameters": [
           {
@@ -5702,7 +5711,7 @@
     },
     "/api/project-sinks/list": {
       "post": {
-        "description": "List the Project sinks the current user can see in the installation, read from the Catalog.\n\nThis operation returns results in pages. To get the next page, send the `nextPageToken` value of the response as `pageToken` in a new request with the same parameters. When the response has no `nextPageToken`, there are no more pages. A page can have an empty `sinks` list before the last page.",
+        "description": "List the Project sinks the current user can see in the installation, read from the Catalog, with their display names.\n\nThis operation returns results in pages. To get the next page, send the `nextPageToken` value of the response as `pageToken` in a new request with the same parameters. When the response has no `nextPageToken`, there are no more pages. A page can have an empty `sinks` list before the last page.",
         "operationId": "o11y.list_project_sinks",
         "parameters": [],
         "requestBody": {
@@ -5793,14 +5802,22 @@
         "x-spiral-response-type": "ProjectSinkPage"
       }
     },
-    "/api/projects/{project_id}/sink": {
+    "/api/projects/{project_id}/sinks/{tag}": {
       "get": {
-        "description": "Read a Project sink's Tables from the Catalog with the current delegated user's authority.",
+        "description": "Read a Project sink's Tables from the Catalog with the current delegated user's authority, and its display name.",
         "operationId": "o11y.get_project_sink",
         "parameters": [
           {
             "in": "path",
             "name": "project_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "tag",
             "required": true,
             "schema": {
               "type": "string"
@@ -5869,9 +5886,113 @@
         "x-spiral-request-type": null,
         "x-spiral-response-body": "json",
         "x-spiral-response-type": "ProjectSink"
+      },
+      "patch": {
+        "description": "Change a Project sink's display name after checking current delegated write authority to its logs Table, then return the sink. Only this app's name changes; the sink's Tables keep theirs.",
+        "operationId": "o11y.rename_project_sink",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "tag",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/o11y.UpdateProjectSinkRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/o11y.ProjectSink"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:InvalidArgument"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:Unauthenticated"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:NotFound"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:Unavailable"
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:DeadlineExceeded"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-spiral-pagination-exemption": "At most sixteen resource columns, the first in the logs Table's schema order.",
+        "x-spiral-request-body": "json",
+        "x-spiral-request-type": "UpdateProjectSinkRequest",
+        "x-spiral-response-body": "json",
+        "x-spiral-response-type": "ProjectSink"
       }
     },
-    "/api/projects/{project_id}/sink/metrics/timeseries": {
+    "/api/projects/{project_id}/sinks/{tag}/metrics/timeseries": {
       "post": {
         "description": "Aggregate one metric of a Project sink into time buckets, as query_metric_timeseries does for a sink, using the current delegated user credential and one immutable Table version.",
         "operationId": "o11y.query_project_sink_metric_timeseries",
@@ -5879,6 +6000,14 @@
           {
             "in": "path",
             "name": "project_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "tag",
             "required": true,
             "schema": {
               "type": "string"
@@ -5979,7 +6108,7 @@
         "x-spiral-response-type": "QueryMetricTimeseriesResponse"
       }
     },
-    "/api/projects/{project_id}/sink/query-credentials": {
+    "/api/projects/{project_id}/sinks/{tag}/query-credentials": {
       "post": {
         "description": "Issue a short-lived read-only credential for a Project sink after checking that the current delegated user can read its Tables. Each call exchanges the current access token; nothing is stored.",
         "operationId": "o11y.create_project_sink_query_credential",
@@ -5987,6 +6116,14 @@
           {
             "in": "path",
             "name": "project_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "tag",
             "required": true,
             "schema": {
               "type": "string"
@@ -6046,7 +6183,7 @@
         "x-spiral-response-type": "QueryCredential"
       }
     },
-    "/api/projects/{project_id}/sink/resource-columns": {
+    "/api/projects/{project_id}/sinks/{tag}/resource-columns": {
       "post": {
         "description": "Add a resource column to a Project sink's logs Table with the current delegated user's authority, then return the sink. Adding a column the sink already maps returns the sink unchanged. A sink that already maps sixteen resource columns, or whose resource columns are misconfigured (one is not nullable UTF8, has an empty or overlong key, or there are more than sixteen), is a conflict, since the o11y intake writes no rows to a misconfigured logs Table.",
         "operationId": "o11y.add_project_sink_resource_column",
@@ -6054,6 +6191,14 @@
           {
             "in": "path",
             "name": "project_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "tag",
             "required": true,
             "schema": {
               "type": "string"
@@ -6186,114 +6331,6 @@
         "x-spiral-request-type": null,
         "x-spiral-response-body": "json",
         "x-spiral-response-type": "()"
-      }
-    },
-    "/api/sink-projects/{attempt_id}": {
-      "post": {
-        "description": "Start or resume a createProject Action that also accepts an eligible existing Project. Repeat the same browser attempt to read the outcome.",
-        "operationId": "o11y.choose_sink_project",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "attempt_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/o11y.SinkProjectChoice"
-                }
-              }
-            },
-            "description": "Success"
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            },
-            "description": "O11Y:InvalidArgument"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            },
-            "description": "O11Y:Unauthenticated"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            },
-            "description": "O11Y:NotFound"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            },
-            "description": "O11Y:Conflict"
-          },
-          "412": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            },
-            "description": "O11Y:IngestSetupRefused"
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            },
-            "description": "O11Y:Unavailable"
-          },
-          "504": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            },
-            "description": "O11Y:DeadlineExceeded"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "x-spiral-request-body": "json",
-        "x-spiral-request-type": null,
-        "x-spiral-response-body": "json",
-        "x-spiral-response-type": "SinkProjectChoice"
       }
     },
     "/api/sinks/list": {

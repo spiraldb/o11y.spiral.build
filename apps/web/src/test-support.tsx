@@ -192,7 +192,11 @@ export function fixture(
   runtime.projectQueries = routeQueries(
     runtime.auth.sessionFetch,
     window.location.origin,
-    (projectId) => `/api/projects/${encodeURIComponent(projectId)}/sink`,
+    // A Project sink's key is its Project ID and tag, split at the last slash.
+    (key) => {
+      const slash = key.lastIndexOf("/");
+      return `/api/projects/${encodeURIComponent(key.slice(0, slash))}/sinks/${encodeURIComponent(key.slice(slash + 1))}`;
+    },
   );
   created.push(runtime);
   let state = initial;
