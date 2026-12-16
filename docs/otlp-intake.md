@@ -138,8 +138,6 @@ The router installs protobuf 404 and 405 fallbacks. When composing it with anoth
 router that already has a custom fallback, the host must choose one shared fallback
 rather than merge two conflicting fallbacks; otherwise Axum rejects composition.
 
-The pinned upstream workspace needs `CARGO_UNSTABLE_BINDEPS=true cargo fmt --all`
-for formatting because some upstream manifests use nightly artifact dependencies.
 No GCP deployment is authorized before 2026-11-09 and renewed user login.
 
 ## Opt-in real Collector qualification

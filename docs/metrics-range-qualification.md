@@ -17,7 +17,7 @@ supply its absolute path; no binary or credential is committed:
 
 ```sh
 (cd adapters/prometheus && go build -o /private/tmp/o11y-prometheus .)
-CARGO_UNSTABLE_BINDEPS=true cargo run -p o11y-query --example qualify_spiral_range -- \
+cargo run -p o11y-query --example qualify_spiral_range -- \
   OWNED_MANIFEST PRIVATE_APP_JWK /private/tmp/o11y-prometheus \
   https://scandal.spiraldb.dev
 ```

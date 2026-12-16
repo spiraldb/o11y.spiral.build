@@ -42,9 +42,9 @@ Preserve these instructions in issue/PR handoffs:
 - Orb Docker integration is authorized. Spiral Organization test Projects/installations may be
   used with unique run names, bounded load and cleanup limited to resources created by the run.
   Do not alter unrelated Organization resources.
-- Local Cargo/uv source dependencies are authorized during development. Pin the Spiral source;
-  migrate to released dependencies before claiming a standalone release. Linux builds must not
-  consume macOS native artifacts or assume a host symlink is in the build context.
+- The Rust build uses the published Spiral crates; never add a Spiral source dependency. The
+  pinned Spiral source serves only the contract generator and Spiral fixtures. Linux builds must
+  not consume macOS native artifacts or assume a host symlink is in the build context.
 - The standard telemetry path is OTel SDKs -> stock Collector -> OTLP. The hosted smoke
   test keeps synchronous publication before acknowledgment. Use stock `oauth2client`
   with a mounted Workload RSA PEM for Collector credentials and keep token-file helpers

@@ -21,7 +21,7 @@
       "allowedVersions": "<0.1.18"
     },
     {
-      "description": "o11y passes Vortex types to the Spiral crates built from toolchains/spiral-source.json, so every Vortex crate stays on the revision that Spiral pins. Move them together with that pin, never alone.",
+      "description": "o11y sends serialized Vortex expressions to Spiral, so every Vortex crate stays on a revision Spiral reads. Move them together with the Spiral crates, never alone.",
       "enabled": false,
       "matchDepNames": [
         "/^vortex(-.+)?$/"

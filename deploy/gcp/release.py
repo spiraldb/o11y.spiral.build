@@ -41,7 +41,7 @@ BACKEND_RECIPE_PATHS = (
     "deploy/container/backend.Dockerfile",
     "deploy/container/build-images.sh",
 )
-REVIEWED_BACKEND_RECIPE = "3a0c6f4c75cb91b0969dbcb67bb8641b5e204441221e606f284587a7ceb2a813"
+REVIEWED_BACKEND_RECIPE = "7a1f4627d9800c1511237686a4d2f3f7e17de837d01e7c429f2dbfc390eb37b3"
 RUN_API = "https://run.googleapis.com/v2/"
 REVISION_TARGET = "TRAFFIC_TARGET_ALLOCATION_TYPE_REVISION"
 MAX_RESPONSE = 1024 * 1024

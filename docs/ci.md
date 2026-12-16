@@ -78,11 +78,10 @@ entries `develop` writes and pull requests cannot.
 
 ## Secrets
 
-`rust-lint`, `rust-test`, `image-test` and deploys check out the private Spiral source at
-`toolchains/spiral-source.json`'s revision with the read-only `SPIRAL_SOURCE_READ_TOKEN`
-(`.github/actions/spiral-source`). Fork pull requests do not receive it, so those jobs fail for
-forks until released packages replace the source dependency
-([#22](https://github.com/spiraldb/o11y.spiral.build/issues/22)).
+No CI job needs a repository secret: the Rust jobs build against the published Spiral crates, so
+fork pull requests run every job. The contract generator still runs from the private Spiral source,
+so CI does not check the generated bindings; run `just contracts-check` after changing
+`contracts/o11y.yaml` ([development](development.md#change-the-api)).
 
 ## Adding a job
 

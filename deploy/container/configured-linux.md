@@ -29,7 +29,7 @@ public SDK login for fixture administration. An expired login must be refreshed 
 SDK's normal workflow; this harness does not implement a login or credential refresh system.
 
 ```sh
-CARGO_UNSTABLE_BINDEPS=true cargo build -p o11y --example qualify_linux_runtime
+cargo build -p o11y --example qualify_linux_runtime
 uv run deploy/container/qualify_configured.py \
   --organization-id YOUR_EXPLICIT_ORG_ID \
   --qualifier "$PWD/target/debug/examples/qualify_linux_runtime"
@@ -119,8 +119,8 @@ cryptography and public SDK loading are lazy and used only by the opt-in run:
 
 ```sh
 python3 -m unittest discover -s deploy/container -p 'test_*.py'
-CARGO_UNSTABLE_BINDEPS=true cargo test -p o11y --example qualify_linux_runtime
-CARGO_UNSTABLE_BINDEPS=true cargo clippy -p o11y --example qualify_linux_runtime -- -D warnings
+cargo test -p o11y --example qualify_linux_runtime
+cargo clippy -p o11y --example qualify_linux_runtime -- -D warnings
 ```
 
 Seven policy tests passed, including partial container/volume creation, ownership refusal,

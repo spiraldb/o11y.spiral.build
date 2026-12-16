@@ -7,12 +7,7 @@ COPY rust-toolchain.toml ./
 RUN channel="$(python3 -c 'import tomllib; print(tomllib.load(open("rust-toolchain.toml", "rb"))["toolchain"]["channel"])')" \
     && rustup toolchain install "$channel" --profile minimal --component rustfmt --component clippy
 COPY Cargo.toml Cargo.lock ./
-COPY toolchains/spiral-source.json toolchains/spiral-source.json
 COPY crates crates
-# A clean git archive, prepared explicitly; never the host .upstream symlink or native cache.
-COPY --from=spiral-source / .upstream/spiraldb/
-RUN python3 -c 'import json,pathlib; expected=json.load(open("toolchains/spiral-source.json"))["revision"]; actual=pathlib.Path(".upstream/spiraldb/o11y-source-revision").read_text().strip(); assert actual == expected, "Spiral context revision differs from pin"'
-ENV CARGO_UNSTABLE_BINDEPS=true
 RUN cargo build --locked --release -p o11y --bin o11y
 
 FROM golang:1.27.4-trixie@sha256:0265811751813d84b20ece57dc7af6c2f9832595c5e8dc3d138f05aca9f9bf28 AS prometheus-build

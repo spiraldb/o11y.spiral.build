@@ -14,7 +14,7 @@ arrow-array = "60.1"
 arrow-schema = "60.1"
 o11y-model = { path = "../o11y-model" }
 o11y-telemetry = { path = "../o11y-telemetry" }
-spiral-sdk = { path = "../../.upstream/spiraldb/lang/rust/spiral-sdk", default-features = false, features = [
+spiral-sdk = { workspace = true, features = [
   "tables",
   "ring",
 ] }
@@ -37,6 +37,6 @@ vortex-session = { git = "https://github.com/vortex-data/vortex.git", rev = "9a7
 uuid.workspace = true
 serde.workspace = true
 reqwest.workspace = true
-spiral-sdk = { path = "../../.upstream/spiraldb/lang/rust/spiral-sdk", default-features = false, features = [
+spiral-sdk = { workspace = true, features = [
   "private-key-auth",
 ] }
