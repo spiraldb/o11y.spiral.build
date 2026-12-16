@@ -2,8 +2,7 @@
 
 This is the accepted target architecture for the clean-sheet application. It describes
 boundaries and invariants, not shipped capability. Implemented behavior is recorded in
-README.md and source; delivery and unresolved decisions belong to
-[Epic #1](https://github.com/spiraldb/o11y.spiral.build/issues/1) and its native tasks.
+README.md and source. Delivery of keyless sink setup and browser reads is [Epic #156](https://github.com/spiraldb/o11y.spiral.build/issues/156).
 
 ## Platform and application
 
@@ -11,95 +10,108 @@ Spiral owns identity, authorization, durable data resources, execution, lifecycl
 and authoritative accounting. The application owns telemetry semantics, routing and processing
 policy, observability queries, rules and the operating experience.
 
-Use public SDKs and generated service bindings. Installing the app is not currently a general
-hosting entitlement: portable app workers can run externally until platform hosting exists.
+The application has two parts:
 
-The implementation uses Rust backend roles, a TypeScript/React UI and stock OpenTelemetry
-Collectors. Roles can share one deployment initially and scale separately when required.
-Reuse established ecosystem components where doing so preserves protocol/query semantics.
+- **The backend**, in Rust on the public Rust SDK. It accepts OTLP from customers' stock
+  Collectors, signs users in, holds the installation credential and makes the calls that need
+  it, and evaluates PromQL and alerts.
+- **The web app**, in TypeScript/React on `@spiraldb/sdk`, `@spiraldb/react` and
+  `@spiraldb/appkit`. It reads telemetry from the browser with the signed-in user's authority.
+
+The backend's intake keeps no queue for these sinks: a stock Collector's queue and retries are
+the buffer.
 
 The goal is a useful production-grade application that demonstrates Spiral, with conventional
 observability delivery semantics. The user explicitly prioritized this over stronger guarantees
-than established products. Begin with the install, sink configuration, ingest and exploration
-loop. Add infrastructure and stronger guarantees only when a concrete product need justifies
-their cost; advanced buffered ingestion is not a prerequisite for that loop.
+than established products. Add infrastructure and stronger guarantees only when a concrete
+product need justifies their cost.
 
 ## Installation and sinks
 
 One app is installed once per customer Organization. It may configure multiple named sinks in
-approved Projects. A sink identifies accepted signals, authorized producers, destination
-resources, processing/routing policy, budgets, freshness and lifecycle settings.
+approved Projects. A sink is a set of signal Tables in one Project, the producer Workload that
+writes them and the Automations that fold and maintain them.
 
 Sources and destinations are distinct. Customers configure telemetry behavior rather than
 cloud topics, object paths or worker instances. Destination Tables remain customer-owned and
 usable by independently authorized SDK clients, other apps and forks.
 
-Configuration is revisioned and exportable. PostgreSQL is an initial replaceable configuration store. It can hold publication state if asynchronous ingestion later needs it.
-Installation-associated platform state remains an
-upstream capability. Secret values are references rather than exported configuration fields.
+Spiral holds a sink's state. One approved Action creates its Tables, Automations and producer
+Workload, and the Catalog names them, so the app keeps no configuration store of its own.
+Resource-column mappings live in the log Table's schema: a native column named
+`resource.<attribute key>` holds that resource attribute, so the intake reads mappings from
+the column names it writes against. Names are the one part of a field Spiral stores verbatim.
+
+The Action carries the Workload's Project and, optionally, a suggested identity and a note
+on where the Collector runs. The person approving it chooses the identity the Workload trusts in
+Studio's trust form, so the trust policy is written under their authority, never the app's.
+Setup then generates a stock Collector configuration from the trust policy the Action returns.
+No key or secret is created.
 
 ## Authority
 
-The backend uses authorization code with PKCE and the public Spiral client registration.
-It verifies the expected Application,
-current user and installation, and forwards the same delegated access credential for interactive
-platform calls. Sealed HttpOnly cookies hold the access credential and rotating grant for up to
-seven days from sign-in. Browser tabs coordinate renewal and logout. [Web session configuration](apps/web/README.md#seven-day-httponly-cookie-sessions)
+The backend uses authorization code with PKCE and the public Spiral client
+registration. It verifies the expected Application, current user and installation. Sealed
+HttpOnly cookies hold the access credential and rotating grant for up to seven days from
+sign-in. Browser tabs coordinate renewal and logout. [Web session configuration](apps/web/README.md#seven-day-httponly-cookie-sessions)
 
-Interactive requests use delegated user authority intersected with the active installation.
-Collectors use short-lived application-audience Workload credentials, checked against the sink's
-allowed producer identities and the Organization of its installation. Intake also checks the
-current installation grant. Background workers obtain renewable installation credentials, which
-Spiral uses to enforce current installation authority on platform calls.
+Interactive reads use delegated user authority intersected with the active installation. The
+browser obtains short-lived delegated credentials from the backend; it never
+holds the rotating grant or any installation credential.
 
-These authorities are not interchangeable. A signed ingestion token grants no query access.
+A sink's producer Workload may only ingest into Tables of the sink's Project: append segments
+and read the schema that needs, never read rows. Sinks get a dedicated Project. It trusts the
+customer's platform identity, so Collectors authenticate keylessly. Its endpoint accepts two
+credential forms, chosen by the endpoint path rather than by inspecting the token:
+
+- **Platform token (default).** The stock Collector attaches its platform's OIDC token
+  (`googleclientauth` with `token_type: id_token`, or `bearertokenauth` reading a projected
+  token file). The intake exchanges it at Spiral's token endpoint with the JWT-bearer
+  grant for the sink's Workload, caches the result until near expiry, and writes with it. It
+  never decodes the platform token; Spiral verifies it.
+- **Spiral token (alternative).** The Collector obtains a Spiral token itself with
+  `oauth2client` and a registered private key, and the intake writes with it
+  unchanged. This suits Collectors with no platform identity.
+
+The intake therefore receives credentials Spiral would honour directly. That is why
+each producer Workload is dedicated to one sink and may only ingest: whoever operates the
+endpoint, including a fork's operator, can at most add telemetry to that sink's Project.
+
+Installation credentials stay in the backend, which uses them only to propose and
+read Actions, after checking the signed-in user's access.
+
+These authorities are not interchangeable. A producer Workload grants no query access.
 Checking a user's identity does not authorize serving their request with broader installation
 credentials. Cache/cursor/derived-data reads must obey the same rules as direct reads.
 
 Privileged Project/Workload setup stays under human authority through Spiral/Studio.
-Existing setup callbacks provide navigation context; the app verifies real grants afterward.
-Suspension/uninstall stops new admission and pauses work that lacks current authority.
-Acknowledged backlog requires explicit disposition, never an accidental expiry policy.
-Customer Tables are not deleted merely because the app is uninstalled.
+Uninstalling the app stops its interactive and installation access. Producer Workloads and
+Tables are customer resources: uninstalling does not revoke or delete them.
 
 ## Ingestion and publication
 
-OTLP intake validates authority, protocol and budgets, then writes through the
-public Spiral SDK. Resolve one sink snapshot for the request. For any signal Table
-whose fold the state database records, persist the projected rows with `Table::ingest` before
-acknowledging. Each segment belongs to the resolved Table and carries the admitted
-revision in its rows. A platform Automation folds accepted segments into `main`.
-Other destinations acknowledge after synchronous Catalog publication.
+The standard customer path is OTel SDKs -> a stock Collector -> the o11y intake -> Spiral.
+The intake projects each request into the sink's signal Tables' rows and persists them with
+`Table::ingest`, as the sink's Workload, before it responds. It takes the destination and
+credential from each request, so one tenant's data and credential never mix with another's,
+and it submits no Tasks: the producer Workload may only ingest.
+A platform Automation folds accepted segments into `main`. The customer Collector's persistent
+export queue and retry machinery are the buffer; a customer who needs durability across hosts
+configures its file storage.
 
-An installation cannot create Task Triggers. The app proposes each sink Table's fold and
-maintenance Automations as a Spiral Action; the user approves it in Studio, and Spiral creates
-them with the user's authority, named after the Table so that approving again is idempotent.
-The app records the folds an approved request reports. Actions accepts only installation
-callers, so proposing and reading a request is the one interactive use of installation
-authority, made after checking the signed-in user's access to the sink.
-
-The standard customer path is OTel SDKs -> stock Collector -> an OTLP endpoint. Reuse the
-Collector's bounded persistent export queue and retry machinery. Its local queue is not a
-replicated regional acceptance service. The receiver acknowledges only after qualified durable
-Spiral publication or qualified backend append; an in-memory handoff is insufficient.
-
-A separate backend broker is optional, justified by asynchronous publication, backlog and
-availability requirements. Managed Spiral ingestion is the target owner of that capability.
-The current NATS JetStream local profiles are qualification experiments, not a customer
-protocol or a settled production dependency. Any chosen buffer must qualify file persistence,
-fsync, replication, capacity and retention. Unpublished acknowledged records must not expire
-or be evicted. No broker-specific app adapter is required merely because the harness exists.
+The app proposes each sink Table's fold and maintenance Automations as a Spiral Action; the
+user approves it in Studio, and Spiral creates them with the user's authority, named after the
+Table so that approving again is idempotent.
 
 Use conventional at-least-once delivery. A timeout after a successful commit can cause a retry
-and duplicate telemetry. Document signal-specific duplicate behavior; exactly-once delivery,
-app-level reconciliation of every unknown outcome and global stale-writer fencing are not
-release requirements. Do not acknowledge a failed or merely in-memory write.
+and duplicate telemetry. Document signal-specific duplicate behavior; exactly-once delivery
+and global stale-writer fencing are not release requirements. Never acknowledge a failed or
+merely in-memory write.
 
 Prepare columnar batches within bounded concurrency and respect actual publication conflicts.
-Any future backend buffer checkpoints only after committed publication and documents its
-recovery limits. Consumer leases do not fence an old in-flight Spiral commit. Reuse managed
-Spiral buffering/publication capabilities as they become available rather than building a
-competing ingestion platform in the app.
+Spiral's ingestion owns buffering, admission and publication capacity; the app does not build
+a competing ingestion platform. The projection from OTLP to rows is the application's: the
+exporter owns it, with golden fixtures shared with the read paths.
 
 ## Tables, schemas and derived data
 
@@ -162,17 +174,18 @@ to test, not a product claim. Performance work and public layout controls are tr
 
 ## Queries and experience
 
-Typed log search/tail, metric range and trace lookup APIs serve the native UI. Filters precede
-limits/top-k/aggregation. Results expose freshness, source frontiers, limits and incompleteness.
-Accepted versus committed tail visibility and reconnect behavior are explicit.
+Typed log search/tail, metric range and trace lookup run in the browser through
+`@spiraldb/sdk`'s ScanDAL client with the user's delegated authority. Filters precede
+limits/top-k/aggregation. Results expose freshness, source frontiers, limits and
+incompleteness. Accepted versus committed tail visibility and reconnect behavior are explicit.
 
 PromQL is a metrics adoption surface, with independent semantic qualification. LogQL/TraceQL
 compatibility is optional and bounded. Parser reuse alone is not execution compatibility.
 
 The native experience covers installation/setup, sinks, health/usage, logs, charts and trace
 waterfalls with cross-signal links. Recording rules, alerts, silences and durable notifications
-are operational product capabilities. These app workers do not use first-party Tasks as a
-generic scheduler.
+are operational product capabilities that the backend evaluates. It does not use first-party
+Tasks as a generic scheduler.
 
 Grafana uses a native data source and may become a separate general Spiral Application.
 Its authority is delegated-user access or an explicitly configured shared read-only Workload
@@ -184,20 +197,17 @@ Measure exploratory scans, repeated dashboards/rules and selective point/series 
 separately. Use appropriate layouts, rebuildable indexes and bounded memory serving.
 Version/frontier and effective authority belong in cache identity; recheck current grants.
 
-Do not initialize desktop SDK disk caches in hosted workers. A shared/disk-backed hosted
-serving facility requires explicit ownership and qualification rather than a hidden workaround.
-
-The hosting platform controls HTTP request concurrency and scales the API instances.
-Scandal owns native query admission and scaling in the shared cell. App budgets cover
-tenant ingestion, queue growth, local evaluation, tail subscriptions and cardinality.
-Spiral provides authoritative usage. The app labels its estimates. Existing canonical-byte and pinned-capacity pricing decisions apply, with retry,
-cache, maintenance, alert and failure accounting resolved before billing.
+ScanDAL owns query and write admission and scaling in the shared cell. Spiral provides
+authoritative usage; the app labels its estimates. Existing canonical-byte and pinned-capacity
+pricing decisions apply, with retry, cache, maintenance, alert and failure accounting resolved
+before billing.
 
 ## Portability and validation
 
 A fork registers its own app, origins and identities and runs on public Spiral interfaces.
-No original operator IDs, private service privileges or proprietary collection agent are required.
-Local source dependencies are temporary and must have a standalone release path.
+No original operator IDs or private service privileges are required. Customers run the stock
+contrib Collector. Every part builds from public packages, the Rust SDK and contract runtime
+from crates.io and the npm packages; no part needs a Spiral source checkout.
 
 Validate real local services, independent SDK reads, correlated three-signal traffic,
 authorization negatives, crash/replay/ambiguous publication, schema/enrichment changes,
