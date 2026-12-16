@@ -1,5 +1,5 @@
 {
   "repository": "https://github.com/spiraldb/spiraldb.git",
-  "revision": "57f20b86a2755bdc0e6c588be3ba0cf8fd06254d",
-  "purpose": "The Spiral source the contract generator and the Spiral fixtures run from. It is spiraldb#11770's head, whose Action contract the checked-in bindings need, until a released Spiral includes it; the Rust build uses the published crates in Cargo.lock, never this source."
+  "revision": "1a448c75fe58118bf9f45252ce8d1f1ea1b0b553",
+  "purpose": "The Spiral source the contract generator and the Spiral fixtures run from: the source of the published Spiral crates in Cargo.lock. The Rust build uses those crates, never this source."
 }
