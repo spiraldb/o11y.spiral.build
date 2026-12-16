@@ -21,6 +21,16 @@
       "allowedVersions": "<0.1.18"
     },
     {
+      "description": "The Spiral crates release in lockstep with exact requirements on each other. Merge them by hand: move toolchains/spiral-source.json to the release's source_sha and run `just contracts-check`, which CI cannot run.",
+      "groupName": "Spiral crates",
+      "matchPackageNames": [
+        "spiral-sdk",
+        "spiral-contract",
+        "spiral-contract-axum"
+      ],
+      "automerge": false
+    },
+    {
       "description": "o11y sends serialized Vortex expressions to Spiral, so every Vortex crate stays on a revision Spiral reads. Move them together with the Spiral crates, never alone.",
       "enabled": false,
       "matchDepNames": [
