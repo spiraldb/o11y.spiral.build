@@ -83,15 +83,20 @@ cross-service transaction or a fence.
 
 ## Creation, changes and retries
 
-The wizard calls `chooseSinkProject` (`POST /api/sink-projects/{attempt_id}`) with a
-fresh UUID. The installation proposes one `createProject` Action with `allowExisting`
-enabled. A retry by the same user and installation reuses that request. Studio lets
-the user choose an eligible existing Project or create one when permitted.
+The wizard calls `setUpProjectSink` (`POST /api/project-sink-setups/{attempt_id}`) with a
+fresh UUID. The installation proposes one Action whose steps create or pick the Project
+(`createProject` with `allowExisting`), create the sink's `o11y_logs_TAG`,
+`o11y_traces_TAG` and `o11y_metrics_TAG` Tables with their ingest Automations, and create
+the producer Workload. `TAG` is four lowercase letters or digits derived from the user and
+attempt, so a retry of the same attempt reuses that request and its Table names, while a new
+attempt, such as one after a Table name clash, proposes new ones. Setting up an existing sink
+again names it with `sink` and keeps its tag.
 
 On return to `/setup`, the browser matches the request ID and state against its
-tab-local draft and repeats the call to read the result. The server accepts the
-Project ID only from the approved Action receipt and checks access to `main` under
-the delegated user credential. The user confirms the destination before creation.
+tab-local draft and repeats the call to read the result. The server reads the Project, Tables
+and Workload only from the approved Action's receipts. When it first sees the completed sink,
+o11y gives it a random adjective-animal name, stored per installation in
+`o11y_state_project_sinks`; `PATCH /api/projects/{project_id}/sinks/{tag}` renames it.
 
 A client chooses one Sink UUID and calls the generated create operation with a name,
 approved Project and producer allowlist. On `main`, the app joins lowercased words in
@@ -115,7 +120,8 @@ can then use the next free name. Resource owners handle cleanup. Uninstall prese
 
 New Tables partition by UTC day of `timestamp` and set ascending fragment ordering in
 the same edit before Catalog publication. Logs sort by `timestamp`, points by
-`metric_name, series_key, timestamp`, and spans by `trace_id, timestamp`. For points
+`metric_name, series_key, timestamp`, and spans by `trace_id, timestamp`. A Project
+sink's setup Action proposes its new Tables with the same layout. For points
 and spans this nullable timestamp projects the observation or span start respectively.
 Zero and values above signed nanosecond range have a null layout key. Original
 unsigned clocks remain authoritative for metric and trace queries. Scan result order

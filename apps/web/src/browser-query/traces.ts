@@ -195,7 +195,7 @@ async function searchSpans(
     const { table } = await queries.resolve(binding, signal);
     const result = await readSpans(
       table,
-      traceScanOptions(selection, maxSpans, sinkId),
+      traceScanOptions(selection, maxSpans, queries.rowSinkId(sinkId)),
       maxSpans,
       signal,
       deadline,

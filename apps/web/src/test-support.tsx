@@ -145,6 +145,8 @@ export async function platformResponse(
     });
   if (String(input).includes("/api/sinks/list"))
     return Response.json({ sinks: [] });
+  if (String(input).includes("/api/project-sinks/list"))
+    return Response.json({ sinks: [] });
   if (/^\/api\/sinks\/[^/]+\/ingest$/.test(new URL(String(input)).pathname))
     return Response.json({ folds: [] });
   return Response.json({ status: "alive", version: "test" });
@@ -187,6 +189,15 @@ export function fixture(
     return request(input, init);
   });
   runtime.queries = routeQueries(runtime.auth.sessionFetch, window.location.origin);
+  runtime.projectQueries = routeQueries(
+    runtime.auth.sessionFetch,
+    window.location.origin,
+    // A Project sink's key is its Project ID and tag, split at the last slash.
+    (key) => {
+      const slash = key.lastIndexOf("/");
+      return `/api/projects/${encodeURIComponent(key.slice(0, slash))}/sinks/${encodeURIComponent(key.slice(slash + 1))}`;
+    },
+  );
   created.push(runtime);
   let state = initial;
   const listeners = new Set<() => void>();
@@ -219,11 +230,15 @@ export function fixture(
  * Browser queries answered by `fetcher` at the routes the o11y service once served them on, so
  * view tests describe responses as plain JSON. Browser-query tests cover the reads themselves.
  */
-export function routeQueries(fetcher: typeof fetch, origin: string): SignalQueries {
+export function routeQueries(
+  fetcher: typeof fetch,
+  origin: string,
+  sinkRoot = (sinkId: string) => `/api/sinks/${encodeURIComponent(sinkId)}`,
+): SignalQueries {
   const post =
     (route: string) =>
     async (sinkId: string, request: unknown, options: { signal?: AbortSignal } = {}) => {
-      const response = await fetcher(`${origin}/api/sinks/${encodeURIComponent(sinkId)}/${route}`, {
+      const response = await fetcher(`${origin}${sinkRoot(sinkId)}/${route}`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(request),
@@ -250,6 +265,7 @@ export function routeQueries(fetcher: typeof fetch, origin: string): SignalQueri
     searchMetricPoints: post("metrics/points/search"),
     discoverMetricNames: post("metrics/names/search"),
     searchMetricSeries: post("metrics/series/search"),
+    queryMetricTimeseries: post("metrics/timeseries"),
   } as SignalQueries;
 }
 export function show(runtime?: BrowserRuntime) {

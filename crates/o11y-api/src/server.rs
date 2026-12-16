@@ -19,8 +19,8 @@ use uuid::Uuid;
 pub fn router<S: O11yApi + ?Sized>(service: Arc<S>) -> Router {
     Router::new()
         .route(
-            "/api/sink-projects/{attempt_id}",
-            post(handle_choose_sink_project::<S>),
+            "/api/projects/{project_id}/sinks/{tag}/resource-columns",
+            post(handle_add_project_sink_resource_column::<S>),
         )
         .route(
             "/api/sinks/{sink_id}/logs/columns/{column_name}",
@@ -69,6 +69,10 @@ pub fn router<S: O11yApi + ?Sized>(service: Arc<S>) -> Router {
             "/api/sinks/{sink_id}/logs/otlp",
             post(handle_get_log_otlp::<S>),
         )
+        .route(
+            "/api/projects/{project_id}/sinks/{tag}",
+            get(handle_get_project_sink::<S>),
+        )
         .route("/api/readiness", get(handle_get_readiness::<S>))
         .route("/api/sinks/{sink_id}", get(handle_get_sink::<S>))
         .route(
@@ -82,6 +86,10 @@ pub fn router<S: O11yApi + ?Sized>(service: Arc<S>) -> Router {
         .route(
             "/api/sinks/{sink_id}/logs/columns",
             get(handle_list_log_resource_columns::<S>),
+        )
+        .route(
+            "/api/project-sinks/list",
+            post(handle_list_project_sinks::<S>),
         )
         .route("/api/sinks/list", post(handle_list_sinks::<S>))
         .route(
@@ -109,6 +117,14 @@ pub fn router<S: O11yApi + ?Sized>(service: Arc<S>) -> Router {
             post(handle_query_metric_timeseries::<S>),
         )
         .route(
+            "/api/projects/{project_id}/sinks/{tag}/metrics/timeseries",
+            post(handle_query_project_sink_metric_timeseries::<S>),
+        )
+        .route(
+            "/api/projects/{project_id}/sinks/{tag}",
+            patch(handle_rename_project_sink::<S>),
+        )
+        .route(
             "/api/browser/session",
             post(handle_restore_browser_session::<S>),
         )
@@ -129,6 +145,10 @@ pub fn router<S: O11yApi + ?Sized>(service: Arc<S>) -> Router {
             post(handle_search_traces::<S>),
         )
         .route(
+            "/api/project-sink-setups/{attempt_id}",
+            post(handle_set_up_project_sink::<S>),
+        )
+        .route(
             "/api/sinks/{sink_id}/logs/summary",
             post(handle_summarize_logs::<S>),
         )
@@ -140,13 +160,15 @@ pub fn router<S: O11yApi + ?Sized>(service: Arc<S>) -> Router {
         .with_state(service)
 }
 
-async fn handle_choose_sink_project<S: O11yApi + ?Sized>(
+async fn handle_add_project_sink_resource_column<S: O11yApi + ?Sized>(
     State(service): State<Arc<S>>,
     Authorization(auth_header): Authorization,
-    ContractPath((attempt_id,)): ContractPath<(Uuid,)>,
-    _: EmptyRequest,
+    ContractPath((project_id, tag)): ContractPath<(String, String)>,
+    StrictJson(request): StrictJson<AddProjectSinkResourceColumnRequest>,
 ) -> Result<Response, RequestError> {
-    let result = service.choose_sink_project(auth_header, attempt_id).await;
+    let result = service
+        .add_project_sink_resource_column(auth_header, project_id, tag, request)
+        .await;
     Ok(json_response(result))
 }
 
@@ -295,6 +317,16 @@ async fn handle_get_log_otlp<S: O11yApi + ?Sized>(
     Ok(json_response(result))
 }
 
+async fn handle_get_project_sink<S: O11yApi + ?Sized>(
+    State(service): State<Arc<S>>,
+    Authorization(auth_header): Authorization,
+    ContractPath((project_id, tag)): ContractPath<(String, String)>,
+    _: EmptyRequest,
+) -> Result<Response, RequestError> {
+    let result = service.get_project_sink(auth_header, project_id, tag).await;
+    Ok(json_response(result))
+}
+
 async fn handle_get_readiness<S: O11yApi + ?Sized>(
     State(service): State<Arc<S>>,
     _: EmptyRequest,
@@ -342,6 +374,15 @@ async fn handle_list_log_resource_columns<S: O11yApi + ?Sized>(
     let result = service
         .list_log_resource_columns(auth_header, sink_id)
         .await;
+    Ok(json_response(result))
+}
+
+async fn handle_list_project_sinks<S: O11yApi + ?Sized>(
+    State(service): State<Arc<S>>,
+    Authorization(auth_header): Authorization,
+    StrictJson(request): StrictJson<ListProjectSinksRequest>,
+) -> Result<Response, RequestError> {
+    let result = service.list_project_sinks(auth_header, request).await;
     Ok(json_response(result))
 }
 
@@ -422,6 +463,30 @@ async fn handle_query_metric_timeseries<S: O11yApi + ?Sized>(
     Ok(json_response(result))
 }
 
+async fn handle_query_project_sink_metric_timeseries<S: O11yApi + ?Sized>(
+    State(service): State<Arc<S>>,
+    Authorization(auth_header): Authorization,
+    ContractPath((project_id, tag)): ContractPath<(String, String)>,
+    StrictJson(request): StrictJson<QueryMetricTimeseriesRequest>,
+) -> Result<Response, RequestError> {
+    let result = service
+        .query_project_sink_metric_timeseries(auth_header, project_id, tag, request)
+        .await;
+    Ok(json_response(result))
+}
+
+async fn handle_rename_project_sink<S: O11yApi + ?Sized>(
+    State(service): State<Arc<S>>,
+    Authorization(auth_header): Authorization,
+    ContractPath((project_id, tag)): ContractPath<(String, String)>,
+    StrictJson(request): StrictJson<UpdateProjectSinkRequest>,
+) -> Result<Response, RequestError> {
+    let result = service
+        .rename_project_sink(auth_header, project_id, tag, request)
+        .await;
+    Ok(json_response(result))
+}
+
 async fn handle_restore_browser_session<S: O11yApi + ?Sized>(
     State(service): State<Arc<S>>,
     Authorization(auth_header): Authorization,
@@ -472,6 +537,18 @@ async fn handle_search_traces<S: O11yApi + ?Sized>(
     StrictJson(request): StrictJson<SearchTracesRequest>,
 ) -> Result<Response, RequestError> {
     let result = service.search_traces(auth_header, sink_id, request).await;
+    Ok(json_response(result))
+}
+
+async fn handle_set_up_project_sink<S: O11yApi + ?Sized>(
+    State(service): State<Arc<S>>,
+    Authorization(auth_header): Authorization,
+    ContractPath((attempt_id,)): ContractPath<(Uuid,)>,
+    StrictJson(request): StrictJson<SinkSetupRequest>,
+) -> Result<Response, RequestError> {
+    let result = service
+        .set_up_project_sink(auth_header, attempt_id, request)
+        .await;
     Ok(json_response(result))
 }
 

@@ -1,6 +1,7 @@
 //! Explicit configured composition. No personal credentials or placeholder ingestion success.
 mod browser_session;
 mod byte_rates;
+mod project_sinks;
 mod rules;
 mod table_folds;
 
@@ -34,8 +35,7 @@ use o11y_auth::{
     AuthenticatedSink, DelegatedAuthenticator, ProducerAuthenticator, SpiralInstallationAdmission,
 };
 use o11y_ingest::{
-    IntakeLimits, LogsPublisher, MetricsPublisher, PublishError, TracesPublisher,
-    all_signals_router as intake_router,
+    IntakeLimits, LogsPublisher, MetricsPublisher, PublishError, TracesPublisher, intake_router,
 };
 use o11y_model::{ClientId, DomainError, ResourceStringPromotion, Signal, SinkSnapshot, TableId};
 use o11y_query::QueryHost;
@@ -662,6 +662,7 @@ fn publish_error(error: StorageError) -> PublishError {
         StorageError::NotFound => PublishError::NotFound,
         StorageError::Unavailable => PublishError::Unavailable,
         StorageError::Ambiguous => PublishError::Ambiguous,
+        StorageError::Mismatched => PublishError::Mismatched,
     }
 }
 
@@ -792,6 +793,7 @@ async fn build_with_http(
     let (origin, key) = config.cookie.as_ref().ok_or(RuntimeError::Configuration)?;
     let browser = browser_session::Sessions::new(origin.clone(), key.clone(), &config)?;
     let (database, clients) = connect_runtime(&config, http.clone()).await?;
+    let project_sinks = project_sinks::HostedProjectSinks::new(&config, http.clone())?;
     let directory = database.directory();
     let delegated = DelegatedAuthenticator::new(
         config.application_id.clone(),
@@ -832,6 +834,7 @@ async fn build_with_http(
         publisher.clone(),
         publisher.clone(),
         publisher,
+        Arc::new(project_sinks),
         config.intake_limits,
     );
     // Generated API routes have no custom fallback; the intake owns the only fallback.

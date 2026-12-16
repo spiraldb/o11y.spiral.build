@@ -74,6 +74,20 @@
     "o11y.()": {
       "type": "null"
     },
+    "o11y.AddProjectSinkResourceColumnRequest": {
+      "additionalProperties": false,
+      "description": "Map one exact OTLP resource attribute key, nonempty with at most 1024 UTF8 bytes and no control characters, to a new nullable UTF8 logs column named resource.<attribute key>. Existing rows hold null in it.",
+      "properties": {
+        "attributeKey": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "attributeKey"
+      ],
+      "type": "object",
+      "x-spiral-kind": "object"
+    },
     "o11y.AlertCondition": {
       "enum": [
         "pending",
@@ -825,6 +839,40 @@
       "type": "object",
       "x-spiral-kind": "object"
     },
+    "o11y.FailedSetupStep": {
+      "additionalProperties": false,
+      "description": "One failed step: what it does, the signal whose Table it concerns, and why it failed when Spiral says. A failure without a reason is one Spiral did not explain or this app does not know.",
+      "properties": {
+        "failure": {
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/o11y.SetupStepFailure"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "signal": {
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/o11y.Signal"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "step": {
+          "$ref": "#/components/schemas/o11y.SetupStep"
+        }
+      },
+      "required": [
+        "step"
+      ],
+      "type": "object",
+      "x-spiral-kind": "object"
+    },
     "o11y.Float64Bits": {
       "anyOf": [
         {
@@ -1000,6 +1048,37 @@
       ],
       "type": "string",
       "x-spiral-kind": "enum"
+    },
+    "o11y.ListProjectSinksRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "pageSize": {
+          "anyOf": [
+            {
+              "format": "int32",
+              "maximum": 2147483647,
+              "minimum": -2147483648,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pageToken": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [],
+      "type": "object",
+      "x-spiral-kind": "object"
     },
     "o11y.ListSinksRequest": {
       "additionalProperties": false,
@@ -2589,6 +2668,24 @@
       "type": "object",
       "x-spiral-kind": "object"
     },
+    "o11y.MisconfiguredResourceColumn": {
+      "additionalProperties": false,
+      "description": "The first resource column, in schema order, that keeps the o11y intake from writing to the logs Table, and why. Fix or drop it.",
+      "properties": {
+        "columnName": {
+          "type": "string"
+        },
+        "fault": {
+          "$ref": "#/components/schemas/o11y.ResourceColumnFault"
+        }
+      },
+      "required": [
+        "columnName",
+        "fault"
+      ],
+      "type": "object",
+      "x-spiral-kind": "object"
+    },
     "o11y.PreviewAlertRuleRequest": {
       "additionalProperties": false,
       "properties": {
@@ -2629,6 +2726,166 @@
       "required": [
         "result",
         "ruleRevision"
+      ],
+      "type": "object",
+      "x-spiral-kind": "object"
+    },
+    "o11y.ProducerTrust": {
+      "additionalProperties": false,
+      "description": "An external identity a sink's producer Workload trusts: tokens from issuer, an HTTPS OpenID Connect issuer, whose claims equal every condition. Without audience, the token's audience must be Spiral's authorization server issuer.",
+      "properties": {
+        "audience": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "conditions": {
+          "items": {
+            "$ref": "#/components/schemas/o11y.ProducerTrustCondition"
+          },
+          "type": "array"
+        },
+        "issuer": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "conditions",
+        "issuer"
+      ],
+      "type": "object",
+      "x-spiral-kind": "object"
+    },
+    "o11y.ProducerTrustCondition": {
+      "additionalProperties": false,
+      "description": "One claim of the producer's platform token, and the exact value it must have.",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "value"
+      ],
+      "type": "object",
+      "x-spiral-kind": "object"
+    },
+    "o11y.ProjectSink": {
+      "additionalProperties": false,
+      "description": "A Project sink: the signal Tables o11y_logs_<tag>, o11y_traces_<tag> and o11y_metrics_<tag> on its Project's main branch, as the Catalog names them. A Project may hold several sinks, each with its own tag. name is the display name this app keeps for the sink; a sink the app has not seen before gets a generated one. logResourceColumns are the logs Table's resource columns: nullable UTF8 columns named resource.<attribute key>, at most sixteen, in schema order. A misconfigured set, which the o11y intake refuses to write to, maps none and names its first offending column in misconfiguredResourceColumn.",
+      "properties": {
+        "logResourceColumns": {
+          "items": {
+            "$ref": "#/components/schemas/o11y.LogResourceColumn"
+          },
+          "type": "array"
+        },
+        "logsTableId": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "metricsTableId": {
+          "anyOf": [
+            {
+              "format": "uuid",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "misconfiguredResourceColumn": {
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/o11y.MisconfiguredResourceColumn"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "projectId": {
+          "type": "string"
+        },
+        "tag": {
+          "type": "string"
+        },
+        "tracesTableId": {
+          "anyOf": [
+            {
+              "format": "uuid",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "logResourceColumns",
+        "logsTableId",
+        "name",
+        "projectId",
+        "tag"
+      ],
+      "type": "object",
+      "x-spiral-kind": "object"
+    },
+    "o11y.ProjectSinkAddress": {
+      "additionalProperties": false,
+      "description": "A Project sink: its Project and its tag, four characters from [a-z0-9] that tell it apart from the other sinks in that Project. Its Tables are o11y_logs_<tag>, o11y_traces_<tag> and o11y_metrics_<tag>.",
+      "properties": {
+        "projectId": {
+          "type": "string"
+        },
+        "tag": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "projectId",
+        "tag"
+      ],
+      "type": "object",
+      "x-spiral-kind": "object"
+    },
+    "o11y.ProjectSinkPage": {
+      "additionalProperties": false,
+      "description": "The sinks in one page of the installation's Projects that the user can see. A page may be short or hold several sinks of one Project.",
+      "properties": {
+        "nextPageToken": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sinks": {
+          "items": {
+            "$ref": "#/components/schemas/o11y.ProjectSink"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "sinks"
       ],
       "type": "object",
       "x-spiral-kind": "object"
@@ -3088,6 +3345,19 @@
       ],
       "type": "object",
       "x-spiral-kind": "object"
+    },
+    "o11y.ResourceColumnFault": {
+      "description": "Why the o11y intake refuses a logs Table's resource columns. not_nullable_string means the column is not nullable UTF8; empty_key, that it is named only resource.; key_too_long, that its attribute key is longer than 1024 UTF8 bytes; control_character, that the key holds a control character (C0, DEL or C1); duplicate, that another column has its name; too_many, that it is past the sixteenth resource column.",
+      "enum": [
+        "not_nullable_string",
+        "empty_key",
+        "key_too_long",
+        "control_character",
+        "duplicate",
+        "too_many"
+      ],
+      "type": "string",
+      "x-spiral-kind": "enum"
     },
     "o11y.SearchLogsRequest": {
       "additionalProperties": false,
@@ -3644,6 +3914,29 @@
       "type": "object",
       "x-spiral-kind": "object"
     },
+    "o11y.SetupStep": {
+      "description": "What a setup step does. project creates or picks the Project. table creates a signal's Table. table_ingest schedules a Table's fold and maintenance Automations. producer creates the producer Workload.",
+      "enum": [
+        "project",
+        "table",
+        "table_ingest",
+        "producer"
+      ],
+      "type": "string",
+      "x-spiral-kind": "enum"
+    },
+    "o11y.SetupStepFailure": {
+      "description": "Why a step failed. table_schema_conflict means a Table already has the name with other columns; setting up again proposes Tables under a fresh tag. table_layout_invalid means Spiral refused the Table's partitioning or ordering. table_initialization_expired means no Worker of the Project initialized the Table in time, as when the Project has no Worker provider. table_initialization_failed means the Task that initializes the Table failed. table_name_taken means something other than a Table has the name; setting up again proposes a fresh tag.",
+      "enum": [
+        "table_schema_conflict",
+        "table_layout_invalid",
+        "table_initialization_expired",
+        "table_initialization_failed",
+        "table_name_taken"
+      ],
+      "type": "string",
+      "x-spiral-kind": "enum"
+    },
     "o11y.Signal": {
       "enum": [
         "logs",
@@ -3784,41 +4077,32 @@
       "type": "object",
       "x-spiral-kind": "object"
     },
-    "o11y.SinkProjectChoice": {
+    "o11y.SinkProducer": {
       "additionalProperties": false,
-      "description": "A user-scoped Studio Action for a new sink. Only an approved choice with current delegated access returns a Project ID.",
+      "description": "The sink's Project and tag, its display name, its producer Workload and the trust policy the Workload holds, as the approved Action applied them. A new sink gets a generated name, which rename_project_sink changes.",
       "properties": {
-        "projectId": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "rejected": {
-          "type": "boolean"
-        },
-        "requestId": {
-          "format": "uuid",
+        "name": {
           "type": "string"
         },
-        "studioUrl": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ]
+        "projectId": {
+          "type": "string"
+        },
+        "tag": {
+          "type": "string"
+        },
+        "trust": {
+          "$ref": "#/components/schemas/o11y.ProducerTrust"
+        },
+        "workloadId": {
+          "type": "string"
         }
       },
       "required": [
-        "rejected",
-        "requestId"
+        "name",
+        "projectId",
+        "tag",
+        "trust",
+        "workloadId"
       ],
       "type": "object",
       "x-spiral-kind": "object"
@@ -3859,6 +4143,197 @@
       "x-spiral-safelong": "uint64",
       "x-spiral-safelong-output": "string",
       "x-spiral-wire-type": "uint64"
+    },
+    "o11y.SinkSetup": {
+      "additionalProperties": false,
+      "description": "A user-scoped Studio Action that sets up a Project sink in one approval: it creates or picks the Project, creates the sink's missing logs, traces and metrics Tables with the columns and layout the o11y intake writes, schedules their fold and maintenance Automations, and creates the producer Workload. Without an outcome the request is still pending, and studioUrl, when present, is where the person approves it. A request that has ended is never retried under the same attempt.",
+      "properties": {
+        "outcome": {
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/o11y.SinkSetupOutcome"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "requestId": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "studioUrl": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "requestId"
+      ],
+      "type": "object",
+      "x-spiral-kind": "object"
+    },
+    "o11y.SinkSetupEnded": {
+      "additionalProperties": false,
+      "properties": {},
+      "required": [],
+      "type": "object",
+      "x-spiral-kind": "object"
+    },
+    "o11y.SinkSetupFailure": {
+      "additionalProperties": false,
+      "description": "The steps that failed, in request order.",
+      "properties": {
+        "steps": {
+          "items": {
+            "$ref": "#/components/schemas/o11y.FailedSetupStep"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "steps"
+      ],
+      "type": "object",
+      "x-spiral-kind": "object"
+    },
+    "o11y.SinkSetupOutcome": {
+      "description": "How the request ended. completed carries the sink's producer. rejected means it was declined or expired. failed names the steps that failed. unrecognized is an ending this app does not know; the request's page in Spiral shows it.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "completed": {
+              "$ref": "#/components/schemas/o11y.SinkProducer"
+            },
+            "type": {
+              "const": "completed"
+            }
+          },
+          "required": [
+            "type",
+            "completed"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "failed": {
+              "$ref": "#/components/schemas/o11y.SinkSetupFailure"
+            },
+            "type": {
+              "const": "failed"
+            }
+          },
+          "required": [
+            "type",
+            "failed"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "rejected": {
+              "$ref": "#/components/schemas/o11y.SinkSetupEnded"
+            },
+            "type": {
+              "const": "rejected"
+            }
+          },
+          "required": [
+            "type",
+            "rejected"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "const": "unrecognized"
+            },
+            "unrecognized": {
+              "$ref": "#/components/schemas/o11y.SinkSetupEnded"
+            }
+          },
+          "required": [
+            "type",
+            "unrecognized"
+          ],
+          "type": "object"
+        }
+      ],
+      "x-spiral-kind": "union",
+      "x-spiral-open-union": {
+        "discriminator": "type",
+        "knownArms": [
+          "completed",
+          "failed",
+          "rejected",
+          "unrecognized"
+        ]
+      },
+      "x-spiral-union": {
+        "completed": {
+          "$ref": "#/components/schemas/o11y.SinkProducer"
+        },
+        "failed": {
+          "$ref": "#/components/schemas/o11y.SinkSetupFailure"
+        },
+        "rejected": {
+          "$ref": "#/components/schemas/o11y.SinkSetupEnded"
+        },
+        "unrecognized": {
+          "$ref": "#/components/schemas/o11y.SinkSetupEnded"
+        }
+      }
+    },
+    "o11y.SinkSetupRequest": {
+      "additionalProperties": false,
+      "description": "The sink to set up and what the app suggests for its producer Workload. Without sink, the app proposes a new sink with a fresh tag, and the person approving creates a Project or picks one in Studio. With it, the request sets up that existing sink again under its tag. The suggestion only pre-fills Studio's trust form: the person approving chooses the policy. A suggestion has at most 16 distinct conditions and may have none. note is plain text of at most 280 characters shown beside the form.",
+      "properties": {
+        "note": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sink": {
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/o11y.ProjectSinkAddress"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "suggestedTrust": {
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/o11y.ProducerTrust"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [],
+      "type": "object",
+      "x-spiral-kind": "object"
     },
     "o11y.SpanRow": {
       "additionalProperties": false,
@@ -4303,6 +4778,20 @@
       "type": "object",
       "x-spiral-kind": "object"
     },
+    "o11y.UpdateProjectSinkRequest": {
+      "additionalProperties": false,
+      "description": "The sink's new display name, nonempty after trimming, at most 256 UTF8 bytes and without control characters.",
+      "properties": {
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object",
+      "x-spiral-kind": "object"
+    },
     "o11y.UpdateSinkRequest": {
       "additionalProperties": false,
       "description": "Atomically update a sink configuration at the expected revision. This does not move its Table or erase data.",
@@ -4339,29 +4828,33 @@
       "endpoints": [
         {
           "auth": "bearer",
-          "description": "Start or resume a createProject Action that also accepts an eligible existing Project. Repeat the same browser attempt to read the outcome.",
+          "description": "Add a resource column to a Project sink's logs Table with the current delegated user's authority, then return the sink. Adding a column the sink already maps returns the sink unchanged. A sink that already maps sixteen resource columns, or whose resource columns are misconfigured (one is not nullable UTF8, has an empty or overlong key, or there are more than sixteen), is a conflict, since the o11y intake writes no rows to a misconfigured logs Table.",
           "error": "O11YError",
           "errors": [
             "O11Y:Unauthenticated",
             "O11Y:NotFound",
             "O11Y:InvalidArgument",
             "O11Y:Conflict",
-            "O11Y:IngestSetupRefused",
             "O11Y:Unavailable",
             "O11Y:DeadlineExceeded"
           ],
           "method": "POST",
-          "name": "choose_sink_project",
-          "path": "/api/sink-projects/{attempt_id}",
+          "name": "add_project_sink_resource_column",
+          "paginationExemption": "At most sixteen resource columns, the first in the logs Table's schema order.",
+          "path": "/api/projects/{project_id}/sinks/{tag}/resource-columns",
           "pathParameters": [
             {
-              "name": "attempt_id",
-              "type": "Uuid"
+              "name": "project_id",
+              "type": "String"
+            },
+            {
+              "name": "tag",
+              "type": "String"
             }
           ],
-          "request": null,
+          "request": "AddProjectSinkResourceColumnRequest",
           "requestBody": "json",
-          "response": "SinkProjectChoice",
+          "response": "ProjectSink",
           "responseBody": "json"
         },
         {
@@ -4711,6 +5204,35 @@
           "responseBody": "json"
         },
         {
+          "auth": "bearer",
+          "description": "Read a Project sink's Tables from the Catalog with the current delegated user's authority, and its display name.",
+          "error": "O11YError",
+          "errors": [
+            "O11Y:Unauthenticated",
+            "O11Y:NotFound",
+            "O11Y:Unavailable",
+            "O11Y:DeadlineExceeded"
+          ],
+          "method": "GET",
+          "name": "get_project_sink",
+          "paginationExemption": "At most sixteen resource columns, the first in the logs Table's schema order.",
+          "path": "/api/projects/{project_id}/sinks/{tag}",
+          "pathParameters": [
+            {
+              "name": "project_id",
+              "type": "String"
+            },
+            {
+              "name": "tag",
+              "type": "String"
+            }
+          ],
+          "request": null,
+          "requestBody": "json",
+          "response": "ProjectSink",
+          "responseBody": "json"
+        },
+        {
           "auth": "none",
           "description": "Check that the configured application can read its PostgreSQL migration ledger through the application pool.",
           "error": "O11YError",
@@ -4824,6 +5346,31 @@
           "request": null,
           "requestBody": "json",
           "response": "LogResourceColumnsResponse",
+          "responseBody": "json"
+        },
+        {
+          "auth": "bearer",
+          "description": "List the Project sinks the current user can see in the installation, read from the Catalog, with their display names.",
+          "error": "O11YError",
+          "errors": [
+            "O11Y:Unauthenticated",
+            "O11Y:NotFound",
+            "O11Y:InvalidArgument",
+            "O11Y:Unavailable",
+            "O11Y:DeadlineExceeded"
+          ],
+          "method": "POST",
+          "name": "list_project_sinks",
+          "pagination": {
+            "items": "sinks",
+            "requestToken": "pageToken",
+            "responseToken": "nextPageToken"
+          },
+          "path": "/api/project-sinks/list",
+          "pathParameters": [],
+          "request": "ListProjectSinksRequest",
+          "requestBody": "json",
+          "response": "ProjectSinkPage",
           "responseBody": "json"
         },
         {
@@ -5017,6 +5564,68 @@
         },
         {
           "auth": "bearer",
+          "description": "Aggregate one metric of a Project sink into time buckets, as query_metric_timeseries does for a sink, using the current delegated user credential and one immutable Table version.",
+          "error": "O11YError",
+          "errors": [
+            "O11Y:Unauthenticated",
+            "O11Y:NotFound",
+            "O11Y:InvalidArgument",
+            "O11Y:UnsupportedQuery",
+            "O11Y:QueryBudgetExceeded",
+            "O11Y:Unavailable",
+            "O11Y:DeadlineExceeded"
+          ],
+          "method": "POST",
+          "name": "query_project_sink_metric_timeseries",
+          "paginationExemption": "Results are bounded by bucket and group caps; exceeding them fails rather than truncating.",
+          "path": "/api/projects/{project_id}/sinks/{tag}/metrics/timeseries",
+          "pathParameters": [
+            {
+              "name": "project_id",
+              "type": "String"
+            },
+            {
+              "name": "tag",
+              "type": "String"
+            }
+          ],
+          "request": "QueryMetricTimeseriesRequest",
+          "requestBody": "json",
+          "response": "QueryMetricTimeseriesResponse",
+          "responseBody": "json"
+        },
+        {
+          "auth": "bearer",
+          "description": "Change a Project sink's display name after checking current delegated write authority to its logs Table, then return the sink. Only this app's name changes; the sink's Tables keep theirs.",
+          "error": "O11YError",
+          "errors": [
+            "O11Y:Unauthenticated",
+            "O11Y:NotFound",
+            "O11Y:InvalidArgument",
+            "O11Y:Unavailable",
+            "O11Y:DeadlineExceeded"
+          ],
+          "method": "PATCH",
+          "name": "rename_project_sink",
+          "paginationExemption": "At most sixteen resource columns, the first in the logs Table's schema order.",
+          "path": "/api/projects/{project_id}/sinks/{tag}",
+          "pathParameters": [
+            {
+              "name": "project_id",
+              "type": "String"
+            },
+            {
+              "name": "tag",
+              "type": "String"
+            }
+          ],
+          "request": "UpdateProjectSinkRequest",
+          "requestBody": "json",
+          "response": "ProjectSink",
+          "responseBody": "json"
+        },
+        {
+          "auth": "bearer",
           "description": "Restore a same-origin browser session, rotating the delegated grant when its access credential expires. The original seven-day deadline is fixed at sign-in.",
           "error": "O11YError",
           "errors": [
@@ -5137,6 +5746,33 @@
           "request": "SearchTracesRequest",
           "requestBody": "json",
           "response": "SearchTracesResponse",
+          "responseBody": "json"
+        },
+        {
+          "auth": "bearer",
+          "description": "Start or resume the user-scoped Studio Action that sets up a Project sink. Setting up an existing sink reads its Tables on main with the current delegated user's authority and proposes only the missing ones. A new sink's tag derives from the user and the browser attempt, so a new attempt proposes a fresh tag. Repeat the same browser attempt with the same request to read the outcome.",
+          "error": "O11YError",
+          "errors": [
+            "O11Y:Unauthenticated",
+            "O11Y:NotFound",
+            "O11Y:InvalidArgument",
+            "O11Y:Conflict",
+            "O11Y:IngestSetupRefused",
+            "O11Y:Unavailable",
+            "O11Y:DeadlineExceeded"
+          ],
+          "method": "POST",
+          "name": "set_up_project_sink",
+          "path": "/api/project-sink-setups/{attempt_id}",
+          "pathParameters": [
+            {
+              "name": "attempt_id",
+              "type": "Uuid"
+            }
+          ],
+          "request": "SinkSetupRequest",
+          "requestBody": "json",
+          "response": "SinkSetup",
           "responseBody": "json"
         },
         {

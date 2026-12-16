@@ -129,7 +129,12 @@ interface Fixture {
 function fixture(
   logs: Log[] | Table,
   resourceColumns: string[] = [],
-  options: { tableId?: string; rowIds?: bigint[]; batchRows?: number } = {},
+  options: {
+    tableId?: string;
+    rowIds?: bigint[];
+    batchRows?: number;
+    rowSinkId?: (sinkId: string) => string;
+  } = {},
 ): Fixture {
   const scans: ScanLog = [];
   const table =
@@ -147,21 +152,20 @@ function fixture(
       : logs;
   const binding = { projectId: "project", branch: "main", path: "o11y/logs" };
   const queries = {
-    api: {
-      getSink: async () => ({ lifecycle: "active", logsBinding: binding, logsTableId: TABLE }),
-      listLogResourceColumns: async () => ({
-        sinkRevision: "7",
-        tableId: TABLE,
-        versionId: VERSION,
-        columns: resourceColumns.map((columnName) => ({
+    rowSinkId: options.rowSinkId ?? ((sinkId: string) => sinkId),
+    async logSink() {
+      return {
+        binding: { ...binding, tableId: TABLE },
+        revision: "7",
+        resourceColumns: resourceColumns.map((columnName) => ({
           columnName,
           attributeKey: `key.${columnName}`,
         })),
-      }),
+      };
     },
-    async binding(sinkId: string, signal: SignalName) {
+    async binding(_sinkId: string, signal: SignalName) {
       return sinkBinding(
-        (await (this as unknown as BrowserQueries).api.getSink(sinkId)) as Wire.Sink,
+        { lifecycle: "active", logsBinding: binding, logsTableId: TABLE } as Wire.Sink,
         signal,
       );
     },
@@ -224,6 +228,17 @@ describe("searchLogs", () => {
       type: "topK",
       topK: { keys: [{ column: "timestamp", descending: true, nullsFirst: false }], k: 3 },
     });
+  });
+
+  it("filters on the sink_id the directory says the sink's rows carry", async () => {
+    // A Project sink is named by its Project and tag; its rows carry only the Project ID.
+    const { queries } = fixture(
+      [{ sink: "observability-12", body: "ours" }, { sink: "observability-12/k3x9" }],
+      [],
+      { rowSinkId: (key) => key.slice(0, key.lastIndexOf("/")) },
+    );
+    const response = await searchLogs(queries, "observability-12/k3x9", window);
+    expect(response.rows.map((row) => row.bodyText)).toEqual(["ours"]);
   });
 
   it("finds sparse matches behind many newer rows and reports truncation honestly", async () => {
@@ -322,6 +337,23 @@ describe("searchLogs", () => {
         }),
       ),
     ).toBe(400);
+  });
+
+  it("filters and returns resource columns named after their attribute key", async () => {
+    const column = "resource.k8s.namespace.name";
+    const { queries } = fixture(
+      [
+        { body: "checkout", resources: { [column]: "checkout" } },
+        { body: "other", resources: { [column]: "other" } },
+      ],
+      [column],
+    );
+    const result = await searchLogs(queries, SINK, {
+      ...window,
+      resourceFilters: [{ columnName: column, value: "checkout" }],
+    });
+    expect(result.rows.map((row) => row.bodyText)).toEqual(["checkout"]);
+    expect(result.rows[0].resourceValues).toEqual({ [column]: "checkout" });
   });
 
   it("requires configured resource columns to be nullable strings, even for empty results", async () => {

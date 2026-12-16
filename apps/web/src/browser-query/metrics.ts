@@ -270,7 +270,10 @@ export async function searchMetricPoints(
     const points: Wire.MetricPoint[] = [];
     let truncation: Wire.SearchMetricPointsResponse["truncation"];
     let bytes = OVERHEAD;
-    const opened = await table.scan({ ...metricPointScanOptions(search, sinkId), signal });
+    const opened = await table.scan({
+      ...metricPointScanOptions(search, queries.rowSinkId(sinkId)),
+      signal,
+    });
     read: for await (const batch of opened.batches(signal)) {
       const reader = pointReader(batch);
       for (let row = 0; row < batch.numRows; row++) {
@@ -389,7 +392,7 @@ export async function discoverMetricNames(
     const { table } = await queries.resolve(binding, signal);
     const names: string[] = [];
     let isFolded = false;
-    for (const batch of await aggregateBatches(table, nameScanOptions(discovery, sinkId), signal)) {
+    for (const batch of await aggregateBatches(table, nameScanOptions(discovery, queries.rowSinkId(sinkId)), signal)) {
       const values = child(batch, "metric_name");
       const other = child(batch, OTHER_COLUMN);
       for (let row = 0; row < batch.numRows; row++) {
@@ -605,7 +608,7 @@ export async function searchMetricSeries(
     const binding = await queries.binding(sinkId, "metrics", signal);
     const { table } = await queries.resolve(binding, signal);
     const series = new Map<string, SeriesInfo>();
-    for (const batch of await aggregateBatches(table, seriesScanOptions(search, sinkId), signal)) {
+    for (const batch of await aggregateBatches(table, seriesScanOptions(search, queries.rowSinkId(sinkId)), signal)) {
       const keys = child(batch, "series_key");
       const other = child(batch, OTHER_COLUMN);
       for (let row = 0; row < batch.numRows; row++) {

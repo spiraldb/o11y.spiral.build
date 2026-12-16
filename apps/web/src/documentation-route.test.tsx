@@ -115,7 +115,7 @@ describe("public documentation", () => {
       expectDocumentationLinks();
       return;
     }
-    await screen.findByRole("heading", { name: "Create a logs sink" });
+    await screen.findByRole("heading", { name: "Create a sink" });
     // The signed-in console keeps documentation in the top bar's account menu.
     const open = vi.spyOn(window, "open").mockReturnValue(null);
     const menu = await openAccountMenu();

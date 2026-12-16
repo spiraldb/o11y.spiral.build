@@ -218,7 +218,7 @@ function aggregateCounts(rows: ArrowTable, groups: string[], maxGroups: number |
  */
 export function testQueries(table: Table, sink: Wire.Sink, commitId = "commit"): BrowserQueries {
   const queries = {
-    api: { getSink: async () => sink },
+    rowSinkId: (sinkId: string) => sinkId,
     async binding(_sinkId: string, signal: SignalName) {
       return sinkBinding(sink, signal);
     },

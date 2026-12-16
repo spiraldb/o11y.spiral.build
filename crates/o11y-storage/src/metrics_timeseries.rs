@@ -14,7 +14,7 @@ use arrow_array::{
     Array, BinaryArray, BinaryViewArray, BooleanArray, Float64Array, Int64Array, LargeBinaryArray,
     RecordBatch, UInt64Array,
 };
-use o11y_model::{DomainError, InstallationScope, SinkId, SinkSnapshot, TableId, VersionId};
+use o11y_model::{DomainError, InstallationScope, SinkSnapshot, TableId, VersionId};
 use o11y_telemetry::{SeriesFamily, attribute_text, decode_series_identity};
 use spiral::emit::{
     Aggregate, AggregateFunction, ColumnAggregate, CountAggregate, Emit, MAX_GROUPS,
@@ -385,7 +385,8 @@ impl SpiralMetricSeries {
         request.validate()?;
         validate_binding(snapshot, &self.installation, &self.table_id)?;
         let deadline = request.deadline.min(Instant::now() + SERVER_DEADLINE);
-        let sink = &snapshot.reference.id;
+        let sink = snapshot.reference.id.to_string();
+        let sink = sink.as_str();
         let work = async {
             let (table, version_id) = self.table().await?;
             let selection = Selection {
@@ -417,10 +418,33 @@ impl SpiralMetricSeries {
     ) -> Result<TimeseriesResult, MetricSeriesError> {
         let plan = request.validate()?;
         validate_binding(snapshot, &self.installation, &self.table_id)?;
+        self.timeseries_within_deadline(&snapshot.reference.id.to_string(), request, plan)
+            .await
+    }
+
+    /// Bucket one metric's values in a Project sink. Its rows carry the
+    /// Project ID as `sink_id`, and the Table this series reads is the Project's `metrics`.
+    pub async fn project_timeseries(
+        &self,
+        project_id: &str,
+        request: TimeseriesRequest,
+    ) -> Result<TimeseriesResult, MetricSeriesError> {
+        let plan = request.validate()?;
+        self.timeseries_within_deadline(project_id, request, plan)
+            .await
+    }
+
+    /// `sink` is the `sink_id` value the sink's rows carry.
+    async fn timeseries_within_deadline(
+        &self,
+        sink: &str,
+        request: TimeseriesRequest,
+        plan: BucketPlan,
+    ) -> Result<TimeseriesResult, MetricSeriesError> {
         let deadline = request.deadline.min(Instant::now() + SERVER_DEADLINE);
         timeout_at(
             deadline.into(),
-            self.timeseries_before_deadline(&snapshot.reference.id, &request, plan, deadline),
+            self.timeseries_before_deadline(sink, &request, plan, deadline),
         )
         .await
         .map_err(|_| DomainError::DeadlineExceeded)?
@@ -428,7 +452,7 @@ impl SpiralMetricSeries {
 
     async fn timeseries_before_deadline(
         &self,
-        sink: &SinkId,
+        sink: &str,
         request: &TimeseriesRequest,
         plan: BucketPlan,
         deadline: Instant,
@@ -503,7 +527,7 @@ struct Selection<'a> {
 }
 fn selection_filter(
     selection: &Selection<'_>,
-    sink: &SinkId,
+    sink: &str,
     series_keys: Option<&[Vec<u8>]>,
 ) -> Result<Expression, MetricSeriesError> {
     let mut predicate = and(
@@ -540,7 +564,7 @@ fn wire(expression: VortexExpression) -> Result<Expression, DomainError> {
 async fn series(
     table: &Table,
     selection: &Selection<'_>,
-    sink: &SinkId,
+    sink: &str,
 ) -> Result<HashMap<Vec<u8>, SeriesInfo>, MetricSeriesError> {
     let result = aggregate(table, series_scan_options(selection, sink)?).await?;
     let mut out = HashMap::new();
@@ -552,7 +576,7 @@ async fn series(
 }
 fn series_scan_options(
     selection: &Selection<'_>,
-    sink: &SinkId,
+    sink: &str,
 ) -> Result<ScanOptions, MetricSeriesError> {
     Ok(ScanOptions {
         columns: Some(vec![SERIES_KEY.into()]),
@@ -586,7 +610,7 @@ fn series_keys(batches: &[RecordBatch]) -> Result<Vec<Vec<u8>>, MetricSeriesErro
 
 fn bucket_scan_options(
     selection: &Selection<'_>,
-    sink: &SinkId,
+    sink: &str,
     plan: &BucketPlan,
     series_keys: Option<&[Vec<u8>]>,
 ) -> Result<ScanOptions, MetricSeriesError> {

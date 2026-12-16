@@ -7,6 +7,8 @@ export type ErrorEnvelope = { errorCode: string; errorInstanceId: string; errorN
 
 export type O11y = null;
 
+export type O11yAddProjectSinkResourceColumnRequest = { attributeKey: string; };
+
 export type O11yAlertCondition = "pending" | "firing" | "resolved" | (string & {});
 
 export type O11yAlertEvaluationFailure = "invalid" | "not_found" | "inactive" | "unsupported" | "budget_exceeded" | "deadline_exceeded" | "unavailable" | "corrupt" | (string & {});
@@ -53,6 +55,8 @@ export type O11yEnableMetricsRequest = { expectedRevision: O11ySinkRevision; };
 
 export type O11yEnableTracesRequest = { expectedRevision: O11ySinkRevision; };
 
+export type O11yFailedSetupStep = { failure?: (O11ySetupStepFailure) | (null); signal?: (O11ySignal) | (null); step: O11ySetupStep; };
+
 export type O11yFloat64Bits = string;
 
 export type O11yGetLogOtlpRequest = { commitId: string; rowId: string; versionId: string; };
@@ -68,6 +72,8 @@ export type O11yIngestProposal = { request: O11yIngestRequest; studioUrl?: (stri
 export type O11yIngestRequest = { id: string; status: O11yIngestRequestStatus; };
 
 export type O11yIngestRequestStatus = "pending" | "completed" | "rejected" | (string & {});
+
+export type O11yListProjectSinksRequest = { pageSize?: (number) | (null); pageToken?: (string) | (null); };
 
 export type O11yListSinksRequest = { pageSize?: (number) | (null); pageToken?: (string) | (null); };
 
@@ -153,9 +159,21 @@ export type O11yMetricTruncation = "points" | "response_bytes" | (string & {});
 
 export type O11yMetricsDestination = { binding: O11yLogsBinding; tableId: string; };
 
+export type O11yMisconfiguredResourceColumn = { columnName: string; fault: O11yResourceColumnFault; };
+
 export type O11yPreviewAlertRuleRequest = { timeUnixMillis: string; };
 
 export type O11yPreviewAlertRuleResponse = { result: O11yQueryMetricInstantResponse; ruleRevision: O11yAlertRuleRevision; };
+
+export type O11yProducerTrust = { audience?: (string) | (null); conditions: Array<O11yProducerTrustCondition>; issuer: string; };
+
+export type O11yProducerTrustCondition = { key: string; value: string; };
+
+export type O11yProjectSink = { logResourceColumns: Array<O11yLogResourceColumn>; logsTableId: string; metricsTableId?: (string) | (null); misconfiguredResourceColumn?: (O11yMisconfiguredResourceColumn) | (null); name: string; projectId: string; tag: string; tracesTableId?: (string) | (null); };
+
+export type O11yProjectSinkAddress = { projectId: string; tag: string; };
+
+export type O11yProjectSinkPage = { nextPageToken?: (string) | (null); sinks: Array<O11yProjectSink>; };
 
 export type O11yQueryMetricInstantRequest = { metricName: string; query: string; serviceName?: (string) | (null); timeUnixMillis: string; };
 
@@ -168,6 +186,8 @@ export type O11yQueryMetricRangeResponse = { engine: string; infos: Array<string
 export type O11yQueryMetricTimeseriesRequest = { endTimeUnixNano: string; filters: Array<O11yMetricTagFilter>; groupBy: Array<O11yMetricTagRef>; intervalNanos?: (string) | (null); metricName: string; serviceName?: (string) | (null); spaceAggregation?: (O11yMetricSpaceAggregation) | (null); startTimeUnixNano: string; timeAggregation?: (O11yMetricTimeAggregation) | (null); };
 
 export type O11yQueryMetricTimeseriesResponse = { bucketCount: number; definition?: (O11yMetricNameDescriptor) | (null); intervalNanos: string; matchedSeries: number; series: Array<O11yMetricTimeseries>; spaceAggregation?: (O11yMetricSpaceAggregation) | (null); startTimeUnixNano: string; tableId: string; timeAggregation?: (O11yMetricTimeAggregation) | (null); versionId: string; };
+
+export type O11yResourceColumnFault = "not_nullable_string" | "empty_key" | "key_too_long" | "control_character" | "duplicate" | "too_many" | (string & {});
 
 export type O11ySearchLogsRequest = { attributeColumns?: (Array<O11yLogAttributeRef>) | (null); attributeFilters?: (Array<O11yLogAttributeFilter>) | (null); bodyContains?: (string) | (null); endTimeUnixNano: string; limit?: (number) | (null); minimumSeverity?: (number) | (null); resourceFilters?: (Array<O11yLogResourceFilter>) | (null); serviceName?: (string) | (null); spanId?: (string) | (null); startTimeUnixNano: string; traceId?: (string) | (null); };
 
@@ -185,6 +205,10 @@ export type O11ySearchTracesRequest = { endTimeUnixNano: string; limit?: (number
 
 export type O11ySearchTracesResponse = { order: O11yTraceOrder; spans: Array<O11ySpanRow>; tableId: string; truncation?: (O11yTraceTruncation) | (null); versionId: string; };
 
+export type O11ySetupStep = "project" | "table" | "table_ingest" | "producer" | (string & {});
+
+export type O11ySetupStepFailure = "table_schema_conflict" | "table_layout_invalid" | "table_initialization_expired" | "table_initialization_failed" | "table_name_taken" | (string & {});
+
 export type O11ySignal = "logs" | "metrics" | "traces" | (string & {});
 
 export type O11ySink = { allowedProducerIds: Array<string>; id: O11ySinkId; lifecycle: O11ySinkLifecycle; logsBinding: O11yLogsBinding; logsTableId: string; metrics?: (O11yMetricsDestination) | (null); name: string; revision: O11ySinkRevision; traces?: (O11yTraceDestination) | (null); };
@@ -197,11 +221,21 @@ export type O11ySinkLifecycle = "active" | "suspended" | "deleted" | "uninstalle
 
 export type O11ySinkPage = { nextPageToken?: (string) | (null); sinks: Array<O11ySink>; };
 
-export type O11ySinkProjectChoice = { projectId?: (string) | (null); rejected: boolean; requestId: string; studioUrl?: (string) | (null); };
+export type O11ySinkProducer = { name: string; projectId: string; tag: string; trust: O11yProducerTrust; workloadId: string; };
 
 export type O11ySinkReference = { id: O11ySinkId; revision: O11ySinkRevision; };
 
 export type O11ySinkRevision = string;
+
+export type O11ySinkSetup = { outcome?: (O11ySinkSetupOutcome) | (null); requestId: string; studioUrl?: (string) | (null); };
+
+export type O11ySinkSetupEnded = Record<string, never>;
+
+export type O11ySinkSetupFailure = { steps: Array<O11yFailedSetupStep>; };
+
+export type O11ySinkSetupOutcome = ({ completed: O11ySinkProducer; type: "completed"; }) | ({ failed: O11ySinkSetupFailure; type: "failed"; }) | ({ rejected: O11ySinkSetupEnded; type: "rejected"; }) | ({ type: "unrecognized"; unrecognized: O11ySinkSetupEnded; }) | { type: string; [key: string]: unknown };
+
+export type O11ySinkSetupRequest = { note?: (string) | (null); sink?: (O11yProjectSinkAddress) | (null); suggestedTrust?: (O11yProducerTrust) | (null); };
 
 export type O11ySpanRow = { endTimeUnixNano: string; flags: number; ingestedAtUnixNano: string; kind: number; name: string; parentSpanId: string; serviceName?: (string) | (null); spanId: string; startTimeUnixNano: string; statusCode?: (number) | (null); statusMessage?: (string) | (null); traceId: string; };
 
@@ -218,5 +252,7 @@ export type O11yTraceOrder = "stored" | (string & {});
 export type O11yTraceTruncation = "spans" | "response_bytes" | (string & {});
 
 export type O11yUpdateAlertRuleRequest = { expectedRevision: O11yAlertRuleRevision; spec: O11yAlertRuleSpec; };
+
+export type O11yUpdateProjectSinkRequest = { name: string; };
 
 export type O11yUpdateSinkRequest = { allowedProducerIds: Array<string>; expectedRevision: O11ySinkRevision; lifecycle: O11yEditableSinkLifecycle; name: string; };

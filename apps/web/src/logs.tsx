@@ -33,6 +33,7 @@ import { QueryField, TimeRange, type QueryDraft, type QueryToken } from "./query
 import { Icon } from "@spiraldb/appkit";
 import { ExplorerActions } from "./shell.tsx";
 
+import { useSinkQueries } from "./sink-queries.ts";
 import type { BrowserRuntime } from "./auth.ts";
 import { errorMessage, isAccessDenied } from "./errors.ts";
 import { LogRecordPanel, type AttributeActions, type FilterSeed } from "./log-otlp.tsx";
@@ -183,6 +184,7 @@ export function LogsExplorer({
   sink: Objects.O11ySink;
   runtime: BrowserRuntime;
 }) {
+  const queries = useSinkQueries(runtime);
   const isVisible = useContext(ExplorationVisibility);
   const [filters, setFilters] = useState<LogFilters>(() =>
     initialCorrelation
@@ -263,7 +265,7 @@ export function LogsExplorer({
   }, [filters, timeWindow, autoSearch]);
   const results = useScopedQuery(
     ["logs", sink.id, selection],
-    (signal) => runtime.queries.searchLogs(sink.id, selection!.request, { signal }),
+    (signal) => queries.searchLogs(sink.id, selection!.request, { signal }),
     selection !== undefined,
     explicitQueryPolicy,
   );
@@ -546,7 +548,7 @@ export function LogsExplorer({
   const counted = selection && !searchDenied ? summaryRequest(selection.request) : undefined;
   const summary = useScopedQuery(
     ["logs-summary", sink.id, selection?.invocation, counted],
-    (signal) => runtime.queries.summarizeLogs(sink.id, counted!, { signal }),
+    (signal) => queries.summarizeLogs(sink.id, counted!, { signal }),
     counted !== undefined,
     explicitQueryPolicy,
   );

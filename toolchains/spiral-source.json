@@ -1,5 +1,5 @@
 {
   "repository": "https://github.com/spiraldb/spiraldb.git",
-  "revision": "0862001ec971f8bf9576bba5bf5bd17749bbe59a",
+  "revision": "1a448c75fe58118bf9f45252ce8d1f1ea1b0b553",
   "purpose": "The Spiral source the contract generator and the Spiral fixtures run from: the source of the published Spiral crates in Cargo.lock. The Rust build uses those crates, never this source."
 }

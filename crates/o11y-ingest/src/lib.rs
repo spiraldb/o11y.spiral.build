@@ -15,10 +15,11 @@ use axum::routing::post;
 use futures::future::BoxFuture;
 use http_body_util::LengthLimitError;
 use o11y_admission::{
-    AdmissionGate, AdmissionKey, AdmissionLimits, ByteRate, ByteRateGate, ByteRateLimits,
+    AdmissionGate, AdmissionKey, AdmissionLimits, AdmissionPermit, ByteRate, ByteRateGate,
+    ByteRateLimits,
 };
 use o11y_auth::{AdmissionError, AuthenticatedSink, InstallationAdmission, ProducerAuthenticator};
-use o11y_model::{Signal, SinkId, SinkRepository};
+use o11y_model::{ClientId, Signal, SinkId, SinkRepository, SinkTag};
 use o11y_telemetry::otlp::collector::logs::v1::ExportLogsServiceResponse;
 use o11y_telemetry::otlp::collector::metrics::v1::ExportMetricsServiceResponse;
 use o11y_telemetry::otlp::collector::trace::v1::ExportTraceServiceResponse;
@@ -38,12 +39,19 @@ mod request_tracing;
 pub enum PublishError {
     #[error("invalid telemetry")]
     Invalid,
+    /// The request's credential was refused, so resending it cannot succeed.
+    #[error("invalid producer credential")]
+    Unauthorized,
     #[error("resource not found or not authorized")]
     NotFound,
     #[error("publication temporarily unavailable")]
     Unavailable,
     #[error("publication outcome is unknown")]
     Ambiguous,
+    /// The destination Table's layout, schema or resource columns differ from what o11y
+    /// writes, so resending cannot succeed until the Table is fixed.
+    #[error("the sink's Table does not match what o11y writes")]
+    Mismatched,
 }
 
 /// A host supplies the durable acceptance boundary for the checked sink. Success means
@@ -92,6 +100,61 @@ impl TracesPublisher for DisabledTraces {
     fn publish(&self, _: AuthenticatedSink, _: Traces) -> BoxFuture<'_, Result<(), PublishError>> {
         Box::pin(async { Err(PublishError::NotFound) })
     }
+}
+
+/// One request's decoded telemetry.
+pub enum Telemetry {
+    Logs(Logs),
+    Traces(Traces),
+    Metrics(Metrics),
+}
+
+/// The credential a Project sink request carries, chosen by its route rather than by reading
+/// the token, which the intake never decodes.
+#[cfg_attr(test, derive(PartialEq, Eq))]
+pub enum ProducerCredential {
+    /// The Collector's platform OIDC token, for the host to exchange as `workload`.
+    Platform { workload: String, token: String },
+    /// A Spiral access token the Collector obtained itself, used unchanged.
+    Spiral { token: String },
+}
+
+impl std::fmt::Debug for ProducerCredential {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Platform { workload, .. } => f
+                .debug_struct("Platform")
+                .field("workload", workload)
+                .finish_non_exhaustive(),
+            Self::Spiral { .. } => f.debug_struct("Spiral").finish_non_exhaustive(),
+        }
+    }
+}
+
+/// A Project sink request's destination and credential, both taken from the request alone.
+/// The destination is the sink `tag` in `project`, whose Tables are `o11y_<signal>_<tag>`.
+#[derive(Debug)]
+pub struct ProjectSinkRequest {
+    pub project: String,
+    pub tag: SinkTag,
+    pub credential: ProducerCredential,
+}
+
+/// The host's Project sinks: one sink's `o11y_<signal>_<tag>` Tables in its Project, which the
+/// request's own credential writes. Nothing is shared between requests with different
+/// destinations or credentials.
+pub trait ProjectSinks: Send + Sync + 'static {
+    /// Resolve the request's credential to a writer of its sink's signal Tables, before
+    /// the body is read. A refused credential is [`PublishError::Unauthorized`].
+    fn open(
+        &self,
+        request: ProjectSinkRequest,
+    ) -> BoxFuture<'_, Result<Arc<dyn ProjectSinkWrite>, PublishError>>;
+}
+
+/// Writes one request's telemetry and returns once it is durably accepted.
+pub trait ProjectSinkWrite: Send + Sync {
+    fn write(&self, telemetry: Telemetry) -> BoxFuture<'_, Result<(), PublishError>>;
 }
 
 /// Per-router process-local bounds. Front-door and verified scope pressure never waits.
@@ -197,6 +260,7 @@ struct Intake<R, I, P, T, M> {
     publisher: P,
     traces: T,
     metrics: M,
+    project_sinks: Option<Arc<dyn ProjectSinks>>,
     limits: IntakeLimits,
     permits: Semaphore,
     admission: AdmissionGate,
@@ -223,6 +287,7 @@ where
             publisher,
             traces: DisabledTraces,
             metrics: DisabledMetrics,
+            project_sinks: None,
             limits,
             permits: Semaphore::new(limits.max_concurrent_requests),
             admission: AdmissionGate::new(limits.scope_limits).expect("validated intake limits"),
@@ -254,6 +319,7 @@ where
         publisher,
         traces,
         metrics: DisabledMetrics,
+        project_sinks: None,
         limits,
         permits: Semaphore::new(limits.max_concurrent_requests),
         admission: AdmissionGate::new(limits.scope_limits).expect("validated intake limits"),
@@ -285,6 +351,47 @@ where
         publisher,
         traces,
         metrics,
+        project_sinks: None,
+        limits,
+        permits: Semaphore::new(limits.max_concurrent_requests),
+        admission: AdmissionGate::new(limits.scope_limits).expect("validated intake limits"),
+        byte_rate: ByteRateGate::new(limits.byte_rate_limits).expect("validated input byte rates"),
+    });
+    http_router(state.clone(), Signals::All).merge(grpc::router(state, true))
+}
+
+/// [`all_signals_router`] that also serves Project sinks, under the same bounds:
+///
+/// - `POST /projects/{project}/sinks/{tag}/workloads/{workload}/v1/{logs|traces|metrics}`, or
+///   gRPC with `x-o11y-project`, `x-o11y-sink` and `x-o11y-workload` metadata: the bearer is
+///   the Collector's platform token, which the host exchanges for `workload`'s Spiral token.
+/// - `POST /projects/{project}/sinks/{tag}/v1/{logs|traces|metrics}`, or gRPC with only
+///   `x-o11y-project` and `x-o11y-sink`: the bearer is a Spiral token, used unchanged.
+///
+/// `tag` is exactly four characters from `[a-z0-9]`; any other is a bad request. Concurrency
+/// and byte-rate scopes key on the Project. A gRPC request names either a Project sink or an
+/// app sink (`x-o11y-sink-id`), never both.
+pub fn intake_router<R, I, P, T, M>(
+    authenticator: ProducerAuthenticator<R, I>,
+    publisher: P,
+    traces: T,
+    metrics: M,
+    project_sinks: Arc<dyn ProjectSinks>,
+    limits: IntakeLimits,
+) -> Router
+where
+    R: SinkRepository + 'static,
+    I: InstallationAdmission + 'static,
+    P: LogsPublisher,
+    T: TracesPublisher,
+    M: MetricsPublisher,
+{
+    let state = Arc::new(Intake {
+        authenticator,
+        publisher,
+        traces,
+        metrics,
+        project_sinks: Some(project_sinks),
         limits,
         permits: Semaphore::new(limits.max_concurrent_requests),
         admission: AdmissionGate::new(limits.scope_limits).expect("validated intake limits"),
@@ -320,6 +427,17 @@ where
             "/sinks/{sink_id}/v1/metrics",
             post(export_metrics::<R, I, P, T, M>),
         );
+    }
+    if state.project_sinks.is_some() {
+        router = router
+            .route(
+                "/projects/{project}/sinks/{tag}/v1/{signal}",
+                post(export_project_spiral::<R, I, P, T, M>),
+            )
+            .route(
+                "/projects/{project}/sinks/{tag}/workloads/{workload}/v1/{signal}",
+                post(export_project_platform::<R, I, P, T, M>),
+            );
     }
     let router = router
         .fallback(|| async {
@@ -432,22 +550,10 @@ where
     let Ok(id) = Uuid::parse_str(&path) else {
         return failure(StatusCode::BAD_REQUEST, "invalid sink identifier");
     };
-    let headers = request.headers();
-    if !single_header(headers, header::CONTENT_TYPE, "application/x-protobuf") {
-        return failure(
-            StatusCode::UNSUPPORTED_MEDIA_TYPE,
-            "only application/x-protobuf is supported",
-        );
+    if let Err(refusal) = check_media(request.headers()) {
+        return refusal.response();
     }
-    if headers.contains_key(header::CONTENT_ENCODING)
-        && !single_header(headers, header::CONTENT_ENCODING, "identity")
-    {
-        return failure(
-            StatusCode::UNSUPPORTED_MEDIA_TYPE,
-            "compressed requests are not supported",
-        );
-    }
-    let Some(token) = bearer(headers).map(str::to_owned) else {
+    let Some(token) = bearer(request.headers()).map(str::to_owned) else {
         return admission_failure(AdmissionError::Unauthorized);
     };
     // Verify exact scope and retain one immutable revision before accepting body work.
@@ -473,19 +579,257 @@ where
         sink.snapshot().installation.installation_id.clone(),
         Some(sink.snapshot().reference.id.clone()),
     ) else {
-        return failure(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "intake temporarily overloaded",
-        );
+        return overloaded();
     };
     let Ok(_scope_permit) = tracing::info_span!(target: "o11y::self_trace", "o11y.logs.admission")
         .in_scope(|| state.admission.try_acquire(key.clone()))
     else {
+        return overloaded();
+    };
+    let telemetry = match receive(state, &key, request, &signal).await {
+        Ok(telemetry) => telemetry,
+        Err(refusal) => return refusal.response(),
+    };
+    let result = match telemetry {
+        Telemetry::Logs(logs) => state.publisher.publish(sink, logs).await,
+        Telemetry::Traces(traces) => state.traces.publish(sink, traces).await,
+        Telemetry::Metrics(metrics) => state.metrics.publish(sink, metrics).await,
+    };
+    exported(&signal, result)
+}
+
+async fn export_project_spiral<R, I, P, T, M>(
+    State(state): IntakeState<R, I, P, T, M>,
+    path: Result<Path<(String, String, String)>, PathRejection>,
+    request: Request,
+) -> Response
+where
+    R: SinkRepository + 'static,
+    I: InstallationAdmission + 'static,
+    P: LogsPublisher,
+    T: TracesPublisher,
+    M: MetricsPublisher,
+{
+    let Ok(Path((project, tag, signal))) = path else {
+        return admission_failure(AdmissionError::NotFound);
+    };
+    export_project(state, project, tag, None, signal, request).await
+}
+
+async fn export_project_platform<R, I, P, T, M>(
+    State(state): IntakeState<R, I, P, T, M>,
+    path: Result<Path<(String, String, String, String)>, PathRejection>,
+    request: Request,
+) -> Response
+where
+    R: SinkRepository + 'static,
+    I: InstallationAdmission + 'static,
+    P: LogsPublisher,
+    T: TracesPublisher,
+    M: MetricsPublisher,
+{
+    let Ok(Path((project, tag, workload, signal))) = path else {
+        return admission_failure(AdmissionError::NotFound);
+    };
+    export_project(state, project, tag, Some(workload), signal, request).await
+}
+
+async fn export_project<R, I, P, T, M>(
+    state: Arc<Intake<R, I, P, T, M>>,
+    project: String,
+    tag: String,
+    workload: Option<String>,
+    signal: String,
+    request: Request,
+) -> Response
+where
+    R: SinkRepository + 'static,
+    I: InstallationAdmission + 'static,
+    P: LogsPublisher,
+    T: TracesPublisher,
+    M: MetricsPublisher,
+{
+    let Some(signal) = project_sink_signal(&signal) else {
+        return admission_failure(AdmissionError::NotFound);
+    };
+    let Ok(_permit) = state.permits.try_acquire() else {
         return failure(
-            StatusCode::SERVICE_UNAVAILABLE,
+            StatusCode::TOO_MANY_REQUESTS,
             "intake temporarily overloaded",
         );
     };
+    match timeout(
+        state.limits.request_timeout,
+        process_project(&state, project, tag, workload, request, signal),
+    )
+    .await
+    {
+        Ok(response) => response,
+        Err(_) => failure(
+            StatusCode::GATEWAY_TIMEOUT,
+            "request deadline exceeded; outcome may be unknown",
+        ),
+    }
+}
+
+async fn process_project<R, I, P, T, M>(
+    state: &Intake<R, I, P, T, M>,
+    project: String,
+    tag: String,
+    workload: Option<String>,
+    request: Request,
+    signal: Signal,
+) -> Response
+where
+    R: SinkRepository + 'static,
+    I: InstallationAdmission + 'static,
+    P: LogsPublisher,
+    T: TracesPublisher,
+    M: MetricsPublisher,
+{
+    let Some(sinks) = state.project_sinks.as_ref() else {
+        return admission_failure(AdmissionError::NotFound);
+    };
+    if let Err(refusal) = check_media(request.headers()) {
+        return refusal.response();
+    }
+    let Some(token) = bearer(request.headers()).map(str::to_owned) else {
+        return admission_failure(AdmissionError::Unauthorized);
+    };
+    let Some(sink) = project_sink_request(project, &tag, workload, token) else {
+        return failure(StatusCode::BAD_REQUEST, INVALID_PROJECT_SINK);
+    };
+    let Some((key, _scope_permit)) = project_admission(state, &sink.project) else {
+        return overloaded();
+    };
+    let writer = match sinks
+        .open(sink)
+        .instrument(tracing::info_span!(target: "o11y::self_trace", "o11y.logs.authorization"))
+        .await
+    {
+        Ok(writer) => writer,
+        Err(error) => return publication_failure(error),
+    };
+    let telemetry = match receive(state, &key, request, &signal).await {
+        Ok(telemetry) => telemetry,
+        Err(refusal) => return refusal.response(),
+    };
+    exported(&signal, writer.write(telemetry).await)
+}
+
+/// The signal a Project sink route names.
+fn project_sink_signal(signal: &str) -> Option<Signal> {
+    match signal {
+        "logs" => Some(Signal::Logs),
+        "traces" => Some(Signal::Traces),
+        "metrics" => Some(Signal::Metrics),
+        _ => None,
+    }
+}
+
+/// Why a Project sink request's address was refused.
+const INVALID_PROJECT_SINK: &str = "invalid Project, sink tag or Workload identifier";
+
+/// The request for the sink `tag` in `project`, with a platform credential for `workload` when
+/// it names one, or `None` when the tag is not a sink tag or an identifier is not a plausible
+/// Spiral resource ID.
+fn project_sink_request(
+    project: String,
+    tag: &str,
+    workload: Option<String>,
+    token: String,
+) -> Option<ProjectSinkRequest> {
+    let tag = tag.parse::<SinkTag>().ok()?;
+    let is_resource_id = |id: &str| {
+        (1..=128).contains(&id.len())
+            && id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+    };
+    if !is_resource_id(&project) || workload.as_deref().is_some_and(|id| !is_resource_id(id)) {
+        return None;
+    }
+    let credential = match workload {
+        Some(workload) => ProducerCredential::Platform { workload, token },
+        None => ProducerCredential::Spiral { token },
+    };
+    Some(ProjectSinkRequest {
+        project,
+        tag,
+        credential,
+    })
+}
+
+/// The Project's concurrency scope, held until the request completes. Project sinks are
+/// scoped by their Project, as app sinks are by their installation.
+fn project_admission<R, I, P, T, M>(
+    state: &Intake<R, I, P, T, M>,
+    project: &str,
+) -> Option<(AdmissionKey, AdmissionPermit)> {
+    let key = AdmissionKey::new(ClientId::from(project.to_owned()), None).ok()?;
+    let permit = tracing::info_span!(target: "o11y::self_trace", "o11y.logs.admission")
+        .in_scope(|| state.admission.try_acquire(key.clone()))
+        .ok()?;
+    Some((key, permit))
+}
+
+/// Why a request body was refused before publication.
+enum BodyRefusal {
+    UnsupportedMedia,
+    Compressed,
+    TooLarge,
+    Unreceived,
+    Overloaded,
+    Invalid,
+    UnknownSignal,
+}
+
+impl BodyRefusal {
+    fn response(self) -> Response {
+        match self {
+            Self::UnsupportedMedia => failure(
+                StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                "only application/x-protobuf is supported",
+            ),
+            Self::Compressed => failure(
+                StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                "compressed requests are not supported",
+            ),
+            Self::TooLarge => failure(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "request body exceeds intake limit",
+            ),
+            Self::Unreceived => failure(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "request body could not be received",
+            ),
+            Self::Overloaded => overloaded(),
+            Self::Invalid => failure(StatusCode::BAD_REQUEST, "invalid OTLP protobuf"),
+            Self::UnknownSignal => admission_failure(AdmissionError::NotFound),
+        }
+    }
+}
+
+/// Refuse a body this intake does not decode: only uncompressed OTLP protobuf.
+fn check_media(headers: &HeaderMap) -> Result<(), BodyRefusal> {
+    if !single_header(headers, header::CONTENT_TYPE, "application/x-protobuf") {
+        return Err(BodyRefusal::UnsupportedMedia);
+    }
+    if headers.contains_key(header::CONTENT_ENCODING)
+        && !single_header(headers, header::CONTENT_ENCODING, "identity")
+    {
+        return Err(BodyRefusal::Compressed);
+    }
+    Ok(())
+}
+
+/// Read the bounded body, charge it to `key`'s byte rates and decode `signal`'s message.
+async fn receive<R, I, P, T, M>(
+    state: &Intake<R, I, P, T, M>,
+    key: &AdmissionKey,
+    request: Request,
+    signal: &Signal,
+) -> Result<Telemetry, BodyRefusal> {
     let body = match to_bytes(request.into_body(), state.limits.max_body_bytes).await {
         Ok(body) => body,
         Err(error)
@@ -493,50 +837,27 @@ where
                 .source()
                 .is_some_and(|source| source.is::<LengthLimitError>()) =>
         {
-            return failure(
-                StatusCode::PAYLOAD_TOO_LARGE,
-                "request body exceeds intake limit",
-            );
+            return Err(BodyRefusal::TooLarge);
         }
-        Err(_) => {
-            return failure(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "request body could not be received",
-            );
-        }
+        Err(_) => return Err(BodyRefusal::Unreceived),
     };
-    let Ok(bytes) = u64::try_from(body.len()) else {
-        return failure(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "intake temporarily overloaded",
-        );
-    };
-    if state.byte_rate.try_charge(&key, bytes).is_err() {
-        return failure(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "intake temporarily overloaded",
-        );
-    }
+    let bytes = u64::try_from(body.len()).map_err(|_| BodyRefusal::Overloaded)?;
+    state
+        .byte_rate
+        .try_charge(key, bytes)
+        .map_err(|_| BodyRefusal::Overloaded)?;
     // Keep the decoded official message and its original HTTP bytes together.
-    enum Telemetry {
-        Logs(Logs),
-        Traces(Traces),
-        Metrics(Metrics),
-    }
     let payload = match signal {
         Signal::Logs => Logs::decode(body.to_vec()).map(Telemetry::Logs),
         Signal::Traces => Traces::decode(body.to_vec()).map(Telemetry::Traces),
         Signal::Metrics => Metrics::decode(body.to_vec()).map(Telemetry::Metrics),
-        _ => return admission_failure(AdmissionError::NotFound),
+        _ => return Err(BodyRefusal::UnknownSignal),
     };
-    let Ok(payload) = payload else {
-        return failure(StatusCode::BAD_REQUEST, "invalid OTLP protobuf");
-    };
-    let result = match payload {
-        Telemetry::Logs(logs) => state.publisher.publish(sink, logs).await,
-        Telemetry::Traces(traces) => state.traces.publish(sink, traces).await,
-        Telemetry::Metrics(metrics) => state.metrics.publish(sink, metrics).await,
-    };
+    payload.map_err(|_| BodyRefusal::Invalid)
+}
+
+/// The response to a publication of `signal`: its empty export response once accepted.
+fn exported(signal: &Signal, result: Result<(), PublishError>) -> Response {
     match result {
         Ok(()) => match signal {
             Signal::Logs => protobuf(
@@ -559,13 +880,31 @@ where
             ),
             _ => admission_failure(AdmissionError::NotFound),
         },
-        Err(PublishError::Invalid) => failure(StatusCode::BAD_REQUEST, "invalid telemetry"),
-        Err(PublishError::NotFound) => admission_failure(AdmissionError::NotFound),
-        Err(PublishError::Unavailable | PublishError::Ambiguous) => failure(
+        Err(error) => publication_failure(error),
+    }
+}
+
+fn publication_failure(error: PublishError) -> Response {
+    match error {
+        PublishError::Invalid => failure(StatusCode::BAD_REQUEST, "invalid telemetry"),
+        PublishError::Unauthorized => admission_failure(AdmissionError::Unauthorized),
+        PublishError::NotFound => admission_failure(AdmissionError::NotFound),
+        PublishError::Mismatched => failure(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "the sink's Table does not match what o11y writes",
+        ),
+        PublishError::Unavailable | PublishError::Ambiguous => failure(
             StatusCode::SERVICE_UNAVAILABLE,
             "publication unavailable; outcome may be unknown",
         ),
     }
+}
+
+fn overloaded() -> Response {
+    failure(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "intake temporarily overloaded",
+    )
 }
 
 fn single_header(headers: &HeaderMap, name: header::HeaderName, expected: &str) -> bool {
@@ -603,6 +942,7 @@ fn failure(status: StatusCode, message: &str) -> Response {
                 StatusCode::BAD_REQUEST => Code::InvalidArgument,
                 StatusCode::UNAUTHORIZED => Code::Unauthenticated,
                 StatusCode::NOT_FOUND => Code::NotFound,
+                StatusCode::UNPROCESSABLE_ENTITY => Code::FailedPrecondition,
                 StatusCode::METHOD_NOT_ALLOWED | StatusCode::UNSUPPORTED_MEDIA_TYPE => {
                     Code::Unimplemented
                 }

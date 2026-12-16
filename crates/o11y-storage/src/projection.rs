@@ -1,4 +1,3 @@
-use std::iter::repeat_n;
 use std::sync::Arc;
 
 use arrow_array::{
@@ -10,6 +9,7 @@ use o11y_model::{Signal, SinkSnapshot};
 use o11y_telemetry::{Logs, otlp::common::v1::any_value::Value};
 use prost::Message;
 
+use crate::provenance::Provenance;
 use crate::{LogWrite, MAX_LOG_WRITES, StorageError, log_writes_size};
 
 /// Native UTC nanoseconds used for partitioning and clustering new signal Tables.
@@ -97,12 +97,13 @@ pub(crate) fn project_log_writes(
     writes: &[LogWrite<'_>],
     snapshot: &SinkSnapshot,
 ) -> Result<RecordBatch, StorageError> {
-    snapshot.validate().map_err(|_| StorageError::Invalid)?;
-    let destination = snapshot
-        .destinations
-        .iter()
-        .find(|d| d.signal == Signal::Logs)
-        .ok_or(StorageError::Invalid)?;
+    project_log_writes_with(writes, &Provenance::of(snapshot, &Signal::Logs)?)
+}
+
+pub(crate) fn project_log_writes_with(
+    writes: &[LogWrite<'_>],
+    provenance: &Provenance,
+) -> Result<RecordBatch, StorageError> {
     if writes.len() > MAX_LOG_WRITES {
         return Err(StorageError::Invalid);
     }
@@ -117,9 +118,7 @@ pub(crate) fn project_log_writes(
         );
     }
     let count = size.rows;
-    let sink_id = snapshot.reference.id.to_string();
-    let schema_revision = destination.processing.schema.to_string();
-    let processor_revision = destination.processing.processor.to_string();
+    let [sink_id, sink_revision, schema_revision, processor_revision] = provenance.columns(count);
     let columns: Vec<(&str, ArrayRef)> = vec![
         (
             "time_unix_nano",
@@ -237,34 +236,10 @@ pub(crate) fn project_log_writes(
                     .map(|(c, _, _)| c.scope.map(Message::encode_to_vec)),
             )),
         ),
-        (
-            "sink_id",
-            Arc::new(StringArray::from_iter_values(repeat_n(
-                sink_id.as_str(),
-                count,
-            ))),
-        ),
-        (
-            "sink_revision",
-            Arc::new(UInt64Array::from_iter_values(repeat_n(
-                snapshot.reference.revision.0.0,
-                count,
-            ))),
-        ),
-        (
-            "schema_revision",
-            Arc::new(StringArray::from_iter_values(repeat_n(
-                schema_revision.as_str(),
-                count,
-            ))),
-        ),
-        (
-            "processor_revision",
-            Arc::new(StringArray::from_iter_values(repeat_n(
-                processor_revision.as_str(),
-                count,
-            ))),
-        ),
+        ("sink_id", sink_id),
+        ("sink_revision", sink_revision),
+        ("schema_revision", schema_revision),
+        ("processor_revision", processor_revision),
         (
             LOG_TIMESTAMP_COLUMN,
             Arc::new(

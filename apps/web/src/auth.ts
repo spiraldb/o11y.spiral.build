@@ -1,7 +1,7 @@
 import { withHttpPolicy } from "@spiraldb/sdk/http";
 import { O11yClient } from "@o11y/api";
 
-import { relayedClient, signalQueries } from "./browser-query/index.ts";
+import { appSinks, projectSinks, relayedClient, signalQueries } from "./browser-query/index.ts";
 import { CookieAuth } from "./cookie-auth.ts";
 
 export interface WebEnvironment {
@@ -96,7 +96,9 @@ export function createRuntime(
     auth,
     sdk,
     api,
-    queries: signalQueries(api, sdk),
+    queries: signalQueries(appSinks(api), sdk),
+    /** Reads of Project sinks, addressed by their Project ID and tag. */
+    projectQueries: signalQueries(projectSinks(api), sdk),
   };
 }
 export type BrowserRuntime = ReturnType<typeof createRuntime>;

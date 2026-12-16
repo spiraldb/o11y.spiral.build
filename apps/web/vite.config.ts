@@ -36,6 +36,7 @@ export default defineConfig({
       "/oauth/": process.env.O11Y_API_ORIGIN ?? "http://127.0.0.1:8080",
       "/api": process.env.O11Y_API_ORIGIN ?? "http://127.0.0.1:8080",
       "/sinks": process.env.O11Y_API_ORIGIN ?? "http://127.0.0.1:8080",
+      "/projects/": process.env.O11Y_API_ORIGIN ?? "http://127.0.0.1:8080",
     },
   },
 });

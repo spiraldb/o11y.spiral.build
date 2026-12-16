@@ -9,13 +9,19 @@ use uuid::Uuid;
 /// Service implementations authenticate Authorization headers and enforce resource permissions.
 #[async_trait]
 pub trait O11yApi: Send + Sync + 'static {
-    /// Start or resume a createProject Action that also accepts an eligible existing Project.
-    /// Repeat the same browser attempt to read the outcome.
-    async fn choose_sink_project(
+    /// Add a resource column to a Project sink's logs Table with the current delegated user's
+    /// authority, then return the sink. Adding a column the sink already maps returns the sink
+    /// unchanged. A sink that already maps sixteen resource columns, or whose resource columns are
+    /// misconfigured (one is not nullable UTF8, has an empty or overlong key, or there are more
+    /// than sixteen), is a conflict, since the o11y intake writes no rows to a misconfigured logs
+    /// Table.
+    async fn add_project_sink_resource_column(
         &self,
         auth_header: AuthHeader,
-        attempt_id: Uuid,
-    ) -> Result<SinkProjectChoice, CallError<O11yError>>;
+        project_id: String,
+        tag: String,
+        request: AddProjectSinkResourceColumnRequest,
+    ) -> Result<ProjectSink, CallError<O11yError>>;
     /// Add a resource-string column after current delegated logs Table write authority. Publish the
     /// nullable schema addition before retaining the new app revision. If config persistence fails,
     /// a nullable unconfigured column may remain; an exact retry is safe. No historical backfill or
@@ -118,6 +124,14 @@ pub trait O11yApi: Send + Sync + 'static {
         sink_id: SinkId,
         request: GetLogOtlpRequest,
     ) -> Result<GetLogOtlpResponse, CallError<O11yError>>;
+    /// Read a Project sink's Tables from the Catalog with the current delegated user's authority,
+    /// and its display name.
+    async fn get_project_sink(
+        &self,
+        auth_header: AuthHeader,
+        project_id: String,
+        tag: String,
+    ) -> Result<ProjectSink, CallError<O11yError>>;
     /// Check that the configured application can read its PostgreSQL migration ledger through the
     /// application pool.
     async fn get_readiness(&self) -> Result<(), CallError<O11yError>>;
@@ -149,6 +163,13 @@ pub trait O11yApi: Send + Sync + 'static {
         auth_header: AuthHeader,
         sink_id: SinkId,
     ) -> Result<LogResourceColumnsResponse, CallError<O11yError>>;
+    /// List the Project sinks the current user can see in the installation, read from the Catalog,
+    /// with their display names.
+    async fn list_project_sinks(
+        &self,
+        auth_header: AuthHeader,
+        request: ListProjectSinksRequest,
+    ) -> Result<ProjectSinkPage, CallError<O11yError>>;
     /// List visible sinks in the caller's current installation, filtering resource authorization
     /// before pagination.
     async fn list_sinks(
@@ -205,6 +226,25 @@ pub trait O11yApi: Send + Sync + 'static {
         sink_id: SinkId,
         request: QueryMetricTimeseriesRequest,
     ) -> Result<QueryMetricTimeseriesResponse, CallError<O11yError>>;
+    /// Aggregate one metric of a Project sink into time buckets, as query_metric_timeseries does
+    /// for a sink, using the current delegated user credential and one immutable Table version.
+    async fn query_project_sink_metric_timeseries(
+        &self,
+        auth_header: AuthHeader,
+        project_id: String,
+        tag: String,
+        request: QueryMetricTimeseriesRequest,
+    ) -> Result<QueryMetricTimeseriesResponse, CallError<O11yError>>;
+    /// Change a Project sink's display name after checking current delegated write authority to its
+    /// logs Table, then return the sink. Only this app's name changes; the sink's Tables keep
+    /// theirs.
+    async fn rename_project_sink(
+        &self,
+        auth_header: AuthHeader,
+        project_id: String,
+        tag: String,
+        request: UpdateProjectSinkRequest,
+    ) -> Result<ProjectSink, CallError<O11yError>>;
     /// Restore a same-origin browser session, rotating the delegated grant when its access
     /// credential expires. The original seven-day deadline is fixed at sign-in.
     async fn restore_browser_session(
@@ -243,6 +283,17 @@ pub trait O11yApi: Send + Sync + 'static {
         sink_id: SinkId,
         request: SearchTracesRequest,
     ) -> Result<SearchTracesResponse, CallError<O11yError>>;
+    /// Start or resume the user-scoped Studio Action that sets up a Project sink. Setting up an
+    /// existing sink reads its Tables on main with the current delegated user's authority and
+    /// proposes only the missing ones. A new sink's tag derives from the user and the browser
+    /// attempt, so a new attempt proposes a fresh tag. Repeat the same browser attempt with the
+    /// same request to read the outcome.
+    async fn set_up_project_sink(
+        &self,
+        auth_header: AuthHeader,
+        attempt_id: Uuid,
+        request: SinkSetupRequest,
+    ) -> Result<SinkSetup, CallError<O11yError>>;
     /// Count a filtered window's records by time bucket and severity, with the most frequent
     /// service and configured resource-column values, from the sink's exact committed Table version
     /// using current delegated user authority.

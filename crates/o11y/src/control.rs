@@ -3,34 +3,38 @@ mod ingest_setup;
 mod log_attributes;
 mod log_columns;
 mod log_summary;
+mod project_sinks;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use o11y_api::O11yApi;
 use o11y_api::objects::{
-    AlertRule, AlertRuleEvaluationResponse, AlertRuleId, AlertRulesResponse,
-    ConfigureLogResourceColumnRequest, CreateAlertRuleRequest, CreateSinkRequest,
-    DeleteAlertRuleRequest, DescribeMetricRequest, DiscoverMetricNamesRequest,
+    AddProjectSinkResourceColumnRequest, AlertRule, AlertRuleEvaluationResponse, AlertRuleId,
+    AlertRulesResponse, ConfigureLogResourceColumnRequest, CreateAlertRuleRequest,
+    CreateSinkRequest, DeleteAlertRuleRequest, DescribeMetricRequest, DiscoverMetricNamesRequest,
     DiscoverMetricNamesResponse, EditableSinkLifecycle, EnableMetricsRequest, EnableTracesRequest,
     Float64Bits, GetLogOtlpRequest, GetLogOtlpResponse, HealthResponse, HealthStatus,
-    IngestProposal, ListSinksRequest, LogOrder, LogResourceColumn, LogResourceColumnsResponse,
-    LogRow, LogTruncation, LogsBinding as WireLogsBinding, LookupTraceRequest,
-    MetricDefinitionResponse, MetricFamily, MetricOrder, MetricPoint, MetricTruncation,
-    MetricsDestination, O11yError, PreviewAlertRuleRequest, PreviewAlertRuleResponse,
-    QueryMetricInstantRequest, QueryMetricInstantResponse, QueryMetricRangeRequest,
-    QueryMetricRangeResponse, QueryMetricTimeseriesRequest, QueryMetricTimeseriesResponse,
-    SearchLogsRequest, SearchLogsResponse, SearchMetricPointsRequest, SearchMetricPointsResponse,
+    IngestProposal, ListProjectSinksRequest, ListSinksRequest, LogOrder, LogResourceColumn,
+    LogResourceColumnsResponse, LogRow, LogTruncation, LogsBinding as WireLogsBinding,
+    LookupTraceRequest, MetricDefinitionResponse, MetricFamily, MetricOrder, MetricPoint,
+    MetricTruncation, MetricsDestination, O11yError, PreviewAlertRuleRequest,
+    PreviewAlertRuleResponse, ProjectSink, ProjectSinkPage, QueryMetricInstantRequest,
+    QueryMetricInstantResponse, QueryMetricRangeRequest, QueryMetricRangeResponse,
+    QueryMetricTimeseriesRequest, QueryMetricTimeseriesResponse, SearchLogsRequest,
+    SearchLogsResponse, SearchMetricPointsRequest, SearchMetricPointsResponse,
     SearchMetricSeriesRequest, SearchMetricSeriesResponse, SearchTracesRequest,
     SearchTracesResponse, Sink, SinkId, SinkIngest, SinkLifecycle as WireLifecycle, SinkPage,
-    SpanRow, SummarizeLogsRequest, SummarizeLogsResponse, TraceDestination, TraceOrder,
-    TraceTruncation, UpdateAlertRuleRequest, UpdateSinkRequest,
+    SinkSetup, SinkSetupRequest, SpanRow, SummarizeLogsRequest, SummarizeLogsResponse,
+    TraceDestination, TraceOrder, TraceTruncation, UpdateAlertRuleRequest,
+    UpdateProjectSinkRequest, UpdateSinkRequest,
 };
 use o11y_auth::{DelegatedAuthError, DelegatedAuthenticator, DelegatedContext};
 use o11y_model::{
-    ContractVersion, CurrentSink, DomainError, LOGS_PROCESSOR_V1, ProcessingRevision,
-    ProjectCommitId, Signal, SignalDestination, SinkLifecycle, SinkReference, SinkRevision,
-    SinkSnapshot, TableId, VersionId, WorkloadId,
+    ContractVersion, CurrentSink, DomainError, LOGS_PROCESSOR_V1, LOGS_SCHEMA_V1,
+    METRICS_PROCESSOR_V1, METRICS_SCHEMA_V1, ProcessingRevision, ProjectCommitId, Signal,
+    SignalDestination, SinkLifecycle, SinkReference, SinkRevision, SinkSnapshot,
+    TRACES_PROCESSOR_V1, TRACES_SCHEMA_V1, TableId, VersionId, WorkloadId,
 };
 use o11y_query::QueryHost;
 use o11y_state::{LogsBinding, NamedSink, PostgresSinkDatabase};
@@ -56,14 +60,6 @@ type ApiResult<T> = Result<T, CallError<O11yError>>;
 type ControlResult<T> = Result<T, O11yError>;
 const MAX_SEARCH_BYTES: usize = 4 * 1024 * 1024;
 const MAX_LOG_OTLP_BYTES: usize = 4 * 1024 * 1024;
-// App-owned identities for the fixed storage::logs_schema and initial OTLP projection.
-// Change deliberately when those definitions change, not on each sink or retry.
-const LOGS_SCHEMA_V1: Uuid = Uuid::from_u128(0x914b1e43_7696_4dbb_9b65_6137b10f753c);
-const TRACES_SCHEMA_V1: Uuid = Uuid::from_u128(0x5033820e_b9a8_41f6_a061_4ee5183b1782);
-const TRACES_PROCESSOR_V1: Uuid = Uuid::from_u128(0x72b875f0_0d89_4340_8f86_8675d8ebc39b);
-const METRICS_SCHEMA_V1: Uuid = Uuid::from_u128(0xad721eff_bf34_4ae2_9c0b_1d073219a0e9);
-const METRICS_PROCESSOR_V1: Uuid = Uuid::from_u128(0x9f20d645_588c_4fd7_81f9_d63a7cba2795);
-
 /// One configured backend. Database lookup is never authorization: every resource request
 /// builds a fresh delegated context and uses its SAME SDK connection for platform reads/writes.
 pub struct ControlPlane {
@@ -1094,12 +1090,65 @@ impl O11yApi for ControlPlane {
             .await
             .map_err(Into::into)
     }
-    async fn choose_sink_project(
+    async fn set_up_project_sink(
         &self,
         auth: AuthHeader,
         attempt_id: Uuid,
-    ) -> ApiResult<o11y_api::objects::SinkProjectChoice> {
-        self.choose_sink_project_inner(auth, attempt_id)
+        request: SinkSetupRequest,
+    ) -> ApiResult<SinkSetup> {
+        self.set_up_project_sink_inner(auth, attempt_id, request)
+            .await
+            .map_err(Into::into)
+    }
+    async fn list_project_sinks(
+        &self,
+        auth: AuthHeader,
+        request: ListProjectSinksRequest,
+    ) -> ApiResult<ProjectSinkPage> {
+        self.list_project_sinks_inner(auth, request)
+            .await
+            .map_err(Into::into)
+    }
+    async fn get_project_sink(
+        &self,
+        auth: AuthHeader,
+        project_id: String,
+        tag: String,
+    ) -> ApiResult<ProjectSink> {
+        self.get_project_sink_inner(auth, project_id, tag)
+            .await
+            .map_err(Into::into)
+    }
+    async fn rename_project_sink(
+        &self,
+        auth: AuthHeader,
+        project_id: String,
+        tag: String,
+        request: UpdateProjectSinkRequest,
+    ) -> ApiResult<ProjectSink> {
+        self.rename_project_sink_inner(auth, project_id, tag, request)
+            .await
+            .map_err(Into::into)
+    }
+    async fn add_project_sink_resource_column(
+        &self,
+        auth: AuthHeader,
+        project_id: String,
+        tag: String,
+        request: AddProjectSinkResourceColumnRequest,
+    ) -> ApiResult<ProjectSink> {
+        self.add_project_sink_resource_column_inner(auth, project_id, tag, request)
+            .await
+            .map_err(Into::into)
+    }
+    async fn query_project_sink_metric_timeseries(
+        &self,
+        auth: AuthHeader,
+        project_id: String,
+        tag: String,
+        request: QueryMetricTimeseriesRequest,
+    ) -> ApiResult<QueryMetricTimeseriesResponse> {
+        self.query_project_sink_metric_timeseries_inner(auth, project_id, tag, request)
             .await
             .map_err(Into::into)
     }

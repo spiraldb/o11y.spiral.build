@@ -65,8 +65,8 @@ Configure public build-time settings before running Vite or building the static 
 
 Use the same Application ID in `VITE_SPIRAL_CLIENT_ID` and `O11Y_APP_CLIENT_ID`. Its approved
 scopes must cover `openid profile email projects:read catalog:read catalog:write tables:read tables:write`.
-Proxy `/oauth/callback`, `/oauth/cookie/`, `/api/` and `/sinks/` to the backend, without buffering
-responses under `/api/scandal/`, which stream Arrow. To test browser sign-in locally,
+Proxy `/oauth/callback`, `/oauth/cookie/`, `/api/`, `/sinks/` and `/projects/` to the backend,
+without buffering responses under `/api/scandal/`, which stream Arrow. To test browser sign-in locally,
 serve the Vite app through an HTTPS origin matching the callback registered with Spiral.
 
 ```sh
@@ -111,7 +111,7 @@ after adding a signal. For additional sinks, open the sink menu and select **New
 The workspace uses browser routes under `/explore/{sink_id}/` for `logs`, `traces`,
 `metrics`, and `manage`. These links restore the sink and view on refresh and work
 with browser history. `/setup` opens the sink creation form. Serve these routes through
-the same static fallback as `/docs`. The `/sinks/` prefix belongs to Collector traffic.
+the same static fallback as `/docs`. The `/sinks/` and `/projects/` prefixes belong to Collector traffic.
 
 The generated **Collector setup** configuration targets OpenTelemetry Collector Contrib
 `v0.165.0`. Stock `oauth2client/spiral` signs a JWT bearer grant with a registered Workload RSA

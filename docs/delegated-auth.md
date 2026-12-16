@@ -94,3 +94,13 @@ are bounded at 16 MiB, a chosen bound sized for aggregate merges; a relayed requ
 connect, 30 s for its response to begin, 30 s between response bytes and 60 s in all. The rotating grant and installation credentials stay on the service. The service's
 routes for these reads remain and give the same answers; PromQL, metric definitions,
 time-bucketed values and alerts run only on the service.
+
+A Project sink is addressed by its Project and tag. The browser reads its `o11y_logs_{tag}`,
+`o11y_traces_{tag}` and `o11y_metrics_{tag}` Tables through the same relay; their rows carry the
+Project ID as `sink_id`. Their time-bucketed metric values come from
+`POST /api/projects/{project_id}/sinks/{tag}/metrics/timeseries`; alerts and PromQL are not
+offered. `POST /api/projects/{project_id}/sinks/{tag}/resource-columns` adds a
+`resource.<attribute key>` column to the logs Table, publishing the schema change with the
+delegated user's authority after checking that they may write the Table.
+`PATCH /api/projects/{project_id}/sinks/{tag}` renames the sink after the same write check; the
+name is stored only in o11y's database.

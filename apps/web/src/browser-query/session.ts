@@ -2,7 +2,6 @@
 // holds no Spiral token: the SDK sends its Catalog reads and ScanDAL requests to this origin with
 // the session cookie, and the o11y service relays them with the session's access token.
 import { Client, type Table } from "@spiraldb/sdk";
-import type { O11yClient } from "@o11y/api";
 import type * as Wire from "./types.ts";
 
 import { deadlineExceeded, notFound, unavailable } from "./errors.ts";
@@ -56,15 +55,50 @@ export function sinkBinding(sink: Wire.Sink, signal: SignalName): TableBinding {
   return { ...destination.binding, tableId: destination.tableId };
 }
 
+/** A sink's logs Table and its resource columns at one sink revision. */
+export interface LogSink {
+  binding: TableBinding;
+  revision: string;
+  resourceColumns: Wire.LogResourceColumn[];
+}
+
+/**
+ * Where a kind of sink keeps its configuration: the Tables its signals bind. `sinkId` is the
+ * key the browser names the sink by.
+ */
+export interface SinkDirectory {
+  /** The value the sink's rows carry as `sink_id`, which every scan filters on. */
+  rowSinkId(sinkId: string): string;
+  /** The configured Table of one signal; a sink without it answers as missing. */
+  binding(sinkId: string, signal: SignalName, abort?: AbortSignal): Promise<TableBinding>;
+  logSink(sinkId: string, abort?: AbortSignal): Promise<LogSink>;
+  /** Time-bucketed metric values, which the service computes for the sink. */
+  queryMetricTimeseries(
+    sinkId: string,
+    request: Wire.QueryMetricTimeseriesRequest,
+    options?: { signal?: AbortSignal },
+  ): Promise<Wire.QueryMetricTimeseriesResponse>;
+}
+
 export class BrowserQueries {
   constructor(
-    readonly api: O11yClient,
+    private readonly directory: SinkDirectory,
     private readonly client: Client,
   ) {}
 
+  /** The value the sink's rows carry as `sink_id`. */
+  rowSinkId(sinkId: string): string {
+    return this.directory.rowSinkId(sinkId);
+  }
+
   /** The configured Table of one signal of `sinkId`. */
-  async binding(sinkId: string, signal: SignalName, abort?: AbortSignal): Promise<TableBinding> {
-    return sinkBinding(await this.api.getSink(sinkId, { signal: abort }), signal);
+  binding(sinkId: string, signal: SignalName, abort?: AbortSignal): Promise<TableBinding> {
+    return this.directory.binding(sinkId, signal, abort);
+  }
+
+  /** The sink's logs Table and its resource columns. */
+  logSink(sinkId: string, abort?: AbortSignal): Promise<LogSink> {
+    return this.directory.logSink(sinkId, abort);
   }
 
   /**

@@ -15,7 +15,7 @@ import {
   type PageProps,
 } from "@spiraldb/appkit";
 
-import { sinkPath, type SinkView } from "./routes.ts";
+import type { SinkView } from "./routes.ts";
 import { ExplorationVisibility } from "./queries.ts";
 import "./shell.css";
 
@@ -56,7 +56,7 @@ const viewIcons: Record<SinkView, IconName> = {
  * sink's views in the sidebar, and one page with the view's title, facts and actions.
  */
 export function ConsoleShell({
-  sinkId,
+  viewPath,
   showTraces,
   onMetricsIntent,
   current,
@@ -67,7 +67,8 @@ export function ConsoleShell({
   account,
   children,
 }: {
-  sinkId?: string;
+  /** Where the current sink's views are; without a sink, the views are disabled. */
+  viewPath?: (view: SinkView) => string;
   showTraces?: boolean;
   onMetricsIntent?: () => void;
   current?: ConsolePage;
@@ -79,10 +80,10 @@ export function ConsoleShell({
   children: ReactNode;
 }) {
   const view = (name: SinkView, label: string = name) =>
-    sinkId ? (
+    viewPath ? (
       <NavItem icon={viewIcons[name]} current={current === name} asChild>
         <Link
-          to={sinkPath(sinkId, name)}
+          to={viewPath(name)}
           onPointerEnter={name === "Metrics" ? onMetricsIntent : undefined}
           onFocus={name === "Metrics" ? onMetricsIntent : undefined}
         >

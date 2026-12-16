@@ -37,6 +37,7 @@ o11y-query = { path = "../o11y-query" }
 o11y-ingest = { path = "../o11y-ingest" }
 o11y-telemetry = { path = "../o11y-telemetry" }
 parking_lot = "0.12"
+sha2 = "0.10"
 prost = "0.14"
 reqwest-middleware.workspace = true
 serde.workspace = true
