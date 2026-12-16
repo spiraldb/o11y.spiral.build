@@ -81,8 +81,7 @@ Create a `gcp` GitHub environment restricted to `develop`, then set these enviro
 | `O11Y_PLATFORM_AUTH_URL` | Public auth issuer used in Collector setup instructions |
 | `O11Y_APP_AUDIENCE` | Optional. The app audience shown in Collector setup; empty means `https://api.spiraldb.dev/apps/<O11Y_APP_CLIENT_ID>`. Set it, and the backend's `O11Y_APP_AUDIENCE`, only for another stack. |
 
-`SPIRAL_SOURCE_READ_TOKEN` must be accessible to the workflow while it builds against the
-pinned Spiral source. The GitHub environment variables are public configuration. Keep the
+The GitHub environment variables are public configuration. Keep the
 database DSN, Application signing key and browser cookie sealing key in Secret Manager.
 
 Federate GitHub's OIDC issuer `https://token.actions.githubusercontent.com`. Map

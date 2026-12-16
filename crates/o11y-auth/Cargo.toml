@@ -17,7 +17,7 @@ reqwest-middleware.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.10"
-spiral-sdk = { path = "../../.upstream/spiraldb/lang/rust/spiral-sdk", default-features = false, features = [
+spiral-sdk = { workspace = true, features = [
   "app-token-verifier",
   "ring",
   "workload-auth",

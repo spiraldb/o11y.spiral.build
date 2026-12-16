@@ -16,7 +16,7 @@ plan ──► lint ────────────────────
 | Job | Runs |
 | --- | --- |
 | `lint` | Everything that compiles nothing, at once: rustfmt, ruff, gofmt, shellcheck, actionlint and zizmor, the script and deploy helpers' unit tests and the planner's own checks |
-| `rust-lint` | Clippy with warnings denied, the generated contract bindings and `cargo deny` |
+| `rust-lint` | Clippy with warnings denied and `cargo deny` |
 | `rust-test` | Every Rust test under nextest, including the ignored qualifications against the real Prometheus reference evaluator. PostgreSQL tests start their own containers. |
 | `web-test` | The web app and generated client: typecheck, vitest and the production build |
 | `go-test` | The Prometheus reference evaluator: `go mod verify`, vet, race tests and govulncheck |
@@ -78,11 +78,10 @@ entries `develop` writes and pull requests cannot.
 
 ## Secrets
 
-`rust-lint`, `rust-test`, `image-test` and deploys check out the private Spiral source at
-`toolchains/spiral-source.json`'s revision with the read-only `SPIRAL_SOURCE_READ_TOKEN`
-(`.github/actions/spiral-source`). Fork pull requests do not receive it, so those jobs fail for
-forks until released packages replace the source dependency
-([#22](https://github.com/spiraldb/o11y.spiral.build/issues/22)).
+No CI job reads the private Spiral source: the Rust jobs build against the published Spiral
+crates. The contract generator still runs from that source, so CI does not check the generated
+bindings; run `just contracts-check` after changing `contracts/o11y.yaml` or the Spiral crates
+([development](development.md#change-the-api)).
 
 ## Adding a job
 

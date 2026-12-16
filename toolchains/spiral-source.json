@@ -1,7 +1,5 @@
 {
   "repository": "https://github.com/spiraldb/spiraldb.git",
   "revision": "57f20b86a2755bdc0e6c588be3ba0cf8fd06254d",
-  "releaseBlockers": [
-    "Publish or package the generic service-contract generator and spiral-contract-axum transport before migrating this application from local source dependencies to a released Spiral SDK/toolchain."
-  ]
+  "purpose": "The Spiral source the contract generator and the Spiral fixtures run from. It is spiraldb#11770's head, whose Action contract the checked-in bindings need, until a released Spiral includes it; the Rust build uses the published crates in Cargo.lock, never this source."
 }

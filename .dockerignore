@@ -3,8 +3,6 @@
 !Cargo.toml
 !Cargo.lock
 !rust-toolchain.toml
-!toolchains/
-!toolchains/spiral-source.json
 !crates/
 !crates/**
 !adapters/

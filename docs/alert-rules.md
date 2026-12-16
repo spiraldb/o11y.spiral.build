@@ -42,7 +42,7 @@ from [the runtime guide](runtime.md), plus `O11Y_PROMETHEUS_WORKER` pointing to 
 credentialless evaluator executable. Then run a separate process:
 
 ```sh
-CARGO_UNSTABLE_BINDEPS=true cargo run -p o11y -- rules-worker
+cargo run -p o11y -- rules-worker
 ```
 
 The worker requires complete runtime configuration. It verifies the active Application at
