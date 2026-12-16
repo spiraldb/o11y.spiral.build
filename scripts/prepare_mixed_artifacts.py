@@ -67,21 +67,13 @@ def source_identity(root: Path) -> dict:
     """Bind provenance to actual clean checkouts, not manifest assertions alone."""
     commit = run_text(root, "git", "rev-parse", "HEAD")
     dirty = bool(run_text(root, "git", "status", "--porcelain", "--untracked-files=all"))
-    pin_file = root / "toolchains/spiral-source.json"
-    pin = json.loads(pin_file.read_text())
-    sdk = root / ".upstream/spiraldb"
-    sdk_commit = run_text(sdk, "git", "rev-parse", "HEAD")
-    sdk_dirty = bool(run_text(sdk, "git", "status", "--porcelain", "--untracked-files=all"))
-    if dirty or sdk_dirty or sdk_commit != pin["revision"]:
-        raise ArtifactError("clean app and exact clean pinned Spiral source required")
+    if dirty:
+        raise ArtifactError("clean app checkout required")
     if not re.fullmatch(r"[0-9a-f]{40}", commit):
         raise ArtifactError("invalid source identity")
     return {
         "app_commit": commit,
         "app_dirty": dirty,
-        "spiral_commit": sdk_commit,
-        "spiral_dirty": sdk_dirty,
-        "spiral_pin_sha256": digest(pin_file),
         "cargo_lock_sha256": digest(root / "Cargo.lock"),
         "rust_toolchain_sha256": digest(root / "rust-toolchain.toml"),
     }
@@ -93,7 +85,6 @@ def build(root: Path) -> tuple[dict[str, Path], dict]:
         raise ArtifactError("native ordinary Cargo target required")
     if (root / "target").is_symlink():
         raise ArtifactError("ordinary Cargo target must not be a symlink")
-    env = dict(os.environ, CARGO_UNSTABLE_BINDEPS="true")
     commands = BUILD_COMMANDS
     executables = {}
     for command in commands:
@@ -103,7 +94,6 @@ def build(root: Path) -> tuple[dict[str, Path], dict]:
                 subprocess.run(
                     command,
                     cwd=root,
-                    env=env,
                     stdout=output,
                     stderr=errors,
                     timeout=900,
@@ -231,14 +221,8 @@ def prepare(root: Path, output: Path) -> Path:
     root = root.resolve(strict=True)
     # Resolve only the existing parent; the output leaf must be new, never a symlink/alias.
     output = output.parent.resolve(strict=True) / output.name
-    sdk = (root / ".upstream/spiraldb").resolve(strict=True)
-    if (
-        output.is_relative_to(root)
-        or output.is_relative_to(sdk)
-        or output.exists()
-        or output.is_symlink()
-    ):
-        raise ArtifactError("new output directory outside both source trees required")
+    if output.is_relative_to(root) or output.exists() or output.is_symlink():
+        raise ArtifactError("new output directory outside the source tree required")
     source = source_identity(root)
     executables, built = build(root)
     if source_identity(root) != source:
@@ -299,14 +283,10 @@ def validate(directory: Path, root: Path = ROOT) -> dict:
         ):
             raise ArtifactError("unsupported artifact manifest")
         declared_source = manifest["source"]
-        if (
-            not isinstance(declared_source, dict)
-            or declared_source.get("app_dirty") is not False
-            or declared_source.get("spiral_dirty") is not False
-        ):
+        if not isinstance(declared_source, dict) or declared_source.get("app_dirty") is not False:
             raise ArtifactError("invalid source status")
         if declared_source != source_identity(root.resolve(strict=True)):
-            raise ArtifactError("artifact source differs from actual clean checkout/pin/locks")
+            raise ArtifactError("artifact source differs from actual clean checkout/locks")
         built = manifest["build"]
         keys = {"system", "machine", "rustc_host", "rustc", "cargo", "profile", "commands"}
         if not isinstance(built, dict) or set(built) != keys or built["profile"] != "debug":

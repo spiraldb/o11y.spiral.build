@@ -112,8 +112,7 @@ The third scenario also completed the same public-404, local-resource and secret
 For a new fork/source commit, prepare native artifacts without credentials or cloud calls:
 
 ```bash
-python3 scripts/setup-spiral.py --source /path/to/clean/pinned/spiraldb
-# Commit fork changes first; both source checkouts must be clean.
+# Commit fork changes first; the checkout must be clean.
 python3 scripts/prepare_mixed_artifacts.py /absolute/existing-parent/new-artifact-bundle
 python3 scripts/prepare_mixed_artifacts.py --validate /absolute/existing-parent/new-artifact-bundle
 # Opt-in live qualification; creates new owned resources, then cleans them:

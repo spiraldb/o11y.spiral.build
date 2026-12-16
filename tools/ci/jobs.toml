@@ -27,10 +27,12 @@ paths = [
 ]
 
 [files]
-# Files no CI job reads: prose, repository metadata and the historical Python prototype, which
-# README.md describes and no build or test uses.
+# Files no CI job reads: prose, repository metadata, the historical Python prototype, which
+# README.md describes and no build or test uses, and the contract source, whose generator needs the
+# private Spiral source (`just contracts-check`).
 inert = [
   "*.md",
+  "/contracts/",
   "/docs/",
   "/.gitignore",
   "/renovate.json",
@@ -60,20 +62,15 @@ inputs = [
   "@paths",
 ]
 
-# Clippy with warnings denied, the generated contract bindings and cargo deny.
+# Clippy with warnings denied and cargo deny.
 [jobs.rust-lint]
 inputs = [
   "/crates/",
   "/Cargo.toml",
   "/Cargo.lock",
   "/rust-toolchain.toml",
-  "/toolchains/spiral-source.json",
   "/fixtures/otel/",
   "/deny.toml",
-  "/contracts/",
-  "/packages/api/src/generated/",
-  "/scripts/contracts.py",
-  "/scripts/spiral_source.py",
 ]
 
 # The workspace's tests under nextest, and the ignored qualification tests against the real
@@ -84,7 +81,6 @@ inputs = [
   "/Cargo.toml",
   "/Cargo.lock",
   "/rust-toolchain.toml",
-  "/toolchains/spiral-source.json",
   "/fixtures/otel/",
   "/.config/nextest.toml",
   "/adapters/prometheus/",
@@ -145,14 +141,12 @@ inputs = [
   "/deploy/container/*.Dockerfile",
   "/deploy/container/default.conf.template",
   "/deploy/container/build-images.sh",
-  "/deploy/container/prepare_spiral_context.py",
   "/deploy/container/smoke.py",
   "/.dockerignore",
   "/crates/",
   "/Cargo.toml",
   "/Cargo.lock",
   "/rust-toolchain.toml",
-  "/toolchains/spiral-source.json",
   "/adapters/prometheus/",
   "/apps/web/",
   "/packages/api/",
@@ -164,11 +158,9 @@ selects = [
   "/deploy/container/*.Dockerfile",
   "/deploy/container/default.conf.template",
   "/deploy/container/build-images.sh",
-  "/deploy/container/prepare_spiral_context.py",
   "/deploy/container/smoke.py",
   "/.dockerignore",
   "/rust-toolchain.toml",
-  "/toolchains/spiral-source.json",
   "/Cargo.lock",
   "/adapters/prometheus/go.mod",
   "/package-lock.json",

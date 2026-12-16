@@ -14,7 +14,7 @@ Frozen versions:
 - Official name translator `github.com/prometheus/otlptranslator v1.0.0`.
 - Official OTLP protobuf `go.opentelemetry.io/proto/otlp v1.11.0` and Collector pdata
   `v1.69.0`. Input is the ordinary uncompressed `ExportMetricsServiceRequest` protobuf.
-- Go language minimum 1.26.7, toolchain recommendation pinned to `go1.27.4`; exact
+- Go language minimum 1.26.7, toolchain recommendation pinned to `go1.27.5`; exact
   dependencies and checksums are committed in `go.mod` and `go.sum`.
 
 ```sh
