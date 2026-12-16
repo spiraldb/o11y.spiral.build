@@ -42,7 +42,7 @@ reqwest-middleware.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 spiral-contract-axum.workspace = true
-spiral-sdk = { path = "../../.upstream/spiraldb/lang/rust/spiral-sdk", default-features = false, features = [
+spiral-sdk = { workspace = true, features = [
   "tables",
   "ring",
   "private-key-auth",

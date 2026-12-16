@@ -119,10 +119,9 @@ recheck current platform grants before activating an imported configuration. Ver
 
 ## Local qualification
 
-With the pinned Spiral source prepared, run:
+Run:
 
 ```sh
-python3 scripts/setup-spiral.py --source /path/to/pinned/spiraldb
 cargo test -p o11y-state --test postgres
 cargo clippy -p o11y-state --all-targets -- -D warnings
 RUSTDOCFLAGS="-D warnings" cargo doc -p o11y-state --no-deps

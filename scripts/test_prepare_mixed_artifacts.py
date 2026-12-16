@@ -21,15 +21,7 @@ class ArtifactPolicy(unittest.TestCase):
         self.base = Path(self.temp.name).resolve()
         self.root = self.base / "app"
         self.root.mkdir()
-        sdk = self.root / ".upstream/spiraldb"
-        sdk.mkdir(parents=True)
-        (sdk / "source").write_text("pinned\n")
-        self.commit(sdk)
-        (self.root / "toolchains").mkdir()
-        (self.root / "toolchains/spiral-source.json").write_text(
-            json.dumps({"revision": self.git(sdk, "rev-parse", "HEAD")})
-        )
-        (self.root / ".gitignore").write_text("target/\n.upstream/\n")
+        (self.root / ".gitignore").write_text("target/\n")
         (self.root / "Cargo.lock").write_text("locked\n")
         (self.root / "rust-toolchain.toml").write_text('[toolchain]\nchannel="test"\n')
         self.commit(self.root)
@@ -143,7 +135,6 @@ class ArtifactPolicy(unittest.TestCase):
             lambda v: v.update(extra=True),
             lambda v: v["source"].update(app_commit="a" * 40),
             lambda v: v["source"].update(app_dirty=0),
-            lambda v: v["source"].update(spiral_commit="a" * 40),
             lambda v: v["source"].update(cargo_lock_sha256="0" * 64),
             lambda v: v["artifacts"]["o11y"].update(path="../other"),
             lambda v: v["artifacts"]["o11y"].update(path="/absolute"),
@@ -162,19 +153,9 @@ class ArtifactPolicy(unittest.TestCase):
         with self.assertRaises(artifacts.ArtifactError):
             artifacts.validate(bundle, self.root)
 
-    def test_actual_dirty_source_and_sdk_or_missing_sdk_rejected(self):
+    def test_actual_dirty_source_rejected(self):
         bundle = self.bundle()
-        path = self.root / "Cargo.lock"
-        path.write_text("dirty\n")
-        with self.assertRaises(artifacts.ArtifactError):
-            artifacts.validate(bundle, self.root)
-        path.write_text("locked\n")
-        sdk = self.root / ".upstream/spiraldb"
-        (sdk / "source").write_text("dirty\n")
-        with self.assertRaises(artifacts.ArtifactError):
-            artifacts.validate(bundle, self.root)
-        (sdk / "source").write_text("pinned\n")
-        sdk.rename(sdk.with_name("missing"))
+        (self.root / "Cargo.lock").write_text("dirty\n")
         with self.assertRaises(artifacts.ArtifactError):
             artifacts.validate(bundle, self.root)
 
