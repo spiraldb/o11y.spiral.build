@@ -358,8 +358,8 @@ it("adds a resource column to a Project sink's logs Table", async () => {
   show(f.runtime);
   await screen.findByText("No resource columns.");
   const key = screen.getByLabelText(/Resource attribute key/);
-  // What the collector would refuse is never sent.
-  // C0, DEL and C1, as the collector refuses them.
+  // What the intake would refuse is never sent.
+  // C0, DEL and C1, as the intake refuses them.
   for (const control of ["\u0007", "\u007f", "\u0085"]) {
     fireEvent.change(key, { target: { value: `bad${control}key` } });
     fireEvent.click(screen.getByRole("button", { name: "Add column" }));
@@ -410,7 +410,7 @@ it("filters a Project sink's logs on a resource column named after its key", asy
   ]);
 });
 
-it("names the resource column that keeps the collector from writing, in Manage and Logs", async () => {
+it("names the resource column that keeps the intake from writing, in Manage and Logs", async () => {
   const broken = {
     ...projectSink,
     misconfiguredResourceColumn: { columnName: "resource.required", fault: "not_nullable_string" },

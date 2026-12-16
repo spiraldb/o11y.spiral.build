@@ -24,6 +24,39 @@ const traces = {
   binding: { ...sink.logsBinding, path: "spans" },
 };
 
+it("allows a Workload on a sink without one, without leaving Collector setup", async () => {
+  let current = { ...sink, allowedProducerIds: [] as string[] };
+  const writes: unknown[] = [];
+  const f = fixture(signedIn, async (input, init) => {
+    const path = new URL(String(input)).pathname;
+    if (path === "/api/sinks/list") return Response.json({ sinks: [current] });
+    if (init?.method === "PATCH") {
+      const body = JSON.parse(String(init.body));
+      writes.push(body);
+      current = { ...current, allowedProducerIds: body.allowedProducerIds, revision: "2" };
+      return Response.json(current);
+    }
+    if (path === `/api/sinks/${sink.id}`) return Response.json(current);
+    return platformResponse(input);
+  });
+  window.history.replaceState(null, "", `/explore/${sink.id}/manage/collector`);
+  show(f.runtime);
+  const field = await screen.findByLabelText("Collector Workload ID");
+  expect(screen.getByText("No Workload allowed")).toBeTruthy();
+  fireEvent.change(field, { target: { value: "work_one" } });
+  fireEvent.click(screen.getByRole("button", { name: "Allow Collector" }));
+  await screen.findByText(/Allowed producer/);
+  expect(writes).toEqual([
+    { name: sink.name, lifecycle: "active", expectedRevision: sink.revision, allowedProducerIds: ["work_one"] },
+  ]);
+  expect(window.location.pathname).toBe(`/explore/${sink.id}/manage/collector`);
+  fireEvent.click(screen.getByText("Coding agent"));
+  await screen.findByRole("button", { name: "Copy setup prompt" });
+  const text = document.querySelector("pre.collector-config")!.textContent;
+  expect(text).toContain('client_id: "work_one"');
+  expect(text).not.toContain("test-binding");
+});
+
 it("checks for arriving data only when asked, with one-row reads over a bounded window, until data appears", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   const enabled = { ...sink, traces };

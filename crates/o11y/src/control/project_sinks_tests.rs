@@ -561,7 +561,7 @@ async fn adding_a_resource_column_publishes_it_on_the_logs_table() {
 async fn a_resource_column_lost_to_a_moved_branch_is_added_from_the_new_head() {
     let fixture = Fixture::new_with_remote_scandal().await;
     let tables = project_sinks(&fixture, logs_schema()).await;
-    // The collector appended first: the first publication finds main moved.
+    // The intake appended first: the first publication finds main moved.
     Mock::given(method("POST"))
         .and(path(format!(
             "/api/catalog/projects/{PROJECT}/operations/publish"
@@ -621,7 +621,7 @@ async fn a_mapped_column_is_returned_and_a_full_or_misconfigured_sink_conflicts(
         logs_with([Field::new("resource.required", DataType::Utf8, false)]),
     )
     .await;
-    // The collector writes no rows to it: the sink names the column to fix, maps none, and
+    // The intake writes no rows to it: the sink names the column to fix, maps none, and
     // takes no more.
     let sink = misconfigured
         .client

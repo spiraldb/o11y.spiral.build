@@ -213,7 +213,7 @@ function validateAttributes(columns: AttributeRef[], filters: AttributeFilter[])
 /**
  * A resource column name. An app sink names its columns `attr_` then a lowercase letter, at
  * most 64 bytes. A Project sink names them `resource.<attribute key>`, the key
- * nonempty, at most 1,024 bytes and free of control characters, as the collector reads them.
+ * nonempty, at most 1,024 bytes and free of control characters, as the intake reads them.
  */
 export function isResourceColumnName(name: string): boolean {
   if (name.startsWith("resource.")) {

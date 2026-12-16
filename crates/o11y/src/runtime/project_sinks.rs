@@ -23,7 +23,8 @@ use super::{RuntimeConfig, RuntimeError, publish_error};
 
 /// The most Project writers held at once, each one credential's view of one Project.
 const MAX_WRITERS: usize = 1024;
-/// A writer unused this long is dropped; its credential has likely been renewed.
+/// When the cache is full, writers unused this long go first; their credentials have likely
+/// been renewed.
 const WRITER_IDLE: Duration = Duration::from_secs(10 * 60);
 
 /// The intake's Project sinks. Writers are held per (Project, Spiral token), so a request is

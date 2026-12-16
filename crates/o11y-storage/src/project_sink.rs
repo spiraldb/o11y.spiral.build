@@ -1,5 +1,5 @@
 //! Project sinks: a Project whose main branch names its signal Tables `logs`,
-//! `traces` and `metrics`. The collector writes them; setup creates and reads them.
+//! `traces` and `metrics`. The o11y intake writes them; setup creates and reads them.
 
 use arrow_schema::{DataType, Field, Schema};
 use o11y_model::Signal;

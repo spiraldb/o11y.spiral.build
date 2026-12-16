@@ -793,6 +793,7 @@ async fn a_project_sink_writer_ingests_into_the_signal_table_named_on_main() {
         let name = crate::project_sink_table(&signal).unwrap();
         let fixture = Fixture::at(name, signal.clone(), schema, 200).await;
         let id = &fixture.snapshot.destinations[0].table_id;
+        let table = id.0;
         let writer_id = Uuid::now_v7();
         Mock::given(method("POST"))
             .and(path(format!("/api/tables/{id}/ingest-writers")))
@@ -805,6 +806,7 @@ async fn a_project_sink_writer_ingests_into_the_signal_table_named_on_main() {
             .respond_with(move |r: &wiremock::Request| {
                 let request: WriteSegmentRequest =
                     decode_header_request(r.headers["scandal-request"].to_str().unwrap()).unwrap();
+                assert_eq!(request.table.table_id, table);
                 assert_eq!(request.writer, writer_id);
                 assert!(!r.body.is_empty());
                 ResponseTemplate::new(200).set_body_json(Segment {

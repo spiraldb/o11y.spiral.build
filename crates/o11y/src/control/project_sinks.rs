@@ -70,7 +70,7 @@ const MAX_TRUST_CONDITIONS: usize = 16;
 const MAX_URL_BYTES: usize = 2048;
 const MAX_CLAIM_BYTES: usize = 1024;
 /// Rounds of reading main and publishing a resource column to it before giving up. Other
-/// requests and the collector's appends move the branch between the read and the publication.
+/// requests and the intake's appends move the branch between the read and the publication.
 const PUBLICATION_ROUNDS: usize = 3;
 
 impl ControlPlane {
@@ -237,7 +237,7 @@ impl ControlPlane {
         let field = resource_column(&request.attribute_key).map_err(|_| invalid())?;
         let context = self.context(&auth).await?;
         let project = sink_project(&context, &project_id)?;
-        // The collector's appends move main, so a lost race reads the branch again.
+        // The intake's appends move main, so a lost race reads the branch again.
         for _ in 0..PUBLICATION_ROUNDS {
             let head = project
                 .branch(PROJECT_SINK_BRANCH)
@@ -247,7 +247,7 @@ impl ControlPlane {
             let logs = sink.table(Signal::Logs).cloned().ok_or_else(not_found)?;
             authorize_write(&context, &project, &logs).await?;
             let schema = logs.schema().await.map_err(sdk_error)?;
-            // Refuse what the collector would refuse to write: a misconfigured set, or a
+            // Refuse what the intake would refuse to write: a misconfigured set, or a
             // seventeenth column. A column the set already maps is returned unchanged.
             let mapped = resource_columns(&schema).map_err(|_| O11yError::Conflict {})?;
             if mapped.iter().any(|(name, _)| name == field.name()) {
@@ -343,7 +343,7 @@ fn sink_project(context: &DelegatedContext, project_id: &str) -> ControlResult<P
 }
 
 /// A Project's sink Tables on main, and the resource columns of its `logs` Table, or the
-/// column that keeps the collector from writing to it.
+/// column that keeps the intake from writing to it.
 struct SinkTables {
     tables: Vec<(Signal, Option<Table>)>,
     log_resource_columns: Result<Vec<LogResourceColumn>, MisconfiguredResourceColumn>,
@@ -471,7 +471,7 @@ enum Destination {
     },
 }
 
-/// One Action: the Project unless the sink has one, each missing Table with the collector's
+/// One Action: the Project unless the sink has one, each missing Table with the intake's
 /// columns, each Table's fold and maintenance Automations, then the producer Workload.
 ///
 /// An existing Table is scheduled by ID rather than proposed again: proposing it again fails
@@ -861,7 +861,7 @@ mod tests {
             };
             assert_eq!(table.name, project_sink_table(signal).unwrap());
             assert_eq!(table.project, from_project);
-            // The Table gets exactly the columns the collector and the intake write.
+            // The Table gets exactly the columns the intake writes.
             let schema = ScandalArrowIpcSchema(table.schema.0.clone())
                 .to_schema()
                 .unwrap();

@@ -975,3 +975,116 @@ fn prometheus_worker_is_an_explicit_optional_executable_path() {
         );
     }
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn project_sinks_write_with_the_presented_or_exchanged_token_and_never_the_platform_token() {
+    use super::project_sinks::HostedProjectSinks;
+    use o11y_ingest::{
+        ProducerCredential, ProjectSinkRequest, ProjectSinks, PublishError, Telemetry,
+    };
+    use wiremock::matchers::body_string_contains;
+
+    let server = MockServer::start().await;
+    let exp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        + 3600;
+    let part = |value: serde_json::Value| {
+        base64::Engine::encode(
+            &base64::engine::general_purpose::URL_SAFE_NO_PAD,
+            value.to_string(),
+        )
+    };
+    let exchanged = format!(
+        "{}.{}.sig",
+        part(serde_json::json!({"alg": "EdDSA"})),
+        part(serde_json::json!({"exp": exp}))
+    );
+    let token = |assertion: &str| {
+        Mock::given(method("POST"))
+            .and(path("/oauth/token"))
+            .and(body_string_contains(format!("assertion={assertion}")))
+    };
+    token("platform-token")
+        .and(body_string_contains("client_id=wl_collector"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "access_token": exchanged, "token_type": "Bearer", "expires_in": 3600,
+        })))
+        .mount(&server)
+        .await;
+    token("untrusted")
+        .respond_with(
+            ResponseTemplate::new(400).set_body_json(serde_json::json!({"error": "invalid_grant"})),
+        )
+        .mount(&server)
+        .await;
+    let mut values = configured();
+    for key in [
+        "O11Y_PLATFORM_API_URL",
+        "O11Y_PLATFORM_AUTH_URL",
+        "O11Y_SCANDAL_URL",
+    ] {
+        values.insert(key, server.uri().into());
+    }
+    let config = config(&values).unwrap().unwrap();
+    let sinks = HostedProjectSinks::new(&config, reqwest::Client::new().into()).unwrap();
+    let logs = || {
+        Telemetry::Logs(
+            Logs::decode(include_bytes!("../../../../fixtures/otel/logs.pb").to_vec()).unwrap(),
+        )
+    };
+    let open = |credential| {
+        sinks.open(ProjectSinkRequest {
+            project: "proj_sink".into(),
+            credential,
+        })
+    };
+
+    // Nothing else is mounted: each write stops at its first Spiral read, as for a missing Project.
+    for credential in [
+        ProducerCredential::Platform {
+            workload: "wl_collector".into(),
+            token: "platform-token".into(),
+        },
+        ProducerCredential::Spiral {
+            token: "spiral-token".into(),
+        },
+    ] {
+        let writer = open(credential).await.unwrap();
+        assert_eq!(writer.write(logs()).await, Err(PublishError::NotFound));
+    }
+    assert_eq!(
+        open(ProducerCredential::Platform {
+            workload: "wl_collector".into(),
+            token: "untrusted".into(),
+        })
+        .await
+        .err(),
+        Some(PublishError::Unauthorized)
+    );
+
+    let bearers: Vec<String> = server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter(|request| request.url.path() != "/oauth/token")
+        .filter_map(|request| request.headers.get("authorization"))
+        .map(|value| value.to_str().unwrap().to_owned())
+        .collect();
+    assert!(
+        bearers.contains(&format!("Bearer {exchanged}")),
+        "{bearers:?}"
+    );
+    assert!(
+        bearers.contains(&"Bearer spiral-token".to_owned()),
+        "{bearers:?}"
+    );
+    assert!(
+        !bearers
+            .iter()
+            .any(|bearer| bearer.contains("platform-token"))
+    );
+}

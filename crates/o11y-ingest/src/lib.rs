@@ -107,7 +107,7 @@ pub enum Telemetry {
 
 /// The credential a Project sink request carries, chosen by its route rather than by reading
 /// the token, which the intake never decodes.
-#[derive(PartialEq, Eq)]
+#[cfg_attr(test, derive(PartialEq, Eq))]
 pub enum ProducerCredential {
     /// The Collector's platform OIDC token, for the host to exchange as `workload`.
     Platform { workload: String, token: String },
