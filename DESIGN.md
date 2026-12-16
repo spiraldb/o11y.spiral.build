@@ -55,9 +55,12 @@ registration. It verifies the expected Application, current user and installatio
 HttpOnly cookies hold the access credential and rotating grant for up to seven days from
 sign-in. Browser tabs coordinate renewal and logout. [Web session configuration](apps/web/README.md#seven-day-httponly-cookie-sessions)
 
-Interactive reads use delegated user authority intersected with the active installation. The
-browser obtains short-lived delegated credentials from the backend; it never
-holds the rotating grant or any installation credential.
+Interactive reads use the signed-in user's delegated token: its subject is the user, its
+`client_id` is o11y, and its scope caps it to what the user consented to, so Spiral records each
+read as the user's, through o11y. Sign-in asks for the stack API and ScanDAL as its resources.
+The browser holds no Spiral token: the backend proxies its ScanDAL read calls and attaches the
+session's token. When Spiral issues delegated tokens with an actor (spiraldb#11804), the
+browser may hold a narrowed one instead.
 
 A sink's producer Workload may only ingest into Tables of the sink's Project: append segments
 and read the schema that needs, never read rows. Sinks get a dedicated Project. It trusts the
@@ -175,7 +178,7 @@ to test, not a product claim. Performance work and public layout controls are tr
 ## Queries and experience
 
 Typed log search/tail, metric range and trace lookup run in the browser through
-`@spiraldb/sdk`'s ScanDAL client with the user's delegated authority. Filters precede
+`@spiraldb/sdk`'s ScanDAL client, proxied by the backend with the user's delegated token. Filters precede
 limits/top-k/aggregation. Results expose freshness, source frontiers, limits and
 incompleteness. Accepted versus committed tail visibility and reconnect behavior are explicit.
 
