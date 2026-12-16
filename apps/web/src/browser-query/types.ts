@@ -17,7 +17,6 @@ export type LogRow = Objects.O11yLogRow;
 export type LogSeverityCounts = Objects.O11yLogSeverityCounts;
 export type LogTruncation = Objects.O11yLogTruncation;
 export type LogVolumeBucket = Objects.O11yLogVolumeBucket;
-export type QueryCredential = Objects.O11yQueryCredential;
 export type SearchLogsRequest = Objects.O11ySearchLogsRequest;
 export type SearchLogsResponse = Objects.O11ySearchLogsResponse;
 export type SummarizeLogsRequest = Objects.O11ySummarizeLogsRequest;

@@ -1,26 +1,32 @@
-// Delegated read access to a sink's Tables from the browser. The o11y service exchanges the
-// signed-in session for a short-lived token that reads the sink's Project only; the SDK spends
-// it on the stack API and ScanDAL. The session's rotating grant never reaches this code.
+// Reads of a sink's Tables from the browser with the signed-in user's authority. The browser
+// holds no Spiral token: the SDK sends its Catalog reads and ScanDAL requests to this origin with
+// the session cookie, and the o11y service relays them with the session's access token.
 import { Client, type Table } from "@spiraldb/sdk";
 import type * as Wire from "./types.ts";
 
 import { deadlineExceeded, notFound, unavailable } from "./errors.ts";
 
-/** Renew a credential this long before it expires, so no request carries a nearly dead token. */
-export const RENEW_BEFORE_MS = 60_000;
 /** How long one browser query may run, as the service allowed it. */
 export const QUERY_DEADLINE_MS = 20_000;
+/** Where the o11y service relays the ScanDAL operations of Table reads. */
+export const SCANDAL_RELAY_PATH = "/api/scandal";
 
-interface Credential {
-  accessToken: string;
-  apiUrl: string;
-  scandalUrl: string;
-  expiresAt: number;
-}
-
-export interface SessionEvents {
-  /** Called whenever the signed-in session changes, including sign-out and another tab's sign-in. */
-  subscribe(listener: () => void): () => void;
+/**
+ * An SDK client for `origin` whose requests `fetch` sends with the session cookie: platform and
+ * Catalog requests to the o11y service's routes, and Table reads to its ScanDAL relay.
+ */
+export function relayedClient(origin: string, fetch: typeof globalThis.fetch): Client {
+  const endpoint = `${origin}${SCANDAL_RELAY_PATH}`;
+  return new Client({
+    apiUrl: origin,
+    fetch,
+    scandal: {
+      // The relay authenticates each request with the session's token, and ScanDAL resolves a
+      // Table's storage as that user, so a read carries neither a capability nor a storage
+      // binding and its access never needs renewing here.
+      access: async () => ({ endpoint, capability: "", expiresAt: Number.MAX_SAFE_INTEGER }),
+    },
+  });
 }
 
 /** The configured location of one signal's Table. */
@@ -57,13 +63,12 @@ export interface LogSink {
 }
 
 /**
- * Where a kind of sink keeps its configuration: the read credential for its Project, and the
- * Tables its signals bind. `sinkId` is the key the browser names the sink by.
+ * Where a kind of sink keeps its configuration: the Tables its signals bind. `sinkId` is the
+ * key the browser names the sink by.
  */
 export interface SinkDirectory {
   /** The value the sink's rows carry as `sink_id`, which every scan filters on. */
   rowSinkId(sinkId: string): string;
-  credential(sinkId: string): Promise<Wire.QueryCredential>;
   /** The configured Table of one signal; a sink without it answers as missing. */
   binding(sinkId: string, signal: SignalName, abort?: AbortSignal): Promise<TableBinding>;
   logSink(sinkId: string, abort?: AbortSignal): Promise<LogSink>;
@@ -76,78 +81,19 @@ export interface SinkDirectory {
 }
 
 export class BrowserQueries {
-  private readonly credentials = new Map<string, Promise<Credential>>();
-  private readonly clients = new Map<string, { key: string; client: Client }>();
-  private generation = 0;
-
   constructor(
     private readonly directory: SinkDirectory,
-    session: SessionEvents,
-    private readonly now: () => number = Date.now,
-  ) {
-    // A credential belongs to the session that requested it; drop every one when it changes.
-    session.subscribe(() => {
-      this.generation += 1;
-      this.credentials.clear();
-      this.clients.clear();
-    });
-  }
+    private readonly client: Client,
+  ) {}
 
-  /** The current delegated token for `sinkId`, requested again shortly before it expires. */
-  private async credential(sinkId: string): Promise<Credential> {
-    const cached = this.credentials.get(sinkId);
-    if (cached) {
-      const credential = await cached.catch(() => undefined);
-      if (credential && credential.expiresAt - RENEW_BEFORE_MS > this.now()) return credential;
-      if (this.credentials.get(sinkId) !== cached) return this.credential(sinkId);
-    }
-    const generation = this.generation;
-    const requested = this.directory.credential(sinkId).then(
-      (value: Wire.QueryCredential): Credential => ({
-        accessToken: value.accessToken,
-        apiUrl: value.apiUrl,
-        scandalUrl: value.scandalUrl,
-        expiresAt: this.now() + value.expiresInSeconds * 1000,
-      }),
-    );
-    // One request at a time per sink; a failed one is not cached.
-    if (generation === this.generation) this.credentials.set(sinkId, requested);
-    requested.catch(() => {
-      if (this.credentials.get(sinkId) === requested) this.credentials.delete(sinkId);
-    });
-    return requested;
-  }
-
-  /**
-   * An SDK client that reads with the sink's delegated token. Each tab requests its own
-   * credentials: they do not rotate, so tabs need no coordination beyond the session events
-   * that clear them.
-   */
-  async client(sinkId: string): Promise<Client> {
-    const generation = this.generation;
-    const { apiUrl, scandalUrl } = await this.credential(sinkId);
-    const key = `${apiUrl} ${scandalUrl}`;
-    const cached = this.clients.get(sinkId);
-    if (cached?.key === key) return cached.client;
-    const client = new Client({
-      apiUrl,
-      token: async () => (await this.credential(sinkId)).accessToken,
-      scandal: { url: scandalUrl },
-    });
-    // The SDK keeps the ScanDAL capability it exchanged in its client, so a client made for one
-    // session never serves the next.
-    if (generation === this.generation) this.clients.set(sinkId, { key, client });
-    return client;
+  /** The value the sink's rows carry as `sink_id`. */
+  rowSinkId(sinkId: string): string {
+    return this.directory.rowSinkId(sinkId);
   }
 
   /** The configured Table of one signal of `sinkId`. */
   binding(sinkId: string, signal: SignalName, abort?: AbortSignal): Promise<TableBinding> {
     return this.directory.binding(sinkId, signal, abort);
-  }
-
-  /** The value the sink's rows carry as `sink_id`. */
-  rowSinkId(sinkId: string): string {
-    return this.directory.rowSinkId(sinkId);
   }
 
   /** The sink's logs Table and its resource columns. */
@@ -160,11 +106,10 @@ export class BrowserQueries {
    * commit. A Table other than the configured one answers as missing.
    */
   async resolve(
-    sinkId: string,
     binding: TableBinding,
     signal?: AbortSignal,
   ): Promise<{ table: Table; commitId: string }> {
-    const project = (await this.client(sinkId)).project(binding.projectId);
+    const project = this.client.project(binding.projectId);
     const head = await project.branch(binding.branch, signal);
     const table = await project.table(head, binding.path.split("/"), signal);
     if (!table || table.identity.resourceId !== binding.tableId) throw notFound();
@@ -173,12 +118,11 @@ export class BrowserQueries {
 
   /** The Table at `path` as of an exact Project commit. */
   async resolveAt(
-    sinkId: string,
     binding: TableBinding,
     commitId: string,
     signal?: AbortSignal,
   ): Promise<Table> {
-    const project = (await this.client(sinkId)).project(binding.projectId);
+    const project = this.client.project(binding.projectId);
     const table = await project.table(
       { projectId: binding.projectId, branchId: "", commitId },
       binding.path.split("/"),

@@ -26,7 +26,7 @@ with AND.
 
 ## Series search
 
-The web UI runs this search in the browser with the user's own credential
+The web UI runs this search in the browser with the user's authority
 ([browser reads](delegated-auth.md#browser-reads)).
 
 `POST /api/sinks/{id}/metrics/series/search` groups the window's points by series key in one

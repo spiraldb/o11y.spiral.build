@@ -266,7 +266,7 @@ export async function searchMetricPoints(
   const search = metricPointSearch(request);
   return withDeadline(async (signal, deadline) => {
     const binding = await queries.binding(sinkId, "metrics", signal);
-    const { table } = await queries.resolve(sinkId, binding, signal);
+    const { table } = await queries.resolve(binding, signal);
     const points: Wire.MetricPoint[] = [];
     let truncation: Wire.SearchMetricPointsResponse["truncation"];
     let bytes = OVERHEAD;
@@ -389,7 +389,7 @@ export async function discoverMetricNames(
   const discovery = nameDiscovery(request);
   return withDeadline(async (signal, deadline) => {
     const binding = await queries.binding(sinkId, "metrics", signal);
-    const { table } = await queries.resolve(sinkId, binding, signal);
+    const { table } = await queries.resolve(binding, signal);
     const names: string[] = [];
     let isFolded = false;
     for (const batch of await aggregateBatches(table, nameScanOptions(discovery, queries.rowSinkId(sinkId)), signal)) {
@@ -606,7 +606,7 @@ export async function searchMetricSeries(
   const search = seriesSearch(request);
   return withDeadline(async (signal, deadline) => {
     const binding = await queries.binding(sinkId, "metrics", signal);
-    const { table } = await queries.resolve(sinkId, binding, signal);
+    const { table } = await queries.resolve(binding, signal);
     const series = new Map<string, SeriesInfo>();
     for (const batch of await aggregateBatches(table, seriesScanOptions(search, queries.rowSinkId(sinkId)), signal)) {
       const keys = child(batch, "series_key");

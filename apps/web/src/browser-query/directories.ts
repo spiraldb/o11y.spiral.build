@@ -18,7 +18,6 @@ export const PROJECT_SINK_REVISION = "0";
 export function appSinks(api: O11yClient): SinkDirectory {
   return {
     rowSinkId: (sinkId) => sinkId,
-    credential: (sinkId) => api.createQueryCredential(sinkId),
     binding: async (sinkId, signal, abort) =>
       sinkBinding(await api.getSink(sinkId, { signal: abort }), signal),
     async logSink(sinkId, abort): Promise<LogSink> {
@@ -67,10 +66,6 @@ export function projectSinks(api: O11yClient): SinkDirectory {
   };
   return {
     rowSinkId: (key) => projectSinkAddress(key).projectId,
-    credential: (key) => {
-      const { projectId, tag } = projectSinkAddress(key);
-      return api.createProjectSinkQueryCredential(projectId, tag);
-    },
     binding: async (key, signal, abort) => projectSinkBinding(await read(key, abort), signal),
     async logSink(key, abort): Promise<LogSink> {
       const sink = await read(key, abort);

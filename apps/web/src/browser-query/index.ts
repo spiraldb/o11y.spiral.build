@@ -1,15 +1,17 @@
 // Log, trace and metric reads, run in the browser against the sink's Tables with the signed-in
-// user's delegated authority. PromQL, metric definitions and time-bucketed values, alerts and
-// configuration stay on the service.
+// user's authority, through the o11y service's relay. PromQL, metric definitions and
+// time-bucketed values, alerts and configuration stay on the service.
+import type { Client } from "@spiraldb/sdk";
 
 import { getLogOtlp, searchLogs, summarizeLogs, type QueryOptions } from "./logs.ts";
 import { discoverMetricNames, searchMetricPoints, searchMetricSeries } from "./metrics.ts";
-import { BrowserQueries, type SessionEvents, type SinkDirectory } from "./session.ts";
+import { BrowserQueries, type SinkDirectory } from "./session.ts";
 import { lookupTrace, searchTraces } from "./traces.ts";
 import type * as Wire from "./types.ts";
 
 export type { QueryOptions };
 export { appSinks, projectSinks } from "./directories.ts";
+export { relayedClient } from "./session.ts";
 export type * as Wire from "./types.ts";
 
 /** The reads views make, each answering with the shape the service answered with. */
@@ -62,9 +64,12 @@ export interface SignalQueries {
   ): Promise<Wire.QueryMetricTimeseriesResponse>;
 }
 
-/** The reads of one kind of sink, which `directory` addresses. */
-export function signalQueries(directory: SinkDirectory, session: SessionEvents): SignalQueries {
-  const queries = new BrowserQueries(directory, session);
+/**
+ * The reads of one kind of sink, which `directory` addresses, through `client`, an SDK client of
+ * the relay ({@link relayedClient}).
+ */
+export function signalQueries(directory: SinkDirectory, client: Client): SignalQueries {
+  const queries = new BrowserQueries(directory, client);
   return {
     queryMetricTimeseries: (sinkId, request, options) =>
       directory.queryMetricTimeseries(sinkId, request, options),

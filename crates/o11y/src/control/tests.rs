@@ -272,13 +272,7 @@ impl Fixture {
         let actions = Arc::new(FakeActions::default());
         let backend = Arc::new(
             ControlPlane::new(authenticator, db.clone())
-                .with_ingest_setup(actions.clone(), "https://o11y.example".into())
-                .with_query_credentials(QueryCredentials::new(
-                    reqwest::Client::new(),
-                    &platform.uri(),
-                    &platform.uri(),
-                    "https://scandal.example.test",
-                )),
+                .with_ingest_setup(actions.clone(), "https://o11y.example".into()),
         );
         let service = backend.clone();
         let server = tokio::spawn(async move {

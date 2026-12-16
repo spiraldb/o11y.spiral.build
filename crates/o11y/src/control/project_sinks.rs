@@ -15,10 +15,10 @@ use std::sync::Arc;
 use o11y_api::objects::{
     AddProjectSinkResourceColumnRequest, FailedSetupStep, ListProjectSinksRequest,
     LogResourceColumn, MisconfiguredResourceColumn, O11yError, ProducerTrust,
-    ProducerTrustCondition, ProjectSink, ProjectSinkPage, QueryCredential,
-    QueryMetricTimeseriesRequest, QueryMetricTimeseriesResponse, ResourceColumnFault, SetupStep,
-    SetupStepFailure, SinkProducer, SinkSetup, SinkSetupEnded, SinkSetupFailure, SinkSetupOutcome,
-    SinkSetupRequest, UpdateProjectSinkRequest,
+    ProducerTrustCondition, ProjectSink, ProjectSinkPage, QueryMetricTimeseriesRequest,
+    QueryMetricTimeseriesResponse, ResourceColumnFault, SetupStep, SetupStepFailure, SinkProducer,
+    SinkSetup, SinkSetupEnded, SinkSetupFailure, SinkSetupOutcome, SinkSetupRequest,
+    UpdateProjectSinkRequest,
 };
 use o11y_auth::DelegatedContext;
 use o11y_model::{Signal, SinkTag, TableId, VersionId};
@@ -288,21 +288,6 @@ impl ControlPlane {
             sinks,
             next_page_token: page.next_page_token,
         })
-    }
-
-    /// A browser read credential for a Project sink, after checking that the user can read
-    /// its Tables, so a hidden sink and a missing one answer alike.
-    pub(super) async fn create_project_sink_query_credential_inner(
-        &self,
-        auth: AuthHeader,
-        project_id: String,
-        tag: String,
-    ) -> ControlResult<QueryCredential> {
-        let credentials = self.query_credentials.as_ref().ok_or_else(unavailable)?;
-        let context = self.context(&auth).await?;
-        let (project, tag) = sink_project(&context, &project_id, &tag)?;
-        read_project_sink(&project, &tag).await?;
-        credentials.issue(&auth, &project_id).await
     }
 
     /// Add a `resource.<key>` column to the sink's logs Table with the user's authority. The

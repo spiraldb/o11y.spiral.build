@@ -17,13 +17,13 @@ use o11y_api::objects::{
     GetLogOtlpResponse, HealthResponse, HealthStatus, IngestProposal, ListProjectSinksRequest,
     ListSinksRequest, LogResourceColumnsResponse, LookupTraceRequest, MetricDefinitionResponse,
     O11yError, PreviewAlertRuleRequest, PreviewAlertRuleResponse, ProjectSink, ProjectSinkPage,
-    QueryCredential, QueryMetricInstantRequest, QueryMetricInstantResponse,
-    QueryMetricRangeRequest, QueryMetricRangeResponse, QueryMetricTimeseriesRequest,
-    QueryMetricTimeseriesResponse, SearchLogsRequest, SearchLogsResponse,
-    SearchMetricPointsRequest, SearchMetricPointsResponse, SearchMetricSeriesRequest,
-    SearchMetricSeriesResponse, SearchTracesRequest, SearchTracesResponse, Sink, SinkId,
-    SinkIngest, SinkPage, SinkSetup, SinkSetupRequest, SummarizeLogsRequest, SummarizeLogsResponse,
-    UpdateAlertRuleRequest, UpdateProjectSinkRequest, UpdateSinkRequest,
+    QueryMetricInstantRequest, QueryMetricInstantResponse, QueryMetricRangeRequest,
+    QueryMetricRangeResponse, QueryMetricTimeseriesRequest, QueryMetricTimeseriesResponse,
+    SearchLogsRequest, SearchLogsResponse, SearchMetricPointsRequest, SearchMetricPointsResponse,
+    SearchMetricSeriesRequest, SearchMetricSeriesResponse, SearchTracesRequest,
+    SearchTracesResponse, Sink, SinkId, SinkIngest, SinkPage, SinkSetup, SinkSetupRequest,
+    SummarizeLogsRequest, SummarizeLogsResponse, UpdateAlertRuleRequest, UpdateProjectSinkRequest,
+    UpdateSinkRequest,
 };
 use o11y_api::server;
 use spiral_contract::auth::AuthHeader;
@@ -154,14 +154,6 @@ impl O11yApi for Application {
         _: String,
         _: UpdateProjectSinkRequest,
     ) -> Result<ProjectSink, CallError<O11yError>> {
-        Err(O11yError::Unavailable {}.into())
-    }
-    async fn create_project_sink_query_credential(
-        &self,
-        _: AuthHeader,
-        _: String,
-        _: String,
-    ) -> Result<QueryCredential, CallError<O11yError>> {
         Err(O11yError::Unavailable {}.into())
     }
     async fn add_project_sink_resource_column(
@@ -302,13 +294,6 @@ impl O11yApi for Application {
         _: SinkId,
         _: GetLogOtlpRequest,
     ) -> Result<GetLogOtlpResponse, CallError<O11yError>> {
-        Err(O11yError::Unavailable {}.into())
-    }
-    async fn create_query_credential(
-        &self,
-        _: AuthHeader,
-        _: SinkId,
-    ) -> Result<QueryCredential, CallError<O11yError>> {
         Err(O11yError::Unavailable {}.into())
     }
     async fn search_logs(

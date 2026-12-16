@@ -29,7 +29,9 @@ The browser checks its session on entry, on focus and at access-token expiry. On
 with Web Locks, tabs serialize session restoration and logout across the origin. Under the lock,
 the server can use a still-valid access cookie or redeem the current refresh grant. Ordinary
 resource requests only use the access credential. Each rotation checks the user, Organization,
-Application and resource. After the deadline or a rejected grant, the user can sign in again.
+Application and resource. The access token is for the stack API and ScanDAL, so the backend can relay the
+browser's Table reads; a session from before ScanDAL was requested must sign in again. After the
+deadline or a rejected grant, the user can sign in again.
 A browser without Web Locks, or a grant issued without refresh, supports sign-in for the access
 token's lifetime. During a temporary outage the tab retains its workspace and retries session
 restoration with delays from one second up to one minute, within the original session deadline.
@@ -63,7 +65,8 @@ Configure public build-time settings before running Vite or building the static 
 
 Use the same Application ID in `VITE_SPIRAL_CLIENT_ID` and `O11Y_APP_CLIENT_ID`. Its approved
 scopes must cover `openid profile email projects:read catalog:read catalog:write tables:read tables:write`.
-Proxy `/oauth/callback`, `/oauth/cookie/`, `/api/`, `/sinks/` and `/projects/` to the backend. To test browser sign-in locally,
+Proxy `/oauth/callback`, `/oauth/cookie/`, `/api/`, `/sinks/` and `/projects/` to the backend,
+without buffering responses under `/api/scandal/`, which stream Arrow. To test browser sign-in locally,
 serve the Vite app through an HTTPS origin matching the callback registered with Spiral.
 
 ```sh
@@ -77,7 +80,9 @@ npm run build
 Vite listens on `http://127.0.0.1:5183` and forwards backend requests to `O11Y_API_ORIGIN`
 (default `http://127.0.0.1:8080`). `VITE_O11Y_ORIGIN` sets the public Collector address.
 The Rust backend handles the OAuth callback and returns the user to the requested workspace.
-The browser sends same-origin session cookies for generated app and platform requests. `SpiralProvider`
+The browser sends same-origin session cookies for generated app and platform requests, and holds
+no Spiral token: its log, trace and metric reads go through the backend's relay to the Catalog
+and ScanDAL ([browser reads](../../docs/delegated-auth.md#browser-reads)). `SpiralProvider`
 and its public hooks supply auth, profile and installation information.
 Organization membership enumeration is first-party only, so Change Organization
 returns to Spiral's supported consent/sign-in flow rather than inventing a membership

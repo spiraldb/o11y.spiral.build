@@ -13,10 +13,9 @@ const sink = {
 };
 
 describe("Project sinks", () => {
-  it("read the Tables main names after their signal and tag, with the sink's credential", async () => {
+  it("read the Tables main names after their signal and tag", async () => {
     const api = {
       getProjectSink: vi.fn(async () => sink),
-      createProjectSinkQueryCredential: vi.fn(async () => ({ accessToken: "t" })),
     };
     const directory = projectSinks(api as unknown as O11yClient);
     const key = projectSinkKey(sink);
@@ -41,8 +40,6 @@ describe("Project sinks", () => {
       revision: PROJECT_SINK_REVISION,
       resourceColumns: sink.logResourceColumns,
     });
-    await directory.credential(key);
-    expect(api.createProjectSinkQueryCredential).toHaveBeenCalledWith(sink.projectId, sink.tag);
     // A sink without a traces Table answers as missing, as an app sink without traces does.
     await expect(directory.binding(key, "traces")).rejects.toMatchObject({ status: 404 });
   });

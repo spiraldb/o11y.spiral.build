@@ -169,12 +169,12 @@ function fixture(
         signal,
       );
     },
-    async resolve(_sink: string, target: TableBinding) {
+    async resolve(target: TableBinding) {
       expect(target).toEqual({ ...binding, tableId: TABLE });
       if (table.identity.resourceId !== target.tableId) throw notFoundError();
       return { table, commitId: COMMIT };
     },
-    async resolveAt(_sink: string, _target: TableBinding, commitId: string) {
+    async resolveAt(_target: TableBinding, commitId: string) {
       if (commitId !== COMMIT) throw notFoundError();
       return table;
     },

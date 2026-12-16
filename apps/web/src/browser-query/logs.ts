@@ -343,7 +343,7 @@ export async function searchLogs(
     const sink = await queries.logSink(sinkId, signal);
     // Definitions can hold sixteen escaped 1 KiB keys; reserve their JSON size first.
     const maxResponseBytes = MAX_SEARCH_BYTES - jsonBytes(sink.resourceColumns);
-    const { table, commitId } = await queries.resolve(sinkId, sink.binding, signal);
+    const { table, commitId } = await queries.resolve(sink.binding, signal);
     const names = sink.resourceColumns.map((column) => column.columnName);
     checkMembership(search.resourceFilters, names);
     const rowSinkId = queries.rowSinkId(sinkId);
@@ -509,7 +509,7 @@ export async function summarizeLogs(
   const summary = logSummaryRequest(request);
   return withDeadline(async (signal) => {
     const sink = await queries.logSink(sinkId, signal);
-    const { table } = await queries.resolve(sinkId, sink.binding, signal);
+    const { table } = await queries.resolve(sink.binding, signal);
     const names = sink.resourceColumns.map((column) => column.columnName);
     checkMembership(summary.resourceFilters, names);
     const rowSinkId = queries.rowSinkId(sinkId);
@@ -571,7 +571,7 @@ export async function getLogOtlp(
     const binding = await queries.binding(sinkId, "logs", signal);
     // Resolve the configured path through Catalog; Arbor may know a prepared version even
     // if the writer never published it.
-    const table = await queries.resolveAt(sinkId, binding, request.commitId, signal);
+    const table = await queries.resolveAt(binding, request.commitId, signal);
     if (table.identity.versionId !== request.versionId) throw notFound();
     // Spiral assigns row IDs from half-open ranges, so the largest u64 is never a row ID.
     if (rowId === U64_MAX) throw notFound();

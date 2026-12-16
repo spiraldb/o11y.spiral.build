@@ -30,7 +30,6 @@ use spiral::resources::actions::{
     CreateTableV1Inputs, CreateWorkloadV1Result, Empty, FailedActionStep, ProposedStepOperation,
     ScheduleTableIngestV1Result, TableOnBranch, TrustPolicy,
 };
-use url::form_urlencoded;
 use wiremock::matchers::body_string_contains;
 
 use super::*;
@@ -214,24 +213,6 @@ async fn project_sinks(fixture: &Fixture, logs: SchemaRef) -> SinkTables {
     tables
 }
 
-/// The app's browser-credential exchanges, apart from the SDK's own ScanDAL capabilities.
-async fn credential_exchanges(fixture: &Fixture) -> Vec<Vec<(String, String)>> {
-    fixture
-        .platform
-        .received_requests()
-        .await
-        .unwrap()
-        .into_iter()
-        .filter(|request| request.url.path() == "/oauth/token")
-        .map(|request| {
-            form_urlencoded::parse(&request.body)
-                .into_owned()
-                .collect::<Vec<_>>()
-        })
-        .filter(|form| form.iter().any(|(key, _)| key == "authorization_details"))
-        .collect()
-}
-
 fn timeseries() -> QueryMetricTimeseriesRequest {
     QueryMetricTimeseriesRequest {
         metric_name: "cpu".into(),
@@ -264,44 +245,6 @@ async fn a_project_sink_names_its_tables_and_resource_columns() {
             column_name: "resource.cloud.region".into(),
             attribute_key: "cloud.region".into(),
         }]
-    );
-}
-
-#[tokio::test]
-async fn query_credentials_read_only_the_sink_project() {
-    let fixture = Fixture::new_with_remote_scandal().await;
-    project_sinks(&fixture, logs_schema()).await;
-    Mock::given(method("POST"))
-        .and(path("/oauth/token"))
-        .and(body_string_contains("authorization_details"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-            "access_token": "project-read", "token_type": "Bearer", "expires_in": 3600,
-        })))
-        .with_priority(1)
-        .mount(&fixture.platform)
-        .await;
-    let credential = fixture
-        .client
-        .create_project_sink_query_credential(auth("delegate-a"), PROJECT.into(), TAG.into())
-        .await
-        .unwrap();
-    assert_eq!(credential.access_token, "project-read");
-    assert_eq!(credential.expires_in_seconds, 600);
-    assert_eq!(credential.scandal_url, "https://scandal.example.test");
-
-    let [form] = credential_exchanges(&fixture).await.try_into().unwrap();
-    let value = |name: &str| {
-        form.iter()
-            .find(|(key, _)| key == name)
-            .map(|(_, value)| value.clone())
-            .unwrap()
-    };
-    assert_eq!(value("subject_token"), "delegate-a");
-    assert_eq!(value("scope"), "catalog:read tables:read");
-    let details: serde_json::Value = serde_json::from_str(&value("authorization_details")).unwrap();
-    assert_eq!(
-        details[0]["restrictions"],
-        serde_json::json!([[{ "resource_id": PROJECT, "scopes": ["catalog:read", "tables:read"] }]])
     );
 }
 
@@ -343,11 +286,6 @@ async fn foreign_hidden_and_impossible_projects_are_missing_sinks() {
             ),
             error_status(
                 client
-                    .create_project_sink_query_credential(auth(token), project.into(), tag.into())
-                    .await,
-            ),
-            error_status(
-                client
                     .query_project_sink_metric_timeseries(
                         auth(token),
                         project.into(),
@@ -362,7 +300,7 @@ async fn foreign_hidden_and_impossible_projects_are_missing_sinks() {
                     .await,
             ),
         ];
-        assert_eq!(statuses, [404; 4], "{token} reading {project}/{tag}");
+        assert_eq!(statuses, [404; 3], "{token} reading {project}/{tag}");
     }
     // The foreign Project is refused for its `logs` layout, not for want of a Table.
     let described: Vec<DescribeTableRequest> = fixture
@@ -379,7 +317,6 @@ async fn foreign_hidden_and_impossible_projects_are_missing_sinks() {
             .iter()
             .any(|request| request.table.resource_id == tables.foreign_logs.0)
     );
-    assert!(credential_exchanges(&fixture).await.is_empty());
     assert!(
         fixture
             .platform
