@@ -86,10 +86,11 @@ without reaching Spiral. The relay authenticates like every cookie-authenticated
 session cookie, the page's session marker, the browser origin on `POST`, and a 401 that sends the
 browser to renew its session. It forwards the method, path, query, body and the `content-type`,
 `accept` and `scandal-request` headers, never the browser's cookies or Authorization header, and
-streams the response back with its status, content type and body. ScanDAL binds each Table's
-storage with the user's token, so the browser receives no storage credential, and it conceals a
-Table the user cannot read as missing. An unreachable upstream answers 503. Request bodies are
-bounded at 16 MiB; a relayed request may wait 4 s to connect, 30 s between response bytes and
-60 s in all. The rotating grant and installation credentials stay on the service. The service's
+streams the response back with its status, body, content type and `retry-after`. ScanDAL binds
+each Table's storage with the user's token, so the browser receives no storage credential, and it
+conceals a Table the user cannot read as missing. The relay reaches whatever the session's token
+may read; it does not narrow reads to one sink. An unreachable upstream answers 503. Request bodies
+are bounded at 16 MiB, a chosen bound sized for aggregate merges; a relayed request may wait 4 s to
+connect, 30 s for its response to begin, 30 s between response bytes and 60 s in all. The rotating grant and installation credentials stay on the service. The service's
 routes for these reads remain and give the same answers; PromQL, metric definitions,
 time-bucketed values and alerts run only on the service.

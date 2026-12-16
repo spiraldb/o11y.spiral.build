@@ -757,7 +757,9 @@ async fn relays_scandal_reads_with_the_session_token_only() {
     Mock::given(method("POST"))
         .and(path("/scandal/scans/plan"))
         .respond_with(
-            ResponseTemplate::new(404).set_body_raw("{\"error\":\"notFound\"}", "application/json"),
+            ResponseTemplate::new(503)
+                .insert_header("retry-after", "2")
+                .set_body_raw("{\"error\":\"unavailable\"}", "application/json"),
         )
         .expect(1)
         .mount(&server)
@@ -789,7 +791,7 @@ async fn relays_scandal_reads_with_the_session_token_only() {
     );
     assert!(!merged.headers().contains_key(header::SET_COOKIE));
     assert_eq!(body_text(merged).await, "merged");
-    // ScanDAL's own status and error body pass through unchanged.
+    // ScanDAL's own status, backoff and error body pass through unchanged.
     let refused = app
         .clone()
         .oneshot(
@@ -799,8 +801,9 @@ async fn relays_scandal_reads_with_the_session_token_only() {
         )
         .await
         .unwrap();
-    assert_eq!(refused.status(), StatusCode::NOT_FOUND);
-    assert_eq!(body_text(refused).await, "{\"error\":\"notFound\"}");
+    assert_eq!(refused.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(refused.headers()[header::RETRY_AFTER], "2");
+    assert_eq!(body_text(refused).await, "{\"error\":\"unavailable\"}");
 
     let calls = server.received_requests().await.unwrap();
     assert_eq!(calls.len(), 2);
@@ -854,7 +857,8 @@ async fn relay_refuses_other_operations_and_unbound_requests_before_any_upstream
             "/api/catalog/projects/p/commits/c/namespace/resolve-batch",
         ),
         (Method::POST, "/api/catalog/projects/p/branches/by-name"),
-        (Method::GET, "/api/catalog/projects/p.q/branches/by-name"),
+        (Method::GET, "/api/catalog/projects/../branches/by-name"),
+        (Method::GET, "/api/catalog/projects/a/b/branches/by-name"),
     ] {
         let response = send(method.clone(), path, true, false).await.unwrap();
         assert_eq!(response.status(), StatusCode::NOT_FOUND, "{method} {path}");
