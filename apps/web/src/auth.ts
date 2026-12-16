@@ -1,8 +1,7 @@
-import { Client } from "@spiraldb/sdk";
 import { withHttpPolicy } from "@spiraldb/sdk/http";
 import { O11yClient } from "@o11y/api";
 
-import { signalQueries } from "./browser-query/index.ts";
+import { relayedClient, signalQueries } from "./browser-query/index.ts";
 import { CookieAuth } from "./cookie-auth.ts";
 
 export interface WebEnvironment {
@@ -91,12 +90,13 @@ export function createRuntime(
   });
   void auth.restoreSession();
   const api = new O11yClient(origin, { fetch: transport, cache: "no-store" });
+  const sdk = relayedClient(origin, transport);
   return {
     config,
     auth,
-    sdk: new Client({ apiUrl: origin, fetch: transport }),
+    sdk,
     api,
-    queries: signalQueries(api, auth),
+    queries: signalQueries(api, sdk),
   };
 }
 export type BrowserRuntime = ReturnType<typeof createRuntime>;

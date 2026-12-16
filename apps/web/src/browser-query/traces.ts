@@ -192,7 +192,7 @@ async function searchSpans(
 ): Promise<Wire.SearchTracesResponse> {
   return withDeadline(async (signal, deadline) => {
     const binding = await queries.binding(sinkId, "traces", signal);
-    const { table } = await queries.resolve(sinkId, binding, signal);
+    const { table } = await queries.resolve(binding, signal);
     const result = await readSpans(
       table,
       traceScanOptions(selection, maxSpans, sinkId),

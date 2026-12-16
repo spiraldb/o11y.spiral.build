@@ -15,6 +15,17 @@ const RESOURCE: &str = "https://audience.example/stack/";
 const TOKEN: &str = "delegated-test-credential";
 const TEST_KEY: &str = include_str!("../testdata/application-test-only.jwk.json");
 
+/// The audiences every session token is requested for: the stack API, then ScanDAL.
+const SESSION_RESOURCES: [&str; 2] = [RESOURCE, CAPABILITY_AUDIENCE];
+
+/// Every `resource` of a form or query, in order.
+fn resources(form: &[u8]) -> Vec<String> {
+    url::form_urlencoded::parse(form)
+        .filter(|(name, _)| name == "resource")
+        .map(|(_, value)| value.into_owned())
+        .collect()
+}
+
 fn session_app(server: &MockServer) -> Sessions {
     let values: HashMap<_, OsString> = HashMap::from([
         ("O11Y_APP_CLIENT_ID", "client_test".into()),
@@ -111,7 +122,10 @@ async fn cookie_login_api_and_logout_use_the_delegated_identity() {
     let location = Url::parse(response.headers()[header::LOCATION].to_str().unwrap()).unwrap();
     let params: HashMap<_, _> = location.query_pairs().into_owned().collect();
     assert_eq!(params["code_challenge_method"], "S256");
-    assert_eq!(params["resource"], RESOURCE);
+    assert_eq!(
+        resources(location.query().unwrap().as_bytes()),
+        SESSION_RESOURCES
+    );
     assert!(!params.contains_key("prompt"));
     for prompt in ["consent", "select_account"] {
         let asked = app
@@ -377,7 +391,6 @@ async fn cookie_login_api_and_logout_use_the_delegated_identity() {
     };
     let exchange = form("/oauth/token");
     assert_eq!(exchange["grant_type"], "authorization_code");
-    assert_eq!(exchange["resource"], RESOURCE);
     assert_eq!(
         URL_SAFE_NO_PAD.encode(digest::digest(
             &digest::SHA256,
@@ -398,8 +411,9 @@ async fn cookie_login_api_and_logout_use_the_delegated_identity() {
             fields.get("client_id").map(|id| id.as_ref()),
             Some("client_test")
         );
+        // The code exchange and every refresh ask for both audiences again.
         if call.url.path() == "/oauth/token" {
-            assert_eq!(fields["resource"], RESOURCE);
+            assert_eq!(resources(&call.body), SESSION_RESOURCES);
         }
         assert!(!call.headers.contains_key(header::AUTHORIZATION));
         for credential in ["client_assertion", "client_assertion_type", "client_secret"] {
@@ -653,4 +667,308 @@ fn sign_in_keeps_the_studio_return_from_ingest_setup() {
     let ingest = "/ingest-setup?request_id=00000000-0000-4000-8000-000000000001&state=x";
     assert_eq!(return_path(origin, ingest), ingest);
     assert_eq!(return_path(origin, "/ingest-setup/other"), "/");
+}
+
+/// A Sessions whose ScanDAL and stack API are `server`, and the Cookie header and session
+/// marker of a signed-in browser.
+fn relay_app(scandal: &str, server: &MockServer) -> (Router, String, String) {
+    let values: HashMap<_, OsString> = HashMap::from([
+        ("O11Y_APP_CLIENT_ID", "client_test".into()),
+        ("O11Y_PUBLIC_ORIGIN", ORIGIN.into()),
+        ("O11Y_APP_JWK_JSON", TEST_KEY.into()),
+        (
+            "O11Y_DATABASE_URL",
+            "host=127.0.0.1 user=test dbname=test".into(),
+        ),
+        (
+            "O11Y_PLATFORM_AUTH_URL",
+            format!("{}/", server.uri()).into(),
+        ),
+        ("O11Y_PLATFORM_API_URL", server.uri().into()),
+        ("O11Y_SCANDAL_URL", scandal.into()),
+    ]);
+    let config = RuntimeConfig::read(|k| values.get(k).cloned())
+        .unwrap()
+        .unwrap();
+    let app = Sessions::new(ORIGIN.into(), cookie::Key::generate(), &config).unwrap();
+    let session = Session {
+        marker: Uuid::new_v4(),
+        expiry: now() + 600,
+        user: "user_one".into(),
+        organization: "org_one".into(),
+    };
+    let pair = |value: HeaderValue| {
+        value
+            .to_str()
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap()
+            .to_owned()
+    };
+    let access = Access {
+        token: TOKEN.into(),
+        expiry: now() + 600,
+    };
+    let cookie = [
+        pair(app.cookies.seal(SESSION, &session, session.expiry).unwrap()),
+        pair(
+            app.cookies
+                .seal(&session.access_cookie(), access, session.expiry)
+                .unwrap(),
+        ),
+    ]
+    .join("; ");
+    let marker = session.marker.to_string();
+    (app.router(Router::new()), cookie, marker)
+}
+
+async fn body_text(response: Response) -> String {
+    String::from_utf8(
+        to_bytes(response.into_body(), 1 << 20)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap()
+}
+
+#[tokio::test]
+async fn relays_scandal_reads_with_the_session_token_only() {
+    let server = MockServer::start().await;
+    let (app, cookie, marker) = relay_app(&format!("{}/scandal", server.uri()), &server);
+    Mock::given(method("POST"))
+        .and(path("/scandal/scans/merge-agg"))
+        .and(matches_header("authorization", format!("Bearer {TOKEN}")))
+        .and(matches_header("scandal-request", "{\"aggregate\":{}}"))
+        .and(matches_header(
+            "content-type",
+            "application/vnd.apache.arrow.stream",
+        ))
+        .and(body_string_contains("arrow-bytes"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("set-cookie", "upstream=1")
+                .set_body_raw("merged", "application/vnd.apache.arrow.stream"),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/scandal/scans/plan"))
+        .respond_with(
+            ResponseTemplate::new(404).set_body_raw("{\"error\":\"notFound\"}", "application/json"),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    let post = |path: &str| {
+        HttpRequest::builder()
+            .method(Method::POST)
+            .uri(path)
+            .header(header::COOKIE, &cookie)
+            .header(header::ORIGIN, ORIGIN)
+            .header(MARKER, &marker)
+    };
+    let merged = app
+        .clone()
+        .oneshot(
+            post("/api/scandal/scans/merge-agg")
+                .header(header::CONTENT_TYPE, "application/vnd.apache.arrow.stream")
+                .header("scandal-request", "{\"aggregate\":{}}")
+                .header("x-forwarded-for", "203.0.113.1")
+                .body(Body::from("arrow-bytes"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(merged.status(), StatusCode::OK);
+    assert_eq!(
+        merged.headers()[header::CONTENT_TYPE],
+        "application/vnd.apache.arrow.stream"
+    );
+    assert!(!merged.headers().contains_key(header::SET_COOKIE));
+    assert_eq!(body_text(merged).await, "merged");
+    // ScanDAL's own status and error body pass through unchanged.
+    let refused = app
+        .clone()
+        .oneshot(
+            post("/api/scandal/scans/plan")
+                .body(Body::from("{}"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(refused.status(), StatusCode::NOT_FOUND);
+    assert_eq!(body_text(refused).await, "{\"error\":\"notFound\"}");
+
+    let calls = server.received_requests().await.unwrap();
+    assert_eq!(calls.len(), 2);
+    for call in &calls {
+        let mut names: Vec<_> = call.headers.keys().map(|name| name.as_str()).collect();
+        names.sort_unstable();
+        // Only the session's bearer and the request's own content headers reach ScanDAL; the
+        // browser's cookies and other headers never do.
+        assert!(
+            names.iter().all(|name| [
+                "accept",
+                "accept-encoding",
+                "authorization",
+                "content-length",
+                "content-type",
+                "host",
+                "scandal-request",
+            ]
+            .contains(name)),
+            "{names:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn relay_refuses_other_operations_and_unbound_requests_before_any_upstream_call() {
+    let server = MockServer::start().await;
+    let (app, cookie, marker) = relay_app(&format!("{}/scandal", server.uri()), &server);
+    let send = |method: Method, path: &str, page: bool, bearer: bool| {
+        let mut request = HttpRequest::builder()
+            .method(method)
+            .uri(path)
+            .header(header::COOKIE, &cookie)
+            .header(MARKER, &marker);
+        if page {
+            request = request.header(header::ORIGIN, ORIGIN);
+        }
+        if bearer {
+            request = request.header(header::AUTHORIZATION, "Bearer browser-token");
+        }
+        app.clone().oneshot(request.body(Body::from("{}")).unwrap())
+    };
+    for (method, path) in [
+        (Method::POST, "/api/scandal/writes/append"),
+        (Method::POST, "/api/scandal/blobs/read"),
+        (Method::POST, "/api/scandal/scans/take"),
+        (Method::GET, "/api/scandal/scans/plan"),
+        (Method::POST, "/api/scandal/scans/plan/../../writes/append"),
+        (
+            Method::POST,
+            "/api/catalog/projects/p/commits/c/namespace/resolve-batch",
+        ),
+        (Method::POST, "/api/catalog/projects/p/branches/by-name"),
+        (Method::GET, "/api/catalog/projects/p.q/branches/by-name"),
+    ] {
+        let response = send(method.clone(), path, true, false).await.unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{method} {path}");
+    }
+    // A cross-site write, a browser-supplied bearer and a request without the session's marker
+    // are refused as on every other cookie-authenticated route.
+    let foreign = send(Method::POST, "/api/scandal/scans/plan", false, false)
+        .await
+        .unwrap();
+    assert_eq!(foreign.status(), StatusCode::FORBIDDEN);
+    let bearer = send(Method::POST, "/api/scandal/scans/plan", true, true)
+        .await
+        .unwrap();
+    assert_eq!(bearer.status(), StatusCode::BAD_REQUEST);
+    let unmarked = app
+        .clone()
+        .oneshot(
+            HttpRequest::builder()
+                .method(Method::POST)
+                .uri("/api/scandal/scans/plan")
+                .header(header::COOKIE, &cookie)
+                .header(header::ORIGIN, ORIGIN)
+                .body(Body::from("{}"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(unmarked.status(), StatusCode::UNAUTHORIZED);
+    let signed_out = app
+        .clone()
+        .oneshot(
+            HttpRequest::builder()
+                .method(Method::POST)
+                .uri("/api/scandal/scans/plan")
+                .header(header::ORIGIN, ORIGIN)
+                .body(Body::from("{}"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(signed_out.status(), StatusCode::UNAUTHORIZED);
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn relays_the_catalog_reads_that_resolve_a_table() {
+    let server = MockServer::start().await;
+    let (app, cookie, marker) = relay_app(&format!("{}/scandal", server.uri()), &server);
+    Mock::given(method("GET"))
+        .and(path("/api/catalog/projects/proj_one/branches/by-name"))
+        .and(wiremock::matchers::query_param("name", "main"))
+        .and(matches_header("authorization", format!("Bearer {TOKEN}")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"branchId":"b"})))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(
+            "/api/catalog/projects/proj_one/commits/c1/namespace/resolve",
+        ))
+        .and(matches_header("authorization", format!("Bearer {TOKEN}")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"resource":null})))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let branch = app
+        .clone()
+        .oneshot(
+            HttpRequest::builder()
+                .uri("/api/catalog/projects/proj_one/branches/by-name?name=main")
+                .header(header::COOKIE, &cookie)
+                .header(MARKER, &marker)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(branch.status(), StatusCode::OK);
+    assert_eq!(body_text(branch).await, "{\"branchId\":\"b\"}");
+    let resolved = app
+        .clone()
+        .oneshot(
+            HttpRequest::builder()
+                .method(Method::POST)
+                .uri("/api/catalog/projects/proj_one/commits/c1/namespace/resolve")
+                .header(header::COOKIE, &cookie)
+                .header(header::ORIGIN, ORIGIN)
+                .header(MARKER, &marker)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from("{\"path\":[\"logs\"]}"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resolved.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn an_unreachable_scandal_answers_unavailable() {
+    let server = MockServer::start().await;
+    // Nothing listens on the discard port of loopback.
+    let (app, cookie, marker) = relay_app("http://127.0.0.1:9", &server);
+    let response = app
+        .oneshot(
+            HttpRequest::builder()
+                .method(Method::POST)
+                .uri("/api/scandal/scans/read")
+                .header(header::COOKIE, &cookie)
+                .header(header::ORIGIN, ORIGIN)
+                .header(MARKER, &marker)
+                .body(Body::from("{}"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
 }

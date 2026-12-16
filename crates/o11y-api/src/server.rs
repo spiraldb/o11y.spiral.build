@@ -30,10 +30,6 @@ pub fn router<S: O11yApi + ?Sized>(service: Arc<S>) -> Router {
             "/api/alert-rules/{rule_id}",
             put(handle_create_alert_rule::<S>),
         )
-        .route(
-            "/api/sinks/{sink_id}/query-credentials",
-            post(handle_create_query_credential::<S>),
-        )
         .route("/api/sinks/{sink_id}", put(handle_create_sink::<S>))
         .route(
             "/api/alert-rules/{rule_id}",
@@ -175,16 +171,6 @@ async fn handle_create_alert_rule<S: O11yApi + ?Sized>(
     let result = service
         .create_alert_rule(auth_header, rule_id, request)
         .await;
-    Ok(json_response(result))
-}
-
-async fn handle_create_query_credential<S: O11yApi + ?Sized>(
-    State(service): State<Arc<S>>,
-    Authorization(auth_header): Authorization,
-    ContractPath((sink_id,)): ContractPath<(SinkId,)>,
-    _: EmptyRequest,
-) -> Result<Response, RequestError> {
-    let result = service.create_query_credential(auth_header, sink_id).await;
     Ok(json_response(result))
 }
 

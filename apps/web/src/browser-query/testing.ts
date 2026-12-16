@@ -222,7 +222,7 @@ export function testQueries(table: Table, sink: Wire.Sink, commitId = "commit"):
     async binding(_sinkId: string, signal: SignalName) {
       return sinkBinding(sink, signal);
     },
-    async resolve(_sinkId: string, binding: TableBinding) {
+    async resolve(binding: TableBinding) {
       if (table.identity.resourceId !== binding.tableId)
         throw Object.assign(new Error("missing"), { errorName: "O11Y:NotFound", status: 404 });
       return { table, commitId };

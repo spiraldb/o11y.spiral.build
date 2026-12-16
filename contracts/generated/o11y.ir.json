@@ -2633,35 +2633,6 @@
       "type": "object",
       "x-spiral-kind": "object"
     },
-    "o11y.QueryCredential": {
-      "additionalProperties": false,
-      "description": "A short-lived delegated access token that reads one sink's Tables through ScanDAL from the browser. Spiral issues it by RFC 8693 exchange of the session's access token: it is for the stack API and ScanDAL only, carries only catalog:read and tables:read, is restricted to the sink's Project and expires within ten minutes. The session's rotating grant and the app's installation credentials are never returned. Request another before expiresInSeconds elapse.",
-      "properties": {
-        "accessToken": {
-          "type": "string"
-        },
-        "apiUrl": {
-          "type": "string"
-        },
-        "expiresInSeconds": {
-          "format": "uint32",
-          "maximum": 4294967295,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "scandalUrl": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "accessToken",
-        "apiUrl",
-        "expiresInSeconds",
-        "scandalUrl"
-      ],
-      "type": "object",
-      "x-spiral-kind": "object"
-    },
     "o11y.QueryMetricInstantRequest": {
       "additionalProperties": false,
       "description": "Evaluate an official PromQL instant vector at an explicit Unix millisecond timestamp over one raw OTLP metric universe. Every selector must select an official alias of that metric. Optional serviceName is an exact native input scope, separate from PromQL labels. Non-vector results and incomplete input fail explicitly.",
@@ -4449,29 +4420,6 @@
           "request": "CreateAlertRuleRequest",
           "requestBody": "json",
           "response": "AlertRule",
-          "responseBody": "json"
-        },
-        {
-          "auth": "bearer",
-          "description": "Issue a short-lived read-only credential for the sink's Project after checking current delegated access to the sink and its Tables. Each call exchanges the current access token; nothing is stored.",
-          "error": "O11YError",
-          "errors": [
-            "O11Y:Unauthenticated",
-            "O11Y:NotFound",
-            "O11Y:Unavailable"
-          ],
-          "method": "POST",
-          "name": "create_query_credential",
-          "path": "/api/sinks/{sink_id}/query-credentials",
-          "pathParameters": [
-            {
-              "name": "sink_id",
-              "type": "SinkId"
-            }
-          ],
-          "request": null,
-          "requestBody": "json",
-          "response": "QueryCredential",
           "responseBody": "json"
         },
         {

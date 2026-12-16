@@ -252,13 +252,6 @@ impl O11yApi for Application {
     ) -> Result<GetLogOtlpResponse, CallError<O11yError>> {
         Err(O11yError::Unavailable {}.into())
     }
-    async fn create_query_credential(
-        &self,
-        _: AuthHeader,
-        _: SinkId,
-    ) -> Result<o11y_api::objects::QueryCredential, CallError<O11yError>> {
-        Err(O11yError::Unavailable {}.into())
-    }
     async fn search_logs(
         &self,
         _: AuthHeader,

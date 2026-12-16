@@ -71,10 +71,25 @@ fixtures, browser login, external notification or GCP deployment is performed.
 
 The web UI runs log search, log summary, log OTLP detail, trace lookup and search, metric point
 search, metric name discovery and metric series search in the browser, against the sink's Tables
-through `@spiraldb/sdk` and the hosted ScanDAL. `POST /api/sinks/{id}/query-credentials` exchanges
-the session's delegated credential (RFC 8693) for one limited to `catalog:read tables:read` on the
-sink's Project, with audiences ScanDAL and the stack API, for at most ten minutes. Sink creation
-provisions every signal's Table in the Logs binding's Project, so one credential covers the sink.
-The rotating grant and installation credentials stay on the service. The service's routes for
-these reads remain and give the same answers; PromQL, metric definitions, time-bucketed values
-and alerts run only on the service.
+through `@spiraldb/sdk` and the hosted ScanDAL. The browser holds no Spiral token. The session's
+access token is issued for two RFC 8707 resources, the stack API and ScanDAL's capability audience
+(`https://scandal.spiraldb.dev`), and the backend relays the SDK's requests with it:
+
+- `GET /api/catalog/projects/{project}/branches/by-name` and
+  `POST /api/catalog/projects/{project}/commits/{commit}/namespace/resolve`, the Catalog reads
+  that resolve a sink's Table, to the stack API;
+- `POST /api/scandal/{operation}` for `tables/describe`, `scans/plan`, `scans/read` and
+  `scans/merge-agg`, to `O11Y_SCANDAL_URL`.
+
+Any other path under those prefixes, including every ScanDAL write and blob read, answers 404
+without reaching Spiral. The relay authenticates like every cookie-authenticated route: the
+session cookie, the page's session marker, the browser origin on `POST`, and a 401 that sends the
+browser to renew its session. It forwards the method, path, query, body and the `content-type`,
+`accept` and `scandal-request` headers, never the browser's cookies or Authorization header, and
+streams the response back with its status, content type and body. ScanDAL binds each Table's
+storage with the user's token, so the browser receives no storage credential, and it conceals a
+Table the user cannot read as missing. An unreachable upstream answers 503. Request bodies are
+bounded at 16 MiB; a relayed request may wait 4 s to connect, 30 s between response bytes and
+60 s in all. The rotating grant and installation credentials stay on the service. The service's
+routes for these reads remain and give the same answers; PromQL, metric definitions,
+time-bucketed values and alerts run only on the service.

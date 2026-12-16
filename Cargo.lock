@@ -2179,6 +2179,7 @@ dependencies = [
  "ring",
  "serde",
  "serde_json",
+ "serde_urlencoded",
  "spiral-contract",
  "spiral-contract-axum",
  "spiral-sdk",
