@@ -66,3 +66,31 @@ setup-only states, original bearer forwarding, exact Table-to-Project derivation
 concealed metadata denials and opaque failure mapping. These are adapter tests,
 not a real browser sign-in or deployed delegated-user qualification. No new cloud
 fixtures, browser login, external notification or GCP deployment is performed.
+
+## Browser reads
+
+The web UI runs log search, log summary, log OTLP detail, trace lookup and search, metric point
+search, metric name discovery and metric series search in the browser, against the sink's Tables
+through `@spiraldb/sdk` and the hosted ScanDAL. The browser holds no Spiral token. The session's
+access token is issued for two RFC 8707 resources, the stack API and ScanDAL's capability audience
+(`https://scandal.spiraldb.dev`), and the backend relays the SDK's requests with it:
+
+- `GET /api/catalog/projects/{project}/branches/by-name` and
+  `POST /api/catalog/projects/{project}/commits/{commit}/namespace/resolve`, the Catalog reads
+  that resolve a sink's Table, to the stack API;
+- `POST /api/scandal/{operation}` for `tables/describe`, `scans/plan`, `scans/read` and
+  `scans/merge-agg`, to `O11Y_SCANDAL_URL`.
+
+Any other path under those prefixes, including every ScanDAL write and blob read, answers 404
+without reaching Spiral. The relay authenticates like every cookie-authenticated route: the
+session cookie, the page's session marker, the browser origin on `POST`, and a 401 that sends the
+browser to renew its session. It forwards the method, path, query, body and the `content-type`,
+`accept` and `scandal-request` headers, never the browser's cookies or Authorization header, and
+streams the response back with its status, body, content type and `retry-after`. ScanDAL binds
+each Table's storage with the user's token, so the browser receives no storage credential, and it
+conceals a Table the user cannot read as missing. The relay reaches whatever the session's token
+may read; it does not narrow reads to one sink. An unreachable upstream answers 503. Request bodies
+are bounded at 16 MiB, a chosen bound sized for aggregate merges; a relayed request may wait 4 s to
+connect, 30 s for its response to begin, 30 s between response bytes and 60 s in all. The rotating grant and installation credentials stay on the service. The service's
+routes for these reads remain and give the same answers; PromQL, metric definitions,
+time-bucketed values and alerts run only on the service.

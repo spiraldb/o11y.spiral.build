@@ -856,7 +856,17 @@ fn bounded_api(router: Router) -> Router {
             }
             match timeout(DEADLINE, async move {
                 let (parts, body) = request.into_parts();
-                let Ok(bytes) = to_bytes(body, API_BODY_LIMIT).await else {
+                // An aggregate's per-split results, merged by ScanDAL, outgrow API requests.
+                let limit = if parts
+                    .uri
+                    .path()
+                    .starts_with(browser_session::SCANDAL_PREFIX)
+                {
+                    browser_session::RELAY_BODY_LIMIT
+                } else {
+                    API_BODY_LIMIT
+                };
+                let Ok(bytes) = to_bytes(body, limit).await else {
                     return api_error(O11yError::InvalidArgument {});
                 };
                 next.run(Request::from_parts(parts, Body::from(bytes)))

@@ -100,14 +100,14 @@ export function TracesExplorer({
     ["traces", "search", sink.id, search],
     async (signal) => {
       const request = search!.request;
-      return { request, response: await runtime.api.searchTraces(sink.id, request, { signal }) };
+      return { request, response: await runtime.queries.searchTraces(sink.id, request, { signal }) };
     },
     search !== undefined && sink.traces !== undefined,
     { ...explicitQueryPolicy, keepPreviousData: true },
   );
   const looked = useScopedQuery(
     ["traces", "lookup", sink.id, lookup],
-    (signal) => runtime.api.lookupTrace(sink.id, lookup!.request, { signal }),
+    (signal) => runtime.queries.lookupTrace(sink.id, lookup!.request, { signal }),
     lookup !== undefined && sink.traces !== undefined,
     explicitQueryPolicy,
   );

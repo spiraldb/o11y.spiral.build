@@ -7,7 +7,8 @@ use serde::{Deserialize, Serialize};
 use spiral::auth::{
     OAuth2ClientAuthentication, OAuth2Grant, OAuth2TokenRequest, OAuth2TokenResponse,
 };
-use url::Url;
+use spiral::scandal::wire::CAPABILITY_AUDIENCE;
+use url::{Url, form_urlencoded};
 use uuid::Uuid;
 
 use super::Sessions;
@@ -58,6 +59,15 @@ fn random() -> Option<String> {
 }
 
 impl Sessions {
+    /// The RFC 8707 resources the session's access token is for: the stack API, for the
+    /// platform routes, and ScanDAL, for the browser's Table reads that the backend relays.
+    fn resources(&self) -> [(&'static str, &str); 2] {
+        [
+            ("resource", &self.resource),
+            ("resource", CAPABILITY_AUDIENCE),
+        ]
+    }
+
     pub(super) fn authorization(
         &self,
         return_to: String,
@@ -81,12 +91,12 @@ impl Sessions {
             ("response_type", "code"),
             ("client_id", &self.client_id),
             ("redirect_uri", &self.callback),
-            ("resource", &self.resource),
             ("scope", SCOPES),
             ("state", &pending.state),
             ("code_challenge", &challenge),
             ("code_challenge_method", "S256"),
         ]);
+        url.query_pairs_mut().extend_pairs(self.resources());
         if let Some(prompt) = prompt {
             url.query_pairs_mut().append_pair("prompt", prompt.as_str());
         }
@@ -98,12 +108,6 @@ impl Sessions {
     ) -> Result<OAuth2TokenResponse, axum::http::StatusCode> {
         use axum::http::StatusCode;
         let endpoint = format!("{}/oauth/token", self.issuer.trim_end_matches('/'));
-        #[derive(Serialize)]
-        struct Exchange<'a> {
-            #[serde(flatten)]
-            request: OAuth2TokenRequest,
-            resource: &'a str,
-        }
         let request = OAuth2TokenRequest {
             client: OAuth2ClientAuthentication {
                 client_id: Some(self.client_id.clone()),
@@ -111,14 +115,20 @@ impl Sessions {
             },
             grant,
         };
-        let form = Exchange {
-            request,
-            resource: &self.resource,
-        };
+        // RFC 8707 repeats `resource` once per audience, which a serialized struct cannot.
+        let encoded =
+            serde_urlencoded::to_string(&request).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let form = form_urlencoded::Serializer::for_suffix(encoded, 0)
+            .extend_pairs(self.resources())
+            .finish();
         let response = self
             .http
             .post(endpoint)
-            .form(&form)
+            .header(
+                axum::http::header::CONTENT_TYPE,
+                "application/x-www-form-urlencoded",
+            )
+            .body(form)
             .send()
             .await
             .map_err(|err| {

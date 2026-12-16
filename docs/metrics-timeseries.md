@@ -26,6 +26,9 @@ with AND.
 
 ## Series search
 
+The web UI runs this search in the browser with the user's authority
+([browser reads](delegated-auth.md#browser-reads)).
+
 `POST /api/sinks/{id}/metrics/series/search` groups the window's points by series key in one
 aggregate scan, keeping up to 100,000 groups (the SDK's `MAX_GROUPS`). More series fail with
 `QueryBudgetExceeded`; the result is never partial. It returns `totalSeries` before tag filters,

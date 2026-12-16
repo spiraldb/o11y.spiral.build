@@ -1,6 +1,7 @@
 //! OAuth authorization code flow with PKCE for same-origin browser requests.
 mod cookies;
 mod oauth;
+mod relay;
 
 use super::{RuntimeConfig, RuntimeError, api_error};
 use axum::{
@@ -10,7 +11,7 @@ use axum::{
     http::{HeaderMap, HeaderValue, Method, StatusCode, header},
     middleware::{self, Next},
     response::{Html, IntoResponse, Redirect, Response},
-    routing::{get, post},
+    routing::{any, get, post},
 };
 pub(super) use cookies::cookie_key;
 use cookies::{Cookies, LOGIN, SESSION, WEEK, clear, now};
@@ -18,9 +19,12 @@ use o11y_api::objects::BrowserSession;
 use o11y_api::objects::O11yError;
 use o11y_auth::DelegatedAuthenticator;
 use oauth::{Pending, Prompt};
+use relay::CATALOG_PREFIX;
+pub(super) use relay::{RELAY_BODY_LIMIT, SCANDAL_PREFIX};
 use serde::{Deserialize, Serialize};
 use spiral::AuthHeader;
 use spiral::auth::{OAuth2Grant, OAuth2TokenResponse};
+use spiral::scandal::wire::CAPABILITY_AUDIENCE;
 use std::{sync::Arc, time::Duration};
 use url::Url;
 use uuid::Uuid;
@@ -33,10 +37,13 @@ pub(super) struct Sessions {
     callback: String,
     issuer: String,
     api: String,
+    /// The ScanDAL the browser's Table reads are relayed to.
+    scandal: String,
     resource: String,
     client_id: String,
     cookies: Cookies,
     http: reqwest::Client,
+    relay: reqwest::Client,
     delegated: DelegatedAuthenticator,
 }
 
@@ -80,9 +87,11 @@ impl Sessions {
         let api = config.api.as_str().trim_end_matches('/').to_owned();
         let resource = config.oauth_resource.clone();
         let client_id = config.application_id.to_string();
+        // A session is bound to the audiences its tokens were issued for, so a session from
+        // before ScanDAL was one of them signs in again rather than failing every read.
         let cookies = Cookies {
             key,
-            binding: format!("v1 {origin} {client_id} {issuer} {resource}"),
+            binding: format!("v2 {origin} {client_id} {issuer} {resource} {CAPABILITY_AUDIENCE}"),
         };
         let http = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
@@ -93,6 +102,8 @@ impl Sessions {
         Ok(Self {
             callback: format!("{origin}/oauth/callback"),
             http,
+            relay: relay::client().map_err(|_| RuntimeError::Configuration)?,
+            scandal: config.scandal.as_str().trim_end_matches('/').to_owned(),
             cookies,
             client_id,
             origin,
@@ -119,6 +130,8 @@ impl Sessions {
                 post(projects),
             )
             .route("/oauth/cookie/userinfo", get(userinfo))
+            .route("/api/scandal/{*operation}", any(relay::scandal))
+            .route("/api/catalog/{*path}", any(relay::catalog))
             .with_state(state.clone());
         api.merge(platform)
             .layer(middleware::from_fn_with_state(state.clone(), credential))
@@ -436,6 +449,8 @@ async fn credential(State(app): State<Arc<Sessions>>, mut req: Request, next: Ne
     let path = req.uri().path();
     let platform = path.starts_with("/api/apps/")
         || path.starts_with("/api/organizations/")
+        || path.starts_with(SCANDAL_PREFIX)
+        || path.starts_with(CATALOG_PREFIX)
         || path == "/oauth/cookie/userinfo";
     let identity = path == SESSION_PATH;
     let restoring = identity && req.method() == Method::POST;

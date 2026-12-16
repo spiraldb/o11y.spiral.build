@@ -83,7 +83,7 @@ export function LogRecordPanel({
   };
   const detail = useScopedQuery(
     ["log-otlp", sinkId, invocation, locator],
-    (signal) => runtime.api.getLogOtlp(sinkId, locator, { signal }),
+    (signal) => runtime.queries.getLogOtlp(sinkId, locator, { signal }),
     true,
     explicitQueryPolicy,
   );
