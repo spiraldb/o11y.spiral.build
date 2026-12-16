@@ -73,7 +73,7 @@ See the [Collector credential guide](../../docs/collector-credentials.md).
 
 The backend image also packages `/usr/local/bin/o11y-prometheus` from
 [the focused official evaluator adapter](../../adapters/prometheus/README.md).
-Its separate official Go 1.27.4 builder image is pinned by index digest; the module/checksums
+Its separate official Go 1.27.5 builder image is pinned by index digest; the module/checksums
 are locked and the Linux executable is built with `CGO_ENABLED=0`, `GOTOOLCHAIN=local`,
 `-mod=readonly` and `-trimpath`. Only adapter `.go`, `go.mod` and `go.sum` source inputs are
 admitted through `.dockerignore`; no host executable, cache or credential directory is copied.
