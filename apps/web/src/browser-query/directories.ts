@@ -17,6 +17,7 @@ export const PROJECT_SINK_REVISION = "0";
 /** Sinks addressed by their ID in o11y's database. */
 export function appSinks(api: O11yClient): SinkDirectory {
   return {
+    rowSinkId: (sinkId) => sinkId,
     credential: (sinkId) => api.createQueryCredential(sinkId),
     binding: async (sinkId, signal, abort) =>
       sinkBinding(await api.getSink(sinkId, { signal: abort }), signal),
@@ -58,13 +59,14 @@ export function projectSinkTable(signal: SignalName, tag: string): string {
   return `o11y_${signal}_${tag}`;
 }
 
-/** Project sinks, addressed by their `projectSinkKey`. */
+/** Project sinks, addressed by their `projectSinkKey`. Their rows carry the Project ID. */
 export function projectSinks(api: O11yClient): SinkDirectory {
   const read = (key: string, abort?: AbortSignal) => {
     const { projectId, tag } = projectSinkAddress(key);
     return api.getProjectSink(projectId, tag, { signal: abort });
   };
   return {
+    rowSinkId: (key) => projectSinkAddress(key).projectId,
     credential: (key) => {
       const { projectId, tag } = projectSinkAddress(key);
       return api.createProjectSinkQueryCredential(projectId, tag);

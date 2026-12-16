@@ -129,7 +129,12 @@ interface Fixture {
 function fixture(
   logs: Log[] | Table,
   resourceColumns: string[] = [],
-  options: { tableId?: string; rowIds?: bigint[]; batchRows?: number } = {},
+  options: {
+    tableId?: string;
+    rowIds?: bigint[];
+    batchRows?: number;
+    rowSinkId?: (sinkId: string) => string;
+  } = {},
 ): Fixture {
   const scans: ScanLog = [];
   const table =
@@ -147,6 +152,7 @@ function fixture(
       : logs;
   const binding = { projectId: "project", branch: "main", path: "o11y/logs" };
   const queries = {
+    rowSinkId: options.rowSinkId ?? ((sinkId: string) => sinkId),
     async logSink() {
       return {
         binding: { ...binding, tableId: TABLE },
@@ -222,6 +228,17 @@ describe("searchLogs", () => {
       type: "topK",
       topK: { keys: [{ column: "timestamp", descending: true, nullsFirst: false }], k: 3 },
     });
+  });
+
+  it("filters on the sink_id the directory says the sink's rows carry", async () => {
+    // A Project sink is named by its Project and tag; its rows carry only the Project ID.
+    const { queries } = fixture(
+      [{ sink: "observability-12", body: "ours" }, { sink: "observability-12/k3x9" }],
+      [],
+      { rowSinkId: (key) => key.slice(0, key.lastIndexOf("/")) },
+    );
+    const response = await searchLogs(queries, "observability-12/k3x9", window);
+    expect(response.rows.map((row) => row.bodyText)).toEqual(["ours"]);
   });
 
   it("finds sparse matches behind many newer rows and reports truncation honestly", async () => {

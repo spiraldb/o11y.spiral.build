@@ -20,6 +20,8 @@ describe("Project sinks", () => {
     };
     const directory = projectSinks(api as unknown as O11yClient);
     const key = projectSinkKey(sink);
+    // The rows carry the Project ID, which scans filter on.
+    expect(directory.rowSinkId(key)).toBe(sink.projectId);
     expect(await directory.binding(key, "metrics")).toEqual({
       projectId: sink.projectId,
       branch: "main",

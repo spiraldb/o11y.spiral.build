@@ -58,9 +58,11 @@ export interface LogSink {
 
 /**
  * Where a kind of sink keeps its configuration: the read credential for its Project, and the
- * Tables its signals bind. `sinkId` is the value the sink's rows carry as `sink_id`.
+ * Tables its signals bind. `sinkId` is the key the browser names the sink by.
  */
 export interface SinkDirectory {
+  /** The value the sink's rows carry as `sink_id`, which every scan filters on. */
+  rowSinkId(sinkId: string): string;
   credential(sinkId: string): Promise<Wire.QueryCredential>;
   /** The configured Table of one signal; a sink without it answers as missing. */
   binding(sinkId: string, signal: SignalName, abort?: AbortSignal): Promise<TableBinding>;
@@ -141,6 +143,11 @@ export class BrowserQueries {
   /** The configured Table of one signal of `sinkId`. */
   binding(sinkId: string, signal: SignalName, abort?: AbortSignal): Promise<TableBinding> {
     return this.directory.binding(sinkId, signal, abort);
+  }
+
+  /** The value the sink's rows carry as `sink_id`. */
+  rowSinkId(sinkId: string): string {
+    return this.directory.rowSinkId(sinkId);
   }
 
   /** The sink's logs Table and its resource columns. */

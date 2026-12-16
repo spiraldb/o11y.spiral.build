@@ -55,8 +55,12 @@ use super::{
     publication_error, sdk_error, state_error, unavailable,
 };
 
-/// The producer Workload's name in its Project. Approving setup again reuses the Workload.
-pub(super) const PRODUCER_NAME: &str = "o11y-collector";
+/// The producer Workload's name in its Project: one per sink, since approving a Workload's name
+/// again reuses that Workload and replaces its trust policy. Setting up a sink again reuses its
+/// own Workload.
+fn producer_name(tag: &SinkTag) -> String {
+    format!("o11y-collector-{tag}")
+}
 /// The step that creates the producer Workload. Each Table's step is named after its signal, and
 /// its ingest step after that.
 const PRODUCER_STEP: &str = "collector";
@@ -729,7 +733,7 @@ fn setup_steps(
     steps.push(ProposedActionStep {
         id: PRODUCER_STEP.to_owned(),
         operation: ProposedStepOperation::CreateWorkload(ProposeCreateWorkloadStep {
-            name: PRODUCER_NAME.to_owned(),
+            name: producer_name(destination.tag()),
             project,
             suggested_trust,
             note,
@@ -1112,7 +1116,8 @@ mod tests {
         let ProposedStepOperation::CreateWorkload(workload) = &request.steps[7].operation else {
             panic!("a createWorkload step");
         };
-        assert_eq!(workload.name, PRODUCER_NAME);
+        // Each sink has its own Workload, so another sink's setup never changes its trust.
+        assert_eq!(workload.name, "o11y-collector-k3x9");
         assert_eq!(workload.project, from_project);
         assert_eq!(workload.note.as_deref(), Some("Runs on GKE"));
         assert_eq!(

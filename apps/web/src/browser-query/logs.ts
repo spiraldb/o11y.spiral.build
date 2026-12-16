@@ -346,7 +346,8 @@ export async function searchLogs(
     const { table, commitId } = await queries.resolve(sinkId, sink.binding, signal);
     const names = sink.resourceColumns.map((column) => column.columnName);
     checkMembership(search.resourceFilters, names);
-    const result = await readRows(table, search, sinkId, names, maxResponseBytes, signal, deadline);
+    const rowSinkId = queries.rowSinkId(sinkId);
+    const result = await readRows(table, search, rowSinkId, names, maxResponseBytes, signal, deadline);
     const response: Wire.SearchLogsResponse = {
       sinkRevision: sink.revision,
       resourceColumns: sink.resourceColumns,
@@ -511,12 +512,13 @@ export async function summarizeLogs(
     const { table } = await queries.resolve(sinkId, sink.binding, signal);
     const names = sink.resourceColumns.map((column) => column.columnName);
     checkMembership(summary.resourceFilters, names);
+    const rowSinkId = queries.rowSinkId(sinkId);
     let counted;
     try {
       counted = await Promise.all([
-        volume(table, summary, sinkId, signal),
-        facet(table, summary, sinkId, "service_name", false, signal),
-        Promise.all(names.map((name) => facet(table, summary, sinkId, name, true, signal))),
+        volume(table, summary, rowSinkId, signal),
+        facet(table, summary, rowSinkId, "service_name", false, signal),
+        Promise.all(names.map((name) => facet(table, summary, rowSinkId, name, true, signal))),
       ]);
     } catch (error) {
       if (!(await lacksLogTimestamp(table, signal))) throw error;
@@ -575,7 +577,7 @@ export async function getLogOtlp(
     if (rowId === U64_MAX) throw notFound();
     const opened = await table.scan({
       columns: DETAIL_COLUMNS,
-      filter: sinkFilter(sinkId),
+      filter: sinkFilter(queries.rowSinkId(sinkId)),
       rowIdColumn: ROW_ID_COLUMN,
       rowIds: [{ start: rowId, end: rowId + 1n }],
       // A second hit signals an invariant violation.

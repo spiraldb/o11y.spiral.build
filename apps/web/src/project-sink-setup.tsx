@@ -225,6 +225,7 @@ export function ProjectSinkManage({
         runtime={runtime}
         storageKey={draftKey(user.userId, user.organizationId, active.id)}
         sink={{ projectId: sink.projectId, tag: sink.tag }}
+        sinkName={sink.name}
         installationAccess={installationAccess}
       />
     </section>
@@ -387,11 +388,12 @@ function stepName({ step, signal }: Objects.O11yFailedSetupStep): string {
 
 function failureReason({ failure }: Objects.O11yFailedSetupStep): string {
   switch (failure) {
-    // Names are proposed with a fresh tag on each new request, so trying again avoids the clash.
+    // A new sink's Table names come from its request, so a new request avoids the clash. An
+    // existing sink keeps its names.
     case "table_schema_conflict":
-      return "the Project already has a Table of that name whose columns differ from the ones o11y writes. Try again: a new request proposes new Table names.";
+      return "the Project already has a Table of that name whose columns differ from the ones o11y writes. For a new sink, try again: each request proposes new Table names. Otherwise rename or remove that Table in Spiral.";
     case "table_name_taken":
-      return "something other than a Table already has that name in the Project. Try again: a new request proposes new Table names.";
+      return "something other than a Table already has that name in the Project. For a new sink, try again: each request proposes new Table names. Otherwise rename or remove it in Spiral.";
     case "table_initialization_expired":
       return "no Worker initialized the Table in time. The Project needs a Worker to initialize Tables; check that it has a Worker provider.";
     case "table_initialization_failed":
@@ -412,6 +414,7 @@ function ConnectCollector({
   runtime,
   storageKey,
   sink,
+  sinkName,
   resumed,
   installationAccess,
   onReady,
@@ -422,6 +425,8 @@ function ConnectCollector({
   storageKey: string;
   /** The existing sink to set up again. */
   sink?: SinkAddress;
+  /** Its name, when known. */
+  sinkName?: string;
   resumed?: Draft;
   installationAccess: ReactNode;
   /** Called once the request is approved. */
@@ -487,7 +492,13 @@ function ConnectCollector({
       <p className="hint">
         {sink ? (
           <>
-            Sending to <strong><bdi>{sink.projectId}</bdi></strong>.
+            Sending to{" "}
+            {sinkName ? (
+              <>
+                <strong><bdi>{sinkName}</bdi></strong> in{" "}
+              </>
+            ) : null}
+            <code>{sink.projectId}</code>.
           </>
         ) : (
           "In Spiral you create a Project or pick one you have, and approve the sink’s Tables and the Collector’s identity in one step. A Project can hold several sinks."
