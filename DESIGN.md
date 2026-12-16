@@ -2,8 +2,7 @@
 
 This is the accepted target architecture for the clean-sheet application. It describes
 boundaries and invariants, not shipped capability. Implemented behavior is recorded in
-README.md and source. Delivery of the move to the hosted o11y collector and
-backend-for-frontend is [Epic #156](https://github.com/spiraldb/o11y.spiral.build/issues/156).
+README.md and source. Delivery of keyless sink setup and browser reads is [Epic #156](https://github.com/spiraldb/o11y.spiral.build/issues/156).
 
 ## Platform and application
 
@@ -11,21 +10,16 @@ Spiral owns identity, authorization, durable data resources, execution, lifecycl
 and authoritative accounting. The application owns telemetry semantics, routing and processing
 policy, observability queries, rules and the operating experience.
 
-The application has three parts, each on public packages:
+The application has two parts:
 
-- **The o11y collector**, an OpenTelemetry Collector build in Go on the public Go SDK. Its
-  Spiral exporter maps OTLP to the sink Tables' rows and writes them through hosted ScanDAL; it
-  never touches object storage or holds storage credentials.
-  o11y hosts one as the sink endpoint that customers' stock Collectors send to; it holds no
-  state or credentials of its own. Customers may also run the build themselves.
+- **The backend**, in Rust on the public Rust SDK. It accepts OTLP from customers' stock
+  Collectors, signs users in, holds the installation credential and makes the calls that need
+  it, and evaluates PromQL and alerts.
 - **The web app**, in TypeScript/React on `@spiraldb/sdk`, `@spiraldb/react` and
   `@spiraldb/appkit`. It reads telemetry from the browser with the signed-in user's authority.
-- **A backend-for-frontend**, in TypeScript, that holds the session and the installation
-  credential. It signs users in and makes the calls that need installation authority.
 
-The hosted collector is the only part in the data path. It keeps no queue: a stock
-Collector's queue and retries are the buffer. Rules, alerts and PromQL evaluation, which need an
-always-running evaluator, return as a worker when the metrics Feature needs them.
+The backend's intake keeps no queue for these sinks: a stock Collector's queue and retries are
+the buffer.
 
 The goal is a useful production-grade application that demonstrates Spiral, with conventional
 observability delivery semantics. The user explicitly prioritized this over stronger guarantees
@@ -45,7 +39,7 @@ usable by independently authorized SDK clients, other apps and forks.
 Spiral holds a sink's state. One approved Action creates its Tables, Automations and producer
 Workload, and the Catalog names them, so the app keeps no configuration store of its own.
 Resource-column mappings live in the log Table's schema: a native column named
-`resource.<attribute key>` holds that resource attribute, so the collector reads mappings from
+`resource.<attribute key>` holds that resource attribute, so the intake reads mappings from
 the column names it writes against. Names are the one part of a field Spiral stores verbatim.
 
 The Action carries the Workload's Project and, optionally, a suggested identity and a note
@@ -56,13 +50,13 @@ No key or secret is created.
 
 ## Authority
 
-The backend-for-frontend uses authorization code with PKCE and the public Spiral client
+The backend uses authorization code with PKCE and the public Spiral client
 registration. It verifies the expected Application, current user and installation. Sealed
 HttpOnly cookies hold the access credential and rotating grant for up to seven days from
 sign-in. Browser tabs coordinate renewal and logout. [Web session configuration](apps/web/README.md#seven-day-httponly-cookie-sessions)
 
 Interactive reads use delegated user authority intersected with the active installation. The
-browser obtains short-lived delegated credentials from the backend-for-frontend; it never
+browser obtains short-lived delegated credentials from the backend; it never
 holds the rotating grant or any installation credential.
 
 A sink's producer Workload may only ingest into Tables of the sink's Project: append segments
@@ -72,18 +66,18 @@ credential forms, chosen by the endpoint path rather than by inspecting the toke
 
 - **Platform token (default).** The stock Collector attaches its platform's OIDC token
   (`googleclientauth` with `token_type: id_token`, or `bearertokenauth` reading a projected
-  token file). The hosted collector exchanges it at Spiral's token endpoint with the JWT-bearer
+  token file). The intake exchanges it at Spiral's token endpoint with the JWT-bearer
   grant for the sink's Workload, caches the result until near expiry, and writes with it. It
   never decodes the platform token; Spiral verifies it.
 - **Spiral token (alternative).** The Collector obtains a Spiral token itself with
-  `oauth2client` and a registered private key, and the hosted collector writes with it
+  `oauth2client` and a registered private key, and the intake writes with it
   unchanged. This suits Collectors with no platform identity.
 
-The hosted collector therefore receives credentials Spiral would honour directly. That is why
+The intake therefore receives credentials Spiral would honour directly. That is why
 each producer Workload is dedicated to one sink and may only ingest: whoever operates the
 endpoint, including a fork's operator, can at most add telemetry to that sink's Project.
 
-Installation credentials stay in the backend-for-frontend, which uses them only to propose and
+Installation credentials stay in the backend, which uses them only to propose and
 read Actions, after checking the signed-in user's access.
 
 These authorities are not interchangeable. A producer Workload grants no query access.
@@ -96,11 +90,11 @@ Tables are customer resources: uninstalling does not revoke or delete them.
 
 ## Ingestion and publication
 
-The standard customer path is OTel SDKs -> a stock Collector -> the hosted o11y collector ->
-Spiral. The Spiral exporter projects each request into the sink's signal Tables' rows and
-persists them with `Table::ingest` before the hosted collector responds. Its pipeline is
-synchronous, with no sending queue or cross-request batching, and takes the destination and
-credential from each request, so one tenant's data and credential never mix with another's.
+The standard customer path is OTel SDKs -> a stock Collector -> the o11y intake -> Spiral.
+The intake projects each request into the sink's signal Tables' rows and persists them with
+`Table::ingest`, as the sink's Workload, before it responds. It takes the destination and
+credential from each request, so one tenant's data and credential never mix with another's,
+and it submits no Tasks: the producer Workload may only ingest.
 A platform Automation folds accepted segments into `main`. The customer Collector's persistent
 export queue and retry machinery are the buffer; a customer who needs durability across hosts
 configures its file storage.
@@ -190,8 +184,8 @@ compatibility is optional and bounded. Parser reuse alone is not execution compa
 
 The native experience covers installation/setup, sinks, health/usage, logs, charts and trace
 waterfalls with cross-signal links. Recording rules, alerts, silences and durable notifications
-are operational product capabilities that need the evaluator worker. These workers do not use
-first-party Tasks as a generic scheduler.
+are operational product capabilities that the backend evaluates. It does not use first-party
+Tasks as a generic scheduler.
 
 Grafana uses a native data source and may become a separate general Spiral Application.
 Its authority is delegated-user access or an explicitly configured shared read-only Workload
@@ -212,9 +206,8 @@ before billing.
 
 A fork registers its own app, origins and identities and runs on public Spiral interfaces.
 No original operator IDs or private service privileges are required. Customers run the stock
-contrib Collector; the o11y collector build is open for anyone to host or run.
-Every part builds from public packages: the Go SDK, the npm packages and, for the evaluator
-worker, crates.io. No part needs a Spiral source checkout.
+contrib Collector. Every part builds from public packages, the Rust SDK and contract runtime
+from crates.io and the npm packages; no part needs a Spiral source checkout.
 
 Validate real local services, independent SDK reads, correlated three-signal traffic,
 authorization negatives, crash/replay/ambiguous publication, schema/enrichment changes,
