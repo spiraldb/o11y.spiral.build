@@ -101,7 +101,7 @@ jobs:
           key: ${{ fromJSON(needs.plan.outputs.keys)['lint'] }}
 
   rust-lint:
-    # Clippy, the generated contract bindings and cargo deny. On its own machine so it never
+    # Clippy and cargo deny. On its own machine so it never
     # competes with the test build for CPU; sccache on RunsOn's S3 cache serves every unit an
     # earlier run compiled, on any branch.
     needs: plan
@@ -112,16 +112,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: ./.github/actions/spiral-source
-        with:
-          token: ${{ secrets.SPIRAL_SOURCE_READ_TOKEN }}
       - uses: ./.github/actions/setup-rust
         with:
           key: rust-lint
       - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
         with:
-          # Node for the contracts' TypeScript generator.
-          install_args: just uv node cargo-deny
+          install_args: just cargo-deny
       - name: Lint
         run: just ci-rust-lint
       - name: Report compiler cache use
@@ -142,9 +138,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: ./.github/actions/spiral-source
-        with:
-          token: ${{ secrets.SPIRAL_SOURCE_READ_TOKEN }}
       - uses: ./.github/actions/setup-rust
         with:
           key: rust-test
@@ -274,9 +267,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: ./.github/actions/spiral-source
-        with:
-          token: ${{ secrets.SPIRAL_SOURCE_READ_TOKEN }}
       - uses: ./.github/actions/setup-rust
         with:
           key: image-test

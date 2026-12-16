@@ -40,9 +40,14 @@ npm run build
 ## Prepare the Rust backend and contract tools
 
 Use the pinned Rust toolchain in `rust-toolchain.toml`, the Node and npm versions
-above, Python 3.12 or newer, and uv. Backend builds and contract regeneration
-currently require access to the private Spiral source revision in
-`toolchains/spiral-source.json`.
+above, Python 3.12 or newer, and uv. The backend depends on the published `spiral-sdk`,
+`spiral-contract` and `spiral-contract-axum` crates, so building it needs no Spiral source.
+Their features select no embedded runtime, so no native `libspiral` archive is needed either.
+
+Contract regeneration and the [Spiral fixtures](spiral-fixture.md) run from the private
+Spiral source revision in `toolchains/spiral-source.json`: the commit the published crates in
+`Cargo.lock` were released from. Move it to the new release's commit (its `native-runtime.json`
+`source_sha`) when the Spiral crates change.
 
 ```sh
 python3 scripts/setup-spiral.py --source /path/to/spiraldb
@@ -56,13 +61,8 @@ alone is insufficient. The setup script links the checkout at ignored
 `python3 scripts/setup-spiral.py --clone` prepares a separate pinned clone if Git
 can access the private repository.
 
-The Rust workspace explicitly excludes the source checkout so Cargo uses the
-dependency's own workspace metadata. The pinned source is the Rust SDK 0.1.18 release tag. A source-free build of the app used staged packages
-in the [release rehearsal](https://github.com/spiraldb/o11y.spiral.build/issues/22).
-A full development setup using published dependencies still needs the public Axum
-transport and versioned generator bundle tracked in
-[Spiral #9828](https://github.com/spiraldb/spiraldb/issues/9828) and
-[PR #9861](https://github.com/spiraldb/spiraldb/pull/9861).
+The contract generator is not published yet; its versioned bundle is tracked in
+[Spiral #9828](https://github.com/spiraldb/spiraldb/issues/9828).
 
 ## Run the application
 
@@ -130,10 +130,6 @@ cargo test --locked --workspace
 cargo clippy --locked --workspace --all-targets -- -D warnings
 ```
 
-At a virtual workspace root, `cargo fmt` covers the application members. Avoid
-`--all` for this source-linked development setup: it recursively discovers the
-entire external Spiral workspace, including unrelated artifact dependencies.
-
 Use crate/test-scoped Rust commands while iterating. The HTTP integration test
 uses an ephemeral loopback port and the generated client against the generated
 server. The TypeScript suite explicitly limits discovery to application packages,
@@ -144,9 +140,5 @@ recipes: `just fmt`, `just lint`, `just test`, `just test-web` and the `just ci-
 that CI's jobs run. [CI and deploys](ci.md) describes the workflow, which jobs a change runs and
 the result cache.
 
-CI's Rust jobs check out the pinned private source with a read-only `SPIRAL_SOURCE_READ_TOKEN`
-Actions secret with access to `spiraldb/spiraldb`. The ordinary repository token cannot read that
-repository, and fork pull requests do not receive repository secrets, so those jobs fail for
-forks. Do not copy personal developer credentials into repository secrets. Release packaging in
-#9828 must remove this private source prerequisite for an independently buildable public fork.
-Local results do not imply the workflow has run or that this CI credential has been configured.
+CI needs no access to the Spiral source, so it does not run `python3 scripts/contracts.py --check`;
+run it locally whenever a change touches the contract or the Spiral crates.

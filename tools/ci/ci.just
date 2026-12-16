@@ -17,12 +17,11 @@ ci-lint:
       scripts 'just test-scripts' \
       planner 'just ci-planner'
 
-# Clippy under the CI profile, the generated contract bindings and cargo deny, at once.
+# Clippy under the CI profile and cargo deny, at once.
 [group('ci')]
 ci-rust-lint:
     tools/ci/concurrently \
       clippy 'just lint-rust --profile ci' \
-      contracts 'just contracts-check' \
       deny 'just lint-deps'
 
 # Build the tests and reference evaluator, then run all tests including its qualification.

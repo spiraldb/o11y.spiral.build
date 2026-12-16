@@ -44,7 +44,9 @@ Preserve these instructions in issue/PR handoffs:
   Do not alter unrelated Organization resources.
 - Local Cargo/uv source dependencies are authorized during development. Pin the Spiral source;
   migrate to released dependencies before claiming a standalone release. Linux builds must not
-  consume macOS native artifacts or assume a host symlink is in the build context.
+  consume macOS native artifacts or assume a host symlink is in the build context. The Rust
+  build now uses the published Spiral crates; the pinned source serves the contract generator
+  and Spiral fixtures.
 - The standard telemetry path is OTel SDKs -> stock Collector -> OTLP. The hosted smoke
   test keeps synchronous publication before acknowledgment. Use stock `oauth2client`
   with a mounted Workload RSA PEM for Collector credentials and keep token-file helpers

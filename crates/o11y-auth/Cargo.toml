@@ -11,7 +11,7 @@ workspace = true
 [dependencies]
 futures.workspace = true
 o11y-model = { path = "../o11y-model" }
-spiral-sdk = { path = "../../.upstream/spiraldb/lang/rust/spiral-sdk", default-features = false, features = [
+spiral-sdk = { workspace = true, features = [
   "app-token-verifier",
   "ring",
 ] }

@@ -1,27 +1,15 @@
 # Linux container builds
 
-These images package the configured Rust backend and static public TypeScript UI. Building
-the backend currently uses pinned Spiral source for the contract transport and SDK features
-used by the app.
+These images package the configured Rust backend and static public TypeScript UI. The backend
+builds from the published Spiral crates on crates.io, so no Spiral source is an input.
 
 See the [Cloud Run deployment guide](../gcp/README.md) for the GCP service and
 automatic releases from `develop`.
 
-## Prepare source and build
-
-Use an authenticated operator checkout of Spiral at the revision in
-`toolchains/spiral-source.json`. The preparation step verifies that revision and rejects tracked
-modifications, then exports a Git archive into a **new** directory. Untracked files, local
-credentials, `.git`, native build caches and the app's host `.upstream` symlink are not inputs.
-It rejects archive links that escape the destination. Do not point the named context at a
-working directory containing operator credentials.
+## Build
 
 ```sh
-python3 deploy/container/prepare_spiral_context.py \
-  /PATH/TO/PINNED/SPIRAL_CHECKOUT /PRIVATE/NEW/spiral-linux-source
-
 docker buildx build --load --platform linux/arm64 \
-  --build-context spiral-source=/PRIVATE/NEW/spiral-linux-source \
   -f deploy/container/backend.Dockerfile -t o11y-backend:local .
 
 docker buildx build --load --platform linux/arm64 \
@@ -38,8 +26,7 @@ not run. It then smoke-tests the pair with `smoke.py`.
 
 Run these commands at the app repository root. The root `.dockerignore` admits only build
 source and excludes host `target`, `node_modules`, `.upstream`, local env files and private
-JWKs. The Spiral context is named explicitly and materialized from Git, not followed through a
-host symlink. Neither Dockerfile accepts credentials or copies a native SDK archive.
+JWKs. Neither Dockerfile accepts credentials or copies a native SDK archive.
 
 The backend build installs the exact channel/components in `rust-toolchain.toml` and uses
 `cargo build --locked --release -p o11y --bin o11y` plus the locked release
@@ -48,7 +35,6 @@ The backend build installs the exact channel/components in `rust-toolchain.toml`
 The `embedded` feature is absent, so no `libspiral` or local query engine is linked. The Linux
 builder has a C/C++ toolchain, CMake and pkg-config for dependencies such as AWS-LC selected by
 other dependencies. The tested graph needs no protoc, flatc, FFmpeg or CUDA installation.
-`CARGO_UNSTABLE_BINDEPS` allows Cargo to parse the pinned upstream workspace manifests.
 
 The UI uses Node 24.14.1, npm 11.11.0, `npm ci`, typecheck, and Vite build. Browser settings are
 public build arguments compiled into JavaScript. Rebuild the UI to change them. Do not pass
@@ -57,8 +43,8 @@ client ID produces the existing explicit "setup needed" screen. Use the managed 
 
 Base image **index digests** and package/source locks are pinned in the Dockerfiles. Debian
 APT package indexes remain live, so this is a repeatable locked-source build, not a claim of
-bit-identical output or a vendored/offline build. Private source access is resolved before
-building; Cargo's public registry/Git dependencies and public npm packages still need network.
+bit-identical output or a vendored/offline build. Cargo's public registry/Git dependencies and
+public npm packages need network.
 Both images built and passed the paired smoke on linux/amd64 at app revision
 `97583a62d1ad6cf2076d80f082dc9410bbaf49e4`. A configured run with PostgreSQL 17.6
 and a loopback Application startup fixture returned readiness 200, then 503 while
@@ -87,7 +73,7 @@ See the [Collector credential guide](../../docs/collector-credentials.md).
 
 The backend image also packages `/usr/local/bin/o11y-prometheus` from
 [the focused official evaluator adapter](../../adapters/prometheus/README.md).
-Its separate official Go 1.27.4 builder image is pinned by index digest; the module/checksums
+Its separate official Go 1.27.5 builder image is pinned by index digest; the module/checksums
 are locked and the Linux executable is built with `CGO_ENABLED=0`, `GOTOOLCHAIN=local`,
 `-mod=readonly` and `-trimpath`. Only adapter `.go`, `go.mod` and `go.sum` source inputs are
 admitted through `.dockerignore`; no host executable, cache or credential directory is copied.

@@ -4,8 +4,8 @@
 #
 #   deploy/container/build-images.sh SHA
 #
-# The backend's binaries compile here, with the runner's compiler cache, against the prepared
-# Spiral source (`just spiral`); backend.Dockerfile then assembles them into the runtime image.
+# The backend's binaries compile here, with the runner's compiler cache; backend.Dockerfile then
+# assembles them into the runtime image.
 # O11Y_REUSED_BACKEND names a backend image to pair instead. The web image's public browser
 # configuration comes from O11Y_APP_CLIENT_ID, O11Y_PLATFORM_AUTH_URL, O11Y_PUBLIC_ORIGIN
 # and optional O11Y_APP_AUDIENCE; CI's smoke test uses placeholders.
@@ -26,20 +26,17 @@ fi
 
 backend=${O11Y_REUSED_BACKEND:-}
 if [[ -z "$backend" ]]; then
-  python3 scripts/setup-spiral.py --verify
   binaries=$(mktemp -d)
-  empty=$(mktemp -d)
-  trap 'rm -rf "$binaries" "$empty"' EXIT
-  CARGO_UNSTABLE_BINDEPS=true cargo build --locked --release -p o11y --bin o11y
+  trap 'rm -rf "$binaries"' EXIT
+  cargo build --locked --release -p o11y --bin o11y
   cp target/release/o11y "$binaries/o11y"
   (cd adapters/prometheus &&
     CGO_ENABLED=0 GOTOOLCHAIN=local go build -mod=readonly -trimpath -ldflags="-s -w" \
       -o "$binaries/o11y-prometheus" .)
   backend="o11y-backend:$sha"
-  # `binaries` replaces the stage that would compile them; the source build's Spiral context is
-  # then unused, but BuildKit resolves every named context, so it gets an empty one.
+  # `binaries` replaces the stage that would compile them.
   docker buildx build --load --platform linux/amd64 \
-    --build-context "binaries=$binaries" --build-context "spiral-source=$empty" \
+    --build-context "binaries=$binaries" \
     --label "org.opencontainers.image.revision=$sha" \
     -f deploy/container/backend.Dockerfile -t "$backend" .
   docker run --rm --network none --entrypoint /bin/sh "$backend" \

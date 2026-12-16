@@ -12,7 +12,7 @@ workspace = true
 o11y-admission = { path = "../o11y-admission" }
 o11y-model = { path = "../o11y-model" }
 o11y-storage = { path = "../o11y-storage" }
-spiral-sdk = { path = "../../.upstream/spiraldb/lang/rust/spiral-sdk", default-features = false, features = [
+spiral-sdk = { workspace = true, features = [
   "tables",
   "ring",
 ] }
@@ -28,6 +28,6 @@ o11y-telemetry = { path = "../o11y-telemetry" }
 arrow-array = "60.1"
 uuid.workspace = true
 reqwest.workspace = true
-spiral-sdk = { path = "../../.upstream/spiraldb/lang/rust/spiral-sdk", default-features = false, features = [
+spiral-sdk = { workspace = true, features = [
   "private-key-auth",
 ] }
