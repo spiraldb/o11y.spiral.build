@@ -158,3 +158,97 @@ fn exchange_error(error: CredentialError) -> AdmissionError {
     tracing::warn!(status = status.as_u16(), error = %code, "workload token exchange failed");
     AdmissionError::Unavailable
 }
+
+#[cfg(test)]
+mod tests {
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    use base64::Engine as _;
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    use serde_json::json;
+    use wiremock::matchers::{body_string_contains, method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    use super::*;
+
+    const API: &str = "https://api.example.test";
+
+    /// A Spiral access token as the issuer returns it: a JWT that expires in an hour.
+    fn spiral_token() -> String {
+        let exp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            + 3600;
+        let part = |value: serde_json::Value| URL_SAFE_NO_PAD.encode(value.to_string());
+        format!(
+            "{}.{}.sig",
+            part(json!({"alg": "EdDSA"})),
+            part(json!({"exp": exp}))
+        )
+    }
+
+    async fn tokens(server: &MockServer) -> WorkloadTokens {
+        WorkloadTokens::new(reqwest::Client::new(), &server.uri(), vec![API.to_owned()]).unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_platform_token_is_exchanged_once_for_its_workload() {
+        let server = MockServer::start().await;
+        let issued = spiral_token();
+        Mock::given(method("POST"))
+            .and(path("/oauth/token"))
+            .and(body_string_contains(
+                "grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer",
+            ))
+            .and(body_string_contains("assertion=platform-token"))
+            .and(body_string_contains("client_id=wl_collector"))
+            .and(body_string_contains(
+                "resource=https%3A%2F%2Fapi.example.test",
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "access_token": issued,
+                "token_type": "Bearer",
+                "expires_in": 3600,
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let tokens = tokens(&server).await;
+        for _ in 0..2 {
+            let token = tokens
+                .token("wl_collector", "platform-token")
+                .await
+                .unwrap();
+            assert_eq!(token.expose_secret(), issued);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_refused_grant_is_unauthorized_and_a_failing_endpoint_unavailable() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/oauth/token"))
+            .and(body_string_contains("assertion=untrusted"))
+            .respond_with(
+                ResponseTemplate::new(400).set_body_json(json!({"error": "invalid_grant"})),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/oauth/token"))
+            .and(body_string_contains("assertion=unlucky"))
+            .respond_with(ResponseTemplate::new(503))
+            .mount(&server)
+            .await;
+        let tokens = tokens(&server).await;
+        assert_eq!(
+            tokens.token("wl_collector", "untrusted").await.unwrap_err(),
+            AdmissionError::Unauthorized
+        );
+        assert_eq!(
+            tokens.token("wl_collector", "unlucky").await.unwrap_err(),
+            AdmissionError::Unavailable
+        );
+    }
+}

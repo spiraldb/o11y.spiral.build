@@ -71,6 +71,11 @@ struct Fixture {
 }
 impl Fixture {
     async fn new(signal: Signal, target: SchemaRef, schema_status: u16) -> Self {
+        Self::at("telemetry", signal, target, schema_status).await
+    }
+
+    /// A fixture whose Table is `name` on main.
+    async fn at(name: &str, signal: Signal, target: SchemaRef, schema_status: u16) -> Self {
         // SDK usage reporting can outlive the client. Keep it off pooled fixture listeners.
         let server = MockServer::builder().start().await;
         let table = Uuid::new_v4();
@@ -109,7 +114,7 @@ impl Fixture {
                 "/api/catalog/projects/{PROJECT}/commits/{commit}/namespace/resolve"
             )))
             .and(body_json(ResolvePathRequest {
-                path: NamespacePath(vec![NamespaceSegment("telemetry".into())]),
+                path: NamespacePath(vec![NamespaceSegment(name.into())]),
             }))
             .respond_with(
                 ResponseTemplate::new(200).set_body_json(ResolvePathResponse {
@@ -776,4 +781,73 @@ async fn a_log_table_without_its_timestamp_gains_it_before_appending() {
             .count(),
         2
     );
+}
+
+#[tokio::test]
+async fn a_project_sink_writer_ingests_into_the_signal_table_named_on_main() {
+    use spiral::api::scandal::objects::{Segment, WriteSegmentRequest};
+    use spiral::api::tables::objects::IngestWriter;
+    use spiral_contract::header::decode_header_request;
+
+    for (signal, schema) in schemas() {
+        let name = crate::project_sink_table(&signal).unwrap();
+        let fixture = Fixture::at(name, signal.clone(), schema, 200).await;
+        let id = &fixture.snapshot.destinations[0].table_id;
+        let writer_id = Uuid::now_v7();
+        Mock::given(method("POST"))
+            .and(path(format!("/api/tables/{id}/ingest-writers")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(IngestWriter { writer_id }))
+            .expect(1)
+            .mount(&fixture.server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/writes/segments"))
+            .respond_with(move |r: &wiremock::Request| {
+                let request: WriteSegmentRequest =
+                    decode_header_request(r.headers["scandal-request"].to_str().unwrap()).unwrap();
+                assert_eq!(request.writer, writer_id);
+                assert!(!r.body.is_empty());
+                ResponseTemplate::new(200).set_body_json(Segment {
+                    duplicate: false,
+                    rows: 1_u64.into(),
+                    sequence: request.sequence,
+                    writer: writer_id,
+                })
+            })
+            .expect(2)
+            .mount(&fixture.server)
+            .await;
+        let writer = crate::ProjectSinkWriter::new(fixture.client.project(PROJECT).unwrap());
+        let logs =
+            Logs::decode(include_bytes!("../../../../fixtures/otel/logs.pb").to_vec()).unwrap();
+        let traces =
+            Traces::decode(include_bytes!("../../../../fixtures/otel/traces.pb").to_vec()).unwrap();
+        let metrics =
+            Metrics::decode(include_bytes!("../../../../fixtures/otel/metrics.pb").to_vec())
+                .unwrap();
+        let telemetry = || match signal {
+            Signal::Logs => crate::SinkTelemetry::Logs(&logs),
+            Signal::Traces => crate::SinkTelemetry::Traces(&traces),
+            _ => crate::SinkTelemetry::Metrics(&metrics),
+        };
+        for _ in 0..2 {
+            assert_eq!(writer.write(telemetry()).await, Ok(()));
+        }
+        // One resolution serves both writes, and nothing is published to Catalog.
+        let requests = fixture.server.received_requests().await.unwrap();
+        for resolution in ["/namespace/resolve", "/tables/describe"] {
+            assert_eq!(
+                requests
+                    .iter()
+                    .filter(|r| r.url.path().ends_with(resolution))
+                    .count(),
+                1,
+                "{resolution}"
+            );
+        }
+        assert!(!requests.iter().any(|r| {
+            matches!(r.url.path(), "/writes/append" | "/writes/finalize")
+                || r.url.path().ends_with("/operations/publish")
+        }));
+    }
 }

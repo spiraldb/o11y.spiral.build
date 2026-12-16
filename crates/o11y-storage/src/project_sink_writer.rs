@@ -86,7 +86,20 @@ impl ProjectSinkWriter {
     /// segment write may have been stored; retrying it may duplicate rows.
     pub async fn write(&self, telemetry: SinkTelemetry<'_>) -> Result<(), StorageError> {
         let held = self.held(&telemetry).await?;
-        let batch = self.project_rows(&telemetry, &held)?;
+        let ingested_at = u64::try_from(
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_err(|_| StorageError::Unavailable)?
+                .as_nanos(),
+        )
+        .map_err(|_| StorageError::Unavailable)?;
+        let batch = project_sink_rows(
+            self.project.id().as_str(),
+            &telemetry,
+            &held.schema,
+            &held.mappings,
+            ingested_at,
+        )?;
         if batch.num_rows() == 0 {
             return Ok(());
         }
@@ -165,65 +178,141 @@ impl ProjectSinkWriter {
             resolved_at: Instant::now(),
         })
     }
+}
 
-    fn project_rows(
-        &self,
-        telemetry: &SinkTelemetry<'_>,
-        held: &HeldSinkTable,
-    ) -> Result<RecordBatch, StorageError> {
-        let project_id = self.project.id().as_str();
-        let ingested_at = u64::try_from(
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map_err(|_| StorageError::Unavailable)?
-                .as_nanos(),
-        )
-        .map_err(|_| StorageError::Unavailable)?;
-        match telemetry {
-            SinkTelemetry::Logs(logs) => {
-                let mappings = held
-                    .mappings
-                    .iter()
-                    .map(|(column, key)| (column.as_str(), key.as_str()))
-                    .collect::<Vec<_>>();
-                let provenance = Provenance::project_sink(
-                    project_id,
-                    ProcessingRevision {
-                        schema: LOGS_SCHEMA_V1,
-                        processor: mapped_logs_processor_revision(mappings.iter().copied()),
-                    },
-                );
-                let batch = project_log_writes_with(
-                    &[LogWrite {
-                        logs,
-                        accepted_at_unix_nanos: ingested_at,
-                    }],
-                    &provenance,
-                )?;
-                project_mapped_columns([*logs], batch, &held.schema, &mappings)
-            }
-            SinkTelemetry::Traces(traces) => {
-                let provenance = Provenance::project_sink(
-                    project_id,
-                    ProcessingRevision {
-                        schema: TRACES_SCHEMA_V1,
-                        processor: TRACES_PROCESSOR_V1,
-                    },
-                );
-                let batch = project_traces_with(traces, &provenance, ingested_at)?;
-                align_batch(batch, Arc::clone(&held.schema))
-            }
-            SinkTelemetry::Metrics(metrics) => {
-                let provenance = Provenance::project_sink(
-                    project_id,
-                    ProcessingRevision {
-                        schema: METRICS_SCHEMA_V1,
-                        processor: METRICS_PROCESSOR_V1,
-                    },
-                );
-                let batch = project_metrics_with(metrics, &provenance, ingested_at)?;
-                align_batch(batch, Arc::clone(&held.schema))
-            }
+/// `telemetry`'s rows in a Project sink Table with `schema`, whose resource columns map as
+/// `(column, attribute key)`. Rows carry the Project ID as their sink and no sink revision.
+fn project_sink_rows(
+    project_id: &str,
+    telemetry: &SinkTelemetry<'_>,
+    schema: &SchemaRef,
+    mappings: &[(String, String)],
+    ingested_at: u64,
+) -> Result<RecordBatch, StorageError> {
+    match telemetry {
+        SinkTelemetry::Logs(logs) => {
+            let mappings = mappings
+                .iter()
+                .map(|(column, key)| (column.as_str(), key.as_str()))
+                .collect::<Vec<_>>();
+            let provenance = Provenance::project_sink(
+                project_id,
+                ProcessingRevision {
+                    schema: LOGS_SCHEMA_V1,
+                    processor: mapped_logs_processor_revision(mappings.iter().copied()),
+                },
+            );
+            let batch = project_log_writes_with(
+                &[LogWrite {
+                    logs,
+                    accepted_at_unix_nanos: ingested_at,
+                }],
+                &provenance,
+            )?;
+            project_mapped_columns([*logs], batch, schema, &mappings)
         }
+        SinkTelemetry::Traces(traces) => {
+            let provenance = Provenance::project_sink(
+                project_id,
+                ProcessingRevision {
+                    schema: TRACES_SCHEMA_V1,
+                    processor: TRACES_PROCESSOR_V1,
+                },
+            );
+            let batch = project_traces_with(traces, &provenance, ingested_at)?;
+            align_batch(batch, Arc::clone(schema))
+        }
+        SinkTelemetry::Metrics(metrics) => {
+            let provenance = Provenance::project_sink(
+                project_id,
+                ProcessingRevision {
+                    schema: METRICS_SCHEMA_V1,
+                    processor: METRICS_PROCESSOR_V1,
+                },
+            );
+            let batch = project_metrics_with(metrics, &provenance, ingested_at)?;
+            align_batch(batch, Arc::clone(schema))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use arrow_array::{Array, StringArray, UInt64Array};
+    use arrow_schema::{Field, Schema};
+    use o11y_telemetry::otlp::collector::logs::v1::ExportLogsServiceRequest;
+    use o11y_telemetry::otlp::common::v1::{AnyValue, KeyValue, any_value::Value};
+    use o11y_telemetry::otlp::logs::v1::{LogRecord, ResourceLogs, ScopeLogs};
+    use o11y_telemetry::otlp::resource::v1::Resource;
+    use prost::Message;
+
+    use super::*;
+    use crate::{logs_schema, resource_column};
+
+    fn strings<'a>(batch: &'a RecordBatch, name: &str) -> &'a StringArray {
+        batch
+            .column_by_name(name)
+            .unwrap()
+            .as_any()
+            .downcast_ref()
+            .unwrap()
+    }
+
+    #[test]
+    fn project_sink_rows_name_the_project_and_fill_resource_columns_from_the_schema() {
+        let logs = Logs::decode(
+            ExportLogsServiceRequest {
+                resource_logs: vec![ResourceLogs {
+                    resource: Some(Resource {
+                        attributes: vec![KeyValue {
+                            key: "k8s.namespace.name".into(),
+                            value: Some(AnyValue {
+                                value: Some(Value::StringValue("checkout".into())),
+                            }),
+                            key_strindex: 0,
+                        }],
+                        ..Default::default()
+                    }),
+                    scope_logs: vec![ScopeLogs {
+                        log_records: vec![LogRecord::default(); 2],
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                }],
+            }
+            .encode_to_vec(),
+        )
+        .unwrap();
+        let column = resource_column("k8s.namespace.name").unwrap();
+        let mut fields: Vec<Field> = logs_schema()
+            .fields()
+            .iter()
+            .map(|field| field.as_ref().clone())
+            .collect();
+        fields.push(column.clone());
+        let schema: SchemaRef = Arc::new(Schema::new(fields));
+        let mappings = resource_columns(&schema).unwrap();
+
+        let batch = project_sink_rows(
+            "proj_sink",
+            &SinkTelemetry::Logs(&logs),
+            &schema,
+            &mappings,
+            7,
+        )
+        .unwrap();
+
+        assert_eq!(batch.schema(), schema);
+        assert_eq!(strings(&batch, "sink_id").value(1), "proj_sink");
+        let revisions = batch.column_by_name("sink_revision").unwrap();
+        assert!(revisions.as_any().is::<UInt64Array>());
+        assert_eq!(revisions.null_count(), 2);
+        assert_eq!(strings(&batch, column.name()).value(0), "checkout");
+        // The processor revision covers the mapping, as it does for an app sink's promotions.
+        assert_eq!(
+            strings(&batch, "processor_revision").value(0),
+            mapped_logs_processor_revision([(column.name().as_str(), "k8s.namespace.name")])
+                .to_string()
+        );
     }
 }

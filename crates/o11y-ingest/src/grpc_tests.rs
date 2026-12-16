@@ -37,7 +37,7 @@ pub(super) fn authorized<M>(message: M, sink: &SinkId, token: &str) -> GrpcReque
         .insert("x-o11y-sink-id", sink.to_string().parse().unwrap());
     request
 }
-fn trace_payload() -> &'static [u8] {
+pub(super) fn trace_payload() -> &'static [u8] {
     include_bytes!("../../../fixtures/otel/traces.pb")
 }
 
