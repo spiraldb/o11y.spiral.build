@@ -1,5 +1,7 @@
 import type { Objects } from "@o11y/api";
 
+import { isResourceColumnName } from "./browser-query/log-scan.ts";
+
 export function validateResourceFilters(
   filters: readonly Objects.O11yLogResourceFilter[],
 ): void {
@@ -7,11 +9,8 @@ export function validateResourceFilters(
     throw new Error("Use at most 16 resource column filters.");
   const names = new Set<string>();
   for (const filter of filters) {
-    if (
-      !/^attr_[a-z][a-z0-9_]*$/.test(filter.columnName) ||
-      filter.columnName.length > 64
-    )
-      throw new Error("Choose a valid resource column name starting attr_.");
+    if (!isResourceColumnName(filter.columnName))
+      throw new Error("Choose one of the sink's resource columns.");
     if (
       typeof filter.value !== "string" ||
       new TextEncoder().encode(filter.value).length > 1024

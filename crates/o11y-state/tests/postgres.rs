@@ -2,7 +2,7 @@
 use o11y_model::*;
 use o11y_state::{
     IngestOutcome, IngestRequestRecord, LogsBinding, NamedSink, PostgresSinkDatabase,
-    PostgresSinkDirectory, PostgresSinkStore, TableFold,
+    PostgresSinkDirectory, PostgresSinkStore, ProjectSinkName, TableFold,
 };
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -252,7 +252,7 @@ async fn upgrades_existing_v1_database_without_losing_history() {
             .await
             .unwrap()
             .get::<_, i64>(0),
-        5
+        6
     );
     let current = store.named(id.clone()).await.unwrap();
     assert_eq!(current.name, "after rename");
@@ -321,7 +321,7 @@ async fn upgrades_existing_v1_database_without_losing_history() {
 
 #[tokio::test]
 async fn rejects_migration_gaps_and_unknown_future_versions() {
-    for versions in [vec![2_i32], vec![1, 2, 3, 4, 5, 6]] {
+    for versions in [vec![2_i32], vec![1, 2, 3, 4, 5, 6, 7]] {
         let db = Database::start().await;
         let client = db.client().await;
         client.batch_execute("CREATE TABLE o11y_state_migrations (version integer PRIMARY KEY, checksum bytea NOT NULL)").await.unwrap();
@@ -336,6 +336,7 @@ async fn rejects_migration_gaps_and_unknown_future_versions() {
                 .to_vec(),
                 4 => Sha256::digest(include_bytes!("../migrations/004_alert_rules.sql")).to_vec(),
                 5 => Sha256::digest(include_bytes!("../migrations/005_table_ingest.sql")).to_vec(),
+                6 => Sha256::digest(include_bytes!("../migrations/006_project_sinks.sql")).to_vec(),
                 _ => vec![0_u8; 32],
             };
             client
@@ -871,4 +872,55 @@ async fn ingest_requests_record_folds_only_for_proposed_tables_in_scope() {
     for (table, has_fold) in [(&tables[0], true), (&tables[1], true), (&tables[2], false)] {
         assert_eq!(directory.has_table_fold(table).await.unwrap(), has_fold);
     }
+}
+
+#[tokio::test]
+async fn project_sinks_keep_their_first_name_until_renamed_within_their_installation() {
+    let db = Database::start().await;
+    let store = db.store(&scope()).await;
+    let other = db.store(&scope()).await;
+    let sink = |project: &str, tag: &str, name: &str| ProjectSinkName {
+        project_id: project.into(),
+        tag: tag.parse().unwrap(),
+        name: name.into(),
+    };
+    let first = [
+        sink("proj_a", "a1b2", "brisk-heron"),
+        sink("proj_a", "c3d4", "calm-otter"),
+    ];
+    assert_eq!(store.name_project_sinks(&first, 1).await.unwrap(), first);
+    // Another candidate name never replaces a recorded one, and results keep request order.
+    let again = [
+        sink("proj_a", "c3d4", "late-lark"),
+        sink("proj_a", "a1b2", "other-name"),
+    ];
+    assert_eq!(
+        store.name_project_sinks(&again, 2).await.unwrap(),
+        [first[1].clone(), first[0].clone()]
+    );
+    store
+        .rename_project_sink(&sink("proj_a", "a1b2", "Production"), 3)
+        .await
+        .unwrap();
+    assert_eq!(
+        store.name_project_sinks(&again[1..], 4).await.unwrap(),
+        [sink("proj_a", "a1b2", "Production")]
+    );
+    // Another installation names the same Project sink on its own.
+    assert_eq!(
+        other.name_project_sinks(&again[1..], 5).await.unwrap(),
+        [again[1].clone()]
+    );
+    for invalid in ["", "  padded  ", "tab\tname", &"x".repeat(257)] {
+        assert!(matches!(
+            store
+                .rename_project_sink(&sink("proj_a", "a1b2", invalid), 6)
+                .await,
+            Err(DomainError::Invalid)
+        ));
+    }
+    assert_eq!(
+        o11y_state::project_sink_name("  Production  ").unwrap(),
+        "Production"
+    );
 }

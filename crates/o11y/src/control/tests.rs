@@ -28,7 +28,7 @@ use wiremock::{
 
 use super::*;
 use crate::testing::Database;
-use spiral::{PartitionColumn, SchemaChange, SortColumn};
+use spiral::{PartitionColumn, SortColumn};
 
 const PROJECT: &str = "project_control";
 fn scope() -> InstallationScope {
@@ -83,7 +83,9 @@ impl Fixture {
         let db = PostgresSinkDatabase::open(database.client().await)
             .await
             .unwrap();
-        let platform = MockServer::start().await;
+        // Tests count the requests it receives. A pooled server can still receive a late
+        // request from the previous test that used it.
+        let platform = MockServer::builder().start().await;
         mount_oauth_discovery(&platform).await;
         for token in ["delegate-a", "delegate-b", "delegate-c"] {
             Mock::given(method("PUT"))
@@ -1111,6 +1113,9 @@ mod log_otlp_tests;
 
 #[path = "ingest_setup_tests.rs"]
 mod ingest_setup_tests;
+
+#[path = "project_sinks_tests.rs"]
+mod project_sinks_tests;
 pub(super) use ingest_setup_tests::FakeActions;
 
 #[test]
@@ -1151,14 +1156,7 @@ fn new_table_layouts_partition_on_native_time_and_sort_by_signal() {
     ] {
         let layout = SignalLayout::new(&signal).unwrap();
         assert_eq!(layout.suffix, suffix);
-        let [
-            SchemaChange::SetPartitioning { partitioning },
-            SchemaChange::SetOrdering { ordering: keys },
-        ] = layout.changes
-        else {
-            panic!("each new Table needs partitioning and ordering");
-        };
-        assert_eq!(partitioning, [PartitionColumn::day("timestamp")]);
+        assert_eq!(layout.partitioning, [PartitionColumn::day("timestamp")]);
         assert_eq!(
             layout
                 .schema
@@ -1168,13 +1166,13 @@ fn new_table_layouts_partition_on_native_time_and_sort_by_signal() {
             &o11y_storage::log_timestamp_type()
         );
         assert_eq!(
-            keys,
+            layout.ordering,
             expected
                 .into_iter()
                 .map(SortColumn::ascending)
                 .collect::<Vec<_>>()
         );
-        for key in keys {
+        for key in &layout.ordering {
             assert!(layout.schema.field_with_name(&key.path[0]).is_ok());
         }
     }

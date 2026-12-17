@@ -38,12 +38,14 @@ o11y-query = { path = "../o11y-query" }
 o11y-ingest = { path = "../o11y-ingest" }
 o11y-telemetry = { path = "../o11y-telemetry" }
 parking_lot = "0.12"
+sha2 = "0.10"
 prost = "0.14"
 reqwest-middleware.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+serde_urlencoded = "0.7"
 spiral-contract-axum.workspace = true
-spiral-sdk = { path = "../../.upstream/spiraldb/lang/rust/spiral-sdk", default-features = false, features = [
+spiral-sdk = { workspace = true, features = [
   "tables",
   "ring",
   "private-key-auth",

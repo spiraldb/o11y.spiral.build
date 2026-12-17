@@ -22,7 +22,6 @@ allow = [
 ]
 
 [licenses.private]
-# The build also includes unpublished crates from the pinned Spiral source.
 ignore = true
 
 [bans]

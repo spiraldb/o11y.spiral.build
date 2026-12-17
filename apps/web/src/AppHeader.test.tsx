@@ -17,7 +17,7 @@ it("keeps Organization switching available without exposing the Organization ID 
   const f = fixture(signedIn);
   show(f.runtime);
   // With no sinks yet, the console opens sink setup.
-  await screen.findByRole("heading", { name: "Create a logs sink" });
+  await screen.findByRole("heading", { name: "Create a sink" });
   const topbar = within(screen.getByRole("banner", { name: "Observability" }));
   await topbar.findByRole("button", { name: "Account menu for Alex" });
   expect(topbar.queryByText(/org_one/)).toBeNull();

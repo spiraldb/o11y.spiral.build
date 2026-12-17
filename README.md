@@ -132,10 +132,10 @@ commands are in [the development reference](docs/development.md). Configure the 
 [the runtime guide](docs/runtime.md), [metric alert rules](docs/alert-rules.md) and browser settings
 in [the web guide](apps/web/README.md).
 
-The web preview and its checks run with public npm dependencies. The Rust backend and
-contract generation currently need the pinned Spiral checkout linked through
-`.upstream/spiraldb`. Portable Linux source-build Dockerfiles and health/static smoke
-commands are in [the container guide](deploy/container/README.md).
+The web preview and its checks run with public npm dependencies, and the Rust backend builds
+from the published Spiral crates on crates.io. Contract generation still needs the pinned Spiral
+checkout linked through `.upstream/spiraldb`. Portable Linux source-build Dockerfiles and
+health/static smoke commands are in [the container guide](deploy/container/README.md).
 
 Orb Docker is available for integration testing. The platform's temporary local stack is
 started from the selected Spiral source checkout with `./spiraldb/local_up.sh --local`.
@@ -180,3 +180,11 @@ The hosted service uses the [Cloud Run release workflow](deploy/gcp/README.md).
 
 [Bounded reference metric evaluation](docs/metrics-evaluation.md) uses complete native reads
 from one immutable version and an explicitly configured credentialless official evaluator.
+
+## License
+
+Copyright 2026 Spiral
+
+Spiral licenses the source code in this repository under the [Apache License 2.0](LICENSE.md).
+Dependencies, including the published Spiral crates, and the separately obtained Spiral source
+retain their own licenses.

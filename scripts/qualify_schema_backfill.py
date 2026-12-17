@@ -56,7 +56,6 @@ def build():
         subprocess.run(
             command,
             cwd=ROOT,
-            env=dict(os.environ, CARGO_UNSTABLE_BINDEPS="true"),
             stdout=output,
             stderr=errors,
             timeout=900,

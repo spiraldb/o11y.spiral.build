@@ -17,7 +17,7 @@ o11y-model = { path = "../o11y-model" }
 serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.10"
-spiral-sdk = { path = "../../.upstream/spiraldb/lang/rust/spiral-sdk", default-features = false }
+spiral-sdk.workspace = true
 tokio = { workspace = true, features = ["sync", "time"] }
 tokio-postgres = { version = "0.7", features = ["with-uuid-1"] }
 uuid.workspace = true

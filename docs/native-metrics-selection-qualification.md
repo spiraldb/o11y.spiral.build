@@ -20,7 +20,7 @@ Build the committed official worker, then opt into this one-shot example:
 
 ```sh
 (cd adapters/prometheus && go build -o /private/tmp/o11y-prometheus .)
-CARGO_UNSTABLE_BINDEPS=true cargo run -p o11y-query --example qualify_native_selection -- \
+cargo run -p o11y-query --example qualify_native_selection -- \
   OWNED_MANIFEST PRIVATE_APP_JWK /private/tmp/o11y-prometheus \
   https://scandal.spiraldb.dev
 ```

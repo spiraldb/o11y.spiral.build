@@ -14,7 +14,8 @@ python_dirs := "scripts deploy tools/ci"
 default:
     @just --list
 
-# Prepare the pinned Spiral source: `just spiral --source ~/git/spiraldb` or `just spiral --clone`.
+# Prepare the pinned Spiral source the contract generator and Spiral fixtures need:
+# `just spiral --source ~/git/spiraldb` or `just spiral --clone`.
 spiral *args:
     python3 scripts/setup-spiral.py "$@"
 
@@ -40,7 +41,8 @@ fmt-go:
 # ---------------------------------------------------------------------------------------------
 # Lint
 
-# Every lint at once; CI's lint and rust-lint jobs together.
+# Every lint at once: CI's lint and rust-lint jobs, and the contract bindings, which need the
+# pinned Spiral source.
 [group('lint')]
 lint: ci-lint lint-rust lint-deps contracts-check
 

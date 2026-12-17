@@ -9,9 +9,9 @@ export class O11yClient extends RawClient {
     super(baseUrl, options, decodeO11yError);
   }
 
-  /** POST /api/sink-projects/{attempt_id}. */
-  chooseSinkProject(attemptId: string, options: CallOptions = {}): Promise<Types.O11ySinkProjectChoice> {
-    return this.request<Types.O11ySinkProjectChoice>("POST", `/api/sink-projects/${encodePathSegment(String(attemptId))}`, undefined, { ...options, authenticated: true });
+  /** POST /api/projects/{project_id}/sinks/{tag}/resource-columns. */
+  addProjectSinkResourceColumn(projectId: string, tag: string, request: Types.O11yAddProjectSinkResourceColumnRequest, options: CallOptions = {}): Promise<Types.O11yProjectSink> {
+    return this.request<Types.O11yProjectSink>("POST", `/api/projects/${encodePathSegment(String(projectId))}/sinks/${encodePathSegment(String(tag))}/resource-columns`, request, { ...options, authenticated: true });
   }
 
   /** PUT /api/sinks/{sink_id}/logs/columns/{column_name}. */
@@ -84,6 +84,11 @@ export class O11yClient extends RawClient {
     return this.request<Types.O11yGetLogOtlpResponse>("POST", `/api/sinks/${encodePathSegment(String(sinkId))}/logs/otlp`, request, { ...options, authenticated: true });
   }
 
+  /** GET /api/projects/{project_id}/sinks/{tag}. */
+  getProjectSink(projectId: string, tag: string, options: CallOptions = {}): Promise<Types.O11yProjectSink> {
+    return this.request<Types.O11yProjectSink>("GET", `/api/projects/${encodePathSegment(String(projectId))}/sinks/${encodePathSegment(String(tag))}`, undefined, { ...options, authenticated: true });
+  }
+
   /** GET /api/readiness. */
   getReadiness(options: CallOptions = {}): Promise<null> {
     return this.request<null>("GET", `/api/readiness`, undefined, { ...options, authenticated: false });
@@ -107,6 +112,30 @@ export class O11yClient extends RawClient {
   /** GET /api/sinks/{sink_id}/logs/columns. */
   listLogResourceColumns(sinkId: Types.O11ySinkId, options: CallOptions = {}): Promise<Types.O11yLogResourceColumnsResponse> {
     return this.request<Types.O11yLogResourceColumnsResponse>("GET", `/api/sinks/${encodePathSegment(String(sinkId))}/logs/columns`, undefined, { ...options, authenticated: true });
+  }
+
+  /** POST /api/project-sinks/list. */
+  listProjectSinks(request: Types.O11yListProjectSinksRequest, options: CallOptions = {}): Promise<Types.O11yProjectSinkPage> {
+    return this.request<Types.O11yProjectSinkPage>("POST", `/api/project-sinks/list`, request, { ...options, authenticated: true });
+  }
+
+  /** Lazily fetch pages, preserving filters and forwarding opaque continuation tokens. */
+  async *listProjectSinksPages(request: Types.O11yListProjectSinksRequest, options: CallOptions = {}): AsyncGenerator<Types.O11yProjectSinkPage> {
+    const pageRequest = structuredClone(request ?? {}) as NonNullable<Types.O11yListProjectSinksRequest>;
+    while (true) {
+      const page = await this.listProjectSinks(pageRequest, options);
+      const nextToken = continuationToken(page["nextPageToken"], pageRequest["pageToken"]);
+      yield page;
+      if (nextToken === undefined) return;
+      pageRequest["pageToken"] = nextToken;
+    }
+  }
+
+  /** Lazily yield typed items across pages, including empty intermediate pages. */
+  async *listProjectSinksItems(request: Types.O11yListProjectSinksRequest, options: CallOptions = {}): AsyncGenerator<Types.O11yProjectSink> {
+    for await (const page of this.listProjectSinksPages(request, options)) {
+      yield* page["sinks"];
+    }
   }
 
   /** POST /api/sinks/list. */
@@ -163,6 +192,16 @@ export class O11yClient extends RawClient {
     return this.request<Types.O11yQueryMetricTimeseriesResponse>("POST", `/api/sinks/${encodePathSegment(String(sinkId))}/metrics/timeseries`, request, { ...options, authenticated: true });
   }
 
+  /** POST /api/projects/{project_id}/sinks/{tag}/metrics/timeseries. */
+  queryProjectSinkMetricTimeseries(projectId: string, tag: string, request: Types.O11yQueryMetricTimeseriesRequest, options: CallOptions = {}): Promise<Types.O11yQueryMetricTimeseriesResponse> {
+    return this.request<Types.O11yQueryMetricTimeseriesResponse>("POST", `/api/projects/${encodePathSegment(String(projectId))}/sinks/${encodePathSegment(String(tag))}/metrics/timeseries`, request, { ...options, authenticated: true });
+  }
+
+  /** PATCH /api/projects/{project_id}/sinks/{tag}. */
+  renameProjectSink(projectId: string, tag: string, request: Types.O11yUpdateProjectSinkRequest, options: CallOptions = {}): Promise<Types.O11yProjectSink> {
+    return this.request<Types.O11yProjectSink>("PATCH", `/api/projects/${encodePathSegment(String(projectId))}/sinks/${encodePathSegment(String(tag))}`, request, { ...options, authenticated: true });
+  }
+
   /** POST /api/browser/session. */
   restoreBrowserSession(options: CallOptions = {}): Promise<Types.O11yBrowserSession> {
     return this.request<Types.O11yBrowserSession>("POST", `/api/browser/session`, undefined, { ...options, authenticated: true });
@@ -186,6 +225,11 @@ export class O11yClient extends RawClient {
   /** POST /api/sinks/{sink_id}/traces/search. */
   searchTraces(sinkId: Types.O11ySinkId, request: Types.O11ySearchTracesRequest, options: CallOptions = {}): Promise<Types.O11ySearchTracesResponse> {
     return this.request<Types.O11ySearchTracesResponse>("POST", `/api/sinks/${encodePathSegment(String(sinkId))}/traces/search`, request, { ...options, authenticated: true });
+  }
+
+  /** POST /api/project-sink-setups/{attempt_id}. */
+  setUpProjectSink(attemptId: string, request: Types.O11ySinkSetupRequest, options: CallOptions = {}): Promise<Types.O11ySinkSetup> {
+    return this.request<Types.O11ySinkSetup>("POST", `/api/project-sink-setups/${encodePathSegment(String(attemptId))}`, request, { ...options, authenticated: true });
   }
 
   /** POST /api/sinks/{sink_id}/logs/summary. */

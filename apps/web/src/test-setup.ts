@@ -1,3 +1,10 @@
+import { configure } from "@testing-library/dom";
+
+// Views render real query chains in jsdom, which slow down several times when CI or a parallel
+// run loads the machine. Waiting longer for a matching element costs nothing when it renders
+// promptly, and keeps a loaded run from failing on the 1 s default.
+configure({ asyncUtilTimeout: 5_000 });
+
 // What jsdom lacks that @spiraldb/react's overlays use: the popover API, animations, layout and
 // scrolling. Assigned rather than filled in, since jsdom has some of them without the parts that
 // matter. Tests that run in Node, without a DOM, skip them.

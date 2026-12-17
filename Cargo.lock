@@ -2179,6 +2179,8 @@ dependencies = [
  "ring",
  "serde",
  "serde_json",
+ "serde_urlencoded",
+ "sha2 0.10.9",
  "spiral-contract",
  "spiral-contract-axum",
  "spiral-sdk",
@@ -2224,15 +2226,21 @@ dependencies = [
 name = "o11y-auth"
 version = "0.1.0-dev"
 dependencies = [
+ "async-trait",
  "aws-lc-rs",
  "base64 0.22.1",
  "futures",
  "o11y-model",
+ "parking_lot 0.12.5",
  "reqwest",
+ "reqwest-middleware",
+ "serde",
  "serde_json",
+ "sha2 0.10.9",
  "spiral-sdk",
  "thiserror",
  "tokio",
+ "tracing",
  "url",
  "uuid",
  "wiremock",
@@ -3443,7 +3451,9 @@ dependencies = [
 
 [[package]]
 name = "spiral-auth"
-version = "0.0.0+dev"
+version = "0.1.41"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bd3e38c395e39b9805f042ee698ff83d201f0dcf6933b5f765ab44e5998d5eef"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -3466,7 +3476,9 @@ dependencies = [
 
 [[package]]
 name = "spiral-contract"
-version = "0.0.0+dev"
+version = "0.1.41"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2250170761bc3e553fa0fb84fbf45e3553bfd7b8f8033a1d6709de002625aa75"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -3490,7 +3502,9 @@ dependencies = [
 
 [[package]]
 name = "spiral-contract-axum"
-version = "0.0.0"
+version = "0.1.41"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2b30bd2c50ead3b2933ffc81046e826f381329f1507d347604144ae773baace1"
 dependencies = [
  "axum",
  "serde",
@@ -3501,7 +3515,9 @@ dependencies = [
 
 [[package]]
 name = "spiral-sdk"
-version = "0.0.0+dev"
+version = "0.1.41"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9f3bbe52150bd44cdd12b1508f599e2eba880c3289a6f756aedf5aed66a84d4b"
 dependencies = [
  "arrow-array",
  "arrow-ipc",

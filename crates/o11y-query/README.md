@@ -93,10 +93,10 @@ limits. No live query, human OAuth, deployed runtime or performance claim is mad
 
 ```sh
 # Run from repository root after adding this crate to the workspace.
-CARGO_UNSTABLE_BINDEPS=true cargo test -p o11y-query
+cargo test -p o11y-query
 (cd adapters/prometheus && go build -o /private/tmp/o11y-prometheus .)
 O11Y_TEST_PROMETHEUS_WORKER=/private/tmp/o11y-prometheus \
-  CARGO_UNSTABLE_BINDEPS=true cargo test -p o11y-query real_worker -- --ignored
+  cargo test -p o11y-query real_worker -- --ignored
 ```
 
 Four explicit opt-in tests execute the real Go CLI. Three instant cases check vector

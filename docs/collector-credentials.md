@@ -1,6 +1,7 @@
 # Renewable Collector producer credentials
 
-A producer uses a dedicated Spiral **Workload** credential for the audience Spiral assigns
+This page covers app sinks first, then [Project sinks](#project-sinks). An app sink's producer
+uses a dedicated Spiral **Workload** credential for the audience Spiral assigns
 this app, `<stack API>/apps/<app_id>` (`https://api.spiraldb.dev/apps/client_13lvvtewOAzy` for
 the hosted app). Add that Workload ID to the sink's allowed producers. The Workload's
 Organization's app access must admit the app; the Workload needs no audience setting of its own.
@@ -66,6 +67,153 @@ Set `audience` to the issuer identifier and `endpoint_params.resource` to the as
 audience; `token_url` still ends in `/oauth/token`. When using the example file, replace
 `SPIRAL_AUTH_TOKEN_URL` with `SPIRAL_AUTH_URL` set to the issuer. Verify an exported record
 and a token renewal before retiring the previous configuration. No new Workload is required.
+
+## Project sinks
+
+A Project sink is three Tables on a Spiral Project's `main` branch, named `o11y_logs_TAG`,
+`o11y_traces_TAG` and `o11y_metrics_TAG`. `TAG` is four lowercase letters or digits that o11y
+chooses when it proposes the sink and that tell the sink apart from others in the same Project.
+One Spiral Action, approved in Studio, creates or picks the Project, creates the Tables with
+their fold and maintenance Automations, and creates the producer Workload. o11y then gives the
+sink a random name, such as `brisk-heron`, which anyone who may write its Tables can change in
+o11y. The name is o11y's own: Spiral does not store it. The o11y
+intake writes each OTLP request into the signal's Table as one ingest segment, with the
+request's own credential, and responds only after the segment commits. The Table's fold
+Automation folds the segments into the Table; the intake submits no fold Tasks.
+
+A top-level, nullable UTF-8 logs Table column named `resource.<attribute key>`, such as
+`resource.deployment.environment`, holds that resource attribute's string value, or null when
+the attribute is absent or not a string. The name is the whole mapping. A key that is empty,
+longer than 1024 bytes or contains a control character makes the column misconfigured, and the
+intake then refuses logs for the Table with 422. The intake reads the mappings from the Table's
+columns at most a minute old, so adding one needs no restart.
+
+### Endpoint
+
+The sink's URL names its Project and tag, and how the bearer token is treated. A stock `otlphttp`
+exporter's `endpoint` is the sink's URL; the exporter appends `/v1/logs`, `/v1/traces` and
+`/v1/metrics`. `O11Y_HOST` is the app's public origin, the same one app sinks use.
+
+| Sink URL | Bearer token |
+|---|---|
+| `https://O11Y_HOST/projects/PROJECT_ID/sinks/TAG/workloads/WORKLOAD_ID` | A platform identity token. The intake exchanges it at Spiral's token endpoint with the [RFC 7523 JWT-bearer grant](https://www.rfc-editor.org/rfc/rfc7523#section-2.1) for the Workload, and caches the Spiral token until shortly before it expires. The Workload must trust the token's issuer and claims. |
+| `https://O11Y_HOST/projects/PROJECT_ID/sinks/TAG` | A Spiral access token the Collector obtained itself, used unchanged. |
+
+The intake never decodes or logs the presented token; the URL alone chooses how it is used.
+The exchange asks for a token whose resources are the stack API and ScanDAL, which the intake
+needs to resolve the Tables and write their segments. The Project is in the URL because a
+Workload token does not say which Project it may write; naming another Project fails closed. A
+tag that is not four lowercase letters or digits is refused with 400.
+
+gRPC method paths are fixed, so a gRPC exporter names the sink in metadata instead:
+`x-o11y-project: PROJECT_ID` and `x-o11y-sink: TAG`, plus `x-o11y-workload: WORKLOAD_ID` for a
+platform token. A
+request that also names an app sink with `x-o11y-sink-id` is refused.
+
+### Delivery
+
+Delivery is at least once: a request that fails after its segment may have been stored returns
+a retryable status, and the sender's retry may duplicate it. The intake keeps no queue and
+shares no batch between requests, so keep the sender's retry enabled. It accepts uncompressed
+OTLP protobuf up to 1 MiB per request, as app sinks do: set `compression: none`, and keep
+batches below the limit.
+
+| Response | Meaning | Sender |
+|---|---|---|
+| 200 | Written and committed | |
+| 400, gRPC `InvalidArgument` | The telemetry or the identifiers in the URL cannot be used | Drops it |
+| 401, gRPC `Unauthenticated` | No token, or Spiral refused to exchange the platform token (any 4xx but 429) | Drops it |
+| 422, gRPC `FailedPrecondition` | The sink's Table does not match what o11y writes: another layout or schema, or misconfigured resource columns | Drops it; fix the Table |
+| 404, gRPC `NotFound` | The Project or a Table does not exist, or the credential may not write it | Drops it |
+| 413, 415 | Over 1 MiB, or not uncompressed protobuf | Drops it |
+| 429, 503, gRPC `Unavailable` | Not written: overloaded, the token endpoint failed or throttled, or a transient Spiral failure | Retries |
+
+### Platform identity
+
+Studio's setup generates the Collector configuration for the identity the Workload trusts. On
+Google Cloud, `googleclientauth` attaches a Google ID token for Spiral's authorization server:
+
+```yaml
+extensions:
+  googleclientauth:
+    token_type: id_token
+    audience: "https://auth.spiraldb.com"
+exporters:
+  otlp_http/o11y:
+    endpoint: "https://O11Y_HOST/projects/PROJECT_ID/sinks/TAG/workloads/WORKLOAD_ID"
+    compression: none
+    auth:
+      authenticator: googleclientauth
+    sending_queue:
+      enabled: false
+service:
+  extensions: [googleclientauth]
+```
+
+On Kubernetes, project a service account token with Spiral's authorization server as its
+audience, and send it with `bearertokenauth`, which rereads the file as Kubernetes rotates it.
+GitHub Actions and other OpenID Connect issuers work the same way with a token file.
+
+```yaml
+# Pod spec
+volumes:
+  - name: spiral-token
+    projected:
+      sources:
+        - serviceAccountToken:
+            path: token
+            audience: https://auth.spiraldb.com
+            expirationSeconds: 3600
+```
+
+```yaml
+# Collector
+extensions:
+  bearertokenauth:
+    filename: /var/run/secrets/spiral/token
+exporters:
+  otlp_http/o11y:
+    endpoint: "https://O11Y_HOST/projects/PROJECT_ID/sinks/TAG/workloads/WORKLOAD_ID"
+    compression: none
+    auth:
+      authenticator: bearertokenauth
+    sending_queue:
+      enabled: false
+service:
+  extensions: [bearertokenauth]
+```
+
+### A private key instead
+
+A Collector with no platform identity signs its own JWT-bearer assertion with a private key
+registered on the Workload in Spiral, as [for app sinks](#configure-the-stock-collector), and
+sends the Spiral access token to the Project's URL. It asks for the stack API and ScanDAL as
+resources, as the intake's own exchange does. Studio's setup shows this configuration under
+**Private key**.
+
+```yaml
+extensions:
+  oauth2client/spiral:
+    token_url: "https://auth.spiraldb.com/oauth/token"
+    grant_type: urn:ietf:params:oauth:grant-type:jwt-bearer
+    client_id: "WORKLOAD_ID"
+    client_certificate_key_file: /etc/otelcol/collector.pem
+    client_certificate_key_id: "${env:SPIRAL_WORKLOAD_KEY_ID}"
+    audience: "https://auth.spiraldb.com"
+    expiry_buffer: 10s
+    endpoint_params:
+      resource: ["https://api.spiraldb.dev", "https://scandal.spiraldb.dev"]
+exporters:
+  otlp_http/o11y:
+    endpoint: "https://O11Y_HOST/projects/PROJECT_ID/sinks/TAG"
+    compression: none
+    auth:
+      authenticator: oauth2client/spiral
+    sending_queue:
+      enabled: false
+service:
+  extensions: [oauth2client/spiral]
+```
 
 ## Qualification
 

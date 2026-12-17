@@ -18,8 +18,8 @@ use super::*;
 
 const S: u64 = 1_000_000_000;
 
-fn sink() -> SinkId {
-    SinkId(Uuid::parse_str("01900000-0000-7000-8000-000000000001").unwrap())
+fn sink() -> &'static str {
+    "01900000-0000-7000-8000-000000000001"
 }
 fn text(key: &str, value: &str) -> KeyValue {
     KeyValue {
@@ -157,13 +157,8 @@ fn bucket_projection_and_filter_select_the_scan_range() {
         end: 50 * S,
     };
     let keep = b"keep".to_vec();
-    let options = bucket_scan_options(
-        &selection,
-        &sink(),
-        &plan,
-        Some(std::slice::from_ref(&keep)),
-    )
-    .unwrap();
+    let options =
+        bucket_scan_options(&selection, sink(), &plan, Some(std::slice::from_ref(&keep))).unwrap();
     let times = [0, 9 * S, 10 * S, 25 * S, 49 * S, 50 * S, 25 * S, 25 * S];
     let n = times.len();
     let sink_text = sink().to_string();
@@ -243,7 +238,7 @@ fn matched_keys_are_pushed_only_while_they_fit_the_expression_bounds() {
     };
     let session = test_session();
     let admits_unlisted_key = |series: &[Vec<u8>]| {
-        let options = bucket_scan_options(&selection, &sink(), &plan, Some(series)).unwrap();
+        let options = bucket_scan_options(&selection, sink(), &plan, Some(series)).unwrap();
         let sink_text = sink().to_string();
         let row = StructArray::from_fields(&[
             (

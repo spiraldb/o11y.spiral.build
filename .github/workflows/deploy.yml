@@ -111,11 +111,6 @@ jobs:
         env:
           CLOUDSDK_AUTH_ACCESS_TOKEN: ${{ steps.preflight-auth.outputs.access_token }}
         run: python3 deploy/gcp/release.py preflight
-      - name: Check out the pinned Spiral source
-        if: steps.preflight.outputs.deploy == 'true' && steps.preflight.outputs.backend == ''
-        uses: ./.github/actions/spiral-source
-        with:
-          token: ${{ secrets.SPIRAL_SOURCE_READ_TOKEN }}
       - name: Install the pinned Rust toolchain
         if: steps.preflight.outputs.deploy == 'true' && steps.preflight.outputs.backend == ''
         uses: ./.github/actions/rust-toolchain

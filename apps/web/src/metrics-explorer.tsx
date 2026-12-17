@@ -37,6 +37,8 @@ import {
   ComboboxValue,
 } from "@ui-sdk/react/combobox";
 import { Toggle } from "@ui-sdk/react/toggle";
+import type { SignalQueries } from "./browser-query/index.ts";
+import { useSinkQueries } from "./sink-queries.ts";
 import type { BrowserRuntime } from "./auth.ts";
 import {
   QUERY_IDS,
@@ -182,12 +184,12 @@ function rangeKey(range: TimeRangeSpec) {
 /** Navigation and the explorer share one request, including when the user clicks mid-load. */
 export function metricNamesQuery(
   sink: Objects.O11ySink,
-  runtime: BrowserRuntime,
+  queries: SignalQueries,
   range: TimeRangeSpec = parseExplorerParams(new URLSearchParams()).range,
 ) {
   return {
     key: ["metric-names", sink.id, sink.metrics?.tableId, sink.revision, rangeKey(range)],
-    operation: (signal: AbortSignal) => runtime.api.discoverMetricNames(
+    operation: (signal: AbortSignal) => queries.discoverMetricNames(
       sink.id, { ...timeWindow(range, Date.now()), limit: 200 }, { signal },
     ),
   };
@@ -229,6 +231,7 @@ export function MetricExplorer({
   sink: Objects.O11ySink;
   runtime: BrowserRuntime;
 }) {
+  const queries = useSinkQueries(runtime);
   const isVisible = useContext(ExplorationVisibility);
   const pageVisible = usePageVisible();
   const [state, update] = useExplorerUrl(isVisible);
@@ -276,7 +279,7 @@ export function MetricExplorer({
         intervalSeconds,
       ],
       operation: (signal: AbortSignal) =>
-        runtime.api.queryMetricTimeseries(
+        queries.queryMetricTimeseries(
           sink.id,
           timeseriesRequest(query, requestWindow, intervalSeconds),
           { signal },
@@ -289,7 +292,7 @@ export function MetricExplorer({
     state.queries.map((query) => ({
       key: ["metric-series", sink.id, sink.metrics?.tableId, sink.revision, querySearch(choicesQuery(query)), rangeKey(state.range)],
       operation: (signal: AbortSignal) =>
-        runtime.api.searchMetricSeries(
+        queries.searchMetricSeries(
           sink.id,
           seriesRequest(query, timeWindow(state.range, Date.now())),
           { signal },
@@ -298,7 +301,7 @@ export function MetricExplorer({
     })),
     choicesPolicy,
   );
-  const nameQuery = metricNamesQuery(sink, runtime, state.range);
+  const nameQuery = metricNamesQuery(sink, queries, state.range);
   const names = useScopedQuery(nameQuery.key, nameQuery.operation, true, choicesPolicy);
   const data = useRetained(state.queries, timeseries);
   const slots = QUERY_IDS.map((id) => {
@@ -936,13 +939,14 @@ function FilterChip({
   index: number;
   onChange: (filter?: TagFilter) => void;
 }) {
+  const queries = useSinkQueries(runtime);
   const [open, setOpen] = useState(false);
   // Values for this tag without this chip's own filter, so another value can be added.
   const others = { ...query, filters: query.filters.filter((_, at) => at !== index) };
   const values = useScopedQuery(
     ["metric-series", sink.id, sink.metrics?.tableId, sink.revision, querySearch(choicesQuery(others)), rangeKey(range)],
     (signal) =>
-      runtime.api.searchMetricSeries(sink.id, seriesRequest(others, timeWindow(range, Date.now())), {
+      queries.searchMetricSeries(sink.id, seriesRequest(others, timeWindow(range, Date.now())), {
         signal,
       }),
     open && query.metric !== "",

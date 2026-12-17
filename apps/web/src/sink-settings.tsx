@@ -11,6 +11,7 @@ import {
   TextField,
 } from "@spiraldb/react/controls";
 
+import { useSinkQueries } from "./sink-queries.ts";
 import type { BrowserRuntime } from "./auth.ts";
 import { errorMessage } from "./errors.ts";
 import { useScopedQuery } from "./queries.ts";
@@ -744,8 +745,24 @@ function lookback() {
   };
 }
 
+const APP_SINK_EXPIRED =
+  "No data after 10 minutes. Check the Collector logs, the Workload key ID, and that this sink allows the Workload.";
+
 /** Explicit, bounded polling: each enabled signal is checked until data appears or ten minutes pass. */
-function DataArrival({ sink, runtime }: { sink: Sink; runtime: BrowserRuntime }) {
+export function DataArrival({
+  sink,
+  runtime,
+  viewPath = (view) => sinkPath(sink.id, view),
+  expired = APP_SINK_EXPIRED,
+}: {
+  sink: Sink;
+  runtime: BrowserRuntime;
+  /** Where each signal's view is. */
+  viewPath?: (view: Signal) => string;
+  /** What to check when nothing arrived in time. */
+  expired?: string;
+}) {
+  const queries = useSinkQueries(runtime);
   const [started, setStarted] = useState(Date.now);
   return (
     <div className="data-arrival">
@@ -759,8 +776,10 @@ function DataArrival({ sink, runtime }: { sink: Sink; runtime: BrowserRuntime })
           signal="Logs"
           sink={sink}
           started={started}
+          href={viewPath("Logs")}
+          expired={expired}
           check={async (signal) =>
-            (await runtime.api.searchLogs(sink.id, { ...lookback(), limit: 1 }, { signal }))
+            (await queries.searchLogs(sink.id, { ...lookback(), limit: 1 }, { signal }))
               .rows.length > 0
           }
         />
@@ -769,9 +788,11 @@ function DataArrival({ sink, runtime }: { sink: Sink; runtime: BrowserRuntime })
             signal="Traces"
             sink={sink}
             started={started}
+            href={viewPath("Traces")}
+            expired={expired}
             check={async (signal) =>
               (
-                await runtime.api.searchTraces(
+                await queries.searchTraces(
                   sink.id,
                   { ...lookback(), limit: 1 },
                   { signal },
@@ -785,10 +806,12 @@ function DataArrival({ sink, runtime }: { sink: Sink; runtime: BrowserRuntime })
             signal="Metrics"
             sink={sink}
             started={started}
+            href={viewPath("Metrics")}
+            expired={expired}
             hint="Collectors often export metrics every 60 seconds."
             check={async (signal) =>
               (
-                await runtime.api.discoverMetricNames(
+                await queries.discoverMetricNames(
                   sink.id,
                   { ...lookback(), limit: 1 },
                   { signal },
@@ -809,12 +832,16 @@ function ArrivalRow({
   signal,
   sink,
   started,
+  href,
+  expired: expiredText,
   hint,
   check,
 }: {
   signal: Signal;
   sink: Sink;
   started: number;
+  href: string;
+  expired: string;
   hint?: string;
   check: (signal: AbortSignal) => Promise<boolean>;
 }) {
@@ -849,11 +876,11 @@ function ArrivalRow({
           : result.isError
             ? `Could not check: ${errorMessage(result.error)}`
             : expired
-              ? "No data after 10 minutes. Check the Collector logs, the Workload key ID, and that this sink allows the Workload."
+              ? expiredText
               : `Waiting for the first record…${hint ? ` ${hint}` : ""}`}
       </span>
       {found ? (
-        <Link className="sp-link" to={sinkPath(sink.id, signal)}>
+        <Link className="sp-link" to={href}>
           Open in {signal}
         </Link>
       ) : null}

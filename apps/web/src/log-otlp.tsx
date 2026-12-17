@@ -6,6 +6,7 @@ import {
 } from "@o11y/api";
 import { Button, Callout } from "@spiraldb/react/controls";
 
+import { useSinkQueries } from "./sink-queries.ts";
 import type { BrowserRuntime } from "./auth.ts";
 import { errorMessage } from "./errors.ts";
 import { timestamp } from "./log-time.ts";
@@ -76,6 +77,7 @@ export function LogRecordPanel({
   onTraceSelected?: (id: string) => void;
   attributeActions?: AttributeActions;
 }) {
+  const queries = useSinkQueries(runtime);
   const locator = {
     commitId: snapshot.commitId,
     versionId: snapshot.versionId,
@@ -83,7 +85,7 @@ export function LogRecordPanel({
   };
   const detail = useScopedQuery(
     ["log-otlp", sinkId, invocation, locator],
-    (signal) => runtime.api.getLogOtlp(sinkId, locator, { signal }),
+    (signal) => queries.getLogOtlp(sinkId, locator, { signal }),
     true,
     explicitQueryPolicy,
   );

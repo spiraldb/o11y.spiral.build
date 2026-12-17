@@ -10,6 +10,7 @@ import {
 } from "@spiraldb/react/controls";
 import { QueryField, TimeRange, type QueryToken } from "./query-bar.tsx";
 import { ExplorerActions } from "./shell.tsx";
+import { useSinkQueries } from "./sink-queries.ts";
 import type { BrowserRuntime } from "./auth.ts";
 import { errorMessage } from "./errors.ts";
 import { timestamp } from "./logs.tsx";
@@ -78,6 +79,7 @@ export function TracesExplorer({
   initialTraceId?: string;
   onLogsSelected?: (selection: LogCorrelationSelection) => void;
 }) {
+  const queries = useSinkQueries(runtime);
   const formId = useId();
   const filterMenu = useRef<HTMLDetailsElement>(null);
   const [id, setId] = useState(initialTraceId ?? "");
@@ -100,14 +102,14 @@ export function TracesExplorer({
     ["traces", "search", sink.id, search],
     async (signal) => {
       const request = search!.request;
-      return { request, response: await runtime.api.searchTraces(sink.id, request, { signal }) };
+      return { request, response: await queries.searchTraces(sink.id, request, { signal }) };
     },
     search !== undefined && sink.traces !== undefined,
     { ...explicitQueryPolicy, keepPreviousData: true },
   );
   const looked = useScopedQuery(
     ["traces", "lookup", sink.id, lookup],
-    (signal) => runtime.api.lookupTrace(sink.id, lookup!.request, { signal }),
+    (signal) => queries.lookupTrace(sink.id, lookup!.request, { signal }),
     lookup !== undefined && sink.traces !== undefined,
     explicitQueryPolicy,
   );

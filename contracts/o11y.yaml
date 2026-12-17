@@ -98,13 +98,150 @@ types:
     fields:
       request: IngestRequest
       studioUrl: optional<string>
-  SinkProjectChoice:
-    docs: A user-scoped Studio Action for a new sink. Only an approved choice with current delegated access returns a Project ID.
+  ProducerTrustCondition:
+    docs: One claim of the producer's platform token, and the exact value it must have.
+    fields:
+      key: string
+      value: string
+  ProducerTrust:
+    docs: >-
+      An external identity a sink's producer Workload trusts: tokens from issuer, an HTTPS OpenID
+      Connect issuer, whose claims equal every condition. Without audience, the token's audience
+      must be Spiral's authorization server issuer.
+    fields:
+      issuer: string
+      conditions: list<ProducerTrustCondition>
+      audience: optional<string>
+  ProjectSinkAddress:
+    docs: >-
+      A Project sink: its Project and its tag, four characters from [a-z0-9] that tell it apart
+      from the other sinks in that Project. Its Tables are o11y_logs_<tag>, o11y_traces_<tag> and
+      o11y_metrics_<tag>.
+    fields:
+      projectId: string
+      tag: string
+  SinkSetupRequest:
+    docs: >-
+      The sink to set up and what the app suggests for its producer Workload. Without sink, the
+      app proposes a new sink with a fresh tag, and the person approving creates a Project or
+      picks one in Studio. With it, the request sets up that existing sink again under its tag.
+      The suggestion only pre-fills Studio's trust form: the person approving chooses the policy.
+      A suggestion has at most 16 distinct conditions and may have none. note is plain text of
+      at most 280 characters shown beside the form.
+    fields:
+      sink: optional<ProjectSinkAddress>
+      suggestedTrust: optional<ProducerTrust>
+      note: optional<string>
+  SinkProducer:
+    docs: >-
+      The sink's Project and tag, its display name, its producer Workload and the trust policy
+      the Workload holds, as the approved Action applied them. A new sink gets a generated name,
+      which rename_project_sink changes.
+    fields:
+      projectId: string
+      tag: string
+      name: string
+      workloadId: string
+      trust: ProducerTrust
+  SinkSetup:
+    docs: >-
+      A user-scoped Studio Action that sets up a Project sink in one approval: it
+      creates or picks the Project, creates the sink's missing logs, traces and metrics Tables with the columns and layout the o11y intake writes, schedules their fold and maintenance Automations,
+      and creates the producer Workload. Without an outcome the request is still pending, and
+      studioUrl, when present, is where the person approves it. A request that has ended is never
+      retried under the same attempt.
     fields:
       requestId: uuid
       studioUrl: optional<string>
-      projectId: optional<string>
-      rejected: boolean
+      outcome: optional<SinkSetupOutcome>
+  SinkSetupOutcome:
+    docs: >-
+      How the request ended. completed carries the sink's producer. rejected means it was
+      declined or expired. failed names the steps that failed. unrecognized is an ending this app
+      does not know; the request's page in Spiral shows it.
+    union:
+      completed: SinkProducer
+      rejected: SinkSetupEnded
+      failed: SinkSetupFailure
+      unrecognized: SinkSetupEnded
+  SinkSetupEnded:
+    fields: {}
+  SinkSetupFailure:
+    docs: The steps that failed, in request order.
+    fields:
+      steps: list<FailedSetupStep>
+  FailedSetupStep:
+    docs: >-
+      One failed step: what it does, the signal whose Table it concerns, and why it failed when
+      Spiral says. A failure without a reason is one Spiral did not explain or this app does not
+      know.
+    fields:
+      step: SetupStep
+      signal: optional<Signal>
+      failure: optional<SetupStepFailure>
+  SetupStep:
+    docs: >-
+      What a setup step does. project creates or picks the Project. table creates a signal's
+      Table. table_ingest schedules a Table's fold and maintenance Automations. producer creates
+      the producer Workload.
+    enum: [project, table, table_ingest, producer]
+  SetupStepFailure:
+    docs: >-
+      Why a step failed. table_schema_conflict means a Table already has the name with other
+      columns; setting up again proposes Tables under a fresh tag. table_layout_invalid means Spiral refused the Table's partitioning or ordering.
+      table_initialization_expired means no Worker of the Project initialized the Table in time,
+      as when the Project has no Worker provider. table_initialization_failed means the Task that
+      initializes the Table failed. table_name_taken means something other than a Table has the
+      name; setting up again proposes a fresh tag.
+    enum: [table_schema_conflict, table_layout_invalid, table_initialization_expired, table_initialization_failed, table_name_taken]
+  ProjectSink:
+    docs: >-
+      A Project sink: the signal Tables o11y_logs_<tag>, o11y_traces_<tag> and
+      o11y_metrics_<tag> on its Project's main branch, as the Catalog names them. A Project may
+      hold several sinks, each with its own tag. name is the display name this app keeps for the
+      sink; a sink the app has not seen before gets a generated one. logResourceColumns are the logs Table's
+      resource columns: nullable UTF8 columns named resource.<attribute key>, at most sixteen, in
+      schema order. A misconfigured set, which the o11y intake refuses to write to, maps none
+      and names its first offending column in misconfiguredResourceColumn.
+    fields:
+      projectId: string
+      tag: string
+      name: string
+      logsTableId: uuid
+      tracesTableId: optional<uuid>
+      metricsTableId: optional<uuid>
+      logResourceColumns: list<LogResourceColumn>
+      misconfiguredResourceColumn: optional<MisconfiguredResourceColumn>
+  ResourceColumnFault:
+    docs: >-
+      Why the o11y intake refuses a logs Table's resource columns. not_nullable_string means
+      the column is not nullable UTF8; empty_key, that it is named only resource.; key_too_long,
+      that its attribute key is longer than 1024 UTF8 bytes; control_character, that the key
+      holds a control character (C0, DEL or C1); duplicate, that another column has its name;
+      too_many, that it is past the sixteenth resource column.
+    enum: [not_nullable_string, empty_key, key_too_long, control_character, duplicate, too_many]
+  MisconfiguredResourceColumn:
+    docs: The first resource column, in schema order, that keeps the o11y intake from writing to the logs Table, and why. Fix or drop it.
+    fields:
+      columnName: string
+      fault: ResourceColumnFault
+  AddProjectSinkResourceColumnRequest:
+    docs: Map one exact OTLP resource attribute key, nonempty with at most 1024 UTF8 bytes and no control characters, to a new nullable UTF8 logs column named resource.<attribute key>. Existing rows hold null in it.
+    fields:
+      attributeKey: string
+  UpdateProjectSinkRequest:
+    docs: The sink's new display name, nonempty after trimming, at most 256 UTF8 bytes and without control characters.
+    fields:
+      name: string
+  ListProjectSinksRequest:
+    fields:
+      pageSize: optional<int32>
+      pageToken: optional<string>
+  ProjectSinkPage:
+    docs: The sinks in one page of the installation's Projects that the user can see. A page may be short or hold several sinks of one Project.
+    fields:
+      sinks: list<ProjectSink>
+      nextPageToken: optional<string>
   CreateSinkRequest:
     docs: Create a logs sink and stable customer-owned Table in an approved Project. Reuse the addressed sink ID when retrying.
     fields:
@@ -849,14 +986,73 @@ services:
         response: SinkIngest
         paginationExemption: At most one fold per signal Table of the sink.
         errors: [Unauthenticated, NotFound, Unavailable, DeadlineExceeded]
-      choose_sink_project:
-        docs: Start or resume a createProject Action that also accepts an eligible existing Project. Repeat the same browser attempt to read the outcome.
+      set_up_project_sink:
+        docs: >-
+          Start or resume the user-scoped Studio Action that sets up a Project sink. Setting up an existing sink reads its Tables on main with the current
+          delegated user's authority and proposes only the missing ones. A new sink's tag derives
+          from the user and the browser attempt, so a new attempt proposes a fresh tag. Repeat
+          the same browser attempt with the same request to read the outcome.
         method: POST
-        path: /api/sink-projects/{attempt_id}
+        path: /api/project-sink-setups/{attempt_id}
         pathParameters:
           attempt_id: uuid
-        response: SinkProjectChoice
+        request: SinkSetupRequest
+        response: SinkSetup
         errors: [Unauthenticated, NotFound, InvalidArgument, Conflict, IngestSetupRefused, Unavailable, DeadlineExceeded]
+      list_project_sinks:
+        docs: List the Project sinks the current user can see in the installation, read from the Catalog, with their display names.
+        method: POST
+        path: /api/project-sinks/list
+        request: ListProjectSinksRequest
+        response: ProjectSinkPage
+        pagination:
+          requestToken: pageToken
+          responseToken: nextPageToken
+          items: sinks
+        errors: [Unauthenticated, NotFound, InvalidArgument, Unavailable, DeadlineExceeded]
+      get_project_sink:
+        docs: Read a Project sink's Tables from the Catalog with the current delegated user's authority, and its display name.
+        method: GET
+        path: /api/projects/{project_id}/sinks/{tag}
+        pathParameters:
+          project_id: string
+          tag: string
+        response: ProjectSink
+        paginationExemption: At most sixteen resource columns, the first in the logs Table's schema order.
+        errors: [Unauthenticated, NotFound, Unavailable, DeadlineExceeded]
+      rename_project_sink:
+        docs: Change a Project sink's display name after checking current delegated write authority to its logs Table, then return the sink. Only this app's name changes; the sink's Tables keep theirs.
+        method: PATCH
+        path: /api/projects/{project_id}/sinks/{tag}
+        pathParameters:
+          project_id: string
+          tag: string
+        request: UpdateProjectSinkRequest
+        response: ProjectSink
+        paginationExemption: At most sixteen resource columns, the first in the logs Table's schema order.
+        errors: [Unauthenticated, NotFound, InvalidArgument, Unavailable, DeadlineExceeded]
+      add_project_sink_resource_column:
+        docs: Add a resource column to a Project sink's logs Table with the current delegated user's authority, then return the sink. Adding a column the sink already maps returns the sink unchanged. A sink that already maps sixteen resource columns, or whose resource columns are misconfigured (one is not nullable UTF8, has an empty or overlong key, or there are more than sixteen), is a conflict, since the o11y intake writes no rows to a misconfigured logs Table.
+        method: POST
+        path: /api/projects/{project_id}/sinks/{tag}/resource-columns
+        pathParameters:
+          project_id: string
+          tag: string
+        request: AddProjectSinkResourceColumnRequest
+        response: ProjectSink
+        paginationExemption: At most sixteen resource columns, the first in the logs Table's schema order.
+        errors: [Unauthenticated, NotFound, InvalidArgument, Conflict, Unavailable, DeadlineExceeded]
+      query_project_sink_metric_timeseries:
+        docs: Aggregate one metric of a Project sink into time buckets, as query_metric_timeseries does for a sink, using the current delegated user credential and one immutable Table version.
+        method: POST
+        path: /api/projects/{project_id}/sinks/{tag}/metrics/timeseries
+        pathParameters:
+          project_id: string
+          tag: string
+        request: QueryMetricTimeseriesRequest
+        response: QueryMetricTimeseriesResponse
+        paginationExemption: Results are bounded by bucket and group caps; exceeding them fails rather than truncating.
+        errors: [Unauthenticated, NotFound, InvalidArgument, UnsupportedQuery, QueryBudgetExceeded, Unavailable, DeadlineExceeded]
       propose_sink_ingest:
         docs: Propose, as a Spiral Action for the user to approve in Studio, the fold and maintenance Automations of every sink Table without a recorded fold, after checking current delegated write access to the sink. A retry returns the same pending request.
         method: POST

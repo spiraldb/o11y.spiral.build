@@ -464,6 +464,9 @@ mod metrics_tests;
 #[path = "scope_tests.rs"]
 mod scope_tests;
 
+#[path = "project_sink_tests.rs"]
+mod project_sink_tests;
+
 fn downstream_span() {
     let _span = tracing::info_span!(target: "o11y::self_trace", "test.trace_downstream");
 }

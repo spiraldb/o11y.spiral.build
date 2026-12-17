@@ -18,12 +18,27 @@ server {
         access_log off;
         proxy_pass ${O11Y_BACKEND_ORIGIN};
     }
+    # Relayed ScanDAL reads: an aggregate merge sends up to the backend's 16 MiB, and Arrow
+    # responses stream to the browser as they arrive.
+    location /api/scandal/ {
+        client_max_body_size 16m;
+        proxy_buffering off;
+        proxy_pass ${O11Y_BACKEND_ORIGIN};
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
     location /api/ {
         proxy_pass ${O11Y_BACKEND_ORIGIN};
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-Proto $scheme;
     }
     location /sinks/ {
+        proxy_set_header Cookie "";
+        proxy_pass ${O11Y_BACKEND_ORIGIN};
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+    location /projects/ {
         proxy_set_header Cookie "";
         proxy_pass ${O11Y_BACKEND_ORIGIN};
         proxy_set_header Host $host;

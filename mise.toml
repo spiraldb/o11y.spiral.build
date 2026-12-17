@@ -14,7 +14,7 @@ idiomatic_version_file_enable_tools = ["node"]
 just = "1.59.0"
 uv = "0.13.7"
 # adapters/prometheus/go.mod's toolchain directive, which actions/setup-go reads in CI.
-go = "1.27.4"
+go = "1.27.5"
 ruff = "0.17.4"
 shellcheck = "0.11.0"
 actionlint = "1.7.12"

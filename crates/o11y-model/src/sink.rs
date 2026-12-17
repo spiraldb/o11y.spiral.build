@@ -13,6 +13,14 @@ pub struct InstallationScope {
     pub installation_id: ClientId,
 }
 
+// App-owned identities for the fixed V1 signal schemas and initial OTLP projections. Change
+// deliberately when those definitions change, not on each sink or retry.
+pub const LOGS_SCHEMA_V1: Uuid = Uuid::from_u128(0x914b1e43_7696_4dbb_9b65_6137b10f753c);
+pub const TRACES_SCHEMA_V1: Uuid = Uuid::from_u128(0x5033820e_b9a8_41f6_a061_4ee5183b1782);
+pub const TRACES_PROCESSOR_V1: Uuid = Uuid::from_u128(0x72b875f0_0d89_4340_8f86_8675d8ebc39b);
+pub const METRICS_SCHEMA_V1: Uuid = Uuid::from_u128(0xad721eff_bf34_4ae2_9c0b_1d073219a0e9);
+pub const METRICS_PROCESSOR_V1: Uuid = Uuid::from_u128(0x9f20d645_588c_4fd7_81f9_d63a7cba2795);
+
 /// Immutable schema/processing definition. Revision identities are content-stable and retained.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProcessingRevision {
