@@ -22,7 +22,6 @@ allow = [
 ]
 
 [licenses.private]
-# The application's license is a release decision; it is not selected by this scaffold.
 ignore = true
 
 [bans]
