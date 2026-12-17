@@ -13,6 +13,9 @@ It replaces [the prototype epic](https://github.com/spiraldb/spiraldb/issues/979
 The accepted architecture is in [DESIGN.md](DESIGN.md); reusable platform ownership is in
 [UPSTREAM.md](UPSTREAM.md).
 
+For RunsOn stacks, the [Rust Cloudflare Worker](workers/runson/README.md) accepts
+OTLP/HTTP and forwards it to one Project sink using the Worker's OIDC identity.
+
 ## Current implementation
 
 The configured Rust service exposes delegated sink create/read/update/list, opt-in signal
