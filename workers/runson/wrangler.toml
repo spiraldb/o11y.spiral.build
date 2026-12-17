@@ -4,20 +4,28 @@ compatibility_date = "2026-12-01"
 workers_dev = false
 preview_urls = false
 
+# Set a unique audience per deployment. Empty disables forwarding.
+[vars]
+INGEST_AUDIENCE = ""
+
 [build]
 command = "worker-build --release"
 
-# Copy to wrangler.local.toml for deployment. Keep the RunsOn key in a Worker secret.
-[vars]
-PROJECT_ID = "<project-id>"
-SINK_TAG = "<tag>"
-WORKLOAD_ID = "<workload-id>"
+# Proposed read-only o11y settings endpoint. Separate from producer credentials.
+[[oidc_tokens]]
+binding = "O11Y_SETTINGS_OIDC"
+audience = "https://o11y.spiral.build/api/otlp-forwarder/settings"
+
+# Example per-Workload bindings. No signing keys are stored in the Worker.
+[[oidc_tokens]]
+binding = "SPIRAL_OIDC_work_A"
+audience = "https://auth.spiraldb.com/workloads/work_A"
 
 [[oidc_tokens]]
-binding = "SPIRAL_OIDC"
-audience = "https://auth.spiraldb.com/workloads/<workload-id>"
+binding = "SPIRAL_OIDC_work_B"
+audience = "https://auth.spiraldb.com/workloads/work_B"
 
-# Shared by the three signals at each Cloudflare location.
+# Per Project and sink, shared by its keys and signals at each location.
 [[ratelimits]]
 name = "INGEST_LIMIT"
 namespace_id = "10421"

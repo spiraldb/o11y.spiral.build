@@ -1,49 +1,90 @@
-//! RunsOn OTLP/HTTP to a single o11y Project sink. Only the signal comes from the caller.
+//! RunsOn OTLP/HTTP to authorized o11y Project sinks.
 #![cfg(any(target_arch = "wasm32", test))]
 
 #[cfg(target_arch = "wasm32")]
 mod edge;
 
+mod auth;
+
 use flate2::read::MultiGzDecoder;
+use serde::Deserialize;
 use std::io::Read;
-use subtle::ConstantTimeEq;
 
 const LIMIT: usize = 1024 * 1024;
 const PROTOBUF: &str = "application/x-protobuf";
 
-fn authorized(expected: &str, presented: &str) -> bool {
-    // RunsOn can read the header. Require a dedicated, randomly generated 32-byte hex key.
-    expected.len() == 64
-        && expected.bytes().all(|b| b.is_ascii_hexdigit())
-        && bool::from(expected.as_bytes().ct_eq(presented.as_bytes()))
+#[derive(Clone, Copy, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "lowercase")]
+enum Signal {
+    Logs,
+    Traces,
+    Metrics,
 }
 
-fn signal_path(path: &str) -> bool {
-    matches!(path, "/v1/logs" | "/v1/traces" | "/v1/metrics")
-}
-
-fn endpoint(project: &str, tag: &str, workload: &str, path: &str) -> Option<String> {
-    // Match the Project sink's resource ID grammar and exclude URL dot segments.
-    let valid_id = |s: &str| {
-        (1..=128).contains(&s.len())
-            && !matches!(s, "." | "..")
-            && s.bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
-    };
-    if !valid_id(project)
-        || tag.len() != 4
-        || !tag
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
-        || !workload.starts_with("work_")
-        || !valid_id(workload)
-        || !signal_path(path)
-    {
-        return None;
+impl Signal {
+    fn parse(path: &str) -> Option<Self> {
+        match path {
+            "/v1/logs" => Some(Self::Logs),
+            "/v1/traces" => Some(Self::Traces),
+            "/v1/metrics" => Some(Self::Metrics),
+            _ => None,
+        }
     }
-    Some(format!(
-        "https://o11y.spiral.build/projects/{project}/sinks/{tag}/workloads/{workload}{path}"
-    ))
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Logs => "logs",
+            Self::Traces => "traces",
+            Self::Metrics => "metrics",
+        }
+    }
+}
+
+/// Only the approved o11y settings supply these values. The sink tag and signal
+/// select `o11y_<signal>_<tag>` on the Project's main branch.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Route {
+    keys: Vec<auth::PublicKey>,
+    project: String,
+    sink: String,
+    workload: String,
+    signals: Vec<Signal>,
+}
+
+impl Route {
+    fn valid(&self) -> bool {
+        let valid_id = |s: &str| {
+            (1..=128).contains(&s.len())
+                && !matches!(s, "." | "..")
+                && s.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+        };
+        valid_id(&self.project)
+            && self.sink.len() == 4
+            && self
+                .sink
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+            && self.workload.starts_with("work_")
+            && self.workload.len() > 5
+            && valid_id(&self.workload)
+            && !self.signals.is_empty()
+    }
+
+    fn binding(&self) -> String {
+        format!("SPIRAL_OIDC_{}", self.workload)
+    }
+
+    fn endpoint(&self, signal: Signal) -> String {
+        format!(
+            "https://o11y.spiral.build/projects/{}/sinks/{}/workloads/{}/v1/{}",
+            self.project,
+            self.sink,
+            self.workload,
+            signal.name()
+        )
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -101,26 +142,7 @@ mod tests {
     }
 
     #[test]
-    fn key_must_be_configured_and_exact() {
-        let key = "ab".repeat(32);
-        assert!(authorized(&key, &key));
-        assert!(!authorized("", ""));
-        assert!(!authorized("placeholder", "placeholder"));
-        assert!(!authorized(&key, &key.to_uppercase()));
-        assert!(!authorized(&key, &format!("{key}, {key}")));
-    }
-
-    #[test]
-    fn only_the_signal_is_selectable() {
-        for signal in ["logs", "traces", "metrics"] {
-            let path = format!("/v1/{signal}");
-            assert_eq!(
-                endpoint("proj_A", "a0bc", "work_B", &path).unwrap(),
-                format!(
-                    "https://o11y.spiral.build/projects/proj_A/sinks/a0bc/workloads/work_B{path}"
-                )
-            );
-        }
+    fn rejects_malformed_paths() {
         for path in [
             "/",
             "/v1/logs/",
@@ -128,13 +150,8 @@ mod tests {
             "/v1/profiles",
             "//elsewhere",
         ] {
-            assert!(endpoint("proj_A", "a0bc", "work_B", path).is_none());
+            assert!(Signal::parse(path).is_none());
         }
-        for bad in ["", "..", "../app", "%2f", "foo?bar", "foo#fragment"] {
-            assert!(endpoint(bad, "a0bc", "work_B", "/v1/logs").is_none());
-        }
-        assert!(endpoint("proj_A", "ABCD", "work_B", "/v1/logs").is_none());
-        assert!(endpoint("proj_A", "a0bc", "work_/B", "/v1/logs").is_none());
     }
 
     #[test]

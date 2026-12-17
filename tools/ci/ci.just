@@ -62,6 +62,7 @@ ci-runson-worker:
     #!/usr/bin/env bash
     set -euo pipefail
     cd workers/runson
+    cargo fmt --check
     cargo test --locked
     cargo clippy --locked --target wasm32-unknown-unknown -- -D warnings
     npm ci --no-audit --no-fund
