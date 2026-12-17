@@ -109,6 +109,7 @@ try {
     [503, "/v1/logs", { "x-ingest-key": unbound }],
     [415, "/v1/logs", { "content-type": "application/json" }],
     [400, "/v1/logs", { "content-encoding": "gzip" }],
+    [400, "/v1/logs", { "content-encoding": "gzip" }, Buffer.alloc(0)],
     [413, "/v1/logs", {}, Buffer.alloc(1048577)],
     [413, "/v1/logs", { "content-encoding": "gzip" }, gzipSync(Buffer.alloc(1048577))],
     [503, "/v1/logs", { "fail-token": "1" }],
@@ -157,7 +158,15 @@ try {
   assert.equal(calls.length, 9);
   status = 200;
   media = "text/html";
-  assert.equal((await post("/v1/logs")).status, 502);
+  const bogus = await post("/v1/logs");
+  assert.equal(bogus.status, 502);
+  assert.equal(bogus.headers.get("retry-after"), null);
+  await bogus.arrayBuffer();
+  media = protobuf;
+  const empty = await post("/v1/logs", {}, Buffer.alloc(0));
+  assert.equal(empty.status, 200);
+  await empty.arrayBuffer();
+  assert.equal(calls.at(-1).body.length, 0);
   assert.equal(lookups, 1, "one cached settings fetch, even with unknown key IDs");
   const beforeExpiry = calls.length;
   settingsAvailable = false;

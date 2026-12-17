@@ -7,7 +7,7 @@ mod edge;
 mod auth;
 use auth::Route;
 
-use flate2::read::MultiGzDecoder;
+use flate2::bufread::MultiGzDecoder;
 use serde::Deserialize;
 use std::io::Read;
 
@@ -166,5 +166,9 @@ mod tests {
         let mut broken = gzip(b"payload");
         broken.pop();
         assert_eq!(decode(broken, Encoding::Gzip), Err(BodyError::Invalid));
+        assert_eq!(decode(Vec::new(), Encoding::Gzip), Err(BodyError::Invalid));
+        let mut trailing = gzip(b"payload");
+        trailing.extend_from_slice(b"junk");
+        assert_eq!(decode(trailing, Encoding::Gzip), Err(BodyError::Invalid));
     }
 }

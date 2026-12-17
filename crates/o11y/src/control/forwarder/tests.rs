@@ -200,3 +200,46 @@ async fn removing_the_last_approved_key_drops_the_route() {
         .unwrap();
     assert!(settings.routes.is_empty());
 }
+
+#[tokio::test]
+async fn omits_off_curve_p256_keys_without_breaking_valid_keys() {
+    let server = MockServer::start().await;
+    exchange(&server).await;
+    read("/api/workloads/work_a")
+        .respond_with(producer("project_a"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let mut off_curve = key("next");
+    off_curve["jwk"]["x"] = json!("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
+    off_curve["jwk"]["y"] = json!("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
+    read("/api/workloads/work_a/keys")
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"items":[off_curve, key("current")]})),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    let settings = forwarder(&server)
+        .settings("Bearer worker-oidc".into())
+        .await
+        .unwrap();
+    assert_eq!(settings.routes.len(), 1);
+    assert_eq!(settings.routes[0].keys.len(), 1);
+    assert_eq!(settings.routes[0].keys[0].kid, "current");
+}
+
+#[test]
+fn rejects_invalid_issuer_or_empty_resource_at_construction() {
+    let config = Config::parse(&policy().to_string()).unwrap();
+    assert!(
+        Forwarder::new(
+            config,
+            reqwest::Client::new().into(),
+            "https://api.example.test",
+            "not-a-url".into(),
+            "https://api.example.test".into(),
+        )
+        .is_err()
+    );
+}

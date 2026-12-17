@@ -64,6 +64,7 @@ ci-otlp-forwarder:
     cd workers/otlp-forwarder
     cargo fmt --check
     cargo test --locked
+    cargo clippy --locked --all-targets -- -D warnings
     cargo clippy --locked --target wasm32-unknown-unknown -- -D warnings
     npm ci --no-audit --no-fund
     WRANGLER_SEND_METRICS=false npx --no-install wrangler deploy --dry-run

@@ -976,3 +976,90 @@ async fn an_unreachable_scandal_answers_unavailable() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
 }
+
+#[tokio::test]
+async fn forwarder_settings_never_translates_browser_session_cookies() {
+    let server = MockServer::start().await;
+    let state = session_app(&server);
+    let session = Session {
+        marker: Uuid::new_v4(),
+        expiry: now() + WEEK,
+        user: "user_one".into(),
+        organization: "org_one".into(),
+    };
+    let access = Access {
+        token: TOKEN.into(),
+        expiry: now() + 300,
+    };
+    let seal = |raw: HeaderValue| raw.to_str().unwrap().split(';').next().unwrap().to_owned();
+    let cookie = format!(
+        "{}; {}",
+        seal(
+            state
+                .cookies
+                .seal(SESSION, &session, session.expiry)
+                .unwrap()
+        ),
+        seal(
+            state
+                .cookies
+                .seal(&session.access_cookie(), &access, access.expiry)
+                .unwrap()
+        )
+    );
+    let marker = session.marker.to_string();
+    let api = Router::new().route(
+        FORWARDER_SETTINGS_PATH,
+        get(|headers: HeaderMap| async move {
+            assert!(!headers.contains_key(header::COOKIE));
+            match headers
+                .get(header::AUTHORIZATION)
+                .and_then(|v| v.to_str().ok())
+            {
+                Some("Bearer platform-proof") => StatusCode::OK,
+                Some(_) => StatusCode::INTERNAL_SERVER_ERROR,
+                None => StatusCode::UNAUTHORIZED,
+            }
+        }),
+    );
+    let app = state.router(api);
+
+    // Browser session cookies alone must never be converted into a bearer assertion.
+    let browser_only = app
+        .clone()
+        .oneshot(
+            HttpRequest::builder()
+                .method(Method::GET)
+                .uri(FORWARDER_SETTINGS_PATH)
+                .header(header::COOKIE, &cookie)
+                .header(MARKER, &marker)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(browser_only.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        browser_only.headers()[header::CACHE_CONTROL],
+        "private, no-store"
+    );
+
+    // Platform bearer assertions pass through untouched while cookies are stripped.
+    let platform = app
+        .oneshot(
+            HttpRequest::builder()
+                .method(Method::GET)
+                .uri(FORWARDER_SETTINGS_PATH)
+                .header(header::COOKIE, &cookie)
+                .header(header::AUTHORIZATION, "Bearer platform-proof")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(platform.status(), StatusCode::OK);
+    assert_eq!(
+        platform.headers()[header::CACHE_CONTROL],
+        "private, no-store"
+    );
+}

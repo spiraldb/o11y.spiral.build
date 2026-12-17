@@ -8,6 +8,7 @@ use o11y_api::objects::{ForwarderKey, ForwarderRoute, ForwarderSettings, O11yErr
 use o11y_auth::{AdmissionError, WorkloadTokens};
 use o11y_model::SinkTag;
 use reqwest_middleware::ClientWithMiddleware;
+use ring::{agreement, rand};
 use serde::Deserialize;
 use spiral::api::workloads::{Key, PageRequest, WorkloadsClient, WorkloadsError};
 use spiral_contract::{auth::AuthHeader, call::CallError};
@@ -96,6 +97,8 @@ impl Forwarder {
     ) -> ControlResult<Self> {
         let workloads =
             WorkloadsClient::from_transport(api, http.clone()).map_err(|_| unavailable())?;
+        WorkloadTokens::new(http.clone(), &issuer, vec![resource.clone()])
+            .map_err(|_| unavailable())?;
         Ok(Self {
             config,
             http,
@@ -218,7 +221,8 @@ fn visible<T>(result: Result<T, CallError<WorkloadsError>>) -> ControlResult<Opt
 
 fn public_key(key: Key) -> Option<ForwarderKey> {
     let jwk = key.jwk;
-    if jwk["kid"] != key.kid
+    if key.kid.is_empty()
+        || jwk["kid"] != key.kid
         || jwk["kty"] != "EC"
         || jwk["crv"] != "P-256"
         || jwk.get("alg").is_some_and(|a| a != "ES256")
@@ -233,17 +237,42 @@ fn public_key(key: Key) -> Option<ForwarderKey> {
     }
     let coordinate = |name: &str| {
         let s = jwk[name].as_str()?;
-        (s.len() == 43 && URL_SAFE_NO_PAD.decode(s).ok()?.len() == 32).then(|| s.to_owned())
+        let bytes = <[u8; 32]>::try_from(URL_SAFE_NO_PAD.decode(s).ok()?).ok()?;
+        (s.len() == 43).then_some((s.to_owned(), bytes))
     };
+    let (x, x_bytes) = coordinate("x")?;
+    let (y, y_bytes) = coordinate("y")?;
+    if !valid_p256_point(&x_bytes, &y_bytes) {
+        return None;
+    }
     // Project only the public fields, never the platform's arbitrary JSON.
     Some(ForwarderKey {
         kid: key.kid,
         alg: "ES256".into(),
         kty: "EC".into(),
         crv: "P-256".into(),
-        x: coordinate("x")?,
-        y: coordinate("y")?,
+        x,
+        y,
     })
+}
+
+// Verify the uncompressed SEC1 point lies on P-256 so one malformed Workload JWK is omitted
+// instead of breaking settings parsing for every Project sharing the forwarder.
+fn valid_p256_point(x: &[u8; 32], y: &[u8; 32]) -> bool {
+    let mut point = [0_u8; 65];
+    point[0] = 0x04;
+    point[1..33].copy_from_slice(x);
+    point[33..].copy_from_slice(y);
+    let rng = rand::SystemRandom::new();
+    let Ok(private) = agreement::EphemeralPrivateKey::generate(&agreement::ECDH_P256, &rng) else {
+        return false;
+    };
+    agreement::agree_ephemeral(
+        private,
+        &agreement::UnparsedPublicKey::new(&agreement::ECDH_P256, &point),
+        |_| (),
+    )
+    .is_ok()
 }
 
 #[cfg(test)]

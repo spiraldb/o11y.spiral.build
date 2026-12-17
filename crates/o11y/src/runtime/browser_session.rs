@@ -30,6 +30,7 @@ use url::Url;
 use uuid::Uuid;
 
 const SESSION_PATH: &str = "/api/browser/session";
+const FORWARDER_SETTINGS_PATH: &str = "/api/otlp-forwarder/settings";
 const MARKER: &str = "x-o11y-session";
 
 pub(super) struct Sessions {
@@ -447,6 +448,12 @@ async fn renew(
 
 async fn credential(State(app): State<Arc<Sessions>>, mut req: Request, next: Next) -> Response {
     let path = req.uri().path();
+    if path == FORWARDER_SETTINGS_PATH {
+        // Platform-assertion endpoint only: never translate browser session cookies into a bearer
+        // header or accept browser cookies as credentials here.
+        req.headers_mut().remove(header::COOKIE);
+        return next.run(req).await;
+    }
     let platform = path.starts_with("/api/apps/")
         || path.starts_with("/api/organizations/")
         || path.starts_with(SCANDAL_PREFIX)

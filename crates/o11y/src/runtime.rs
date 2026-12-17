@@ -871,6 +871,7 @@ fn api_error(error: O11yError) -> Response {
 fn bounded_api(router: Router) -> Router {
     router.layer(middleware::from_fn(
         |request: Request, next: Next| async move {
+            let settings = request.uri().path() == "/api/otlp-forwarder/settings";
             let header_bytes = request
                 .headers()
                 .iter()
@@ -879,32 +880,32 @@ fn bounded_api(router: Router) -> Router {
                         .saturating_add(name.as_str().len())
                         .saturating_add(value.as_bytes().len())
                 });
-            if request.headers().len() > 64 || header_bytes > 16 * 1024 {
-                return api_error(O11yError::InvalidArgument {});
-            }
-            let settings = request.uri().path() == "/api/otlp-forwarder/settings";
-            let mut response = match timeout(DEADLINE, async move {
-                let (parts, body) = request.into_parts();
-                // An aggregate's per-split results, merged by ScanDAL, outgrow API requests.
-                let limit = if parts
-                    .uri
-                    .path()
-                    .starts_with(browser_session::SCANDAL_PREFIX)
+            let mut response = if request.headers().len() > 64 || header_bytes > 16 * 1024 {
+                api_error(O11yError::InvalidArgument {})
+            } else {
+                match timeout(DEADLINE, async move {
+                    let (parts, body) = request.into_parts();
+                    // An aggregate's per-split results, merged by ScanDAL, outgrow API requests.
+                    let limit = if parts
+                        .uri
+                        .path()
+                        .starts_with(browser_session::SCANDAL_PREFIX)
+                    {
+                        browser_session::RELAY_BODY_LIMIT
+                    } else {
+                        API_BODY_LIMIT
+                    };
+                    let Ok(bytes) = to_bytes(body, limit).await else {
+                        return api_error(O11yError::InvalidArgument {});
+                    };
+                    next.run(Request::from_parts(parts, Body::from(bytes)))
+                        .await
+                })
+                .await
                 {
-                    browser_session::RELAY_BODY_LIMIT
-                } else {
-                    API_BODY_LIMIT
-                };
-                let Ok(bytes) = to_bytes(body, limit).await else {
-                    return api_error(O11yError::InvalidArgument {});
-                };
-                next.run(Request::from_parts(parts, Body::from(bytes)))
-                    .await
-            })
-            .await
-            {
-                Ok(response) => response,
-                Err(_) => api_error(O11yError::DeadlineExceeded {}),
+                    Ok(response) => response,
+                    Err(_) => api_error(O11yError::DeadlineExceeded {}),
+                }
             };
             if settings {
                 response.headers_mut().insert(

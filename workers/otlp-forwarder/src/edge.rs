@@ -36,19 +36,40 @@ async fn settings(env: &Env) -> Result<Rc<Settings>> {
         {
             return Ok(Some(settings.clone()));
         }
+        cache.value = None;
         if cache.retry_at > start {
             return Err("settings unavailable".into());
         }
-        cache.retry_at = start + 5;
+        cache.retry_at = start.saturating_add(5);
         Ok(None)
     })?;
     if let Some(settings) = hit {
         return Ok(settings);
     }
 
-    let token = assertion(env, "O11Y_SETTINGS_OIDC").await?;
-    let settings = Rc::new(crate::auth::get_forwarder_settings(&token).await?);
-    CACHE.with_borrow_mut(|cache| cache.value = Some((start + TTL, settings.clone())));
+    let fetched = async {
+        let token = assertion(env, "O11Y_SETTINGS_OIDC").await?;
+        crate::auth::get_forwarder_settings(&token).await
+    }
+    .await;
+    let settings = match fetched {
+        Ok(settings) => Rc::new(settings),
+        Err(err) => {
+            let backoff = now().saturating_add(5);
+            CACHE.with_borrow_mut(|cache| cache.retry_at = cache.retry_at.max(backoff));
+            return Err(err);
+        }
+    };
+    let until = start.saturating_add(TTL);
+    CACHE.with_borrow_mut(|cache| {
+        if cache
+            .value
+            .as_ref()
+            .is_none_or(|(existing, _)| until >= *existing)
+        {
+            cache.value = Some((until, settings.clone()));
+        }
+    });
     Ok(settings)
 }
 
@@ -212,14 +233,19 @@ fn relay(upstream: Response) -> Result<Response> {
         return Response::error("unexpected intake response", 502);
     }
     let headers = Headers::new();
-    if let Some(delay) = upstream.headers().get("Retry-After")? {
+    let protobuf = upstream.headers().get("Content-Type")?.is_some_and(|v| {
+        v.split(';')
+            .next()
+            .unwrap_or_default()
+            .trim()
+            .eq_ignore_ascii_case(PROTOBUF)
+    });
+    if status != 200
+        && let Some(delay) = upstream.headers().get("Retry-After")?
+    {
         headers.set("Retry-After", &delay)?;
     }
-    if upstream
-        .headers()
-        .get("Content-Type")?
-        .is_some_and(|v| v.eq_ignore_ascii_case(PROTOBUF))
-    {
+    if protobuf {
         headers.set("Content-Type", PROTOBUF)?;
         return Ok(upstream.with_headers(headers));
     }
