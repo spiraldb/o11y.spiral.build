@@ -101,9 +101,9 @@ inputs = [
 ]
 
 # The standalone Rust Worker, its Wasm packaging and local runtime test.
-[jobs.runson-worker]
+[jobs.otlp-forwarder]
 on_push = false
-inputs = ["/workers/runson/", "/rust-toolchain.toml", "/.node-version"]
+inputs = ["/workers/otlp-forwarder/", "/contracts/generated/o11y.ir.json", "/rust-toolchain.toml", "/.node-version"]
 
 # The Prometheus reference evaluator: module verification, vet, race tests and govulncheck.
 [jobs.go-test]

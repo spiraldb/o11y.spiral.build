@@ -9,7 +9,6 @@ use worker::{
 use crate::auth::{Denial, Settings, Token};
 use std::{cell::RefCell, rc::Rc};
 
-const SETTINGS_URL: &str = "https://o11y.spiral.build/api/otlp-forwarder/settings";
 const TTL: u64 = 300;
 const SETTINGS_LIMIT: usize = 256 * 1024;
 
@@ -48,11 +47,19 @@ async fn settings(env: &Env) -> Result<Rc<Settings>> {
     }
 
     let token = assertion(env, "O11Y_SETTINGS_OIDC").await?;
+    let settings = Rc::new(crate::auth::get_forwarder_settings(&token).await?);
+    CACHE.with_borrow_mut(|cache| cache.value = Some((start + TTL, settings.clone())));
+    Ok(settings)
+}
+
+// Bounded transport for the generated settings reader. No forwarding of
+// caller headers, redirects or credentials to caller-selected URLs.
+pub(crate) async fn get_json(url: &str, token: &str) -> Result<Vec<u8>> {
     let headers = Headers::new();
     headers.set("Authorization", &format!("Bearer {token}"))?;
     headers.set("Cache-Control", "no-store")?;
     let request = Request::new_with_init(
-        SETTINGS_URL,
+        url,
         RequestInit::new()
             .with_method(Method::Get)
             .with_headers(headers)
@@ -80,9 +87,7 @@ async fn settings(env: &Env) -> Result<Rc<Settings>> {
         }
         bytes.extend_from_slice(&chunk);
     }
-    let settings = Rc::new(Settings::parse(&bytes).ok_or("invalid settings")?);
-    CACHE.with_borrow_mut(|cache| cache.value = Some((start + TTL, settings.clone())));
-    Ok(settings)
+    Ok(bytes)
 }
 
 async fn assertion(env: &Env, binding: &str) -> Result<String> {

@@ -207,9 +207,9 @@ jobs:
         with:
           key: ${{ fromJSON(needs.plan.outputs.keys)['web-test'] }}
 
-  runson-worker:
+  otlp-forwarder:
     needs: plan
-    if: fromJSON(needs.plan.outputs.run)['runson-worker']
+    if: fromJSON(needs.plan.outputs.run)['otlp-forwarder']
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -220,7 +220,7 @@ jobs:
         with:
           node-version-file: .node-version
           cache: npm
-          cache-dependency-path: workers/runson/package-lock.json
+          cache-dependency-path: workers/otlp-forwarder/package-lock.json
       - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
         with:
           install_args: just
@@ -230,10 +230,10 @@ jobs:
           rustup target add wasm32-unknown-unknown
           cargo install --locked worker-build --version 0.9.0
       - name: Build and test the Worker locally
-        run: just ci-runson-worker
+        run: just ci-otlp-forwarder
       - uses: ./.github/actions/record-pass
         with:
-          key: ${{ fromJSON(needs.plan.outputs.keys)['runson-worker'] }}
+          key: ${{ fromJSON(needs.plan.outputs.keys)['otlp-forwarder'] }}
 
   go-test:
     needs: plan
@@ -321,7 +321,7 @@ jobs:
       - rust-lint
       - rust-test
       - web-test
-      - runson-worker
+      - otlp-forwarder
       - go-test
       - qualify
       - image-test

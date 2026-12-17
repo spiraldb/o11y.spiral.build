@@ -58,10 +58,10 @@ ci-web-test:
 
 # Build the deployable Worker and run it locally with fake OIDC and intake bindings.
 [group('ci')]
-ci-runson-worker:
+ci-otlp-forwarder:
     #!/usr/bin/env bash
     set -euo pipefail
-    cd workers/runson
+    cd workers/otlp-forwarder
     cargo fmt --check
     cargo test --locked
     cargo clippy --locked --target wasm32-unknown-unknown -- -D warnings

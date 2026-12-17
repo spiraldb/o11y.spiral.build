@@ -1,5 +1,5 @@
 {
-  "name": "o11y-runson",
+  "name": "o11y-otlp-forwarder",
   "private": true,
   "type": "module",
   "devDependencies": {

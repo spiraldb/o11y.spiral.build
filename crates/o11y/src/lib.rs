@@ -33,6 +33,12 @@ struct Application;
 
 #[async_trait]
 impl O11yApi for Application {
+    async fn get_forwarder_settings(
+        &self,
+        _: AuthHeader,
+    ) -> Result<o11y_api::objects::ForwarderSettings, CallError<O11yError>> {
+        Err(O11yError::Unavailable {}.into())
+    }
     async fn get_browser_session(
         &self,
         _: AuthHeader,

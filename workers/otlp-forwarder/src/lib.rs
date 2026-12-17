@@ -1,10 +1,11 @@
-//! RunsOn OTLP/HTTP to authorized o11y Project sinks.
+//! OTLP/HTTP to authorized o11y Project sinks.
 #![cfg(any(target_arch = "wasm32", test))]
 
 #[cfg(target_arch = "wasm32")]
 mod edge;
 
 mod auth;
+use auth::Route;
 
 use flate2::read::MultiGzDecoder;
 use serde::Deserialize;
@@ -38,18 +39,6 @@ impl Signal {
             Self::Metrics => "metrics",
         }
     }
-}
-
-/// Only the approved o11y settings supply these values. The sink tag and signal
-/// select `o11y_<signal>_<tag>` on the Project's main branch.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Route {
-    keys: Vec<auth::PublicKey>,
-    project: String,
-    sink: String,
-    workload: String,
-    signals: Vec<Signal>,
 }
 
 impl Route {

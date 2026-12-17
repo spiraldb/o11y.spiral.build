@@ -13,9 +13,9 @@ It replaces [the prototype epic](https://github.com/spiraldb/spiraldb/issues/979
 The accepted architecture is in [DESIGN.md](DESIGN.md); reusable platform ownership is in
 [UPSTREAM.md](UPSTREAM.md).
 
-The [RunsOn OTLP forwarder](workers/runson/README.md) is a Rust Cloudflare Worker
+The [OTLP forwarder](workers/otlp-forwarder/README.md) is a Rust Cloudflare Worker
 that verifies signed exporter tokens and forwards each batch to its authorized
-Project sink. The local tests simulate the proposed o11y settings service.
+Project sink. It caches public verification keys from the authenticated settings endpoint.
 
 ## Current implementation
 

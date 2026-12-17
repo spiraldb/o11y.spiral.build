@@ -18,6 +18,27 @@ types:
     alias: uint64
   Signal:
     enum: [logs, metrics, traces]
+  ForwarderKey:
+    docs: An approved public P-256 signing key. Coordinates use unpadded base64url.
+    fields:
+      kid: string
+      alg: string
+      kty: string
+      crv: string
+      x: string
+      y: string
+  ForwarderRoute:
+    docs: One authorized producer Workload and its Project sink. Keys only authorize the listed signals.
+    fields:
+      project: string
+      sink: string
+      workload: string
+      signals: list<Signal>
+      keys: list<ForwarderKey>
+  ForwarderSettings:
+    docs: Current approved OTLP routes for the authenticated forwarder. An empty set disables all exports.
+    fields:
+      routes: list<ForwarderRoute>
   SinkReference:
     docs: >-
       One immutable configuration revision, including processor version, signal schema
@@ -845,6 +866,13 @@ services:
         path: /api/browser/session
         auth: none
         errors: [InvalidArgument, Unavailable]
+      get_forwarder_settings:
+        docs: Exchange the forwarder's platform assertion for the configured reader Workload and return approved public keys and Project sinks visible to it.
+        method: GET
+        path: /api/otlp-forwarder/settings
+        response: ForwarderSettings
+        paginationExemption: One bounded snapshot of at most 64 routes with at most eight signing keys per route.
+        errors: [Unauthenticated, Unavailable, DeadlineExceeded]
       get_health:
         docs: Report process liveness. This endpoint does not contact tenant resources.
         method: GET

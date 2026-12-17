@@ -500,6 +500,30 @@ impl O11yClient {
         serde_json::from_slice(&bytes)
             .map_err(|_| CallError::protocol_response(status, "invalid JSON response"))
     }
+    /// Exchange the forwarder's platform assertion for the configured reader Workload and return
+    /// approved public keys and Project sinks visible to it.
+    pub async fn get_forwarder_settings_http(
+        &self,
+        auth_header: AuthHeader,
+    ) -> Result<ForwarderSettings, CallError<O11yError>> {
+        let mut url = self.base.clone();
+        {
+            let mut path = url.path_segments_mut().map_err(|_| {
+                CallError::<O11yError>::protocol("base URL cannot contain path segments")
+            })?;
+            path.pop_if_empty();
+            path.push("api");
+            path.push("otlp-forwarder");
+            path.push("settings");
+        }
+        let builder = self.http.get(url).header("accept", "application/json");
+        let builder = builder.header("authorization", auth_header.as_str());
+        let response = self.send(builder, "application/json").await?;
+        let status = response.status().as_u16();
+        let bytes = bounded_body(response, 8 * 1024 * 1024).await?;
+        serde_json::from_slice(&bytes)
+            .map_err(|_| CallError::protocol_response(status, "invalid JSON response"))
+    }
     /// Report process liveness. This endpoint does not contact tenant resources.
     pub async fn get_health_http(&self) -> Result<HealthResponse, CallError<O11yError>> {
         let mut url = self.base.clone();
@@ -1633,6 +1657,13 @@ impl O11yApi for O11yClient {
         auth_header: AuthHeader,
     ) -> Result<BrowserSession, CallError<O11yError>> {
         let response = Self::get_browser_session_http(self, auth_header).await?;
+        Ok(response)
+    }
+    async fn get_forwarder_settings(
+        &self,
+        auth_header: AuthHeader,
+    ) -> Result<ForwarderSettings, CallError<O11yError>> {
+        let response = Self::get_forwarder_settings_http(self, auth_header).await?;
         Ok(response)
     }
     async fn get_health(&self) -> Result<HealthResponse, CallError<O11yError>> {

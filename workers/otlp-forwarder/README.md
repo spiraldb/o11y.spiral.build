@@ -1,19 +1,17 @@
-# RunsOn OTLP forwarder
+# Rust OTLP forwarder
 
-One Rust Cloudflare Worker can forward OTLP from multiple RunsOn stacks to
-different [o11y Project sinks](../../docs/collector-credentials.md#project-sinks).
-Each exporter token authorizes a single destination.
-
-The settings endpoint is proposed. Local tests simulate its responses.
-Without settings the Worker cannot authorize exports.
+A shared Cloudflare Worker forwards OTLP/HTTP from exporters with static
+headers to [o11y Project sinks](../../docs/collector-credentials.md#project-sinks).
+Each signed exporter token authorizes one destination. The Worker verifies it
+locally and uses a separate OIDC assertion for the destination Workload.
 
 ## Forwarding contract
 
 The Worker accepts OTLP/HTTP POSTs to `/v1/logs`, `/v1/traces` and `/v1/metrics`
 with `Content-Type: application/x-protobuf`. Identity and gzip bodies are limited
 to 1 MiB on the wire and after decompression. The default rate limit is 100
-authenticated requests per 10 seconds per Project and sink across the three signals at each Cloudflare
-location.
+authenticated requests per 10 seconds per Project and sink across all three
+signals at each Cloudflare location.
 
 Each exporter sends an `x-ingest-key` header. The Worker verifies the token
 locally using the approved Workload public keys from o11y. A token cannot
@@ -21,12 +19,9 @@ select a different Project, Table or Workload through other request headers,
 query parameters or OTLP attributes. Invalid credentials receive 401 and
 disallowed signals receive 403.
 
-RunsOn jobs can read exporter headers. Jobs with the same token all have the same
-write access. A stack-wide token cannot distinguish repositories or jobs. Use
-separately authenticated exporters for independent destinations. Treat all
-telemetry as untrusted. [RunsOn telemetry](https://runs-on.com/docs/observability/opentelemetry/)
-includes bootstrap and agent logs and data sent to the local Collector.
-Full GitHub step output requires separate capture and masking.
+Anyone who can read a shared exporter token can submit telemetry to its
+destination. Treat all telemetry as untrusted and use distinct credentials for
+independent destinations.
 
 The Worker strips caller credentials and sends uncompressed protobuf with a
 Cloudflare OIDC bearer token to
@@ -38,10 +33,10 @@ delivery. Oversized batches receive 413 and must be reduced at the source.
 
 ## Exporter authentication
 
-Configure RunsOn with a pre-signed compact JWT as the literal `x-ingest-key`
-header. Sign it outside CI with a dedicated P-256 private key held by the
+Configure the exporter with a pre-signed compact JWT as the literal `x-ingest-key`
+header. Sign it offline with a dedicated P-256 private key held by the
 Workload owner. The header is a replayable bearer credential for telemetry.
-Keep the private key out of RunsOn, the Worker and o11y. Registering that key
+Keep the private key out of the exporter, the Worker and o11y. Registering that key
 with Spiral gives its holder the Workload's full authority. Use a dedicated
 producer Workload with minimal grants.
 
@@ -54,46 +49,54 @@ registered `kid`. The payload has these exact fields.
 | `aud` | The deployment’s unique `INGEST_AUDIENCE` value |
 | `project`, `sink` | Project ID and four-character sink tag |
 | `signals` | Allowed signal names, usually just `["logs"]` |
-| `iat`, `exp` | Integer Unix seconds, maximum lifetime 30 days in this prototype |
+| `iat`, `exp` | Integer Unix seconds, maximum lifetime 30 days |
 
 The token is scoped to the forwarder and cannot serve as a Spiral sign-in
-assertion. Rotate it in RunsOn before expiry. Revoking an approved public key
+assertion. Rotate it in the exporter before expiry. Revoking an approved public key
 invalidates all the tokens it signed after the settings cache expires. There
 is no per-token revocation in this design.
 
-## Proposed o11y settings API
+## Settings and key rotation
 
-`GET https://o11y.spiral.build/api/otlp-forwarder/settings` accepts a
-Cloudflare OIDC assertion from the separate `O11Y_SETTINGS_OIDC` binding.
-The app must verify signature, lifetime, exact account issuer, Worker subject,
-deployed execution and audience equal to that URL. Scope the response to
-the approved installations and sinks for that Worker. Use the app's authorized
-Workload view to list current public keys and include only explicitly approved
-signing key IDs. Do not accept a caller-selected Workload or key URL.
-Return JSON with `Cache-Control: private, no-store`. The example omits real
-coordinates. Each coordinate is 32 bytes encoded with unpadded base64url.
+The server reads an optional JSON policy from `O11Y_OTLP_FORWARDER`. Each
+route maps a producer Workload to one Project, sink, set of signals and list
+of approved public key IDs. This example contains no credentials.
 
 ```json
 {
+  "readerWorkload": "work_reader",
   "routes": [{
     "project": "proj_A",
     "sink": "a0bc",
     "workload": "work_A",
     "signals": ["logs"],
-    "keys": [{
-      "kid": "export-1", "kty": "EC", "crv": "P-256", "alg": "ES256",
-      "x": "<public x>", "y": "<public y>"
-    }]
+    "keyIds": ["export-1", "export-2"]
   }]
 }
 ```
 
-One Workload maps to one Project and sink. The app can approve overlapping
-keys for rotation. Omit revoked or suspended routes. The Worker accepts an
-empty route list and rejects ambiguous bindings, duplicate key IDs within a
-Workload, private fields and invalid keys. A request must match the signed
-claims and current route. The app resolves the Table by name, for example
-`o11y_logs_a0bc` on main. This does not pin a Table UUID.
+The Worker requests `GET /api/otlp-forwarder/settings` with an assertion from
+`O11Y_SETTINGS_OIDC`. The o11y service exchanges it with Spiral for the
+configured reader Workload, with only the stack API as the resource. The
+reader's trust policy must require the intended Worker issuer, subject,
+deployed execution and the audience
+`https://o11y.spiral.build/api/otlp-forwarder/settings`. Give this reader
+Workload view permission for the producers it serves. Every identity trusted
+by the reader can see the same routes. Keep its authority separate from
+the producer Workloads.
+
+On each refresh o11y reads the active producers and their registered public
+keys through the Spiral Workloads API. It verifies each Project ID and returns
+only explicitly approved P-256 verification keys. A missing producer, revoked
+visibility, Project mismatch or removal of the last approved key omits the
+route. Removing all routes returns an empty list. Missing configuration or
+a failed dependency returns 503. Invalid assertions return 401. Responses
+carry `Cache-Control: private, no-store`.
+
+The policy supports up to 64 routes and eight approved key IDs per route.
+A producer or Project and sink pair cannot appear twice. Use overlapping
+key IDs during rotation. The app resolves the Table by name, for example
+`o11y_logs_a0bc` on main. The producer's Spiral grants still govern ingestion.
 
 Each Worker isolate caches a successful response in memory for five minutes.
 Cold starts and expiry trigger a lookup. Invalid signatures and unknown key
@@ -105,7 +108,7 @@ settings API. Intake requests still require their own OIDC assertion.
 
 ## Downstream identity
 
-Give each Workload its own [OIDC binding](https://developers.cloudflare.com/workers/configuration/federated-credentials/oidc-tokens/)
+Give each producer Workload its own [OIDC binding](https://developers.cloudflare.com/workers/configuration/federated-credentials/oidc-tokens/)
 named `SPIRAL_OIDC_<workload-id>`, with the ID including its `work_` prefix.
 Set its fixed audience and the corresponding [Spiral trust policy](https://docs.spiraldb.com/docs/services/workloads/platform-identity)
 audience to `https://auth.spiraldb.com/workloads/<workload-id>`. Require the
@@ -132,7 +135,7 @@ Use the repository Rust and Node versions and `just`. From the repository root, 
 ```sh
 rustup target add wasm32-unknown-unknown
 cargo install --locked worker-build --version 0.9.0
-just ci-runson-worker
+just ci-otlp-forwarder
 ```
 
 The recipe runs native tests, checks the Wasm target, installs the locked Node

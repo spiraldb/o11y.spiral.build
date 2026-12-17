@@ -209,4 +209,4 @@ for (const [replacement, expected] of [[[], 401], [[routes[0], routes[0]], 503]]
     await cold.dispose();
   }
 }
-console.log("RunsOn Worker smoke test passed");
+console.log("OTLP forwarder smoke test passed");

@@ -1053,6 +1053,126 @@ impl<'de> DeserializeStrict<'de> for Float64Bits {
     }
 }
 
+/// An approved public P-256 signing key. Coordinates use unpadded base64url.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ForwarderKey {
+    /// Contract field alg.
+    #[serde(rename = "alg")]
+    pub alg: String,
+    /// Contract field crv.
+    #[serde(rename = "crv")]
+    pub crv: String,
+    /// Contract field kid.
+    #[serde(rename = "kid")]
+    pub kid: String,
+    /// Contract field kty.
+    #[serde(rename = "kty")]
+    pub kty: String,
+    /// Contract field x.
+    #[serde(rename = "x")]
+    pub x: String,
+    /// Contract field y.
+    #[serde(rename = "y")]
+    pub y: String,
+}
+impl<'de> DeserializeStrict<'de> for ForwarderKey {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "alg")]
+            alg: Strict<String>,
+            #[serde(rename = "crv")]
+            crv: Strict<String>,
+            #[serde(rename = "kid")]
+            kid: Strict<String>,
+            #[serde(rename = "kty")]
+            kty: Strict<String>,
+            #[serde(rename = "x")]
+            x: Strict<String>,
+            #[serde(rename = "y")]
+            y: Strict<String>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            alg: wire.alg.0,
+            crv: wire.crv.0,
+            kid: wire.kid.0,
+            kty: wire.kty.0,
+            x: wire.x.0,
+            y: wire.y.0,
+        })
+    }
+}
+
+/// One authorized producer Workload and its Project sink. Keys only authorize the listed signals.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ForwarderRoute {
+    /// Contract field keys.
+    #[serde(rename = "keys")]
+    pub keys: Vec<ForwarderKey>,
+    /// Contract field project.
+    #[serde(rename = "project")]
+    pub project: String,
+    /// Contract field signals.
+    #[serde(rename = "signals")]
+    pub signals: Vec<Signal>,
+    /// Contract field sink.
+    #[serde(rename = "sink")]
+    pub sink: String,
+    /// Contract field workload.
+    #[serde(rename = "workload")]
+    pub workload: String,
+}
+impl<'de> DeserializeStrict<'de> for ForwarderRoute {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "keys")]
+            keys: Strict<Vec<ForwarderKey>>,
+            #[serde(rename = "project")]
+            project: Strict<String>,
+            #[serde(rename = "signals")]
+            signals: Strict<Vec<Signal>>,
+            #[serde(rename = "sink")]
+            sink: Strict<String>,
+            #[serde(rename = "workload")]
+            workload: Strict<String>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            keys: wire.keys.0,
+            project: wire.project.0,
+            signals: wire.signals.0,
+            sink: wire.sink.0,
+            workload: wire.workload.0,
+        })
+    }
+}
+
+/// Current approved OTLP routes for the authenticated forwarder. An empty set disables all exports.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ForwarderSettings {
+    /// Contract field routes.
+    #[serde(rename = "routes")]
+    pub routes: Vec<ForwarderRoute>,
+}
+impl<'de> DeserializeStrict<'de> for ForwarderSettings {
+    fn deserialize_strict<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct __Wire {
+            #[serde(rename = "routes")]
+            routes: Strict<Vec<ForwarderRoute>>,
+        }
+        let wire = __Wire::deserialize(deserializer)?;
+        Ok(Self {
+            routes: wire.routes.0,
+        })
+    }
+}
+
 /// Select one search row by stable RowID at its exact published Catalog commit and Table version.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GetLogOtlpRequest {

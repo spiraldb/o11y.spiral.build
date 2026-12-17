@@ -1,28 +1,13 @@
 //! A pre-signed exporter token is valid only for this forwarder and one sink.
 //! Key discovery is independent of the caller, including its unverified kid.
-use super::{Route, Signal};
+use super::Signal;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
 use p256::ecdsa::{Signature, VerifyingKey, signature::Verifier};
 use serde::Deserialize;
 
 const MAX_LIFETIME: u64 = 30 * 86400;
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Settings {
-    routes: Vec<Route>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Jwk {
-    kid: String,
-    kty: String,
-    crv: String,
-    alg: String,
-    x: String,
-    y: String,
-}
+include!(concat!(env!("OUT_DIR"), "/settings.rs"));
 
 // Decode and validate each curve point once when the settings cache refreshes.
 #[derive(Deserialize)]

@@ -1,4 +1,4 @@
-name = "o11y-runson"
+name = "o11y-otlp-forwarder"
 main = "build/index.js"
 compatibility_date = "2026-12-01"
 workers_dev = false
@@ -11,7 +11,7 @@ INGEST_AUDIENCE = ""
 [build]
 command = "worker-build --release"
 
-# Proposed read-only o11y settings endpoint. Separate from producer credentials.
+# Read-only o11y settings endpoint. Separate from producer credentials.
 [[oidc_tokens]]
 binding = "O11Y_SETTINGS_OIDC"
 audience = "https://o11y.spiral.build/api/otlp-forwarder/settings"

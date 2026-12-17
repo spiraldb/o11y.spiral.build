@@ -113,6 +113,12 @@ pub trait O11yApi: Send + Sync + 'static {
         &self,
         auth_header: AuthHeader,
     ) -> Result<BrowserSession, CallError<O11yError>>;
+    /// Exchange the forwarder's platform assertion for the configured reader Workload and return
+    /// approved public keys and Project sinks visible to it.
+    async fn get_forwarder_settings(
+        &self,
+        auth_header: AuthHeader,
+    ) -> Result<ForwarderSettings, CallError<O11yError>>;
     /// Report process liveness. This endpoint does not contact tenant resources.
     async fn get_health(&self) -> Result<HealthResponse, CallError<O11yError>>;
     /// Inspect one selected log with current delegated sink and Table read authority. Missing and
