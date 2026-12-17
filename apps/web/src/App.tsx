@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useLocation } from "react-router";
 import { QueryClient, useQuery } from "@tanstack/react-query";
 import { Button, Callout, Status } from "@spiraldb/react/controls";
@@ -19,6 +19,7 @@ import {
   ThemeSwitch,
 } from "@spiraldb/appkit";
 
+import { trackPageview } from "./analytics.ts";
 import type { BrowserRuntime } from "./auth.ts";
 import { authMessage, errorMessage } from "./errors.ts";
 import { workspaceRoute } from "./routes.ts";
@@ -112,6 +113,9 @@ function ConnectedApp({
   runtime: BrowserRuntime;
 }) {
   const { pathname, search, hash } = useLocation();
+  useEffect(() => {
+    void trackPageview(pathname);
+  }, [pathname]);
   const signInDestination =
     workspaceRoute(pathname).kind === "unknown" ? "/" : pathname + search + hash;
   const auth = useAuth();

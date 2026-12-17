@@ -7,6 +7,11 @@ telemetry, configurable sinks and a native operating experience.
 [user guide](https://o11y.spiral.build/docs) to install the Application, create a logs sink,
 connect a stock OpenTelemetry Collector, and explore committed logs.
 
+Only the production build at `https://o11y.spiral.build` loads [Plausible](https://plausible.io/data-policy)
+to measure page views and engagement, including the public guide. It reports fixed screen paths
+without sink IDs, queries, fragments, referrers or telemetry content. Local and self-hosted
+copies do not load the tracker. [Spiral privacy policy](https://spiraldb.com/privacy)
+
 The clean-sheet implementation is tracked in
 [Epic #1](https://github.com/spiraldb/o11y.spiral.build/issues/1).
 It replaces [the prototype epic](https://github.com/spiraldb/spiraldb/issues/9790).

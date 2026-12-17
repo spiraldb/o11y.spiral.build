@@ -7,6 +7,7 @@ import "@spiraldb/react/styles.css";
 import { AppTheme } from "@spiraldb/appkit";
 
 import { App } from "./App.tsx";
+import { trackPageview } from "./analytics.ts";
 import { APPEARANCE_STORAGE_KEY } from "./appearance-storage.ts";
 import { configuration, createRuntime } from "./auth.ts";
 import { Documentation } from "./documentation.tsx";
@@ -22,6 +23,7 @@ function start() {
     window.location.pathname === "/docs" ||
     window.location.pathname === "/docs/"
   ) {
+    void trackPageview("/docs");
     root.render(
       <StrictMode>
         <AppTheme storageKey={APPEARANCE_STORAGE_KEY}>
