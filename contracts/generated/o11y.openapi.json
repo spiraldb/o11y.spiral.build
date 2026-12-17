@@ -847,6 +847,93 @@
         "x-spiral-safelong-output": "string",
         "x-spiral-wire-type": "uint64"
       },
+      "o11y.ForwarderKey": {
+        "additionalProperties": false,
+        "description": "An approved public P-256 signing key. Coordinates use unpadded base64url.",
+        "properties": {
+          "alg": {
+            "type": "string"
+          },
+          "crv": {
+            "type": "string"
+          },
+          "kid": {
+            "type": "string"
+          },
+          "kty": {
+            "type": "string"
+          },
+          "x": {
+            "type": "string"
+          },
+          "y": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "alg",
+          "crv",
+          "kid",
+          "kty",
+          "x",
+          "y"
+        ],
+        "type": "object",
+        "x-spiral-kind": "object"
+      },
+      "o11y.ForwarderRoute": {
+        "additionalProperties": false,
+        "description": "One authorized producer Workload and its Project sink. Keys only authorize the listed signals.",
+        "properties": {
+          "keys": {
+            "items": {
+              "$ref": "#/components/schemas/o11y.ForwarderKey"
+            },
+            "type": "array"
+          },
+          "project": {
+            "type": "string"
+          },
+          "signals": {
+            "items": {
+              "$ref": "#/components/schemas/o11y.Signal"
+            },
+            "type": "array"
+          },
+          "sink": {
+            "type": "string"
+          },
+          "workload": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "keys",
+          "project",
+          "signals",
+          "sink",
+          "workload"
+        ],
+        "type": "object",
+        "x-spiral-kind": "object"
+      },
+      "o11y.ForwarderSettings": {
+        "additionalProperties": false,
+        "description": "Current approved OTLP routes for the authenticated forwarder. An empty set disables all exports.",
+        "properties": {
+          "routes": {
+            "items": {
+              "$ref": "#/components/schemas/o11y.ForwarderRoute"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "routes"
+        ],
+        "type": "object",
+        "x-spiral-kind": "object"
+      },
       "o11y.GetLogOtlpRequest": {
         "additionalProperties": false,
         "description": "Select one search row by stable RowID at its exact published Catalog commit and Table version.",
@@ -5560,6 +5647,65 @@
         "x-spiral-request-type": null,
         "x-spiral-response-body": "json",
         "x-spiral-response-type": "HealthResponse"
+      }
+    },
+    "/api/otlp-forwarder/settings": {
+      "get": {
+        "description": "Exchange the forwarder's platform assertion for the configured reader Workload and return approved public keys and Project sinks visible to it.",
+        "operationId": "o11y.get_forwarder_settings",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/o11y.ForwarderSettings"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:Unauthenticated"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:Unavailable"
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "O11Y:DeadlineExceeded"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-spiral-pagination-exemption": "One bounded snapshot of at most 64 routes with at most eight signing keys per route.",
+        "x-spiral-request-body": "json",
+        "x-spiral-request-type": null,
+        "x-spiral-response-body": "json",
+        "x-spiral-response-type": "ForwarderSettings"
       }
     },
     "/api/project-sink-setups/{attempt_id}": {

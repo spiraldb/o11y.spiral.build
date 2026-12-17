@@ -59,6 +59,12 @@ export type O11yFailedSetupStep = { failure?: (O11ySetupStepFailure) | (null); s
 
 export type O11yFloat64Bits = string;
 
+export type O11yForwarderKey = { alg: string; crv: string; kid: string; kty: string; x: string; y: string; };
+
+export type O11yForwarderRoute = { keys: Array<O11yForwarderKey>; project: string; signals: Array<O11ySignal>; sink: string; workload: string; };
+
+export type O11yForwarderSettings = { routes: Array<O11yForwarderRoute>; };
+
 export type O11yGetLogOtlpRequest = { commitId: string; rowId: string; versionId: string; };
 
 export type O11yGetLogOtlpResponse = { record: JsonValue; resource?: (JsonValue) | (null); resourceSchemaUrl: string; scope?: (JsonValue) | (null); scopeSchemaUrl: string; };

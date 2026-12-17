@@ -70,7 +70,8 @@ const API_BODY_LIMIT: usize = 1024 * 1024;
 const MAX_PRIVATE_KEY_BYTES: usize = 64 * 1024;
 const DEFAULT_DATABASE_POOL_SIZE: NonZeroUsize = NonZeroUsize::new(4).unwrap();
 const MAX_DATABASE_POOL_SIZE: usize = 16;
-const RUNTIME_KEYS: [&str; 16] = [
+const RUNTIME_KEYS: [&str; 17] = [
+    "O11Y_OTLP_FORWARDER",
     "O11Y_APP_CLIENT_ID",
     "O11Y_PUBLIC_ORIGIN",
     "O11Y_APP_AUDIENCE",
@@ -139,6 +140,7 @@ struct RuntimeConfig {
     auth: Url,
     scandal: Url,
     prometheus_worker: Option<PathBuf>,
+    forwarder: Option<crate::control::forwarder::Config>,
     intake_limits: IntakeLimits,
 }
 
@@ -292,6 +294,15 @@ impl RuntimeConfig {
         Ok(Some(Self {
             application_id: ClientId::from(application_id),
             prometheus_worker,
+            forwarder: values
+                .get("O11Y_OTLP_FORWARDER")
+                .map(|value| {
+                    value
+                        .to_str()
+                        .and_then(crate::control::forwarder::Config::parse)
+                        .ok_or(RuntimeError::Configuration)
+                })
+                .transpose()?,
             intake_limits: byte_rates::intake_limits(values.get("O11Y_INTAKE_BYTE_RATE_LIMITS"))?,
             origin,
             app_audience,
@@ -794,6 +805,19 @@ async fn build_with_http(
     let browser = browser_session::Sessions::new(origin.clone(), key.clone(), &config)?;
     let (database, clients) = connect_runtime(&config, http.clone()).await?;
     let project_sinks = project_sinks::HostedProjectSinks::new(&config, http.clone())?;
+    let forwarder = config
+        .forwarder
+        .map(|settings| {
+            crate::control::forwarder::Forwarder::new(
+                settings,
+                http.clone(),
+                config.api.as_str(),
+                config.oauth_issuer.clone(),
+                config.oauth_resource.clone(),
+            )
+            .map_err(|_| RuntimeError::Configuration)
+        })
+        .transpose()?;
     let directory = database.directory();
     let delegated = DelegatedAuthenticator::new(
         config.application_id.clone(),
@@ -818,6 +842,7 @@ async fn build_with_http(
     .map_err(|_| RuntimeError::Configuration)?;
     let mut control =
         ControlPlane::new(delegated, database).with_ingest_setup(clients.clone(), origin.clone());
+    control.forwarder = forwarder;
     if let Some(path) = config.prometheus_worker {
         control =
             control.with_query_host(QueryHost::new(path).map_err(|_| RuntimeError::Configuration)?);
@@ -846,6 +871,7 @@ fn api_error(error: O11yError) -> Response {
 fn bounded_api(router: Router) -> Router {
     router.layer(middleware::from_fn(
         |request: Request, next: Next| async move {
+            let settings = request.uri().path() == "/api/otlp-forwarder/settings";
             let header_bytes = request
                 .headers()
                 .iter()
@@ -854,32 +880,40 @@ fn bounded_api(router: Router) -> Router {
                         .saturating_add(name.as_str().len())
                         .saturating_add(value.as_bytes().len())
                 });
-            if request.headers().len() > 64 || header_bytes > 16 * 1024 {
-                return api_error(O11yError::InvalidArgument {});
-            }
-            match timeout(DEADLINE, async move {
-                let (parts, body) = request.into_parts();
-                // An aggregate's per-split results, merged by ScanDAL, outgrow API requests.
-                let limit = if parts
-                    .uri
-                    .path()
-                    .starts_with(browser_session::SCANDAL_PREFIX)
+            let mut response = if request.headers().len() > 64 || header_bytes > 16 * 1024 {
+                api_error(O11yError::InvalidArgument {})
+            } else {
+                match timeout(DEADLINE, async move {
+                    let (parts, body) = request.into_parts();
+                    // An aggregate's per-split results, merged by ScanDAL, outgrow API requests.
+                    let limit = if parts
+                        .uri
+                        .path()
+                        .starts_with(browser_session::SCANDAL_PREFIX)
+                    {
+                        browser_session::RELAY_BODY_LIMIT
+                    } else {
+                        API_BODY_LIMIT
+                    };
+                    let Ok(bytes) = to_bytes(body, limit).await else {
+                        return api_error(O11yError::InvalidArgument {});
+                    };
+                    next.run(Request::from_parts(parts, Body::from(bytes)))
+                        .await
+                })
+                .await
                 {
-                    browser_session::RELAY_BODY_LIMIT
-                } else {
-                    API_BODY_LIMIT
-                };
-                let Ok(bytes) = to_bytes(body, limit).await else {
-                    return api_error(O11yError::InvalidArgument {});
-                };
-                next.run(Request::from_parts(parts, Body::from(bytes)))
-                    .await
-            })
-            .await
-            {
-                Ok(response) => response,
-                Err(_) => api_error(O11yError::DeadlineExceeded {}),
+                    Ok(response) => response,
+                    Err(_) => api_error(O11yError::DeadlineExceeded {}),
+                }
+            };
+            if settings {
+                response.headers_mut().insert(
+                    axum::http::header::CACHE_CONTROL,
+                    axum::http::HeaderValue::from_static("private, no-store"),
+                );
             }
+            response
         },
     ))
 }

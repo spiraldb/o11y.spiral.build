@@ -9,6 +9,7 @@ plan ──► lint ────────────────────
      ├─► rust-lint (RunsOn, 16 CPU, sccache on S3) ─────────┤
      ├─► rust-test (RunsOn, 32 CPU, sccache on S3) ─────────┤
      ├─► web-test, go-test ─────────────────────────────────┼─► ci-ok (the `CI` check)
+     ├─► otlp-forwarder (Worker or API changes) ─────────────┤
      ├─► qualify (one leg per Docker qualification) ────────┤
      └─► image-test (when a change touches the images) ─────┘
 ```
@@ -19,6 +20,7 @@ plan ──► lint ────────────────────
 | `rust-lint` | Clippy with warnings denied and `cargo deny` |
 | `rust-test` | Every Rust test under nextest, including the ignored qualifications against the real Prometheus reference evaluator. PostgreSQL tests start their own containers. |
 | `web-test` | The web app and generated client: typecheck, vitest and the production build |
+| `otlp-forwarder` | [OTLP forwarder](../workers/otlp-forwarder/README.md) unit tests, Wasm Clippy, Wrangler dry run and local workerd smoke test |
 | `go-test` | The Prometheus reference evaluator: `go mod verify`, vet, race tests and govulncheck |
 | `qualify` | The local dependency stack, the stock Collector's persistent queue and its JWT bearer credentials, one Docker leg each |
 | `image-test` | The image pair `deploy.yml` ships, built the same way and smoke-tested, without pushing |

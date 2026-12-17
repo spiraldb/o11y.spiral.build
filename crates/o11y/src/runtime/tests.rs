@@ -1089,3 +1089,100 @@ async fn project_sinks_write_with_the_presented_or_exchanged_token_and_never_the
             .any(|bearer| bearer.contains("platform-token"))
     );
 }
+#[cfg(unix)]
+#[tokio::test]
+async fn forwarder_settings_http_requires_a_platform_assertion_and_prevents_shared_caching() {
+    use crate::control::forwarder::Forwarder;
+    use wiremock::matchers::{body_string_contains, header};
+
+    let pg = Database::start().await;
+    let server = MockServer::start().await;
+    let mut values = configured();
+    values.insert(
+        "O11Y_OTLP_FORWARDER",
+        serde_json::json!({
+            "readerWorkload":"work_reader",
+            "routes":[{"project":"proj_A","sink":"a0bc","workload":"work_A",
+                       "signals":["logs"],"keyIds":["test-key"]}]
+        })
+        .to_string()
+        .into(),
+    );
+    let cfg = config(&values).unwrap().unwrap();
+    let (origin, key) = cfg.cookie.as_ref().unwrap();
+    let browser = browser_session::Sessions::new(origin.clone(), key.clone(), &cfg).unwrap();
+    let delegated =
+        DelegatedAuthenticator::new(cfg.application_id, cfg.api, cfg.auth, Some(cfg.scandal))
+            .unwrap();
+    let database = PostgresSinkDatabase::open(pg.client().await).await.unwrap();
+    let mut control = ControlPlane::new(delegated, database);
+    control.forwarder = Some(
+        Forwarder::new(
+            cfg.forwarder.unwrap(),
+            default_http_client().unwrap(),
+            &server.uri(),
+            server.uri(),
+            cfg.oauth_resource,
+        )
+        .unwrap(),
+    );
+    let app = bounded_api(browser.router(api_router(Arc::new(control))));
+    let endpoint = "/api/otlp-forwarder/settings";
+    let missing = app
+        .clone()
+        .oneshot(HttpRequest::get(endpoint).body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(missing.status(), StatusCode::UNAUTHORIZED);
+    assert!(server.received_requests().await.unwrap().is_empty());
+
+    let token = "eyJhbGciOiJub25lIn0.eyJleHAiOjQxMDI0NDQ4MDB9.";
+    Mock::given(method("POST"))
+        .and(path("/oauth/token"))
+        .and(body_string_contains("client_id=work_reader"))
+        .and(body_string_contains("assertion=platform-proof"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "access_token":token, "token_type":"Bearer","expires_in":3600
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/workloads/work_A"))
+        .and(header("authorization", format!("Bearer {token}")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "projectId":"proj_A","id":"work_A","revision":"1","audiences":{"type":"all","all":{}}
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/workloads/work_A/keys"))
+        .and(header("authorization", format!("Bearer {token}")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "items":[{"kid":"test-key","workloadId":"work_A","jwk":{
+                "kid":"test-key","kty":"EC","crv":"P-256",
+                "x":"axfR8uEsQkf4vOblY6RA8ncDfYEt6zOg9KE5RdiYwpY",
+                "y":"T-NC4v4af5uO5-tKfA-eFivOM1drMV7Oy7ZAaDe_UfU"
+            }}]
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let response = app
+        .oneshot(
+            HttpRequest::get(endpoint)
+                .header("authorization", "Bearer platform-proof")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["cache-control"], "private, no-store");
+    let body = to_bytes(response.into_body(), 4096).await.unwrap();
+    let settings: o11y_api::objects::ForwarderSettings = serde_json::from_slice(&body).unwrap();
+    assert_eq!(settings.routes.len(), 1);
+    assert_eq!(settings.routes[0].keys[0].kid, "test-key");
+    assert_eq!(settings.routes[0].keys[0].alg, "ES256");
+}

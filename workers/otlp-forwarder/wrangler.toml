@@ -1,0 +1,32 @@
+name = "o11y-otlp-forwarder"
+main = "build/index.js"
+compatibility_date = "2026-12-01"
+workers_dev = false
+preview_urls = false
+
+# Set a unique audience per deployment. Empty disables forwarding.
+[vars]
+INGEST_AUDIENCE = ""
+
+[build]
+command = "worker-build --release"
+
+# Read-only o11y settings endpoint. Separate from producer credentials.
+[[oidc_tokens]]
+binding = "O11Y_SETTINGS_OIDC"
+audience = "https://o11y.spiral.build/api/otlp-forwarder/settings"
+
+# Example per-Workload bindings. No signing keys are stored in the Worker.
+[[oidc_tokens]]
+binding = "SPIRAL_OIDC_work_A"
+audience = "https://auth.spiraldb.com/workloads/work_A"
+
+[[oidc_tokens]]
+binding = "SPIRAL_OIDC_work_B"
+audience = "https://auth.spiraldb.com/workloads/work_B"
+
+# Per Project and sink, shared by its keys and signals at each location.
+[[ratelimits]]
+name = "INGEST_LIMIT"
+namespace_id = "10421"
+simple = { limit = 100, period = 10 }

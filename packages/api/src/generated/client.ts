@@ -74,6 +74,11 @@ export class O11yClient extends RawClient {
     return this.request<Types.O11yBrowserSession>("GET", `/api/browser/session`, undefined, { ...options, authenticated: true });
   }
 
+  /** GET /api/otlp-forwarder/settings. */
+  getForwarderSettings(options: CallOptions = {}): Promise<Types.O11yForwarderSettings> {
+    return this.request<Types.O11yForwarderSettings>("GET", `/api/otlp-forwarder/settings`, undefined, { ...options, authenticated: true });
+  }
+
   /** GET /api/health. */
   getHealth(options: CallOptions = {}): Promise<Types.O11yHealthResponse> {
     return this.request<Types.O11yHealthResponse>("GET", `/api/health`, undefined, { ...options, authenticated: false });

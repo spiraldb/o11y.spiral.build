@@ -1,4 +1,5 @@
 //! Delegated resource API implementation. Generated contracts own every wire object.
+pub(crate) mod forwarder;
 mod ingest_setup;
 mod log_attributes;
 mod log_columns;
@@ -66,6 +67,7 @@ pub struct ControlPlane {
     authenticator: DelegatedAuthenticator,
     database: PostgresSinkDatabase,
     query_host: Option<QueryHost>,
+    pub(crate) forwarder: Option<forwarder::Forwarder>,
     ingest_setup: Option<IngestSetup>,
 }
 impl ControlPlane {
@@ -74,6 +76,7 @@ impl ControlPlane {
             authenticator,
             database,
             query_host: None,
+            forwarder: None,
             ingest_setup: None,
         }
     }
@@ -840,6 +843,17 @@ impl ControlPlane {
 
 #[async_trait]
 impl O11yApi for ControlPlane {
+    async fn get_forwarder_settings(
+        &self,
+        auth: AuthHeader,
+    ) -> ApiResult<o11y_api::objects::ForwarderSettings> {
+        self.forwarder
+            .as_ref()
+            .ok_or_else(unavailable)?
+            .settings(auth)
+            .await
+            .map_err(Into::into)
+    }
     async fn get_browser_session(
         &self,
         auth: AuthHeader,

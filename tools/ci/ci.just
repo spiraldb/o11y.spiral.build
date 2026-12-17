@@ -56,6 +56,20 @@ ci-web-test:
       test 'npx vitest run --reporter=default --reporter=junit --outputFile.junit="{{ ci_out }}/junit/vitest.xml"' \
       build 'npm run build'
 
+# Build the deployable Worker and run it locally with fake OIDC and intake bindings.
+[group('ci')]
+ci-otlp-forwarder:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd workers/otlp-forwarder
+    cargo fmt --check
+    cargo test --locked
+    cargo clippy --locked --all-targets -- -D warnings
+    cargo clippy --locked --target wasm32-unknown-unknown -- -D warnings
+    npm ci --no-audit --no-fund
+    WRANGLER_SEND_METRICS=false npx --no-install wrangler deploy --dry-run
+    node smoke.mjs
+
 [group('ci')]
 ci-go-test:
     just test-go
