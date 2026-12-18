@@ -33,22 +33,6 @@ struct Application;
 
 #[async_trait]
 impl O11yApi for Application {
-    async fn get_browser_session(
-        &self,
-        _: AuthHeader,
-    ) -> Result<o11y_api::objects::BrowserSession, CallError<O11yError>> {
-        Err(O11yError::Unavailable {}.into())
-    }
-    async fn restore_browser_session(
-        &self,
-        auth: AuthHeader,
-    ) -> Result<o11y_api::objects::BrowserSession, CallError<O11yError>> {
-        self.get_browser_session(auth).await
-    }
-    async fn end_browser_session(&self) -> Result<(), CallError<O11yError>> {
-        Err(O11yError::Unavailable {}.into())
-    }
-
     async fn create_alert_rule(
         &self,
         _: AuthHeader,

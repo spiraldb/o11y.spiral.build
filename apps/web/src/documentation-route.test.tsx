@@ -7,6 +7,7 @@ import {
   screen,
   within,
 } from "@testing-library/react";
+import { BrowserRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { App } from "./App.tsx";
@@ -18,33 +19,13 @@ import {
   signedIn,
 } from "./test-support.tsx";
 
-function expectDocumentationLink(link: HTMLElement) {
+async function expectDocumentationLinks() {
+  // `SpiralApp`'s signed-out splash offers the guide beside signing in, in a new tab.
+  const link = await screen.findByRole("link", { name: /^Documentation/ });
   expect(link.getAttribute("href")).toBe("/docs");
   expect(link.getAttribute("target")).toBe("_blank");
   expect(link.getAttribute("rel")?.split(" ")).toContain("noopener");
-  expect(link.getAttribute("title")).toBe("Opens in a new tab");
-  expect(link.querySelector('.spiral-icon[aria-hidden="true"]')).not.toBeNull();
 }
-
-function expectDocumentationLinks() {
-  // The signed-out splash keeps the guide at its foot, beside the theme switch.
-  const link = screen.getByRole("link", {
-    name: "Documentation (opens in a new tab)",
-  });
-  expectDocumentationLink(link);
-  expect(link.closest("footer")).not.toBeNull();
-}
-
-const auth = vi.hoisted(() => ({
-  configuration: vi.fn(),
-  createRuntime: vi.fn(),
-}));
-vi.mock("./auth.ts", async (original) => {
-  const actual = await original<typeof import("./auth.ts")>();
-  auth.configuration.mockImplementation(actual.configuration);
-  auth.createRuntime.mockImplementation(actual.createRuntime);
-  return { ...actual, ...auth };
-});
 
 const roots = vi.hoisted(() => [] as (() => void)[]);
 vi.mock("react-dom/client", async (original) => {
@@ -76,9 +57,14 @@ describe("public documentation", () => {
     const element = document.createElement("div");
     element.id = "root";
     document.body.append(element);
+    // The guide reads only the session, for the top bar; the server answers it same-origin.
     const requests = vi
       .spyOn(globalThis, "fetch")
-      .mockRejectedValue(new Error("Unexpected request"));
+      .mockImplementation(async (input) =>
+        new URL(String(input), window.location.origin).pathname === "/session"
+          ? Response.json({ status: "anonymous", projects: [] })
+          : Promise.reject(new Error("Unexpected request")),
+      );
     try {
       await act(async () => {
         await import("./main.tsx");
@@ -92,18 +78,29 @@ describe("public documentation", () => {
       expect(home.getAttribute("href")).toBe("/");
       // The guide follows the system appearance, which is light where there is no matchMedia.
       expect(element.querySelector(".sp-theme[data-appearance=light]")).not.toBeNull();
-      expect(auth.configuration).not.toHaveBeenCalled();
-      expect(auth.createRuntime).not.toHaveBeenCalled();
-      expect(requests).not.toHaveBeenCalled();
+      // Opening the guide makes no Spiral request: a runtime is only configured.
+      expect(requests.mock.calls.map(([input]) => new URL(String(input), window.location.origin).pathname)).toEqual(
+        expect.arrayContaining(["/session"]),
+      );
+      expect(
+        requests.mock.calls.every(([input]) => new URL(String(input), window.location.origin).pathname === "/session"),
+      ).toBe(true);
     } finally {
       requests.mockRestore();
       element.remove();
     }
   });
 
-  it("links to documentation when deployment configuration is missing", () => {
-    render(<App />);
-    expectDocumentationLinks();
+  it("links to documentation when deployment configuration is missing", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+      Response.json({ status: "anonymous", projects: [] }),
+    );
+    render(
+      <BrowserRouter>
+        <App />
+      </BrowserRouter>,
+    );
+    await expectDocumentationLinks();
   });
 
   it.each(["signed-out", "signed-in"] as const)("keeps documentation available while %s", async (status) => {
@@ -112,7 +109,7 @@ describe("public documentation", () => {
     );
     show(f.runtime);
     if (status === "signed-out") {
-      expectDocumentationLinks();
+      await expectDocumentationLinks();
       return;
     }
     await screen.findByRole("heading", { name: "Create a sink" });

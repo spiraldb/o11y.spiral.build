@@ -8,7 +8,6 @@ import {
   within,
 } from "@testing-library/react";
 import { BrowserRouter } from "react-router";
-import { AppTheme } from "@spiraldb/appkit";
 import { type AuthState } from "@spiraldb/sdk";
 import { vi } from "vitest";
 import {
@@ -27,10 +26,8 @@ import {
   type WebEnvironment,
 } from "./auth.ts";
 
-const created: BrowserRuntime[] = [];
 export function resetRuntimeFixtures() {
   cleanup();
-  created.splice(0).forEach((runtime) => runtime.auth.dispose());
   sessionStorage.clear();
   window.history.replaceState(null, "", "/");
   vi.restoreAllMocks();
@@ -151,80 +148,96 @@ export async function platformResponse(
     return Response.json({ folds: [] });
   return Response.json({ status: "alive", version: "test" });
 }
+/**
+ * The server's `/session` answer for a fixture's auth state: appkit's `SessionResponse`, with the
+ * installation `request` reports, or 503 when that read fails, as the server's does.
+ */
+async function sessionResponse(state: AuthState, request: typeof fetch, origin: string): Promise<Response> {
+  if (state.status !== "signed-in") return Response.json({ status: "anonymous", projects: [] });
+  const found = await request(`${origin}/api/apps/user/installation`);
+  if (found.status >= 500 || found.status === 429)
+    return Response.json(
+      { errorCode: 503, errorName: "O11Y:Unavailable", errorInstanceId: "fixture" },
+      { status: 503 },
+    );
+  const body = found.ok
+    ? ((await found.json()) as typeof installation | { installation?: null; configurationUrl?: string })
+    : undefined;
+  const summary = body?.installation;
+  return Response.json({
+    status: "signed-in",
+    user: { id: state.userId, name: "Alex" },
+    organization: { id: state.organizationId, name: "Analytical Engines" },
+    installation:
+      summary?.status === "active"
+        ? { status: "active" }
+        : {
+            status: summary?.status === "requested" || summary?.status === "suspended" ? summary.status : "none",
+            configurationUrl: body?.configurationUrl ?? undefined,
+          },
+    projects: [],
+  });
+}
+
+/**
+ * A runtime whose requests `fetcher` answers, behind a stand-in for the app's server: `/session`
+ * reports `initial` (and whatever `emit` sets later), the page's other requests reach `fetcher`
+ * (recorded as `server`), and `SpiralApp`'s sign-in and sign-out form posts are recorded as
+ * `signIn` and `signOut`.
+ */
 export function fixture(
   initial: AuthState = { status: "signed-out" },
   fetcher: typeof fetch = platformResponse,
   environment: WebEnvironment = {},
 ) {
   const request = vi.fn(fetcher);
+  const origin = window.location.origin;
   const config = configuration(
     {
       VITE_SPIRAL_CLIENT_ID: "client_ui",
       VITE_O11Y_ORIGIN: "https://ingest.example",
       ...environment,
     },
-    window.location.origin,
+    origin,
   )!;
-  const runtime = createRuntime(config, async (input, init) => {
-    if (new URL(String(input)).pathname === "/api/browser/session") {
-      if (initial.status !== "signed-in")
-        return new Response(null, { status: 401 });
-      const expiry = String(Math.floor(initial.expiresAt / 1000));
-      return Response.json(
-        {
-          userId: initial.userId,
-          organizationId: initial.organizationId,
-          expiresAt: expiry,
-        },
-        {
-          headers: {
-            "x-o11y-server-time": String(Math.floor(Date.now() / 1000)),
-            "x-o11y-session": "test-binding",
-            "x-o11y-access-expiry": expiry,
-            "x-o11y-session-expiry": expiry,
-          },
-        },
-      );
-    }
-    return request(input, init);
+  let state = initial;
+  // The page's requests to its server, which relays Spiral's paths as they are.
+  const server = vi.fn<typeof fetch>(async (input, init) => request(input, init));
+  // `SpiralApp` reads the session with the global fetch, as the page's same-origin request.
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : String(input), origin);
+    if (url.origin === origin && url.pathname === "/session")
+      return sessionResponse(state, request, origin);
+    return server(input, init);
   });
-  runtime.queries = routeQueries(runtime.auth.sessionFetch, window.location.origin);
+  const runtime = createRuntime(config, server);
+  runtime.queries = routeQueries(server, origin);
   runtime.projectQueries = routeQueries(
-    runtime.auth.sessionFetch,
-    window.location.origin,
+    server,
+    origin,
     // A Project sink's key is its Project ID and tag, split at the last slash.
     (key) => {
       const slash = key.lastIndexOf("/");
       return `/api/projects/${encodeURIComponent(key.slice(0, slash))}/sinks/${encodeURIComponent(key.slice(slash + 1))}`;
     },
   );
-  created.push(runtime);
-  let state = initial;
-  const listeners = new Set<() => void>();
-  const restoring: AuthState = { status: "restoring" };
-  let ready = false;
-  void runtime.auth.restoreSession().then(() => {
-    ready = true;
-    listeners.forEach((listener) => listener());
-  });
-  vi.spyOn(runtime.auth, "getState").mockImplementation(() =>
-    !ready && state.status === "signed-in" ? restoring : state,
-  );
-  vi.spyOn(runtime.auth, "subscribe").mockImplementation((listener) => {
-    listeners.add(listener);
-    return () => listeners.delete(listener);
-  });
+  /** Changes who the server says is signed in, and has `SpiralApp` read it again, as on focus. */
   const emit = (next: AuthState) => {
     state = next;
-    listeners.forEach((listener) => listener());
+    window.dispatchEvent(new Event("focus"));
   };
-  const signIn = vi.spyOn(runtime.auth, "signIn").mockResolvedValue();
-  const signOut = vi
-    .spyOn(runtime.auth, "signOut")
-    .mockImplementation(async () => {
+  const signIn = vi.fn<(options: { returnTo?: string; prompt?: string }) => void>();
+  const signOut = vi.fn<() => void>();
+  vi.spyOn(HTMLFormElement.prototype, "submit").mockImplementation(function (this: HTMLFormElement) {
+    const fields = Object.fromEntries(new FormData(this)) as Record<string, string>;
+    const action = new URL(this.action, origin).pathname;
+    if (action === "/oauth/cookie/login") signIn(fields);
+    if (action === "/oauth/cookie/logout") {
+      signOut();
       emit({ status: "signed-out" });
-    });
-  return { runtime, request, emit, signIn, signOut };
+    }
+  });
+  return { runtime, request, server, emit, signIn, signOut };
 }
 /**
  * Browser queries answered by `fetcher` at the routes the o11y service once served them on, so
@@ -270,11 +283,9 @@ export function routeQueries(
 }
 export function show(runtime?: BrowserRuntime) {
   return render(
-    <AppTheme appearance="dark">
-      <BrowserRouter>
-        <App runtime={runtime} />
-      </BrowserRouter>
-    </AppTheme>,
+    <BrowserRouter>
+      <App runtime={runtime} />
+    </BrowserRouter>,
   );
 }
 export function deferred<T>() {

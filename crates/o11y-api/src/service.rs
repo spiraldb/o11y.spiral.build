@@ -90,9 +90,6 @@ pub trait O11yApi: Send + Sync + 'static {
         sink_id: SinkId,
         request: EnableTracesRequest,
     ) -> Result<Sink, CallError<O11yError>>;
-    /// Clear the same-origin browser session. The cookie transport handles removal and issuer
-    /// revocation.
-    async fn end_browser_session(&self) -> Result<(), CallError<O11yError>>;
     /// Derive the rule's sink from its global identity, then check current delegated source
     /// visibility.
     async fn get_alert_rule(
@@ -107,12 +104,6 @@ pub trait O11yApi: Send + Sync + 'static {
         auth_header: AuthHeader,
         rule_id: AlertRuleId,
     ) -> Result<AlertRuleEvaluationResponse, CallError<O11yError>>;
-    /// Read the current delegated identity, including setup-only users. The browser ingress
-    /// supplies the credential from the sealed cookie.
-    async fn get_browser_session(
-        &self,
-        auth_header: AuthHeader,
-    ) -> Result<BrowserSession, CallError<O11yError>>;
     /// Report process liveness. This endpoint does not contact tenant resources.
     async fn get_health(&self) -> Result<HealthResponse, CallError<O11yError>>;
     /// Inspect one selected log with current delegated sink and Table read authority. Missing and
@@ -245,12 +236,6 @@ pub trait O11yApi: Send + Sync + 'static {
         tag: String,
         request: UpdateProjectSinkRequest,
     ) -> Result<ProjectSink, CallError<O11yError>>;
-    /// Restore a same-origin browser session, rotating the delegated grant when its access
-    /// credential expires. The original seven-day deadline is fixed at sign-in.
-    async fn restore_browser_session(
-        &self,
-        auth_header: AuthHeader,
-    ) -> Result<BrowserSession, CallError<O11yError>>;
     /// Read a bounded filtered window from the sink's exact committed Table version using current
     /// delegated user authority.
     async fn search_logs(

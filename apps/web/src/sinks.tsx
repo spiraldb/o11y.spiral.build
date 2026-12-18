@@ -25,7 +25,7 @@ import {
   type SettingsSection,
   type SinkView,
 } from "./routes.ts";
-import { ConsoleShell, SinkSwitcher, type ConsoleAccount } from "./shell.tsx";
+import { ConsoleShell, SinkSwitcher } from "./shell.tsx";
 import { TracesExplorer } from "./traces.tsx";
 import { LogsExplorer } from "./logs.tsx";
 import { IntakeStatus, SinkSettings } from "./sink-settings.tsx";
@@ -52,13 +52,9 @@ export { producerIds } from "./sink-save.ts";
 export function SinkWorkspace({
   runtime,
   installationAccess,
-  account,
-  notices,
 }: {
   runtime: BrowserRuntime;
   installationAccess: ReactNode;
-  account?: ConsoleAccount;
-  notices?: ReactNode;
 }) {
   const scope = useSpiralQueryScope();
   const cache = useQueryClient();
@@ -332,9 +328,7 @@ export function SinkWorkspace({
       showTraces={Boolean(viewedSink?.traces)}
       onMetricsIntent={preloadMetrics}
       sinkSwitcher={sinkSwitcher}
-      account={account}
     >
-      {notices ? <div className="console-notices">{notices}</div> : null}
       {route.kind === "sink" && currentSink ? (
         <SelectedSink
           key={currentSink.id}

@@ -31,41 +31,24 @@ import {
 afterEach(resetRuntimeFixtures);
 
 describe("browser-authenticated application", () => {
-  it("keeps an unconfigured deployment honest and uses the shared theme", () => {
-    const { container } = show();
-    expect(
-      container.querySelector(".sp-theme[data-appearance=dark]"),
-    ).not.toBeNull();
-    expect(
-      (
-        screen.getByRole("button", {
-          name: "Sign in with Spiral",
-        }) as HTMLButtonElement
-      ).disabled,
-    ).toBe(true);
-    expect(screen.getByText(/Sign-in is not configured/)).toBeTruthy();
+  it("keeps an unconfigured deployment honest once someone has access", async () => {
+    fixture(signedIn);
+    show();
+    expect(await screen.findByText("Observability is not configured")).toBeTruthy();
+    expect(screen.getByText("This deployment has no Spiral client ID.")).toBeTruthy();
   });
 
-  it("uses SDK sign-in, waits during restore, and offers recovery after auth failure", async () => {
-    const f = fixture({ status: "restoring" });
+  it("signs in through the server and says when the session it held has ended", async () => {
+    const f = fixture();
     show(f.runtime);
-    // A restoring session waits on a loading screen, not the signed-out splash.
-    expect(await screen.findByText("Loading Spiral Observability…")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /Sign in with Spiral/ })).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: /Sign in with Spiral/ }));
+    await waitFor(() => expect(f.signIn).toHaveBeenCalledWith({ returnTo: "/" }));
+    act(() => f.emit(signedIn));
+    await screen.findByRole("button", { name: /^Account menu for / });
+    // The server could not refresh the person's tokens: the page says so rather than going blank.
     act(() => f.emit({ status: "signed-out" }));
-    fireEvent.click(
-      screen.getByRole("button", { name: /Sign in with Spiral/ }),
-    );
-    await waitFor(() =>
-      expect(f.signIn).toHaveBeenCalledWith({ returnTo: "/" }),
-    );
-    act(() =>
-      f.emit({
-        status: "error",
-        error: new AuthError("invalid_grant", "SDK failure"),
-      }),
-    );
-    expect(screen.getByText("Sign-in needs attention")).toBeTruthy();
+    expect(await screen.findByText("Your session has ended")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Sign in with Spiral/ })).toBeTruthy();
   });
 
   it("asks the SDK to return to the workspace link that prompted sign-in", async () => {
@@ -73,13 +56,13 @@ describe("browser-authenticated application", () => {
     window.history.replaceState(null, "", destination);
     const f = fixture();
     show(f.runtime);
-    fireEvent.click(screen.getByRole("button", { name: "Sign in with Spiral" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Sign in with Spiral" }));
     await waitFor(() =>
       expect(f.signIn).toHaveBeenCalledWith({ returnTo: destination }),
     );
   });
 
-  it("uses verified installation setup links and the cookie binding for platform requests", async () => {
+  it("uses verified installation setup links and lets the server authenticate platform requests", async () => {
     const f = fixture(signedIn, async (input) =>
       String(input).includes("/project-sink-setups/") ? new Response(null, {status: 412}) : platformResponse(input),
     );
@@ -88,17 +71,19 @@ describe("browser-authenticated application", () => {
     fireEvent.click(screen.getByRole("button", {name: "Set up in Spiral"}));
     const setup = await screen.findByRole("link", { name: "Configure access" });
     expect(setup.getAttribute("href")).toBe(installation.configurationUrl);
-    const calls = f.request.mock.calls.filter(([input]) =>
-      String(input).includes("/api/apps/user/installation"),
-    );
-    expect(calls.length).toBeGreaterThan(0);
-    expect(new Headers(calls[0][1]?.headers).get("x-o11y-session")).toBe("test-binding");
+    // The page's own platform reads reach the server's relay with no token of their own.
+    const relayed = f.server.mock.calls.filter(([input]) => String(input instanceof Request ? input.url : input).includes("/api/apps/user/installation"));
+    expect(relayed.length).toBeGreaterThan(0);
+    for (const [input, init] of relayed) {
+      const headers = new Headers(input instanceof Request ? input.headers : init?.headers);
+      expect(headers.get("authorization")).toBeNull();
+    }
     fireEvent.click(
       within(await openAccountMenu()).getByRole("menuitem", { name: "Sign out" }),
     );
     await waitFor(() => expect(f.signOut).toHaveBeenCalledOnce());
+    expect(await screen.findByRole("button", { name: /Sign in with Spiral/ })).toBeTruthy();
     expect(screen.queryByRole("link", { name: "Configure access" })).toBeNull();
-    expect(screen.getByRole("button", { name: /Sign in with Spiral/ })).toBeTruthy();
   });
 
   it("opens the authenticated workspace under the production StrictMode tree", async () => {
@@ -148,19 +133,12 @@ describe("browser-authenticated application", () => {
   });
 
   it("shows installation failures without inventing setup or tenant data", async () => {
-    const f = fixture(signedIn, async (input) =>
-      String(input).endsWith("/userinfo")
-        ? Response.json({ sub: "user_one" })
-        : new Response("unavailable", {
-            status: 503,
-            headers: { "retry-after": "0" },
-          }),
+    const f = fixture(signedIn, async () =>
+      new Response("unavailable", { status: 503, headers: { "retry-after": "0" } }),
     );
     show(f.runtime);
-    await screen.findByText("Could not check installation");
-    expect(
-      screen.getByText("The service is unavailable. Try again shortly."),
-    ).toBeTruthy();
+    expect(await screen.findByText("This app could not start")).toBeTruthy();
     expect(screen.queryByRole("link", { name: "Configure access" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Create a sink" })).toBeNull();
   });
 });

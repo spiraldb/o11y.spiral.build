@@ -236,7 +236,7 @@ it("restores a shared view from the URL and sends its query", async () => {
   // Only the combined tag search runs until a user opens a filter.
   expect(bodies(f.request.mock.calls, isSeries)).toEqual([expected]);
   const call = f.request.mock.calls.find(([input]) => isTimeseries(input))!;
-  expect(new Headers(call[1]?.headers).get("x-o11y-session")).toBe("test-binding");
+  expect(new Headers(call[1]?.headers).get("authorization")).toBeNull();
 
   expect(screen.getByRole("button", { name: "Edit filter service.name:checkout, cart" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Edit filter !http.route:/health" })).toBeTruthy();

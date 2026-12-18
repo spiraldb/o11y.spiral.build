@@ -54,7 +54,8 @@ ci-web-test:
     tools/ci/concurrently \
       typecheck 'npm run typecheck' \
       test 'npx vitest run --reporter=default --reporter=junit --outputFile.junit="{{ ci_out }}/junit/vitest.xml"' \
-      build 'npm run build'
+      build 'npm run build' \
+      conformance 'npm run conformance'
 
 [group('ci')]
 ci-go-test:

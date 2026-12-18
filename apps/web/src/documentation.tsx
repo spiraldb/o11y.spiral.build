@@ -1,16 +1,11 @@
-import { AppShell, Page, ThemeSwitch } from "@spiraldb/appkit";
+import { Page } from "@spiraldb/appkit";
 
 const source = "https://github.com/spiraldb/o11y.spiral.build";
 const branch = `${source}/blob/develop`;
 
-/** The public user guide: appkit's top bar, whose brand links back to the app, and one document page. */
+/** The public user guide: one document page, which SpiralApp shows to visitors too. */
 export function Documentation() {
   return (
-    <AppShell
-      product="Observability"
-      homeHref="/"
-      actions={<ThemeSwitch includeSystem />}
-    >
       <Page
         className="documentation-content"
         title="Collect and explore your telemetry"
@@ -296,6 +291,5 @@ export function Documentation() {
           <a href="https://opentelemetry.io/docs/collector/">OpenTelemetry Collector documentation</a>
         </footer>
       </Page>
-    </AppShell>
   );
 }

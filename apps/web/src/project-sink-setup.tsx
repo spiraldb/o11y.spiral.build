@@ -11,6 +11,7 @@ import {
   TextField,
 } from "@spiraldb/react/controls";
 import { useInstallation } from "@spiraldb/react/spiral";
+import { useSpiralApp } from "@spiraldb/appkit";
 
 import type { BrowserRuntime } from "./auth.ts";
 import {
@@ -100,12 +101,12 @@ export function ProjectSinkSetup({
 }) {
   const installation = useInstallation();
   const active = installation.data?.installation;
-  const user = runtime.auth.getState();
+  const { session } = useSpiralApp();
   const { search } = useLocation();
   if (installation.isPending) return <p role="status">Checking installation…</p>;
-  if (installation.isError || active?.status !== "active" || user.status !== "signed-in")
+  if (installation.isError || active?.status !== "active" || session.status !== "signed-in")
     return installationAccess;
-  const key = draftKey(user.userId, user.organizationId, active.id);
+  const key = draftKey(session.user.id, session.organization.id, active.id);
   return (
     <SetupFlow
       key={key + search}
@@ -182,11 +183,11 @@ export function ProjectSinkManage({
 }) {
   const installation = useInstallation();
   const active = installation.data?.installation;
-  const user = runtime.auth.getState();
+  const { session } = useSpiralApp();
   // Checking reads every Table every few seconds, so it starts only when asked.
   const [verifying, setVerifying] = useState(false);
   if (installation.isPending) return <p role="status">Checking installation…</p>;
-  if (installation.isError || active?.status !== "active" || user.status !== "signed-in")
+  if (installation.isError || active?.status !== "active" || session.status !== "signed-in")
     return installationAccess;
   const tables = [
     ["Logs", "logs", sink.logsTableId],
@@ -223,7 +224,7 @@ export function ProjectSinkManage({
       <ProjectResourceColumns runtime={runtime} sink={sink} onChanged={onChanged} />
       <ConnectCollector
         runtime={runtime}
-        storageKey={draftKey(user.userId, user.organizationId, active.id)}
+        storageKey={draftKey(session.user.id, session.organization.id, active.id)}
         sink={{ projectId: sink.projectId, tag: sink.tag }}
         sinkName={sink.name}
         installationAccess={installationAccess}

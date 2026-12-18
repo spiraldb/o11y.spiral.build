@@ -32,11 +32,13 @@ export default defineConfig({
   server: {
     port: 5183,
     strictPort: true,
-    proxy: {
-      "/oauth/": process.env.O11Y_API_ORIGIN ?? "http://127.0.0.1:8080",
-      "/api": process.env.O11Y_API_ORIGIN ?? "http://127.0.0.1:8080",
-      "/sinks": process.env.O11Y_API_ORIGIN ?? "http://127.0.0.1:8080",
-      "/projects/": process.env.O11Y_API_ORIGIN ?? "http://127.0.0.1:8080",
-    },
+    // Everything but the page goes to the o11y service, which holds the session and relays the
+    // page's Spiral requests.
+    proxy: Object.fromEntries(
+      ["/session", "/oauth/", "/api/", "/sinks/", "/projects/"].map((path) => [
+        path,
+        process.env.O11Y_API_ORIGIN ?? "http://127.0.0.1:8080",
+      ]),
+    ),
   },
 });

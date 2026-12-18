@@ -48,7 +48,7 @@ describe("sink and logs workspace", () => {
     const call = f.request.mock.calls.find(([input]) =>
       String(input).endsWith("/logs/search"),
     )!;
-    expect(new Headers(call[1]?.headers).get("x-o11y-session")).toBe("test-binding");
+    expect(new Headers(call[1]?.headers).get("authorization")).toBeNull();
     expect(JSON.parse(String(call[1]?.body)).limit).toBe(2_000);
   });
 
@@ -266,12 +266,8 @@ describe("sink and logs workspace", () => {
         : platformResponse(input),
     );
     show(f.runtime);
-    await screen.findByText("Waiting for approval");
-    expect(
-      screen
-        .getByRole("link", { name: "Open installation setup" })
-        .getAttribute("href"),
-    ).toBe(installation.configurationUrl);
+    await screen.findByText("This app is waiting for approval");
+    expect(screen.getByRole("button", { name: "Check again" })).toBeTruthy();
     expect(
       f.request.mock.calls.some(([input]) =>
         String(input).includes("/api/sinks"),
@@ -284,7 +280,7 @@ describe("sink and logs workspace", () => {
     show(f.runtime);
     await screen.findByRole("heading", { name: "Explore logs" });
     act(() => f.emit({ status: "signed-out" }));
-    expect(screen.queryByRole("heading", { name: "Explore logs" })).toBeNull();
+    await waitFor(() => expect(screen.queryByRole("heading", { name: "Explore logs" })).toBeNull());
     expect(screen.queryByRole("button", { name: /^Sink: / })).toBeNull();
   });
 

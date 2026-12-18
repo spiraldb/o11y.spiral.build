@@ -2,7 +2,6 @@ import { withHttpPolicy } from "@spiraldb/sdk/http";
 import { O11yClient } from "@o11y/api";
 
 import { appSinks, projectSinks, relayedClient, signalQueries } from "./browser-query/index.ts";
-import { CookieAuth } from "./cookie-auth.ts";
 
 export interface WebEnvironment {
   VITE_SPIRAL_CLIENT_ID?: string;
@@ -66,12 +65,16 @@ export function configuration(
   };
 }
 
+/**
+ * The page's clients. They send requests to this origin with the session cookie and no token: the
+ * app's server attaches the signed-in person's token, refreshing it as it serves them.
+ */
 export function createRuntime(
   config: BrowserConfiguration,
   fetch?: typeof globalThis.fetch,
 ) {
   const { origin } = config;
-  // Clear credentials left by the previous tab-scoped SDK login at cutover.
+  // Clear credentials left by the earlier tab-scoped SDK login.
   try {
     const prefix = `spiral.auth.${config.authUrl}.${config.clientId}`;
     for (const suffix of ["refresh", "pending"])
@@ -79,21 +82,14 @@ export function createRuntime(
   } catch {
     /* Cookie sessions also work when web storage is unavailable. */
   }
-  const auth = new CookieAuth(
-    config.clientId,
-    fetch ?? globalThis.fetch.bind(globalThis),
-    origin,
-  );
-  const transport = withHttpPolicy(auth.sessionFetch, {
-    retryOwner: { operation: "o11y-cookie-interaction" },
+  const transport = withHttpPolicy(fetch ?? globalThis.fetch.bind(globalThis), {
+    retryOwner: { operation: "o11y-server-session" },
     maxRetries: 0,
   });
-  void auth.restoreSession();
   const api = new O11yClient(origin, { fetch: transport, cache: "no-store" });
   const sdk = relayedClient(origin, transport);
   return {
     config,
-    auth,
     sdk,
     api,
     queries: signalQueries(appSinks(api), sdk),

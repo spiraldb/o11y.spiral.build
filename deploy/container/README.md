@@ -112,7 +112,7 @@ that the configured platform/DB path works.
 
 The web image uses unprivileged nginx UID/GID 101 on port 8080. Its runtime
 `O11Y_BACKEND_ORIGIN` defaults to `http://backend:8080`; that host must resolve when nginx
-starts. The operator supplies an internal backend origin if different. `/oauth/callback`, `/oauth/cookie/`, `/api/` and `/sinks/`
+starts. The operator supplies an internal backend origin if different. `/session`, `/oauth/callback`, `/oauth/cookie/`, `/api/`, `/sinks/` and `/projects/`
 are proxied to the backend. Page routes serve `index.html` and missing assets return 404.
 Configure public HTTPS,
 external routing and the canonical app origin outside these images. This nginx configuration

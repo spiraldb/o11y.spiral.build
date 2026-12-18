@@ -3,7 +3,23 @@
 The Rust HTTP host handles the registered OAuth callback, seals the delegated credentials in
 HttpOnly cookies, and handles refresh and revocation. Interactive handlers verify and forward
 the same user credential to the public Spiral API. Programmatic delegated bearer calls follow
-the same authorization path. [Browser sessions](../apps/web/README.md#seven-day-httponly-cookie-sessions)
+the same authorization path. [Browser sessions](../apps/web/README.md#sessions)
+
+The host serves `@spiraldb/appkit`'s session contract. `GET /session` answers who is signed in, the
+app's installation in their Organization and the Projects that installation reaches; it answers
+`expired` and clears the cookies when the grant can no longer be renewed, and 503 when Spiral
+cannot answer. `POST /oauth/cookie/login` takes `returnTo` (any page of this origin outside
+`/oauth/`) and `prompt`; `POST /oauth/cookie/logout` revokes the grant and clears the session.
+Sign-in still returns to the registered `/oauth/callback`; `/oauth/cookie/callback`, appkit's
+path, completes sign-in the same way once the client lists it. These routes follow appkit's wire
+shapes, like OAuth's, rather than the app's contract IR.
+
+The page sends no session header: the `SameSite=Strict` session cookie and the `Origin` check on
+writes bind requests to this origin. A request whose access token has expired renews it from the
+grant while it is served. The issuer rotates the grant on every refresh and grants a public
+client no grace for a just-rotated grant, so concurrent requests of one session share one renewal
+for 60 seconds. That sharing is per process: two replicas renewing the same session at the same
+moment can still retire one of them, which ends that session.
 
 `DelegatedAuthenticator` takes only trusted expected Application ID and API/auth/
 remote ScanDAL endpoints. `authenticate(&AuthHeader)` builds a fresh SDK Client
@@ -83,8 +99,8 @@ access token is issued for two RFC 8707 resources, the stack API and ScanDAL's c
 
 Any other path under those prefixes, including every ScanDAL write and blob read, answers 404
 without reaching Spiral. The relay authenticates like every cookie-authenticated route: the
-session cookie, the page's session marker, the browser origin on `POST`, and a 401 that sends the
-browser to renew its session. It forwards the method, path, query, body and the `content-type`,
+session cookie, renewed from its grant when the access token has expired, and the browser origin
+on `POST`. It forwards the method, path, query, body and the `content-type`,
 `accept` and `scandal-request` headers, never the browser's cookies or Authorization header, and
 streams the response back with its status, body, content type and `retry-after`. ScanDAL binds
 each Table's storage with the user's token, so the browser receives no storage credential, and it

@@ -1,4 +1,7 @@
-//! OAuth authorization code flow with PKCE for same-origin browser requests.
+//! OAuth authorization code flow with PKCE for same-origin browser requests, and appkit's session
+//! contract: `GET /session`, `POST /oauth/cookie/login`, `GET /oauth/cookie/callback` and
+//! `POST /oauth/cookie/logout`. The page holds no token; every request it sends with the session
+//! cookie gets the session's access token here, renewed from the grant when it has expired.
 mod cookies;
 mod oauth;
 mod relay;
@@ -15,22 +18,26 @@ use axum::{
 };
 pub(super) use cookies::cookie_key;
 use cookies::{Cookies, LOGIN, SESSION, WEEK, clear, now};
-use o11y_api::objects::BrowserSession;
 use o11y_api::objects::O11yError;
 use o11y_auth::DelegatedAuthenticator;
 use oauth::{Pending, Prompt};
 use relay::CATALOG_PREFIX;
 pub(super) use relay::{RELAY_BODY_LIMIT, SCANDAL_PREFIX};
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use spiral::AuthHeader;
 use spiral::auth::{OAuth2Grant, OAuth2TokenResponse};
 use spiral::scandal::wire::CAPABILITY_AUDIENCE;
-use std::{sync::Arc, time::Duration};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 use url::Url;
 use uuid::Uuid;
 
-const SESSION_PATH: &str = "/api/browser/session";
-const MARKER: &str = "x-o11y-session";
+/// How long a renewal's result answers the same session's concurrent requests.
+const RENEWAL_REUSE: u64 = 60;
 
 pub(super) struct Sessions {
     origin: String,
@@ -45,6 +52,25 @@ pub(super) struct Sessions {
     http: reqwest::Client,
     relay: reqwest::Client,
     delegated: DelegatedAuthenticator,
+    /// The latest renewal of each session, so concurrent requests spend its grant once. The
+    /// issuer rotates the grant on every refresh, and a public client has no grace period for a
+    /// grant that was just rotated. This covers one process: replicas serving the same session at
+    /// the same moment can still race.
+    renewals: Mutex<HashMap<Uuid, Arc<tokio::sync::Mutex<Option<Renewed>>>>>,
+}
+
+#[derive(Clone)]
+struct Renewed {
+    at: u64,
+    access: Access,
+    cookies: Vec<HeaderValue>,
+}
+
+/// Who signed in, as their verified access token says.
+struct Identity {
+    user_id: String,
+    organization_id: String,
+    expires_at: u64,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -117,6 +143,7 @@ impl Sessions {
                 None,
             )
             .map_err(|_| RuntimeError::Configuration)?,
+            renewals: Mutex::default(),
         })
     }
     pub(super) fn router(self, api: Router) -> Router {
@@ -129,7 +156,6 @@ impl Sessions {
                 "/api/apps/user/installations/{installation_id}/projects/list",
                 post(projects),
             )
-            .route("/oauth/cookie/userinfo", get(userinfo))
             .route("/api/scandal/{*operation}", any(relay::scandal))
             .route("/api/catalog/{*path}", any(relay::catalog))
             .with_state(state.clone());
@@ -137,7 +163,12 @@ impl Sessions {
             .layer(middleware::from_fn_with_state(state.clone(), credential))
             .merge(
                 Router::new()
+                    .route("/session", get(session_status))
                     .route("/oauth/cookie/login", post(login))
+                    .route("/oauth/cookie/logout", post(logout))
+                    // appkit's callback path. Sign-in still returns to the registered
+                    // `/oauth/callback` until the client lists this one too.
+                    .route("/oauth/cookie/callback", get(callback))
                     .route("/oauth/callback", get(callback))
                     .with_state(state),
             )
@@ -179,10 +210,7 @@ fn return_path(origin: &str, requested: &str) -> String {
     let Ok(url) = Url::parse(&format!("{origin}{requested}")) else {
         return "/".into();
     };
-    if url.origin().ascii_serialization() == origin
-        && (matches!(url.path(), "/" | "/setup" | "/ingest-setup")
-            || url.path().starts_with("/explore/"))
-    {
+    if url.origin().ascii_serialization() == origin && !url.path().starts_with("/oauth/") {
         return url[url::Position::BeforePath..].to_owned();
     }
     "/".into()
@@ -268,7 +296,7 @@ async fn complete(
         })
         .await?;
     let identity = verified_access(app, &issued, started).await?;
-    let access_expiry = identity.expires_at.0;
+    let access_expiry = identity.expires_at;
     let deadline = if issued
         .refresh_token
         .as_deref()
@@ -300,7 +328,7 @@ async fn verified_access(
     app: &Sessions,
     issued: &OAuth2TokenResponse,
     started: u64,
-) -> Result<BrowserSession, StatusCode> {
+) -> Result<Identity, StatusCode> {
     if !issued.token_type.eq_ignore_ascii_case("bearer")
         || issued
             .resource
@@ -322,14 +350,14 @@ async fn verified_access(
     if expiry <= now() {
         return Err(StatusCode::UNAUTHORIZED);
     }
-    Ok(BrowserSession {
+    Ok(Identity {
         user_id: delegated.user_id().to_string(),
         organization_id: delegated.organization_id().to_string(),
-        expires_at: expiry.into(),
+        expires_at: expiry,
     })
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct Access {
     token: String,
     expiry: u64,
@@ -428,7 +456,7 @@ async fn renew(
         }
         Err(status) => return Err(RenewalError::EndSession(status)),
     };
-    let expiry = identity.expires_at.0.min(session.expiry);
+    let expiry = identity.expires_at.min(session.expiry);
     if identity.user_id != session.user
         || identity.organization_id != session.organization
         || now() >= session.expiry
@@ -445,91 +473,76 @@ async fn renew(
     ))
 }
 
+impl Sessions {
+    /// The session's access token: its cookie's, or a renewal's when that has expired. Concurrent
+    /// requests of one session share one renewal.
+    async fn access(
+        &self,
+        headers: &HeaderMap,
+        session: &Session,
+    ) -> Result<(Access, Vec<HeaderValue>), RenewalError> {
+        if let Some(access) = self
+            .cookies
+            .open::<Access>(headers, &session.access_cookie())
+        {
+            return Ok((access, Vec::new()));
+        }
+        let slot = {
+            let mut renewals = self.renewals.lock().expect("renewals lock");
+            if renewals.len() > 1024 {
+                renewals.retain(|_, slot| Arc::strong_count(slot) > 1);
+            }
+            renewals.entry(session.marker).or_default().clone()
+        };
+        let mut latest = slot.lock().await;
+        if let Some(renewed) = latest.as_ref().filter(|r| r.at + RENEWAL_REUSE > now()) {
+            return Ok((renewed.access.clone(), renewed.cookies.clone()));
+        }
+        let grant = self
+            .cookies
+            .open::<String>(headers, &session.grant_cookie())
+            .ok_or(RenewalError::EndSession(StatusCode::UNAUTHORIZED))?;
+        let (access, cookies) = renew(self, session, grant).await?;
+        *latest = Some(Renewed {
+            at: now(),
+            access: access.clone(),
+            cookies: cookies.clone(),
+        });
+        Ok((access, cookies))
+    }
+}
+
+/// Sends a request that carries the session cookie on with the session's access token, and
+/// refuses one that names its own credential beside the cookie.
 async fn credential(State(app): State<Arc<Sessions>>, mut req: Request, next: Next) -> Response {
     let path = req.uri().path();
     let platform = path.starts_with("/api/apps/")
         || path.starts_with("/api/organizations/")
         || path.starts_with(SCANDAL_PREFIX)
-        || path.starts_with(CATALOG_PREFIX)
-        || path == "/oauth/cookie/userinfo";
-    let identity = path == SESSION_PATH;
-    let restoring = identity && req.method() == Method::POST;
-    let ending = identity && req.method() == Method::DELETE;
+        || path.starts_with(CATALOG_PREFIX);
     let session = app.cookies.open::<Session>(req.headers(), SESSION);
     if req.headers().contains_key(header::AUTHORIZATION) {
-        if platform || restoring || ending || session.is_some() {
+        if platform || session.is_some() {
             return api_error(O11yError::InvalidArgument {});
         }
         return next.run(req).await;
     }
+    // The session cookie is `SameSite=Strict`; a write must also come from this origin.
     if !matches!(*req.method(), Method::GET | Method::HEAD)
-        && (session.is_some() || ending)
+        && session.is_some()
         && !same_origin(req.headers(), &app.origin)
     {
         return StatusCode::FORBIDDEN.into_response();
     }
     let Some(session) = session else {
-        if ending {
-            let mut response = axum::Json(()).into_response();
-            response
-                .headers_mut()
-                .append(header::SET_COOKIE, clear(SESSION));
-            return response;
-        }
-        if platform || restoring {
+        if platform {
             return api_error(O11yError::Unauthenticated {});
         }
         return next.run(req).await;
     };
-    let marker = session.marker.to_string();
-    if !(identity && (restoring || req.method() == Method::GET))
-        && req.headers().get(MARKER).and_then(|v| v.to_str().ok()) != Some(&marker)
-    {
-        return api_error(O11yError::Unauthenticated {});
-    }
-    if ending {
-        let refresh = app
-            .cookies
-            .open::<String>(req.headers(), &session.grant_cookie());
-        let revoked = match refresh {
-            Some(token) => app.revoke(&token, "refresh_token").await,
-            None => match app
-                .cookies
-                .open::<Access>(req.headers(), &session.access_cookie())
-            {
-                Some(access) => app.revoke(&access.token, "access_token").await,
-                None => Some(()),
-            },
-        };
-        let mut response = if revoked.is_some() {
-            axum::Json(()).into_response()
-        } else {
-            api_error(O11yError::Unavailable {})
-        };
-        session.clear_credentials(response.headers_mut());
-        response
-            .headers_mut()
-            .append(header::SET_COOKIE, clear(SESSION));
-        return response;
-    }
-    let (access, rotated) = match app
-        .cookies
-        .open::<Access>(req.headers(), &session.access_cookie())
-    {
-        Some(token) => (token, Vec::new()),
-        None if restoring => {
-            let Some(grant) = app
-                .cookies
-                .open::<String>(req.headers(), &session.grant_cookie())
-            else {
-                return api_error(O11yError::Unauthenticated {});
-            };
-            match renew(&app, &session, grant).await {
-                Ok(result) => result,
-                Err(error) => return error.response(&session),
-            }
-        }
-        None => return api_error(O11yError::Unauthenticated {}),
+    let (access, rotated) = match app.access(req.headers(), &session).await {
+        Ok(result) => result,
+        Err(error) => return error.response(&session),
     };
     let Ok(mut bearer) = HeaderValue::from_str(&format!("Bearer {}", access.token)) else {
         return api_error(O11yError::Unauthenticated {});
@@ -541,37 +554,195 @@ async fn credential(State(app): State<Arc<Sessions>>, mut req: Request, next: Ne
     for cookie in rotated {
         response.headers_mut().append(header::SET_COOKIE, cookie);
     }
-    if identity && response.status().is_success() {
-        response.headers_mut().insert(
-            "x-o11y-server-time",
-            HeaderValue::from_str(&now().to_string()).expect("integer header"),
-        );
-        response.headers_mut().insert(
-            "x-o11y-access-expiry",
-            HeaderValue::from_str(&access.expiry.to_string()).expect("integer header"),
-        );
-        response.headers_mut().insert(
-            "x-o11y-session-expiry",
-            HeaderValue::from_str(&session.expiry.to_string()).expect("integer header"),
-        );
-        response
-            .headers_mut()
-            .insert(MARKER, HeaderValue::from_str(&marker).expect("UUID header"));
+    response
+}
+
+/// appkit's `SessionResponse`: who is signed in, to which Organization, the app's installation
+/// there and the Projects they can open. Every session state answers 200; a failure to reach
+/// Spiral answers 503, which the page reports rather than taking for a signed-out visitor.
+async fn session_status(State(app): State<Arc<Sessions>>, headers: HeaderMap) -> Response {
+    let Some(session) = app.cookies.open::<Session>(&headers, SESSION) else {
+        return axum::Json(json!({"status": "anonymous", "projects": []})).into_response();
+    };
+    let (access, rotated) = match app.access(&headers, &session).await {
+        Ok(result) => result,
+        Err(RenewalError::EndSession(_)) => return expired(&session),
+        Err(error) => return error.response(&session),
+    };
+    let mut response = match signed_in(&app, &session, &access.token).await {
+        Ok(body) => axum::Json(body).into_response(),
+        Err(StatusCode::UNAUTHORIZED) => return expired(&session),
+        Err(_) => api_error(O11yError::Unavailable {}),
+    };
+    for cookie in rotated {
+        response.headers_mut().append(header::SET_COOKIE, cookie);
     }
+    response
+}
+
+/// A session that can no longer be renewed: cleared, so the person signs in again.
+fn expired(session: &Session) -> Response {
+    let mut response = axum::Json(json!({"status": "expired", "projects": []})).into_response();
+    session.clear_credentials(response.headers_mut());
+    response
+        .headers_mut()
+        .append(header::SET_COOKIE, clear(SESSION));
+    response
+}
+
+async fn signed_in(app: &Sessions, session: &Session, token: &str) -> Result<Value, StatusCode> {
+    let found = app
+        .platform_json(
+            &format!("{}/api/apps/user/installation", app.api),
+            token,
+            None,
+        )
+        .await?;
+    let installation = found.get("installation").filter(|v| !v.is_null());
+    // An installation of another Application or Organization is not this one's.
+    let ours = installation.filter(|i| {
+        i["applicationId"].as_str() == Some(&app.client_id)
+            && i["organizationId"].as_str() == Some(&session.organization)
+    });
+    let status = ours.and_then(|i| i["status"].as_str());
+    let mut projects = Vec::new();
+    let installation = match (ours, status) {
+        (Some(installation), Some("active")) => {
+            let id = installation["id"].as_str().filter(|id| is_platform_id(id));
+            if let Some(id) = id {
+                let listed = app
+                    .platform_json(
+                        &format!("{}/api/apps/user/installations/{id}/projects/list", app.api),
+                        token,
+                        Some(json!({"pageSize": 100})),
+                    )
+                    .await?;
+                for project in listed["projects"].as_array().into_iter().flatten() {
+                    if let Some(id) = project["id"].as_str() {
+                        projects.push(json!({"id": id, "isDemo": false}));
+                    }
+                }
+            }
+            json!({"status": "active"})
+        }
+        (_, status) => json!({
+            "status": status
+                .filter(|s| matches!(*s, "requested" | "suspended"))
+                .unwrap_or("none"),
+            "configurationUrl": found["configurationUrl"].as_str(),
+        }),
+    };
+    // Names are for display: without them the menu shows the IDs.
+    let user = app
+        .platform_json(
+            &format!("{}/userinfo", app.issuer.trim_end_matches('/')),
+            token,
+            None,
+        )
+        .await
+        .unwrap_or_default();
+    let organization = app
+        .platform_json(
+            &format!("{}/api/organizations/{}", app.api, session.organization),
+            token,
+            None,
+        )
+        .await
+        .unwrap_or_default();
+    Ok(without_nulls(json!({
+        "status": "signed-in",
+        "user": {
+            "id": session.user,
+            "name": user["name"].as_str(),
+            "email": user["email"].as_str(),
+            "picture": user["picture"].as_str(),
+        },
+        "organization": {"id": session.organization, "name": organization["name"].as_str()},
+        "installation": installation,
+        "projects": projects,
+    })))
+}
+
+/// appkit's optional fields are absent, not null.
+fn without_nulls(value: Value) -> Value {
+    match value {
+        Value::Object(fields) => Value::Object(
+            fields
+                .into_iter()
+                .filter(|(_, v)| !v.is_null())
+                .map(|(k, v)| (k, without_nulls(v)))
+                .collect(),
+        ),
+        Value::Array(items) => Value::Array(items.into_iter().map(without_nulls).collect()),
+        other => other,
+    }
+}
+
+impl Sessions {
+    /// A platform JSON read with the session's token: 401 when Spiral refuses the token, 503
+    /// when it cannot answer.
+    async fn platform_json(
+        &self,
+        url: &str,
+        token: &str,
+        body: Option<Value>,
+    ) -> Result<Value, StatusCode> {
+        let call = match body {
+            Some(body) => self.http.post(url).json(&body),
+            None => self.http.get(url),
+        };
+        let upstream = call
+            .bearer_auth(token)
+            .header(header::ACCEPT, "application/json")
+            .send()
+            .await
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+        match upstream.status() {
+            StatusCode::UNAUTHORIZED => Err(StatusCode::UNAUTHORIZED),
+            status if !status.is_success() => Err(StatusCode::SERVICE_UNAVAILABLE),
+            _ => {
+                let bytes = bounded_bytes(upstream, 1024 * 1024)
+                    .await
+                    .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+                serde_json::from_slice(&bytes).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)
+            }
+        }
+    }
+}
+
+/// appkit's sign-out: revokes the grant (best effort), clears the session and goes home.
+async fn logout(State(app): State<Arc<Sessions>>, headers: HeaderMap) -> Response {
+    if !same_origin(&headers, &app.origin) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let mut response = Redirect::to("/").into_response();
+    if let Some(session) = app.cookies.open::<Session>(&headers, SESSION) {
+        match app
+            .cookies
+            .open::<String>(&headers, &session.grant_cookie())
+        {
+            Some(grant) => {
+                app.revoke(&grant, "refresh_token").await;
+            }
+            None => {
+                if let Some(access) = app
+                    .cookies
+                    .open::<Access>(&headers, &session.access_cookie())
+                {
+                    app.revoke(&access.token, "access_token").await;
+                }
+            }
+        }
+        session.clear_credentials(response.headers_mut());
+    }
+    response
+        .headers_mut()
+        .append(header::SET_COOKIE, clear(SESSION));
     response
 }
 
 // These fixed upstream paths implement existing public Spiral/OIDC operations. Request-selected
 // destinations, upstream cookies, redirects and arbitrary platform routes are never forwarded.
-async fn userinfo(State(app): State<Arc<Sessions>>, headers: HeaderMap) -> Response {
-    forward(
-        &app,
-        &headers,
-        format!("{}/userinfo", app.issuer.trim_end_matches('/')),
-        None,
-    )
-    .await
-}
 async fn installation(State(app): State<Arc<Sessions>>, headers: HeaderMap) -> Response {
     forward(
         &app,

@@ -90,7 +90,7 @@ it("opens a correlated trace through the generated delegated API and displays mi
     traceId: id,
     limit: 200,
   });
-  expect(new Headers(call[1]?.headers).get("x-o11y-session")).toBe("test-binding");
+  expect(new Headers(call[1]?.headers).get("authorization")).toBeNull();
   const other = "1123456789abcdef0123456789abcdef";
   fireEvent.change(screen.getByLabelText("Trace ID"), {
     target: { value: other },
@@ -173,7 +173,7 @@ it("aborts trace requests and removes spans when the delegated session changes",
   fireEvent.click(screen.getByRole("button", { name: "Search spans" }));
   await waitFor(() => expect(signal).toBeDefined());
   act(() => f.emit({ status: "signed-out" }));
-  expect(signal!.aborted).toBe(true);
+  await waitFor(() => expect(signal!.aborted).toBe(true));
   await act(async () => {
     pending.resolve(Response.json(response));
     await pending.promise;

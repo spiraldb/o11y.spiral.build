@@ -253,7 +253,7 @@ it("previews an unsaved draft then retries creation with one ID and frozen exact
     query: "temperature == 0",
     timeUnixMillis: "1700000000001",
   });
-  expect(new Headers(preview[1]?.headers).get("x-o11y-session")).toBe("test-binding");
+  expect(new Headers(preview[1]?.headers).get("authorization")).toBeNull();
   expect(puts).toBe(0);
   // The heading shows while the preview loads; its samples follow.
   expect(
