@@ -1,11 +1,15 @@
-// o11y's Worker. Secrets are set with `wrangler secret put`: SESSION_KEY (the standard base64 of
-// 32 random bytes) and SPIRAL_CLIENT_KEY (the app's private JWK). See apps/worker/README.md.
+// o11y's Worker. The deploy workflow deploys it from develop. Secrets are set once with `wrangler
+// secret put`: SESSION_KEY (the standard base64 of 32 random bytes) and SPIRAL_CLIENT_KEY (the
+// app's private JWK). See apps/worker/README.md.
 {
   "$schema": "../../node_modules/wrangler/config-schema.json",
   "name": "o11y",
   "main": "src/index.ts",
   "compatibility_date": "2026-12-01",
   "compatibility_flags": ["nodejs_compat"],
+  // No route or custom domain: a deploy reaches only workers.dev. o11y.spiral.build moves to the
+  // Worker by hand (apps/worker/README.md), after which the domain belongs in this file.
+  "workers_dev": true,
   "assets": {
     "directory": "../web/dist",
     "binding": "ASSETS",
@@ -27,8 +31,8 @@
     "SPIRAL_AUTH_URL": "https://auth.spiraldb.com",
     "SPIRAL_API_URL": "https://api.spiraldb.dev",
     "SPIRAL_SCANDAL_URL": "https://scandal.spiraldb.dev",
-    // The Rust origin: o11y's contract API and its OTLP intake.
-    "O11Y_ORIGIN_URL": "https://o11y-origin.spiral.build",
+    // The Rust origin, the Cloud Run service's own URL: o11y's contract API and its OTLP intake.
+    "O11Y_ORIGIN_URL": "https://o11y-v0-2whfyzpoya-uk.a.run.app",
     // The app's installation in Spiral's Organization and the demo Projects it reads. Empty until
     // a demo Project exists: visitors then see only the splash and the documentation.
     "DEMO_INSTALLATION_ID": "",

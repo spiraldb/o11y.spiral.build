@@ -38,7 +38,9 @@ settings are empty, and visitors see the splash and the documentation.
 ## Configuration
 
 `wrangler.jsonc` sets the variables (`PUBLIC_ORIGIN`, `SPIRAL_CLIENT_ID`, the Spiral endpoints,
-`O11Y_ORIGIN_URL`, the demo settings). Set the secrets with `wrangler secret put`:
+`O11Y_ORIGIN_URL`, the demo settings). `O11Y_ORIGIN_URL` is the Cloud Run service's own URL,
+`https://o11y-v0-2whfyzpoya-uk.a.run.app`: only the Worker calls it, so it needs no hostname of
+its own. The secrets are set once with `wrangler secret put` (or in the dashboard), never by CI:
 
 - `SESSION_KEY`: the standard base64 of 32 random bytes (`openssl rand -base64 32`). Rotating it ends every session.
 - `SPIRAL_CLIENT_KEY`: the app's private JWK with the `kid` and `alg` it was registered with. Without it the Worker is a public client, which has no refresh grace and no demo reads.
@@ -48,10 +50,24 @@ must be registered for `private_key_jwt` with the matching public key.
 
 ## Deploying
 
+The deploy workflow (`.github/workflows/deploy.yml`) deploys the Worker from develop, after the
+Rust service and on the same commit: its `worker` job builds the page and runs `wrangler deploy`
+in the `cloudflare` environment, which holds `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`
+and allows only develop. Production is never deployed by hand. CI bundles the Worker on every
+change with `wrangler deploy --dry-run`.
+
+`wrangler.jsonc` declares no route or custom domain, so a deploy reaches only
+`o11y.<account subdomain>.workers.dev`. The first cutover, in order:
+
 1. Register the redirect URI and key with Spiral (a spiraldb change).
-2. Point `O11Y_ORIGIN_URL` at the Rust service and set the secrets.
-3. Build the frontend (`npm run build`), then `npx wrangler deploy` from this directory.
-4. Route the hostname to the Worker. The Rust service holds no browser session, so the page signs in only through the Worker.
+2. Merge. The deploy releases the Rust service, which no longer signs anyone in, and then the
+   Worker. Until step 5, `o11y.spiral.build` still points at Cloud Run and cannot sign in.
+3. Set `SESSION_KEY` and `SPIRAL_CLIENT_KEY` on the Worker.
+4. Check the Worker on workers.dev: the page, an anonymous `/session`, and an OTLP send to a sink
+   path. `PUBLIC_ORIGIN` names o11y.spiral.build, so signing in works only after step 5.
+5. Move `o11y.spiral.build` to the Worker: remove the Cloud Run domain mapping and its DNS
+   record, and add the hostname as the Worker's custom domain. Then sign in there.
+6. Declare the custom domain in `wrangler.jsonc`, so later deploys keep it.
 
 ## Local development
 

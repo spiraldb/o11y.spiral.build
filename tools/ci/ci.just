@@ -56,6 +56,8 @@ ci-web-test:
       test 'npx vitest run --reporter=default --reporter=junit --outputFile.junit="{{ ci_out }}/junit/vitest.xml"' \
       build 'npm run build' \
       conformance 'npm run conformance'
+    # Bundles the Worker with the built page as `wrangler deploy` would, with no account or deploy.
+    cd apps/worker && npx wrangler deploy --dry-run --outdir "$(mktemp -d)"
 
 [group('ci')]
 ci-go-test:
