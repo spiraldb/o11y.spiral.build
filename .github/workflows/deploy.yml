@@ -1,12 +1,13 @@
 name: Deploy
 run-name: Deploy develop's newest commit with passing CI
 
-# Ships the newest develop commit whose CI push run passed to Cloud Run. A green CI run on develop
-# starts it; a manual run redeploys. The job resolves its commit when it starts, so the one pending
+# Ships the newest develop commit whose CI push run passed: the Rust service to Cloud Run, then the
+# page and its Worker to Cloudflare. A green CI run on develop starts it; a manual run redeploys. The job resolves its commit when it starts, so the one pending
 # run GitHub keeps behind an active deploy ships the newest green commit, whichever CI run queued
 # it, and release.py refuses to move the serving revision backwards. Nothing here builds on a
-# pull request's cache: the backend compiles with a Rust cache only develop deploys write.
-# See deploy/gcp/README.md.
+# pull request's cache: the backend compiles with a Rust cache only develop deploys write. The
+# workflow-level concurrency group also keeps two runs' Worker deploys in order.
+# See deploy/gcp/README.md and apps/worker/README.md.
 
 on:
   # Safe here: the job runs only for push runs of this repository's develop, checks out develop
@@ -36,6 +37,8 @@ jobs:
     runs-on: runs-on=${{ github.run_id }}-${{ github.run_attempt }}-deploy/family=c8a+m8a/cpu=32/image=ubuntu24-full-x64/spot=false/volume=100gb:gp3:1000mbs:16000iops
     timeout-minutes: 45
     environment: gcp
+    outputs:
+      sha: ${{ steps.pin.outputs.sha }}
     permissions:
       actions: read  # Find CI runs.
       contents: read
@@ -62,16 +65,19 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Pin develop's newest commit with passing CI
+        id: pin
         env:
           GH_TOKEN: ${{ github.token }}
         # Newest by ancestry, not by when its run finished: CI runs can finish out of order.
-        # develop's history is linear, so the commit furthest from the root is the newest. The
-        # environment file gets only a commit ID checked to be 40 hex digits.
+        # develop's history is linear, so the commit furthest from the root is the newest. Runs are
+        # filtered by conclusion here: the API's `status=success` filter can leave out a run for
+        # minutes after it completes, missing the run that started this deploy. The environment
+        # file gets only a commit ID checked to be 40 hex digits.
         run: |  # zizmor: ignore[github-env]
           sha=
           depth=-1
-          for candidate in $(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=develop&event=push&status=success&per_page=30" \
-              --jq '.workflow_runs[].head_sha' | sort -u); do
+          for candidate in $(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=develop&event=push&per_page=100" \
+              --jq '.workflow_runs[] | select(.conclusion == "success") | .head_sha' | sort -u); do
             git merge-base --is-ancestor "$candidate" origin/develop 2>/dev/null || continue
             count=$(git rev-list --count "$candidate")
             if (( count > depth )); then sha=$candidate depth=$count; fi
@@ -82,6 +88,7 @@ jobs:
           fi
           git checkout --detach "$sha"
           printf 'O11Y_RELEASE_SHA=%s\n' "$sha" >> "$GITHUB_ENV"
+          printf 'sha=%s\n' "$sha" >> "$GITHUB_OUTPUT"
           printf 'Deploying %s.\n' "$sha" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Check the deploy configuration
         run: |
@@ -171,3 +178,42 @@ jobs:
           O11Y_WEB_IMAGE: ${{ steps.images.outputs.web }}
           O11Y_REUSED_BACKEND_REVISION: ${{ steps.preflight.outputs.backend_revision }}
         run: python3 deploy/gcp/release.py
+
+  # The page and its Worker, which holds the session and relays the API to the service released
+  # above, on the same commit. It deploys to workers.dev only: wrangler.jsonc declares no route,
+  # and the hostname moves to the Worker by hand. The Worker's secrets (SESSION_KEY,
+  # SPIRAL_CLIENT_KEY) are set once with `wrangler secret put`; see apps/worker/README.md.
+  worker:
+    needs: deploy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: cloudflare
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.deploy.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+      - name: Install the workspace
+        run: npm ci --no-audit --no-fund
+      - name: Build the page
+        env:
+          # Public browser configuration, the same values as wrangler.jsonc's SPIRAL_CLIENT_ID
+          # and SPIRAL_AUTH_URL. The page's API origin is its own.
+          VITE_SPIRAL_CLIENT_ID: client_13lvvtewOAzy
+          VITE_SPIRAL_AUTH_URL: https://auth.spiraldb.com
+        run: npm run build
+      # Only this step sees the API token, not the packages' install scripts.
+      - name: Deploy the Worker
+        working-directory: apps/worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx wrangler deploy

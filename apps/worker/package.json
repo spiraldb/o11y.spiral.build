@@ -1,0 +1,21 @@
+{
+  "name": "@o11y/worker",
+  "version": "0.1.0-dev",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "hono": "4.13.27",
+    "jose": "6.3.1",
+    "openid-client": "6.9.1"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261217.1",
+    "wrangler": "4.176.0"
+  }
+}

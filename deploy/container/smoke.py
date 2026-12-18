@@ -97,8 +97,6 @@ def smoke(backend_image: str, web_image: str) -> None:
             f"/explore/{sink_id}/logs",
         ):
             assert get(port(web), path) == (200, index)
-        # The unconfigured backend owns the OAuth callback even on a static preview.
-        assert get(port(web), "/oauth/callback")[0] == 404
         assert get(port(web), f"/sinks/{sink_id}/v1/logs")[0] == 404
         assert get(port(web), "/assets/not-present.js")[0] == 404
         for asset in re.findall(rb'(?:src|href)="(/assets/[^\"]+)"', index):

@@ -71,7 +71,7 @@ function Workspace({ runtime }: { runtime: BrowserRuntime }) {
     <SpiralProvider
       key={identity}
       auth={auth}
-      apiUrl={runtime.config.origin}
+      apiUrl={`${runtime.config.origin}/spiral`}
       client={runtime.sdk}
       queryClient={cache}
       brand={{ name: "Observability" }}

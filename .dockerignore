@@ -16,6 +16,8 @@
 !apps/
 !apps/web/
 !apps/web/**
+!apps/worker/
+!apps/worker/package.json
 !packages/
 !packages/api/
 !packages/api/**

@@ -32,12 +32,13 @@ export default defineConfig({
   server: {
     port: 5183,
     strictPort: true,
-    // Everything but the page goes to the o11y service, which holds the session and relays the
-    // page's Spiral requests.
+    // Everything but the page goes to the app's Worker under `wrangler dev`, which holds the
+    // session and relays to Spiral and the o11y service as it does in production
+    // (apps/worker/README.md).
     proxy: Object.fromEntries(
-      ["/session", "/oauth/", "/api/", "/sinks/", "/projects/"].map((path) => [
+      ["/session", "/oauth/", "/spiral/", "/api/", "/sinks/", "/projects/"].map((path) => [
         path,
-        process.env.O11Y_API_ORIGIN ?? "http://127.0.0.1:8080",
+        process.env.O11Y_WORKER_ORIGIN ?? "http://127.0.0.1:8787",
       ]),
     ),
   },

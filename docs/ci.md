@@ -2,7 +2,9 @@
 
 `.github/workflows/ci.yml` checks every pull request, every push to `develop` and, nightly, all
 of `develop` from scratch. Its one required check is `CI`. `.github/workflows/deploy.yml` ships
-`develop` to Cloud Run after a green `CI` run there ([deploy/gcp](../deploy/gcp/README.md)).
+`develop` to Cloud Run after a green `CI` run there ([deploy/gcp](../deploy/gcp/README.md)),
+then deploys the page and its Worker to Cloudflare from the same commit
+([apps/worker](../apps/worker/README.md)).
 
 ```text
 plan ──► lint ─────────────────────────────────────────────┐
@@ -18,7 +20,7 @@ plan ──► lint ────────────────────
 | `lint` | Everything that compiles nothing, at once: rustfmt, ruff, gofmt, shellcheck, actionlint and zizmor, the script and deploy helpers' unit tests and the planner's own checks |
 | `rust-lint` | Clippy with warnings denied and `cargo deny` |
 | `rust-test` | Every Rust test under nextest, including the ignored qualifications against the real Prometheus reference evaluator. PostgreSQL tests start their own containers. |
-| `web-test` | The web app and generated client: typecheck, vitest and the production build |
+| `web-test` | The web app, its Worker and the generated client: typecheck, vitest, the production build, appkit conformance and a `wrangler deploy --dry-run` |
 | `go-test` | The Prometheus reference evaluator: `go mod verify`, vet, race tests and govulncheck |
 | `qualify` | The local dependency stack, the stock Collector's persistent queue and its JWT bearer credentials, one Docker leg each |
 | `image-test` | The image pair `deploy.yml` ships, built the same way and smoke-tested, without pushing |

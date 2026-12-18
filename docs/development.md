@@ -77,14 +77,15 @@ terminal runs the browser UI after `npm ci`:
 npm run dev
 ```
 
-Vite serves the UI on `127.0.0.1:5183` and proxies `/session`, `/oauth/`, `/api/`, `/sinks/`
-and `/projects/` to `http://127.0.0.1:8080`. `O11Y_API_ORIGIN` changes this development proxy target.
-Production web serving is not configured by the Vite development proxy.
+Vite serves the UI on `127.0.0.1:5183` and proxies `/session`, `/oauth/`, `/spiral/`, `/api/`,
+`/sinks/` and `/projects/` to the app's Worker under `wrangler dev` at `http://127.0.0.1:8787`
+([Worker](../apps/worker/README.md#local-development)). `O11Y_WORKER_ORIGIN` changes this
+development proxy target. Production web serving is not configured by the Vite development proxy.
 
 The web app renders through released `@spiraldb/appkit`'s `SpiralApp` and uses released
-`@spiraldb/sdk` and `@spiraldb/react`. It uses no private Studio packages.
-Configure a registered Application using [the web guide](../apps/web/README.md); its client ID
-must match the backend. Register the UI's exact HTTPS `/oauth/callback` URL.
+`@spiraldb/sdk` and `@spiraldb/react`. It uses no private Studio packages. Configure a registered
+Application using [the web guide](../apps/web/README.md); its client ID must match the backend.
+The Worker signs people in at the exact HTTPS `/oauth/cookie/callback` URL.
 
 ## Change the API
 

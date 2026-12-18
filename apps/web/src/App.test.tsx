@@ -72,7 +72,7 @@ describe("browser-authenticated application", () => {
     const setup = await screen.findByRole("link", { name: "Configure access" });
     expect(setup.getAttribute("href")).toBe(installation.configurationUrl);
     // The page's own platform reads reach the server's relay with no token of their own.
-    const relayed = f.server.mock.calls.filter(([input]) => String(input instanceof Request ? input.url : input).includes("/api/apps/user/installation"));
+    const relayed = f.server.mock.calls.filter(([input]) => String(input instanceof Request ? input.url : input).includes("/spiral/api/apps/user/installation"));
     expect(relayed.length).toBeGreaterThan(0);
     for (const [input, init] of relayed) {
       const headers = new Headers(input instanceof Request ? input.headers : init?.headers);

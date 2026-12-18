@@ -19,3 +19,7 @@ infra/**/grafana_data/
 target/
 node_modules/
 *.tsbuildinfo
+
+# The Worker's local secrets and wrangler state.
+.dev.vars
+.wrangler/

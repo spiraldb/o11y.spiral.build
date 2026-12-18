@@ -21,11 +21,11 @@ Prometheus metric evaluation. Workload-authorized
 OTLP HTTP/protobuf and standard gRPC intake accept logs, traces and metrics. It uses PostgreSQL
 configuration and renewable installation credentials to publish to stable customer-owned
 Tables through the public SDK. Without runtime configuration, only liveness is usable and
-tenant operations fail closed. The separate web app needs a registered Application to sign in.
+tenant operations fail closed. The web app needs a registered Application to sign in.
 Authenticated intake also shares configurable process-local input byte-rate budgets across
 signals/transports; attempted bytes and retryable pressure are separate from billable usage.
 
-The browser signs in through the Rust OAuth callback and uses same-origin HttpOnly cookies.
+The app is served by a Cloudflare Worker ([apps/worker](apps/worker/README.md)) that signs people in, holds their session in a sealed HttpOnly cookie and relays the page's requests with their token. The page renders through `@spiraldb/appkit`'s `SpiralApp`.
 It uses the public `@spiraldb/sdk` and `@spiraldb/react` components for installation setup, sink management, log/trace exploration and
 raw metric observations. The raw chart uses the public ScatterPlot; evaluated ranges use
 TimeSeriesView/Plot. Metrics views load only for an enabled metrics sink. App-owned requests use the generated `@o11y/api` client and the same delegated user credential.

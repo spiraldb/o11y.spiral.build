@@ -8,9 +8,8 @@ o11y configuration and state.
 ## Prepare the first service
 
 1. Pick the GCP service name and canonical HTTPS origin. Use the same origin for the
-   browser build, backend and Spiral Application registration. Register
-   `<origin>/oauth/callback` on the managed Application. The backend uses its public OAuth
-   registration for user sign-in and refresh.
+   browser build, backend and Spiral Application registration. The app's
+   [Worker](../../apps/worker/README.md) signs people in; the backend holds no browser session.
    Use a dedicated Application key and a dedicated PostgreSQL database.
 2. Build the two Linux/amd64 images from one commit with the
    [container build instructions](../container/README.md), including the public browser
@@ -39,7 +38,7 @@ follow the [Table ingest and Pub/Sub drain procedure](../../docs/runtime.md#buff
 | Web backend address | `O11Y_BACKEND_ORIGIN=http://127.0.0.1:8081` |
 | Sidecar | `backend`, with `O11Y_BIND=0.0.0.0:8081` and an HTTP startup probe on port `8081` at `/api/readiness` |
 | Spiral configuration | `O11Y_APP_CLIENT_ID`, `O11Y_PUBLIC_ORIGIN`, `O11Y_PLATFORM_API_URL` (API endpoint, also the default OAuth audience), optional `O11Y_PLATFORM_RESOURCE_URL` (OAuth audience) and `O11Y_PLATFORM_AUTH_URL` (issuer, also displayed in Collector setup) and optional `O11Y_APP_AUDIENCE` (producer audience, default `<O11Y_PLATFORM_API_URL>/apps/<O11Y_APP_CLIENT_ID>`). Set `O11Y_SCANDAL_URL` if the stack uses a different query endpoint. |
-| Backend secrets | Pinned Secret Manager versions for `O11Y_APP_JWK_JSON`, `O11Y_BROWSER_COOKIE_KEY` (64 random bytes, standard base64) and `O11Y_DATABASE_URL` |
+| Backend secrets | Pinned Secret Manager versions for `O11Y_APP_JWK_JSON` and `O11Y_DATABASE_URL` |
 | Database transport | Set `host=/cloudsql/PROJECT:REGION:INSTANCE` for the managed socket or `host=127.0.0.1 port=5432` for the proxy. Store the database name, user and password with it in the DSN secret. Both connectors encrypt the remote connection. |
 | Database startup | `O11Y_DATABASE_MIGRATIONS=verify` after initialization |
 
@@ -59,10 +58,7 @@ control and ingestion routes. Keep the Cloud Run default URL enabled for tag pro
 [public ingress](https://docs.cloud.google.com/run/docs/authenticating/public),
 [runtime secrets](https://docs.cloud.google.com/run/docs/configuring/services/secrets).
 
-Set an explicit Cloud Run instance limit for the pilot. Browser sessions renew their
-rotating grant per instance, so more than one instance can occasionally sign a person out
-([delegated auth](../../docs/delegated-auth.md)); use one instance or `--session-affinity`
-until the Worker holds sessions. Each backend instance defaults to
+Set an explicit Cloud Run instance limit for the pilot. Each backend instance defaults to
 four PostgreSQL connections and permits 256 simultaneous OTLP requests, including up to
 256 for one installation or sink. Set Cloud Run request concurrency to 256 with
 `--concurrency=256`; automatic releases preserve it. Leave database
