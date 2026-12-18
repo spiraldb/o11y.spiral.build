@@ -38,6 +38,10 @@ use uuid::Uuid;
 
 /// How long a renewal's result answers the same session's concurrent requests.
 const RENEWAL_REUSE: u64 = 60;
+/// `/session` renews a token this close to expiry. `SpiralApp` reads it once per tab focus, so
+/// most renewals happen in that one request rather than in several concurrent ones, which
+/// different replicas could serve.
+const SESSION_REFRESH_WITHIN: u64 = 300;
 
 pub(super) struct Sessions {
     origin: String,
@@ -480,13 +484,25 @@ impl Sessions {
         &self,
         headers: &HeaderMap,
         session: &Session,
+        refresh_within: u64,
     ) -> Result<(Access, Vec<HeaderValue>), RenewalError> {
-        if let Some(access) = self
+        let current = self
             .cookies
-            .open::<Access>(headers, &session.access_cookie())
+            .open::<Access>(headers, &session.access_cookie());
+        if let Some(access) = current
+            .as_ref()
+            .filter(|a| a.expiry > now() + refresh_within)
         {
-            return Ok((access, Vec::new()));
+            return Ok((access.clone(), Vec::new()));
         }
+        let Some(grant) = self
+            .cookies
+            .open::<String>(headers, &session.grant_cookie())
+        else {
+            return current
+                .map(|access| (access, Vec::new()))
+                .ok_or(RenewalError::EndSession(StatusCode::UNAUTHORIZED));
+        };
         let slot = {
             let mut renewals = self.renewals.lock().expect("renewals lock");
             if renewals.len() > 1024 {
@@ -498,17 +514,30 @@ impl Sessions {
         if let Some(renewed) = latest.as_ref().filter(|r| r.at + RENEWAL_REUSE > now()) {
             return Ok((renewed.access.clone(), renewed.cookies.clone()));
         }
-        let grant = self
-            .cookies
-            .open::<String>(headers, &session.grant_cookie())
-            .ok_or(RenewalError::EndSession(StatusCode::UNAUTHORIZED))?;
-        let (access, cookies) = renew(self, session, grant).await?;
+        let (access, cookies) = match renew(self, session, grant).await {
+            Ok(renewed) => renewed,
+            Err(error) => {
+                drop(latest);
+                if matches!(error, RenewalError::EndSession(_)) {
+                    self.forget(session);
+                }
+                return Err(error);
+            }
+        };
         *latest = Some(Renewed {
             at: now(),
             access: access.clone(),
             cookies: cookies.clone(),
         });
         Ok((access, cookies))
+    }
+
+    /// Drops a session's shared renewal, so an ended session's token is never handed out again.
+    fn forget(&self, session: &Session) {
+        self.renewals
+            .lock()
+            .expect("renewals lock")
+            .remove(&session.marker);
     }
 }
 
@@ -540,8 +569,14 @@ async fn credential(State(app): State<Arc<Sessions>>, mut req: Request, next: Ne
         }
         return next.run(req).await;
     };
-    let (access, rotated) = match app.access(req.headers(), &session).await {
+    let (access, rotated) = match app.access(req.headers(), &session, 0).await {
         Ok(result) => result,
+        // Another replica may have just rotated this grant, and its answer carries the new
+        // cookies: refuse this request without clearing them. `/session` decides whether the
+        // session has ended.
+        Err(RenewalError::EndSession(StatusCode::UNAUTHORIZED)) => {
+            return api_error(O11yError::Unauthenticated {});
+        }
         Err(error) => return error.response(&session),
     };
     let Ok(mut bearer) = HeaderValue::from_str(&format!("Bearer {}", access.token)) else {
@@ -564,7 +599,7 @@ async fn session_status(State(app): State<Arc<Sessions>>, headers: HeaderMap) ->
     let Some(session) = app.cookies.open::<Session>(&headers, SESSION) else {
         return axum::Json(json!({"status": "anonymous", "projects": []})).into_response();
     };
-    let (access, rotated) = match app.access(&headers, &session).await {
+    let (access, rotated) = match app.access(&headers, &session, SESSION_REFRESH_WITHIN).await {
         Ok(result) => result,
         Err(RenewalError::EndSession(_)) => return expired(&session),
         Err(error) => return error.response(&session),
@@ -717,6 +752,7 @@ async fn logout(State(app): State<Arc<Sessions>>, headers: HeaderMap) -> Respons
     }
     let mut response = Redirect::to("/").into_response();
     if let Some(session) = app.cookies.open::<Session>(&headers, SESSION) {
+        app.forget(&session);
         match app
             .cookies
             .open::<String>(&headers, &session.grant_cookie())

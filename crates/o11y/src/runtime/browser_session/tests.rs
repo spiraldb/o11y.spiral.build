@@ -622,6 +622,108 @@ async fn session_renewal_recovers_after_temporary_token_and_verification_failure
 }
 
 #[tokio::test]
+async fn an_active_installation_lists_its_projects_and_a_refused_grant_keeps_the_cookies() {
+    let server = MockServer::start().await;
+    let state = session_app(&server);
+    let session = Session {
+        marker: Uuid::new_v4(),
+        expiry: now() + WEEK,
+        user: "user_one".into(),
+        organization: "org_one".into(),
+    };
+    let pair = |h: HeaderValue| h.to_str().unwrap().split(';').next().unwrap().to_owned();
+    let anchor = pair(
+        state
+            .cookies
+            .seal(SESSION, &session, session.expiry)
+            .unwrap(),
+    );
+    let access = |expiry: u64| {
+        let token = Access {
+            token: TOKEN.into(),
+            expiry,
+        };
+        pair(
+            state
+                .cookies
+                .seal(&session.access_cookie(), token, session.expiry)
+                .unwrap(),
+        )
+    };
+    let fresh = format!("{anchor}; {}", access(now() + 1200));
+    let grant = pair(
+        state
+            .cookies
+            .seal(&session.grant_cookie(), "rotated-elsewhere", session.expiry)
+            .unwrap(),
+    );
+    Mock::given(method("GET"))
+        .and(path("/api/apps/user/installation"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "installation": {
+                "id": "inst_one",
+                "status": "active",
+                "applicationId": "client_test",
+                "organizationId": "org_one",
+            },
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/apps/user/installations/inst_one/projects/list"))
+        .and(matches_header("authorization", format!("Bearer {TOKEN}")))
+        .and(body_string_contains("\"pageSize\":100"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "projects": [{"id": "proj_one", "description": "Production"}, {"id": "proj_two"}],
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/oauth/token"))
+        .and(body_string_contains("refresh_token=rotated-elsewhere"))
+        .respond_with(ResponseTemplate::new(400).set_body_json(json!({"error":"invalid_grant"})))
+        .mount(&server)
+        .await;
+    let app = state.router(Router::new());
+    let read = |cookies: &str, uri: &str| {
+        HttpRequest::get(uri)
+            .header(header::COOKIE, cookies)
+            .body(Body::empty())
+            .unwrap()
+    };
+    let status = app.clone().oneshot(read(&fresh, "/session")).await.unwrap();
+    assert_eq!(status.status(), StatusCode::OK);
+    let body: Value = serde_json::from_str(&body_text(status).await).unwrap();
+    assert_eq!(body["installation"], json!({"status": "active"}));
+    assert_eq!(
+        body["projects"],
+        json!([{"id": "proj_one", "isDemo": false}, {"id": "proj_two", "isDemo": false}])
+    );
+    // Another replica rotated the grant: an ordinary request is refused but keeps the cookies,
+    // so the other replica's answer stands. Only `/session` ends the session.
+    let stale = format!("{anchor}; {grant}");
+    let refused = app
+        .clone()
+        .oneshot(read(&stale, "/api/organizations/org_one"))
+        .await
+        .unwrap();
+    assert_eq!(refused.status(), StatusCode::UNAUTHORIZED);
+    assert!(refused.headers().get(header::SET_COOKIE).is_none());
+    let ended = app.clone().oneshot(read(&stale, "/session")).await.unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&body_text(ended).await).unwrap(),
+        json!({"status": "expired", "projects": []})
+    );
+    // Without a grant, a session whose access token has expired gets no token at all.
+    let anchor_only = app
+        .oneshot(read(&anchor, "/api/organizations/org_one"))
+        .await
+        .unwrap();
+    assert_eq!(anchor_only.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
 async fn a_connection_failure_before_the_exchange_is_retryable() {
     let server = MockServer::start().await;
     let mut app = session_app(&server);

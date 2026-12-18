@@ -15,11 +15,15 @@ path, completes sign-in the same way once the client lists it. These routes foll
 shapes, like OAuth's, rather than the app's contract IR.
 
 The page sends no session header: the `SameSite=Strict` session cookie and the `Origin` check on
-writes bind requests to this origin. A request whose access token has expired renews it from the
-grant while it is served. The issuer rotates the grant on every refresh and grants a public
-client no grace for a just-rotated grant, so concurrent requests of one session share one renewal
-for 60 seconds. That sharing is per process: two replicas renewing the same session at the same
-moment can still retire one of them, which ends that session.
+writes bind requests to this origin. `GET /session`, which `SpiralApp` reads on entry and on each
+tab focus, renews the access token from the grant when it is within five minutes of expiry; any
+other request renews it only once it has expired. The issuer rotates the grant on every refresh
+and grants a public client no grace for a just-rotated grant. Concurrent requests of one session
+in one process share one renewal for 60 seconds. Replicas share nothing, so two replicas can
+still both spend the same grant: the loser's ordinary request answers 401 and leaves the
+cookies alone, so the winner's rotated cookies stand, while a `/session` that loses answers
+`expired`. Until the Worker (with its 60-second refresh grace for authenticated clients) holds
+the session, keep the pilot at one instance or enable session affinity to avoid that.
 
 `DelegatedAuthenticator` takes only trusted expected Application ID and API/auth/
 remote ScanDAL endpoints. `authenticate(&AuthHeader)` builds a fresh SDK Client
