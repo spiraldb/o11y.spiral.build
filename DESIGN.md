@@ -53,11 +53,12 @@ No key or secret is created.
 The backend uses authorization code with PKCE and the public Spiral client
 registration. It verifies the expected Application, current user and installation. Sealed
 HttpOnly cookies hold the access credential and rotating grant for up to seven days from
-sign-in. Browser tabs coordinate renewal and logout. [Web session configuration](apps/web/README.md#seven-day-httponly-cookie-sessions)
+sign-in. The backend renews the access credential while it serves a request and answers
+`@spiraldb/appkit`'s `/session`; the page renders through `SpiralApp`. [Web sessions](apps/web/README.md#sessions)
 
 Interactive reads use delegated user authority intersected with the active installation. The
-browser obtains short-lived delegated credentials from the backend; it never
-holds the rotating grant or any installation credential.
+browser holds no Spiral credential: the backend attaches the delegated token to the requests it
+relays, and never hands out the rotating grant or any installation credential.
 
 A sink's producer Workload may only ingest into Tables of the sink's Project: append segments
 and read the schema that needs, never read rows. Sinks get a dedicated Project. It trusts the

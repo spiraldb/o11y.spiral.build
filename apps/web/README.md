@@ -6,51 +6,15 @@ available when the application cannot connect. The docs-next Apps page is a shor
 overview linking to the application. Static hosting must preserve the SPA fallback
 for `/docs`, as the included nginx configuration does.
 
-### Seven-day HttpOnly cookie sessions
+### Sessions
 
-Use the managed Application's public OAuth registration with the exact callback
-`https://YOUR_WEB_HOST/oauth/callback`. The backend and all its web-serving replicas share
-`O11Y_BROWSER_COOKIE_KEY`, a secret containing 64 random bytes encoded as standard base64.
-`O11Y_BROWSER_ORIGIN` defaults to `O11Y_PUBLIC_ORIGIN`. Set it to the exact browser HTTPS
-origin if the ingest origin differs. The OAuth audience defaults to `O11Y_PLATFORM_API_URL`. Set
-`O11Y_PLATFORM_RESOURCE_URL` on the backend if Spiral grants a different audience. Use the
-exact published issuer identifier for `O11Y_PLATFORM_AUTH_URL`, including any trailing slash.
-Spiral advertises issuer identification in its OAuth metadata, so the callback requires a matching `iss`.
-
-The backend exchanges the code with its PKCE verifier. It identifies the public client by
-`client_id` when exchanging the code, refreshing tokens and revoking the grant.
-One sign-in lasts up to seven days from its original callback. The backend seals the session
-identity, short-lived access credential and rotating refresh grant in separate host-only
-`Secure`, `HttpOnly`, `SameSite=Strict` cookies. The OAuth transaction cookie uses `SameSite=Lax`
-for the issuer redirect. Each credential cookie belongs to one login. The absolute deadline
-survives tab and browser restarts and stays fixed across successful refreshes.
-
-The browser checks its session on entry, on focus and at access-token expiry. On HTTPS browsers
-with Web Locks, tabs serialize session restoration and logout across the origin. Under the lock,
-the server can use a still-valid access cookie or redeem the current refresh grant. Ordinary
-resource requests only use the access credential. Each rotation checks the user, Organization,
-Application and resource. The access token is for the stack API and ScanDAL, so the backend can relay the
-browser's Table reads; a session from before ScanDAL was requested must sign in again. After the
-deadline or a rejected grant, the user can sign in again.
-A browser without Web Locks, or a grant issued without refresh, supports sign-in for the access
-token's lifetime. During a temporary outage the tab retains its workspace and retries session
-restoration with delays from one second up to one minute, within the original session deadline.
-The server preserves the grant when it cannot connect or the issuer explicitly refuses a request
-temporarily. A lost or unreadable refresh response, including a gateway error with an unknown
-rotation outcome, can require a new sign-in. The browser lock covers
-tabs sharing the same cookie jar; a copied credential is subject to the issuer's replay policy.
-
-Cookie-authenticated mutations check the browser origin and the resource request's session
-binding. Logout clears the active cookies and attempts issuer revocation. A copied raw
-refresh token can be redeemed directly at Spiral until the issuer expires or revokes it.
-The seven-day deadline limits the o11y cookies. Rotating
-the sealing key invalidates cookies encrypted under the old key. Session handling creates no
-SQL rows.
-
-Verify the registered callback, credential sizes, sign-in, renewal and logout on the hosted
-origin when rolling out the paired images. A later rollout can authenticate these requests
-with the Application signing key after Spiral supports confidential managed clients.
-Existing users can sign in again when their earlier grant stops working. [Spiral #9912](https://github.com/spiraldb/spiraldb/pull/9912)
+The page renders through `@spiraldb/appkit`'s `SpiralApp` and holds no Spiral token. The o11y
+service holds the session in sealed HttpOnly cookies for up to seven days and serves appkit's
+session contract: `GET /session`, which `SpiralApp` reads on entry and on focus, and the form posts
+`POST /oauth/cookie/login` and `POST /oauth/cookie/logout`. It refreshes the person's token while
+serving and attaches it to the page's platform reads and contract API calls. `SpiralApp` shows the
+splash, the installation screens and an ended session; the workspace opens only for a signed-in
+person whose Organization has an active installation.
 
 ### Web build configuration
 
@@ -58,16 +22,15 @@ Configure public build-time settings before running Vite or building the static 
 
 | Variable                   | Value                                                                                                |
 | -------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `VITE_SPIRAL_CLIENT_ID`    | Registered Observability Application client ID; required to enable sign-in.                          |
-| `VITE_SPIRAL_AUTH_URL`     | Authorization server base URL; defaults to `https://auth.spiraldb.com`.                              |
+| `VITE_SPIRAL_CLIENT_ID`    | Registered Observability Application ID; required to open the workspace. The service signs people in. |
+| `VITE_SPIRAL_AUTH_URL`     | Authorization server base URL; defaults to `https://auth.spiraldb.com`. Clears the earlier tab login's storage. |
 | `VITE_O11Y_ORIGIN`         | HTTPS ingest origin; defaults to the page origin. Set for an HTTP UI to backend `O11Y_PUBLIC_ORIGIN`. |
 | `VITE_O11Y_APP_AUDIENCE`   | Collector token audience; defaults to `https://api.spiraldb.dev/apps/<VITE_SPIRAL_CLIENT_ID>`. Match the backend's `O11Y_APP_AUDIENCE`. |
 
 Use the same Application ID in `VITE_SPIRAL_CLIENT_ID` and `O11Y_APP_CLIENT_ID`. Its approved
 scopes must cover `openid profile email projects:read catalog:read catalog:write tables:read tables:write`.
-Proxy `/oauth/callback`, `/oauth/cookie/`, `/api/`, `/sinks/` and `/projects/` to the backend,
-without buffering responses under `/api/scandal/`, which stream Arrow. To test browser sign-in locally,
-serve the Vite app through an HTTPS origin matching the callback registered with Spiral.
+nginx serves the build and proxies `/session`, `/oauth/`, `/api/`, `/sinks/` and `/projects/` to
+the service; ScanDAL reads under `/api/scandal/` stream Arrow unbuffered.
 
 ```sh
 VITE_SPIRAL_CLIENT_ID=client_example \
@@ -77,17 +40,13 @@ npm test
 npm run build
 ```
 
-Vite listens on `http://127.0.0.1:5183` and forwards backend requests to `O11Y_API_ORIGIN`
-(default `http://127.0.0.1:8080`). `VITE_O11Y_ORIGIN` sets the public Collector address.
-The Rust backend handles the OAuth callback and returns the user to the requested workspace.
-The browser sends same-origin session cookies for generated app and platform requests, and holds
-no Spiral token: its log, trace and metric reads go through the backend's relay to the Catalog
-and ScanDAL ([browser reads](../../docs/delegated-auth.md#browser-reads)). `SpiralProvider`
-and its public hooks supply auth, profile and installation information.
-Organization membership enumeration is first-party only, so Change Organization
-returns to Spiral's supported consent/sign-in flow rather than inventing a membership
-API. Installation setup links come from the verified API response. Returning from
-Studio does not approve access locally: Recheck access fetches the actual grant again.
+Vite listens on `http://127.0.0.1:5183` and forwards everything but the page to the service at
+`O11Y_API_ORIGIN` (default `http://127.0.0.1:8080`). `VITE_O11Y_ORIGIN` sets the public Collector
+address. The page's log, trace and metric reads go through the service's relay to the Catalog and ScanDAL ([browser reads](../../docs/delegated-auth.md#browser-reads)).
+`SpiralProvider` and its public hooks get the session from `/session` and the installation from
+Spiral. Switch organization signs in again with `prompt=select_account`.
+Installation setup links come from the verified API response. Returning from Studio does not
+approve access locally: Check again reads the session again.
 
 Account/Organization changes retire the public SDK query scope, abort old reads and
 clear their cache; private screens remount for the new scope. A completed old request
@@ -182,7 +141,7 @@ visible and is off by default. Times are UTC.
 The metrics explorer and its chart code load only for an enabled metrics destination.
 
 DOM tests use real published components and generated clients with explicit test
-transports/auth-state doubles. They cover auth rendering, cookie restoration, session-bound
+transports and a stand-in for the service's `/session`. They cover session rendering, tokenless
 requests, installation failures, stale-request cancellation, creation retry identity and
 bounded log/trace results, trace enablement, correlation and missing-parent display. They do not establish a live browser sign-in or deployed end-to-end
 journey. Full browser/real-service qualification is a separate check.

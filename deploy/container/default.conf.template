@@ -10,6 +10,11 @@ server {
     proxy_buffer_size 16k;
     proxy_buffers 8 16k;
     location = /healthz { access_log off; return 204; }
+    # appkit's session: who is signed in, read by the page on entry and on focus.
+    location = /session {
+        access_log off;
+        proxy_pass ${O11Y_BACKEND_ORIGIN};
+    }
     location = /oauth/callback {
         access_log off;
         proxy_pass ${O11Y_BACKEND_ORIGIN};

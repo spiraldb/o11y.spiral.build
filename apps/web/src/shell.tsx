@@ -2,9 +2,8 @@ import { useContext, type ReactNode } from "react";
 import { Link } from "react-router";
 import { Menu } from "@spiraldb/react/controls";
 import {
-  AccountMenu,
-  type AccountOrganization,
-  AppShell,
+  FrameNavigation,
+  FrameScope,
   Icon,
   NavItem,
   NavLabel,
@@ -21,8 +20,6 @@ import "./shell.css";
 
 export type ConsolePage = SinkView | "Setup";
 
-const PRODUCT = "Observability";
-const SIDEBAR_STORAGE_KEY = "o11y.sidebar";
 
 /**
  * An explorer's controls, such as its time range and Search button, in the page header. The
@@ -33,17 +30,6 @@ export function ExplorerActions({ children }: { children: ReactNode }) {
   return isVisible ? <PageActions>{children}</PageActions> : null;
 }
 
-/** Who is signed in, and to which Organization, for the top bar's account menu. */
-export interface ConsoleAccount {
-  userId?: string;
-  name?: string;
-  email?: string;
-  picture?: string;
-  /** With it, appkit's menu shows the Organization and offers Switch organization. */
-  organization?: AccountOrganization;
-  onSignOut: () => void;
-}
-
 const viewIcons: Record<SinkView, IconName> = {
   Logs: "list-ordered",
   Traces: "waveform",
@@ -52,8 +38,8 @@ const viewIcons: Record<SinkView, IconName> = {
 };
 
 /**
- * The signed-in console: appkit's top bar with the sink switcher and the account menu, the
- * sink's views in the sidebar, and one page with the view's title, facts and actions.
+ * A sink's page: the sink switcher in the top bar, the sink's views in the sidebar, and one page
+ * with the view's title, facts and actions. `SpiralApp` draws the frame around it.
  */
 export function ConsoleShell({
   viewPath,
@@ -64,7 +50,6 @@ export function ConsoleShell({
   meta,
   layout,
   sinkSwitcher,
-  account,
   children,
 }: {
   /** Where the current sink's views are; without a sink, the views are disabled. */
@@ -76,7 +61,6 @@ export function ConsoleShell({
   meta?: ReactNode;
   layout: PageProps["layout"];
   sinkSwitcher?: ReactNode;
-  account?: ConsoleAccount;
   children: ReactNode;
 }) {
   const view = (name: SinkView, label: string = name) =>
@@ -96,13 +80,9 @@ export function ConsoleShell({
       </NavItem>
     );
   return (
-    <AppShell
-      product={PRODUCT}
-      homeHref="/"
-      storageKey={SIDEBAR_STORAGE_KEY}
-      topbar={sinkSwitcher}
-      actions={account ? <ConsoleAccountMenu account={account} /> : undefined}
-      navigation={
+    <>
+      {sinkSwitcher ? <FrameScope>{sinkSwitcher}</FrameScope> : null}
+      <FrameNavigation>
         <NavList aria-label="Workspace">
           <NavLabel>Signals</NavLabel>
           {view("Logs")}
@@ -111,37 +91,37 @@ export function ConsoleShell({
           <NavLabel>Sink</NavLabel>
           {view("Manage", "Settings")}
         </NavList>
-      }
-    >
-      <Page
-        layout={layout}
-        title={title}
-        description={meta}
-      >
+      </FrameNavigation>
+      <Page layout={layout} title={title} description={meta}>
         {children}
       </Page>
-    </AppShell>
+    </>
   );
 }
 
-/** A signed-in page outside a sink, such as Organization access: the top bar and one page. */
-export function AccountPage({
-  account,
-  title,
-  meta,
-  children,
-}: {
-  account: ConsoleAccount;
-  title: string;
-  meta?: ReactNode;
-  children: ReactNode;
-}) {
+/** The account menu's own items: the user guide and the source. */
+export function AccountItems() {
   return (
-    <AppShell product={PRODUCT} homeHref="/" actions={<ConsoleAccountMenu account={account} />}>
-      <Page title={title} description={meta}>
-        {children}
-      </Page>
-    </AppShell>
+    <>
+      <Menu.Item
+        aria-label="Documentation (opens in a new tab)"
+        hint={<Icon name="external-link" size={12} />}
+        onSelect={() => {
+          window.open("/docs", "_blank", "noopener,noreferrer");
+        }}
+      >
+        Documentation
+      </Menu.Item>
+      <Menu.Item
+        aria-label="Contribute (requires repository access)"
+        hint={<Icon name="external-link" size={12} />}
+        onSelect={() => {
+          window.open("https://github.com/spiraldb/o11y.spiral.build", "_blank", "noopener,noreferrer");
+        }}
+      >
+        Contribute
+      </Menu.Item>
+    </>
   );
 }
 
@@ -233,38 +213,3 @@ export function SinkSwitcher({
   );
 }
 
-/**
- * Appkit's account menu with the console's actions: who is signed in, the theme choice,
- * documentation, switching Organization and signing out.
- */
-function ConsoleAccountMenu({ account }: { account: ConsoleAccount }) {
-  return (
-    <AccountMenu
-      name={account.name ?? account.email ?? "Signed in with Spiral"}
-      details={account.name && account.email ? <span>{account.email}</span> : undefined}
-      userId={account.userId}
-      picture={account.picture}
-      organization={account.organization}
-      onSignOut={account.onSignOut}
-    >
-      <Menu.Item
-        aria-label="Documentation (opens in a new tab)"
-        hint={<Icon name="external-link" size={12} />}
-        onSelect={() => {
-          window.open("/docs", "_blank", "noopener,noreferrer");
-        }}
-      >
-        Documentation
-      </Menu.Item>
-      <Menu.Item
-        aria-label="Contribute (requires repository access)"
-        hint={<Icon name="external-link" size={12} />}
-        onSelect={() => {
-          window.open("https://github.com/spiraldb/o11y.spiral.build", "_blank", "noopener,noreferrer");
-        }}
-      >
-        Contribute
-      </Menu.Item>
-    </AccountMenu>
-  );
-}

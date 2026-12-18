@@ -4,7 +4,7 @@ import { BrowserRouter } from "react-router";
 import { afterEach, expect, it } from "vitest";
 
 import { App } from "./App.tsx";
-import { AppTheme } from "@spiraldb/appkit";
+import { APPEARANCE_STORAGE_KEY } from "./appearance-storage.ts";
 import {
   fixture,
   logResponse,
@@ -32,11 +32,9 @@ async function withSink(input: RequestInfo | URL) {
 function showConsole() {
   const f = fixture(signedIn, withSink);
   return render(
-    <AppTheme storageKey="o11y.appearance" appearance="dark" density="compact">
-      <BrowserRouter>
-        <App runtime={f.runtime} />
-      </BrowserRouter>
-    </AppTheme>,
+    <BrowserRouter>
+      <App runtime={f.runtime} />
+    </BrowserRouter>,
   );
 }
 
@@ -45,41 +43,41 @@ it("keeps the viewer's theme choice for the next visit", async () => {
   await screen.findByRole("heading", { name: "Explore logs" });
   const theme = () =>
     container.querySelector(".sp-app-theme")?.getAttribute("data-appearance");
-  expect(theme()).toBe("dark");
+  // `SpiralApp` follows the system appearance, which is light where there is no matchMedia.
+  expect(theme()).toBe("light");
   fireEvent.click(
     within(await openAccountMenu()).getByRole("menuitemradio", {
-      name: "Light",
+      name: "Dark",
     }),
   );
-  expect(theme()).toBe("light");
-  expect(localStorage.getItem("o11y.appearance")).toBe("light");
+  expect(theme()).toBe("dark");
+  expect(localStorage.getItem(APPEARANCE_STORAGE_KEY)).toBe("dark");
   unmount();
 
   showConsole();
   await screen.findByRole("heading", { name: "Explore logs" });
   expect(
     document.querySelector(".sp-app-theme")?.getAttribute("data-appearance"),
-  ).toBe("light");
+  ).toBe("dark");
 });
 
 it("lets a signed-out visitor pick the theme the console will open with", async () => {
+  fixture();
   render(
-    <AppTheme storageKey="o11y.appearance" appearance="dark">
-      <BrowserRouter>
-        <App configurationError="Sign-in is not configured for this deployment." />
-      </BrowserRouter>
-    </AppTheme>,
+    <BrowserRouter>
+      <App />
+    </BrowserRouter>,
   );
-  const themes = within(screen.getByRole("radiogroup", { name: "Theme" }));
+  const themes = within(await screen.findByRole("radiogroup", { name: "Theme" }));
   expect(themes.getByRole("radio", { name: "System" })).toBeTruthy();
-  await press(themes.getByRole("radio", { name: "Light" }));
+  await press(themes.getByRole("radio", { name: "Dark" }));
   expect(
-    themes.getByRole("radio", { name: "Light" }).getAttribute("aria-checked"),
+    themes.getByRole("radio", { name: "Dark" }).getAttribute("aria-checked"),
   ).toBe("true");
   expect(
     document.querySelector(".sp-app-theme")?.getAttribute("data-appearance"),
-  ).toBe("light");
-  expect(localStorage.getItem("o11y.appearance")).toBe("light");
+  ).toBe("dark");
+  expect(localStorage.getItem(APPEARANCE_STORAGE_KEY)).toBe("dark");
 });
 
 it("collapses the sidebar with [ except while typing, and remembers it", async () => {

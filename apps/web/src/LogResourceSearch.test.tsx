@@ -174,7 +174,7 @@ it("imports every v2 filter without query or loss, keeps definitions through edi
     filters[0],
     { columnName: "attr_region", value: "  EU  " },
   ]);
-  expect(new Headers(call[1]?.headers).get("x-o11y-session")).toBe("test-binding");
+  expect(new Headers(call[1]?.headers).get("authorization")).toBeNull();
   fireEvent.click(
     screen.getByRole("button", { name: "Remove resource filter 1" }),
   );

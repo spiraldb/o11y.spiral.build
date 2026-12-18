@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import {
   fixture,
   openAccountMenu,
+  installation,
   platformResponse,
   resetRuntimeFixtures,
   show,
@@ -41,15 +42,17 @@ it("keeps Organization switching available without exposing the Organization ID 
   submit.mockRestore();
 });
 
-it("uses a descriptive heading while the Organization still needs installation", async () => {
+it("asks for the installation while the Organization still needs one", async () => {
   const f = fixture(signedIn, async (input) => {
     if (new URL(String(input)).pathname === "/api/apps/user/installation") {
-      return Response.json({ installation: null });
+      return Response.json({ installation: null, configurationUrl: installation.configurationUrl });
     }
     return platformResponse(input);
   });
   show(f.runtime);
-  await screen.findByRole("heading", { name: "Install Observability" });
-  expect(screen.getByRole("heading", { level: 1, name: "Organization access" })).toBeTruthy();
-  expect(screen.queryByRole("heading", { name: "org_one" })).toBeNull();
+  await screen.findByText("Set up this app in your Organization");
+  expect(screen.getByRole("link", { name: "Set up the app" }).getAttribute("href")).toBe(
+    installation.configurationUrl,
+  );
+  expect(f.request.mock.calls.some(([input]) => String(input).includes("/api/sinks"))).toBe(false);
 });

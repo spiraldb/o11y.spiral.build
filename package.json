@@ -18,7 +18,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "contracts": "python3 scripts/contracts.py",
-    "contracts:check": "python3 scripts/contracts.py --check"
+    "contracts:check": "python3 scripts/contracts.py --check",
+    "conformance": "npm exec --workspace @o11y/web -- appkit-conformance"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

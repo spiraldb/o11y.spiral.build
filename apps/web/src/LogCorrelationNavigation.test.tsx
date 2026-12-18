@@ -128,7 +128,7 @@ it("navigates across services with exact span-derived time and fresh repeated re
     endTimeUnixNano: "1700000060000000011",
     limit: 2_000,
   });
-  expect(new Headers(call[1]?.headers).get("x-o11y-session")).toBe("test-binding");
+  expect(new Headers(call[1]?.headers).get("authorization")).toBeNull();
   expect(new URL(String(call[0])).pathname).toBe(
     `/api/sinks/${sink.id}/logs/search`,
   );
@@ -353,7 +353,7 @@ it("cancels pending correlated logs and removes correlation context on delegated
   fireEvent.click(screen.getByRole("button", { name: "Logs for trace" }));
   await waitFor(() => expect(signal).toBeDefined());
   act(() => f.emit({ status: "signed-out" }));
-  expect(signal!.aborted).toBe(true);
+  await waitFor(() => expect(signal!.aborted).toBe(true));
   expect(screen.queryByText("Correlation time window")).toBeNull();
   await act(async () => {
     pending.resolve(
