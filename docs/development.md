@@ -77,12 +77,12 @@ terminal runs the browser UI after `npm ci`:
 npm run dev
 ```
 
-Vite serves the UI on `127.0.0.1:5183` and proxies `/oauth/`, `/api` and `/sinks` to
-`http://127.0.0.1:8080`. `O11Y_API_ORIGIN` changes this development proxy target.
+Vite serves the UI on `127.0.0.1:5183` and proxies `/session`, `/oauth/`, `/api/`, `/sinks/`
+and `/projects/` to `http://127.0.0.1:8080`. `O11Y_API_ORIGIN` changes this development proxy target.
 Production web serving is not configured by the Vite development proxy.
 
-The web app uses released `@spiraldb/sdk` BrowserAuth/Client and `@spiraldb/react`
-themes, controls, auth hooks and Project selection. It uses no private Studio packages.
+The web app renders through released `@spiraldb/appkit`'s `SpiralApp` and uses released
+`@spiraldb/sdk` and `@spiraldb/react`. It uses no private Studio packages.
 Configure a registered Application using [the web guide](../apps/web/README.md); its client ID
 must match the backend. Register the UI's exact HTTPS `/oauth/callback` URL.
 
