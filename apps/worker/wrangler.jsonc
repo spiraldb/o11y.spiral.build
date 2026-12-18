@@ -1,0 +1,38 @@
+// o11y's Worker. Secrets are set with `wrangler secret put`: SESSION_KEY (the standard base64 of
+// 32 random bytes) and SPIRAL_CLIENT_KEY (the app's private JWK). See apps/worker/README.md.
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "o11y",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "directory": "../web/dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    // The Worker answers these before the assets; every other path is the built frontend.
+    "run_worker_first": [
+      "/session",
+      "/oauth/*",
+      "/spiral/*",
+      "/api/*",
+      "/sinks/*",
+      "/projects/*",
+      "/opentelemetry.proto.collector.*"
+    ]
+  },
+  "vars": {
+    "PUBLIC_ORIGIN": "https://o11y.spiral.build",
+    "SPIRAL_CLIENT_ID": "client_13lvvtewOAzy",
+    "SPIRAL_AUTH_URL": "https://auth.spiraldb.com",
+    "SPIRAL_API_URL": "https://api.spiraldb.dev",
+    "SPIRAL_SCANDAL_URL": "https://scandal.spiraldb.dev",
+    // The Rust origin: o11y's contract API and its OTLP intake.
+    "O11Y_ORIGIN_URL": "https://o11y-origin.spiral.build",
+    // The app's installation in Spiral's Organization and the demo Projects it reads. Empty until
+    // a demo Project exists: visitors then see only the splash and the documentation.
+    "DEMO_INSTALLATION_ID": "",
+    "DEMO_PROJECTS": "[]"
+  },
+  "observability": { "enabled": true }
+}

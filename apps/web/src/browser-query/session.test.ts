@@ -28,7 +28,7 @@ function recording() {
 }
 
 describe("relayedClient", () => {
-  it("sends Catalog reads and ScanDAL requests to this origin without a token", async () => {
+  it("sends Catalog reads and ScanDAL requests to the Worker's /spiral routes without a token", async () => {
     const { fetch, requests } = recording();
     const client = relayedClient(origin, fetch);
     const head = await client.project("proj").branch("main");
@@ -36,8 +36,8 @@ describe("relayedClient", () => {
     await expect(client.tableById({ resourceId: tableId, versionId }).schema()).rejects.toThrow();
 
     expect(requests.map(({ method, url }) => `${method} ${url}`)).toEqual([
-      `GET ${origin}/api/catalog/projects/proj/branches/by-name?name=main`,
-      `POST ${origin}/api/scandal/tables/describe`,
+      `GET ${origin}/spiral/api/catalog/projects/proj/branches/by-name?name=main`,
+      `POST ${origin}/spiral/scandal/tables/describe`,
     ]);
     for (const { headers } of requests) expect(headers.has("authorization")).toBe(false);
     // ScanDAL resolves the Table's storage as the session's user: the browser sends no binding.

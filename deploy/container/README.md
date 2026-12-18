@@ -39,7 +39,7 @@ other dependencies. The tested graph needs no protoc, flatc, FFmpeg or CUDA inst
 The UI uses Node 24.14.1, npm 11.11.0, `npm ci`, typecheck, and Vite build. Browser settings are
 public build arguments compiled into JavaScript. Rebuild the UI to change them. Do not pass
 JWKs, bearer tokens, database DSNs or private environment files as build arguments. An omitted
-client ID produces the existing explicit "setup needed" screen. Use the managed Application’s registered `/oauth/callback` and supply the cookie sealing key to the backend.
+client ID produces the existing explicit "setup needed" screen.
 
 Base image **index digests** and package/source locks are pinned in the Dockerfiles. Debian
 APT package indexes remain live, so this is a repeatable locked-source build, not a claim of
@@ -112,8 +112,8 @@ that the configured platform/DB path works.
 
 The web image uses unprivileged nginx UID/GID 101 on port 8080. Its runtime
 `O11Y_BACKEND_ORIGIN` defaults to `http://backend:8080`; that host must resolve when nginx
-starts. The operator supplies an internal backend origin if different. `/session`, `/oauth/callback`, `/oauth/cookie/`, `/api/`, `/sinks/` and `/projects/`
-are proxied to the backend. Page routes serve `index.html` and missing assets return 404.
+starts. The operator supplies an internal backend origin if different. `/api/`, `/sinks/` and `/projects/` are proxied to the backend. This image serves
+the page without a session; the app's [Worker](../../apps/worker/README.md) signs people in. Page routes serve `index.html` and missing assets return 404.
 Configure public HTTPS,
 external routing and the canonical app origin outside these images. This nginx configuration
 qualifies HTTP/protobuf forwarding only; it does not configure a public gRPC ingress. Public

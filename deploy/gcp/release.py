@@ -389,7 +389,6 @@ def runtime_config(config: Config, service: dict, *, desired: bool = False) -> d
         or backend_env.get("O11Y_PUBLIC_ORIGIN", {}).get("value") != config.origin
         or backend_env.get("O11Y_APP_CLIENT_ID", {}).get("value") != config.client_id
         or "O11Y_APP_JWK_FILE" in backend_env
-        or not pinned_secret("O11Y_BROWSER_COOKIE_KEY")
         or not pinned_secret("O11Y_APP_JWK_JSON")
         or not pinned_secret("O11Y_DATABASE_URL")
     ):

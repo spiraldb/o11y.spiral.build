@@ -181,8 +181,8 @@ async function sessionResponse(state: AuthState, request: typeof fetch, origin: 
 
 /**
  * A runtime whose requests `fetcher` answers, behind a stand-in for the app's server: `/session`
- * reports `initial` (and whatever `emit` sets later), the page's other requests reach `fetcher`
- * (recorded as `server`), and `SpiralApp`'s sign-in and sign-out form posts are recorded as
+ * reports `initial` (and whatever `emit` sets later), `/spiral/*` reaches `fetcher` at Spiral's own
+ * paths, the page's other requests reach it as they are (all recorded as `server`), and `SpiralApp`'s sign-in and sign-out form posts are recorded as
  * `signIn` and `signOut`.
  */
 export function fixture(
@@ -201,8 +201,15 @@ export function fixture(
     origin,
   )!;
   let state = initial;
-  // The page's requests to its server, which relays Spiral's paths as they are.
-  const server = vi.fn<typeof fetch>(async (input, init) => request(input, init));
+  // The server relays `/spiral/<path>` to Spiral's `<path>`; tests describe Spiral's paths.
+  const server = vi.fn<typeof fetch>(async (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : String(input), origin);
+    if (url.origin === origin && url.pathname.startsWith("/spiral/")) {
+      url.pathname = url.pathname.slice("/spiral".length);
+      return request(input instanceof Request ? new Request(url, input) : url.href, init);
+    }
+    return request(input, init);
+  });
   // `SpiralApp` reads the session with the global fetch, as the page's same-origin request.
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : String(input), origin);

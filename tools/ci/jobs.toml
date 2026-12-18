@@ -90,6 +90,7 @@ inputs = [
 [jobs.web-test]
 inputs = [
   "/apps/web/",
+  "/apps/worker/",
   "/packages/api/",
   "/package.json",
   "/package-lock.json",
@@ -149,6 +150,7 @@ inputs = [
   "/rust-toolchain.toml",
   "/adapters/prometheus/",
   "/apps/web/",
+  "/apps/worker/package.json",
   "/packages/api/",
   "/package.json",
   "/package-lock.json",

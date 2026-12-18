@@ -1,29 +1,12 @@
 # Delegated interactive authentication
 
-The Rust HTTP host handles the registered OAuth callback, seals the delegated credentials in
-HttpOnly cookies, and handles refresh and revocation. Interactive handlers verify and forward
-the same user credential to the public Spiral API. Programmatic delegated bearer calls follow
-the same authorization path. [Browser sessions](../apps/web/README.md#sessions)
-
-The host serves `@spiraldb/appkit`'s session contract. `GET /session` answers who is signed in, the
-app's installation in their Organization and the Projects that installation reaches; it answers
-`expired` and clears the cookies when the grant can no longer be renewed, and 503 when Spiral
-cannot answer. `POST /oauth/cookie/login` takes `returnTo` (any page of this origin outside
-`/oauth/`) and `prompt`; `POST /oauth/cookie/logout` revokes the grant and clears the session.
-Sign-in still returns to the registered `/oauth/callback`; `/oauth/cookie/callback`, appkit's
-path, completes sign-in the same way once the client lists it. These routes follow appkit's wire
-shapes, like OAuth's, rather than the app's contract IR.
-
-The page sends no session header: the `SameSite=Strict` session cookie and the `Origin` check on
-writes bind requests to this origin. `GET /session`, which `SpiralApp` reads on entry and on each
-tab focus, renews the access token from the grant when it is within five minutes of expiry; any
-other request renews it only once it has expired. The issuer rotates the grant on every refresh
-and grants a public client no grace for a just-rotated grant. Concurrent requests of one session
-in one process share one renewal for 60 seconds. Replicas share nothing, so two replicas can
-still both spend the same grant: the loser's ordinary request answers 401 and leaves the
-cookies alone, so the winner's rotated cookies stand, while a `/session` that loses answers
-`expired`. Until the Worker (with its 60-second refresh grace for authenticated clients) holds
-the session, keep the pilot at one instance or enable session affinity to avoid that.
+The app's [Worker](../apps/worker/README.md#session) holds the browser session. It serves
+`@spiraldb/appkit`'s session contract (`GET /session`, `POST /oauth/cookie/login`,
+`GET /oauth/cookie/callback`, `POST /oauth/cookie/logout`), seals the delegated credentials in an
+HttpOnly cookie, and refreshes and revokes them. It sends the Rust HTTP host the person's access
+token as a bearer. Interactive handlers verify and forward that user credential to the public
+Spiral API, as they do for programmatic delegated bearer calls. The Rust host holds no browser
+session and no cookie key. [Browser sessions](../apps/web/README.md#sessions)
 
 `DelegatedAuthenticator` takes only trusted expected Application ID and API/auth/
 remote ScanDAL endpoints. `authenticate(&AuthHeader)` builds a fresh SDK Client
@@ -93,27 +76,26 @@ The web UI runs log search, log summary, log OTLP detail, trace lookup and searc
 search, metric name discovery and metric series search in the browser, against the sink's Tables
 through `@spiraldb/sdk` and the hosted ScanDAL. The browser holds no Spiral token. The session's
 access token is issued for two RFC 8707 resources, the stack API and ScanDAL's capability audience
-(`https://scandal.spiraldb.dev`), and the backend relays the SDK's requests with it:
+(`https://scandal.spiraldb.dev`), and the app's Worker relays the SDK's requests with it under
+`/spiral/`:
 
-- `GET /api/catalog/projects/{project}/branches/by-name` and
-  `POST /api/catalog/projects/{project}/commits/{commit}/namespace/resolve`, the Catalog reads
-  that resolve a sink's Table, to the stack API;
-- `POST /api/scandal/{operation}` for `tables/describe`, `scans/plan`, `scans/read` and
-  `scans/merge-agg`, to `O11Y_SCANDAL_URL`.
+- `GET /spiral/api/catalog/projects/{project}/branches/by-name` and
+  `POST /spiral/api/catalog/projects/{project}/commits/{commit}/namespace/resolve`, the Catalog
+  reads that resolve a sink's Table, to the stack API;
+- `POST /spiral/scandal/{operation}` for `tables/describe`, `scans/plan`, `scans/read` and
+  `scans/merge-agg`, to ScanDAL;
+- the installation and its Projects, and the Organization's name, for the Spiral components.
 
-Any other path under those prefixes, including every ScanDAL write and blob read, answers 404
-without reaching Spiral. The relay authenticates like every cookie-authenticated route: the
-session cookie, renewed from its grant when the access token has expired, and the browser origin
-on `POST`. It forwards the method, path, query, body and the `content-type`,
-`accept` and `scandal-request` headers, never the browser's cookies or Authorization header, and
-streams the response back with its status, body, content type and `retry-after`. ScanDAL binds
-each Table's storage with the user's token, so the browser receives no storage credential, and it
-conceals a Table the user cannot read as missing. The relay reaches whatever the session's token
-may read; it does not narrow reads to one sink. An unreachable upstream answers 503. Request bodies
-are bounded at 16 MiB, a chosen bound sized for aggregate merges; a relayed request may wait 4 s to
-connect, 30 s for its response to begin, 30 s between response bytes and 60 s in all. The rotating grant and installation credentials stay on the service. The service's
-routes for these reads remain and give the same answers; PromQL, metric definitions,
-time-bucketed values and alerts run only on the service.
+Any other path under `/spiral/`, including every ScanDAL write and blob read, answers 404 without
+reaching Spiral. The relay forwards the method, path, query, body and the `content-type`, `accept`
+and `scandal-request` headers with the session's token, never the browser's cookies or
+Authorization header, and streams the response back with its status, body, content type and
+`retry-after`. ScanDAL binds each Table's storage with the user's token, so the browser receives no
+storage credential, and it conceals a Table the user cannot read as missing. The relay reaches
+whatever the session's token may read; it does not narrow reads to one sink. Request bodies are
+bounded at 16 MiB, a chosen bound sized for aggregate merges. The rotating grant stays in the
+Worker's sealed cookie and installation credentials stay on the service. PromQL, metric
+definitions, time-bucketed values and alerts run only on the service.
 
 A Project sink is addressed by its Project and tag. The browser reads its `o11y_logs_{tag}`,
 `o11y_traces_{tag}` and `o11y_metrics_{tag}` Tables through the same relay; their rows carry the

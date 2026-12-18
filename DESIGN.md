@@ -50,15 +50,18 @@ No key or secret is created.
 
 ## Authority
 
-The backend uses authorization code with PKCE and the public Spiral client
-registration. It verifies the expected Application, current user and installation. Sealed
-HttpOnly cookies hold the access credential and rotating grant for up to seven days from
-sign-in. The backend renews the access credential while it serves a request and answers
-`@spiraldb/appkit`'s `/session`; the page renders through `SpiralApp`. [Web sessions](apps/web/README.md#sessions)
+The app's Worker uses authorization code with PKCE and the app's Spiral client registration,
+authenticating with `private_key_jwt`. It verifies the expected Application, current user and
+installation. A sealed HttpOnly cookie holds the access credential and rotating grant for up to
+seven days from sign-in; the Worker refreshes it while serving and answers `@spiraldb/appkit`'s
+`/session`. [The Worker](apps/worker/README.md#session)
 
 Interactive reads use delegated user authority intersected with the active installation. The
-browser holds no Spiral credential: the backend attaches the delegated token to the requests it
-relays, and never hands out the rotating grant or any installation credential.
+browser holds no credential: the Worker attaches the person's token to the requests it relays.
+The one exception is a visitor's read of a demo Project. The Worker exchanges the app's
+installation in Spiral's own Organization for a token restricted to that one listed Project
+and to read scopes, and refuses any other Project. A visitor's request cannot reach the
+installation's broader authority. [Demo reads](apps/worker/README.md#demo-reads)
 
 A sink's producer Workload may only ingest into Tables of the sink's Project: append segments
 and read the schema that needs, never read rows. Sinks get a dedicated Project. It trusts the

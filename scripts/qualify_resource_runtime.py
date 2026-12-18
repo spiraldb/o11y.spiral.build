@@ -7,7 +7,6 @@
 from __future__ import annotations
 
 import argparse
-import base64
 import importlib.util
 import json
 import os
@@ -225,7 +224,6 @@ def run(args):
             O11Y_BIND=f"127.0.0.1:{port}",
             O11Y_APP_CLIENT_ID=f["resources"]["application_id"],
             O11Y_PUBLIC_ORIGIN=f["origin"],
-            O11Y_BROWSER_COOKIE_KEY=base64.b64encode(secrets.token_bytes(64)).decode("ascii"),
             O11Y_APP_JWK_FILE=str(private / "app-private.json"),
         )
         processes.start("backend", [str(bundle / "o11y")], env)

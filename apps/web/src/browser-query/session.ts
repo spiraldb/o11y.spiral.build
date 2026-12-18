@@ -1,6 +1,6 @@
 // Reads of a sink's Tables from the browser with the signed-in user's authority. The browser
 // holds no Spiral token: the SDK sends its Catalog reads and ScanDAL requests to this origin with
-// the session cookie, and the o11y service relays them with the session's access token.
+// the session cookie, and the app's Worker relays them with the session's access token.
 import { Client, type Table } from "@spiraldb/sdk";
 import type * as Wire from "./types.ts";
 
@@ -8,20 +8,22 @@ import { deadlineExceeded, notFound, unavailable } from "./errors.ts";
 
 /** How long one browser query may run, as the service allowed it. */
 export const QUERY_DEADLINE_MS = 20_000;
-/** Where the o11y service relays the ScanDAL operations of Table reads. */
-export const SCANDAL_RELAY_PATH = "/api/scandal";
+/** Where the app's Worker relays Spiral's platform requests, with the token the page never holds. */
+export const SPIRAL_RELAY_PATH = "/spiral";
+/** Where the app's Worker relays the ScanDAL operations of Table reads. */
+export const SCANDAL_RELAY_PATH = `${SPIRAL_RELAY_PATH}/scandal`;
 
 /**
  * An SDK client for `origin` whose requests `fetch` sends with the session cookie: platform and
- * Catalog requests to the o11y service's routes, and Table reads to its ScanDAL relay.
+ * Catalog requests to the Worker's `/spiral` routes, and Table reads to its ScanDAL relay.
  */
 export function relayedClient(origin: string, fetch: typeof globalThis.fetch): Client {
   const endpoint = `${origin}${SCANDAL_RELAY_PATH}`;
   return new Client({
-    apiUrl: origin,
+    apiUrl: `${origin}${SPIRAL_RELAY_PATH}`,
     fetch,
     scandal: {
-      // The relay authenticates each request with the session's token, and ScanDAL resolves a
+      // The Worker authenticates each request with the session's token, and ScanDAL resolves a
       // Table's storage as that user, so a read carries neither a capability nor a storage
       // binding and its access never needs renewing here.
       access: async () => ({ endpoint, capability: "", expiresAt: Number.MAX_SAFE_INTEGER }),

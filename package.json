@@ -10,12 +10,13 @@
   "packageManager": "npm@11.21.3",
   "workspaces": [
     "apps/web",
+    "apps/worker",
     "packages/api"
   ],
   "scripts": {
     "dev": "npm run dev --workspace @o11y/web",
     "build": "npm run build --workspace @o11y/web",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p apps/worker",
     "test": "vitest run",
     "contracts": "python3 scripts/contracts.py",
     "contracts:check": "python3 scripts/contracts.py --check",

@@ -85,12 +85,6 @@ class FakeCloud:
                                     "secretKeyRef": {"secret": "o11y-jwk", "version": "3"}
                                 },
                             },
-                            {
-                                "name": "O11Y_BROWSER_COOKIE_KEY",
-                                "valueSource": {
-                                    "secretKeyRef": {"secret": "o11y-cookie-key", "version": "1"}
-                                },
-                            },
                             {"name": "O11Y_DATABASE_MIGRATIONS", "value": "verify"},
                             {
                                 "name": "O11Y_DATABASE_URL",
@@ -631,10 +625,6 @@ class ReleaseTest(unittest.TestCase):
     def test_backend_must_match_the_build_application_and_pinned_secrets(self):
         for name, patch_value in (
             ("O11Y_APP_CLIENT_ID", {"value": "client_different"}),
-            (
-                "O11Y_BROWSER_COOKIE_KEY",
-                {"valueSource": {"secretKeyRef": {"secret": "key", "version": "latest"}}},
-            ),
             (
                 "O11Y_APP_JWK_JSON",
                 {"valueSource": {"secretKeyRef": {"secret": "key", "version": "latest"}}},

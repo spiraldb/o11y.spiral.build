@@ -466,7 +466,7 @@ def run(args) -> None:
             return command(call + list(tail), "qualifier_" + mode, env=env)
 
         qualify("seed")
-        runtime_env = f"O11Y_APP_CLIENT_ID={manifest['resources']['application_id']}\nO11Y_PUBLIC_ORIGIN={origin}\nO11Y_BROWSER_COOKIE_KEY={base64.b64encode(secrets.token_bytes(64)).decode('ascii')}\nO11Y_APP_JWK_FILE=/run/app/private.json\nO11Y_DATABASE_URL=postgresql://o11y:{password}@127.0.0.1:5432/o11y\nO11Y_PROMETHEUS_WORKER=/usr/local/bin/o11y-prometheus\n"
+        runtime_env = f"O11Y_APP_CLIENT_ID={manifest['resources']['application_id']}\nO11Y_PUBLIC_ORIGIN={origin}\nO11Y_APP_JWK_FILE=/run/app/private.json\nO11Y_DATABASE_URL=postgresql://o11y:{password}@127.0.0.1:5432/o11y\nO11Y_PROMETHEUS_WORKER=/usr/local/bin/o11y-prometheus\n"
         private_write(private / "backend.env", runtime_env)
         backend_args = [
             "--network",

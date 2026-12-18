@@ -1,5 +1,4 @@
 //! Explicit configured composition. No personal credentials or placeholder ingestion success.
-mod browser_session;
 mod byte_rates;
 mod project_sinks;
 mod rules;
@@ -70,11 +69,10 @@ const API_BODY_LIMIT: usize = 1024 * 1024;
 const MAX_PRIVATE_KEY_BYTES: usize = 64 * 1024;
 const DEFAULT_DATABASE_POOL_SIZE: NonZeroUsize = NonZeroUsize::new(4).unwrap();
 const MAX_DATABASE_POOL_SIZE: usize = 16;
-const RUNTIME_KEYS: [&str; 16] = [
+const RUNTIME_KEYS: [&str; 15] = [
     "O11Y_APP_CLIENT_ID",
     "O11Y_PUBLIC_ORIGIN",
     "O11Y_APP_AUDIENCE",
-    "O11Y_BROWSER_COOKIE_KEY",
     "O11Y_BROWSER_ORIGIN",
     "O11Y_APP_JWK_FILE",
     "O11Y_APP_JWK_JSON",
@@ -128,7 +126,8 @@ struct RuntimeConfig {
     origin: String,
     /// The audience Spiral assigns this app, `<stack API>/apps/<app_id>` (spiraldb ADR 083).
     app_audience: String,
-    cookie: Option<(String, cookie::Key)>,
+    /// The page's origin, where Studio returns people after an ingest setup proposal.
+    browser_origin: String,
     oauth_resource: String,
     oauth_issuer: String,
     application_key: ApplicationKey,
@@ -181,27 +180,15 @@ impl RuntimeConfig {
         if parsed.scheme() != "https" || parsed.origin().ascii_serialization() != origin {
             return Err(RuntimeError::Configuration);
         }
-        let cookie = match values.get("O11Y_BROWSER_COOKIE_KEY") {
-            Some(_) => {
-                let browser_origin = if values.contains_key("O11Y_BROWSER_ORIGIN") {
-                    text("O11Y_BROWSER_ORIGIN")?
-                } else {
-                    origin.clone()
-                };
-                let url = service_url(&browser_origin)?;
-                if url.scheme() != "https" || url.origin().ascii_serialization() != browser_origin {
-                    return Err(RuntimeError::Configuration);
-                }
-                Some((
-                    browser_origin,
-                    browser_session::cookie_key(&text("O11Y_BROWSER_COOKIE_KEY")?)?,
-                ))
-            }
-            None if values.contains_key("O11Y_BROWSER_ORIGIN") => {
-                return Err(RuntimeError::Configuration);
-            }
-            None => None,
+        let browser_origin = if values.contains_key("O11Y_BROWSER_ORIGIN") {
+            text("O11Y_BROWSER_ORIGIN")?
+        } else {
+            origin.clone()
         };
+        let url = service_url(&browser_origin)?;
+        if url.scheme() != "https" || url.origin().ascii_serialization() != browser_origin {
+            return Err(RuntimeError::Configuration);
+        }
         let application_key = match (
             values.contains_key("O11Y_APP_JWK_FILE"),
             values.contains_key("O11Y_APP_JWK_JSON"),
@@ -295,7 +282,7 @@ impl RuntimeConfig {
             intake_limits: byte_rates::intake_limits(values.get("O11Y_INTAKE_BYTE_RATE_LIMITS"))?,
             origin,
             app_audience,
-            cookie,
+            browser_origin,
             application_key,
             database,
             database_pool_size,
@@ -789,9 +776,6 @@ async fn build_with_http(
     config: RuntimeConfig,
     http: ClientWithMiddleware,
 ) -> Result<Router, RuntimeError> {
-    // Background workers share RuntimeConfig but never serve browser sessions.
-    let (origin, key) = config.cookie.as_ref().ok_or(RuntimeError::Configuration)?;
-    let browser = browser_session::Sessions::new(origin.clone(), key.clone(), &config)?;
     let (database, clients) = connect_runtime(&config, http.clone()).await?;
     let project_sinks = project_sinks::HostedProjectSinks::new(&config, http.clone())?;
     let directory = database.directory();
@@ -816,14 +800,14 @@ async fn build_with_http(
         ))
     })
     .map_err(|_| RuntimeError::Configuration)?;
-    let mut control =
-        ControlPlane::new(delegated, database).with_ingest_setup(clients.clone(), origin.clone());
+    let mut control = ControlPlane::new(delegated, database)
+        .with_ingest_setup(clients.clone(), config.browser_origin.clone());
     if let Some(path) = config.prometheus_worker {
         control =
             control.with_query_host(QueryHost::new(path).map_err(|_| RuntimeError::Configuration)?);
     }
     let api = api_router(Arc::new(control));
-    let api = bounded_api(browser.router(api));
+    let api = bounded_api(api);
     let publisher = DynamicPublisher {
         folds: Arc::new(TableFolds::new(Arc::new(directory.clone()))),
         directory,
@@ -859,17 +843,7 @@ fn bounded_api(router: Router) -> Router {
             }
             match timeout(DEADLINE, async move {
                 let (parts, body) = request.into_parts();
-                // An aggregate's per-split results, merged by ScanDAL, outgrow API requests.
-                let limit = if parts
-                    .uri
-                    .path()
-                    .starts_with(browser_session::SCANDAL_PREFIX)
-                {
-                    browser_session::RELAY_BODY_LIMIT
-                } else {
-                    API_BODY_LIMIT
-                };
-                let Ok(bytes) = to_bytes(body, limit).await else {
+                let Ok(bytes) = to_bytes(body, API_BODY_LIMIT).await else {
                     return api_error(O11yError::InvalidArgument {});
                 };
                 next.run(Request::from_parts(parts, Body::from(bytes)))
