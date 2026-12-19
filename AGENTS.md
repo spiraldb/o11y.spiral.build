@@ -62,6 +62,14 @@ Preserve these instructions in issue/PR handoffs:
   and aligned column access. Qualify supported public APIs rather than replacing these with
   raw-data rewrites or silently claiming a generic join is the aligned path.
 
+- The user decided on 2026-12-19: o11y runs on Cloudflare and Spiral with no server of its own.
+  The goals are easy global operation by Spiral, a fork that deploys with `wrangler deploy` on
+  no particular cloud, and customer setup that is one endpoint for any OTel SDK or stock
+  Collector. An app Worker serves the page and session; a separate intake Worker takes OTLP
+  and ingests through the Spiral SDK's WebAssembly build without a forced hop through the
+  hosted ScanDAL. Cloud Run, the nginx image, the Rust HTTP host and PostgreSQL are retired in
+  the order DESIGN.md's Deployment section gives. The Worker deploys from CI only.
+
 ## Core scope clarification — 2026-11-08
 
 The user clarified that the near-term deliverable is a relatively small core application
