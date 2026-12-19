@@ -10,21 +10,60 @@ Spiral owns identity, authorization, durable data resources, execution, lifecycl
 and authoritative accounting. The application owns telemetry semantics, routing and processing
 policy, observability queries, rules and the operating experience.
 
-The application has two parts:
+The application has three parts, all deployed to Cloudflare (see [Deployment](#deployment)):
 
-- **The backend**, in Rust on the public Rust SDK. It accepts OTLP from customers' stock
-  Collectors, signs users in, holds the installation credential and makes the calls that need
-  it, and evaluates PromQL and alerts.
+- **The app Worker** serves the page, signs people in and holds their session, and relays the
+  page's Spiral requests with their token. It holds the installation credential and makes the
+  calls that need it, and serves o11y's contract API.
+- **The intake Worker** accepts OTLP from customers' SDKs and stock Collectors, projects it into
+  the sink's Tables and ingests it as the sink's producer Workload before it answers.
 - **The web app**, in TypeScript/React on `@spiraldb/sdk`, `@spiraldb/react` and
   `@spiraldb/appkit`. It reads telemetry from the browser with the signed-in user's authority.
 
-The backend's intake keeps no queue for these sinks: a stock Collector's queue and retries are
-the buffer.
+The intake keeps no queue for these sinks: a stock Collector's queue and retries are the buffer.
 
 The goal is a useful production-grade application that demonstrates Spiral, with conventional
 observability delivery semantics. The user explicitly prioritized this over stronger guarantees
 than established products. Add infrastructure and stronger guarantees only when a concrete
 product need justifies their cost.
+
+## Deployment
+
+Accepted on 2026-12-19. The app runs on Cloudflare and Spiral, with no server of its own to
+operate. The goals, in order: Spiral operates it globally with little effort; a fork deploys
+it with `wrangler deploy`, a few secrets and its own Spiral Application, on no particular
+cloud provider; a customer sets it up by approving a sink and pointing any OTel SDK or stock
+Collector at one endpoint. Customers run no image of ours.
+
+- **Two Workers.** The app Worker answers the page's hostname; the intake Worker answers its
+  own intake hostname. They are separate so that a browser deploy cannot break intake, each has
+  its own limits, and intake cost is visible on its own. One repository and one deploy job
+  ships both from the same commit.
+- **Spiral does the heavy lifting.** Identity and Workload trust, Tables and commits, the
+  customer's object storage, ingestion's buffering and folding, and query execution are
+  Spiral's. The Workers hold only what is o11y's: the session, the OTLP projection, sink setup
+  and the contract API.
+- **No forced hop through the hosted ScanDAL.** The intake writes with the Spiral SDK's
+  WebAssembly build, which embeds the ScanDAL engine, straight to the sink's object storage
+  and Spiral's commit API. Reads use the hosted ScanDAL where its caching and shared compute
+  pay off, and may run the embedded engine where they do not. A Cloudflare-hosted ScanDAL would
+  change only the configured endpoint.
+- **Rust where the projection lives.** The intake Worker and the contract API are Rust compiled
+  to WebAssembly, reusing the OTLP projection and the generated contract server. The session
+  code stays TypeScript, shaped to move into the shared app template.
+- **OTLP over HTTP.** Hosted intake accepts OTLP/HTTP (protobuf and JSON). A producer that
+  only speaks gRPC sends through a stock Collector.
+- **App state.** Spiral holds sink state (see [Installation and sinks](#installation-and-sinks)).
+  State Spiral does not hold is kept per installation in Durable Objects, not in a database
+  the app operates.
+
+Moving there retires the Cloud Run service, its nginx web image, the Rust HTTP host and
+PostgreSQL. The order: the app Worker takes the hostname
+([spiraldb/spiraldb#11969](https://github.com/spiraldb/spiraldb/issues/11969)); the intake
+Worker takes OTLP, measured first for CPU and memory per batch and for the ingest round trip;
+the contract API and app state move into Workers; PromQL evaluation finds a home that is not a
+long-running server. Until then the Rust service on Cloud Run serves the contract API and OTLP
+behind the app Worker.
 
 ## Installation and sinks
 
@@ -81,7 +120,7 @@ The intake therefore receives credentials Spiral would honour directly. That is 
 each producer Workload is dedicated to one sink and may only ingest: whoever operates the
 endpoint, including a fork's operator, can at most add telemetry to that sink's Project.
 
-Installation credentials stay in the backend, which uses them only to propose and
+Installation credentials stay in the app Worker, which uses them only to propose and
 read Actions, after checking the signed-in user's access.
 
 These authorities are not interchangeable. A producer Workload grants no query access.
@@ -94,7 +133,7 @@ Tables are customer resources: uninstalling does not revoke or delete them.
 
 ## Ingestion and publication
 
-The standard customer path is OTel SDKs -> a stock Collector -> the o11y intake -> Spiral.
+The standard customer path is OTel SDKs -> a stock Collector -> the intake Worker -> Spiral.
 The intake projects each request into the sink's signal Tables' rows and persists them with
 `Table::ingest`, as the sink's Workload, before it responds. It takes the destination and
 credential from each request, so one tenant's data and credential never mix with another's,
@@ -188,7 +227,7 @@ compatibility is optional and bounded. Parser reuse alone is not execution compa
 
 The native experience covers installation/setup, sinks, health/usage, logs, charts and trace
 waterfalls with cross-signal links. Recording rules, alerts, silences and durable notifications
-are operational product capabilities that the backend evaluates. It does not use first-party
+are operational product capabilities that the app evaluates. It does not use first-party
 Tasks as a generic scheduler.
 
 Grafana uses a native data source and may become a separate general Spiral Application.
@@ -208,7 +247,8 @@ before billing.
 
 ## Portability and validation
 
-A fork registers its own app, origins and identities and runs on public Spiral interfaces.
+A fork registers its own app, origins and identities, deploys the two Workers to its own
+Cloudflare account and runs on public Spiral interfaces.
 No original operator IDs or private service privileges are required. Customers run the stock
 contrib Collector. Every part builds from public packages, the Rust SDK and contract runtime
 from crates.io and the npm packages; no part needs a Spiral source checkout.
