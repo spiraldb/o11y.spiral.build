@@ -10,7 +10,7 @@ COPY Cargo.toml Cargo.lock ./
 COPY crates crates
 RUN cargo build --locked --release -p o11y --bin o11y
 
-FROM golang:1.27.5-trixie@sha256:0927a69e8e51ee2a7c8a9eebd81faf0dc9b363f3192a7e84f8c9b41635565f3c AS prometheus-build
+FROM golang:1.27.5-trixie@sha256:9e90ede802d84ae4c908cea5ebd9751386bd5c925d94e51c45b38844341e4e50 AS prometheus-build
 WORKDIR /build
 ENV CGO_ENABLED=0 GOTOOLCHAIN=local
 COPY adapters/prometheus/go.mod adapters/prometheus/go.sum ./
