@@ -6,16 +6,22 @@ use worker::{
     event, js_sys,
 };
 
-use crate::auth::{Denial, Settings, Token};
-use std::{cell::RefCell, rc::Rc};
+use crate::auth::{Denial, Settings, Token, assertion_reuse_until};
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 const TTL: u64 = 300;
 const SETTINGS_LIMIT: usize = 256 * 1024;
+
+struct CachedAssertion {
+    until: u64,
+    token: Rc<str>,
+}
 
 #[derive(Default)]
 struct Cache {
     value: Option<(u64, Rc<Settings>)>,
     retry_at: u64,
+    assertions: HashMap<String, CachedAssertion>,
 }
 
 thread_local! {
@@ -68,9 +74,64 @@ async fn settings(env: &Env) -> Result<Rc<Settings>> {
             .is_none_or(|(existing, _)| until >= *existing)
         {
             cache.value = Some((until, settings.clone()));
+            let current = now();
+            cache.assertions.retain(|binding, entry| {
+                entry.until > current && settings.routes.iter().any(|r| r.binding() == *binding)
+            });
         }
     });
     Ok(settings)
+}
+
+async fn cached_assertion(env: &Env, binding: &str) -> Result<(Rc<str>, bool)> {
+    let current = now();
+    if let Some(token) = CACHE.with_borrow_mut(|cache| {
+        if let Some(entry) = cache.assertions.get(binding) {
+            if entry.until > current {
+                return Some(entry.token.clone());
+            }
+            cache.assertions.remove(binding);
+        }
+        None
+    }) {
+        return Ok((token, true));
+    }
+    let token: Rc<str> = assertion(env, binding).await?.into();
+    store_assertion(binding, &token, now());
+    Ok((token, false))
+}
+
+fn store_assertion(binding: &str, token: &Rc<str>, current: u64) {
+    let Some(until) = assertion_reuse_until(token, current) else {
+        return;
+    };
+    CACHE.with_borrow_mut(|cache| {
+        if cache
+            .assertions
+            .get(binding)
+            .is_none_or(|existing| until >= existing.until)
+        {
+            cache.assertions.insert(
+                binding.to_owned(),
+                CachedAssertion {
+                    until,
+                    token: token.clone(),
+                },
+            );
+        }
+    });
+}
+
+fn evict_assertion(binding: &str, token: &str) {
+    CACHE.with_borrow_mut(|cache| {
+        if cache
+            .assertions
+            .get(binding)
+            .is_some_and(|entry| &*entry.token == token)
+        {
+            cache.assertions.remove(binding);
+        }
+    });
 }
 
 // Bounded transport for the generated settings reader. No forwarding of
@@ -208,22 +269,38 @@ async fn export(mut req: Request, env: &Env) -> Result<Response> {
         Err(BodyError::TooLarge) => return Response::error("request too large", 413),
     };
 
-    let token = assertion(env, &route.binding()).await?;
+    let binding = route.binding();
+    let endpoint = route.endpoint(signal);
+    let (token, from_cache) = cached_assertion(env, &binding).await?;
+    let mut upstream = forward(&endpoint, &token, &bytes).await?;
+    if upstream.status_code() == 401 {
+        evict_assertion(&binding, &token);
+        if from_cache {
+            let fresh: Rc<str> = assertion(env, &binding).await?.into();
+            upstream = forward(&endpoint, &fresh, &bytes).await?;
+            if upstream.status_code() != 401 {
+                store_assertion(&binding, &fresh, now());
+            }
+        }
+    }
+    relay(upstream)
+}
+
+async fn forward(endpoint: &str, token: &str, bytes: &[u8]) -> Result<Response> {
     // Never forward client-supplied headers or follow redirects with a platform credential.
     let headers = Headers::new();
     headers.set("Authorization", &format!("Bearer {token}"))?;
     headers.set("Content-Type", PROTOBUF)?;
     let request = Request::new_with_init(
-        &route.endpoint(signal),
+        endpoint,
         RequestInit::new()
             .with_method(Method::Post)
             .with_redirect(RequestRedirect::Manual)
             .with_headers(headers)
-            .with_body(Some(js_sys::Uint8Array::from(bytes.as_slice()).into())),
+            .with_body(Some(js_sys::Uint8Array::from(bytes).into())),
     )?;
     let timeout = web_sys::AbortSignal::timeout_with_u32(35_000).into();
-    let upstream = Fetch::Request(request).send_with_signal(&timeout).await?;
-    relay(upstream)
+    Fetch::Request(request).send_with_signal(&timeout).await
 }
 
 // Keep OTLP partial success and backoff. A proxy redirect or HTML error page is never an ack.

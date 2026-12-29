@@ -117,10 +117,15 @@ account issuer `https://oidc.cloudflare.com/accounts/<ACCOUNT_ID>`, the exact
 `worker:<WORKER_ID>` and `execution=deployed`. Avoid additional policies that
 would accept a shared audience. Keep each Workload's grants limited to its sink.
 
-The Worker obtains a short-lived OIDC assertion from the matching binding.
-The o11y Workload endpoint performs the RFC 7523 JWT-bearer grant for that
-Workload, requesting the stack API and ScanDAL resources. No Spiral token is
-stored in the Worker. A missing binding fails with 503.
+The Worker obtains a short-lived OIDC assertion from the matching binding and
+caches it per Workload in isolate memory until 60 seconds before its `exp`
+claim (capped at five minutes), so repeated batches reuse the same assertion
+and keep o11y's token and writer caches warm. Settings refreshes prune cached
+assertions for removed routes, and an intake `401` evicts the cached assertion
+and retries once with a fresh one. The o11y Workload endpoint performs the RFC
+7523 JWT-bearer grant for that Workload, requesting the stack API and ScanDAL
+resources. No Spiral token is stored in the Worker. A missing binding fails
+with 503.
 
 All bindings share the deployed Worker's subject. Distinct audiences prevent
 a token issued for one Workload from being replayed against another with a

@@ -6,6 +6,32 @@ use p256::ecdsa::{Signature, VerifyingKey, signature::Verifier};
 use serde::Deserialize;
 
 const MAX_LIFETIME: u64 = 30 * 86400;
+const ASSERTION_REFRESH_MARGIN: u64 = 60;
+const MAX_ASSERTION_TTL: u64 = 300;
+
+/// Return the Unix-second deadline until which a downstream OIDC JWT may be reused,
+/// or `None` when it is opaque, malformed, or too close to expiry to cache.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+pub fn assertion_reuse_until(token: &str, now: u64) -> Option<u64> {
+    if token.len() > 8192 {
+        return None;
+    }
+    let (header, rest) = token.split_once('.')?;
+    let (payload, sig) = rest.split_once('.')?;
+    if header.is_empty() || payload.is_empty() || sig.is_empty() || sig.contains('.') {
+        return None;
+    }
+    #[derive(Deserialize)]
+    struct Exp {
+        exp: u64,
+    }
+    let claims: Exp = serde_json::from_slice(&B64.decode(payload).ok()?).ok()?;
+    let until = claims
+        .exp
+        .saturating_sub(ASSERTION_REFRESH_MARGIN)
+        .min(now.saturating_add(MAX_ASSERTION_TTL));
+    (until > now).then_some(until)
+}
 
 include!(concat!(env!("OUT_DIR"), "/settings.rs"));
 
@@ -228,5 +254,35 @@ mod tests {
         route["keys"] = json!([key]);
         route["project"] = json!("../proj_B");
         assert!(parse(&route).is_none());
+    }
+
+    #[test]
+    fn bounds_oidc_assertion_reuse_by_exp_and_refresh_margin() {
+        let jwt = |payload: serde_json::Value| {
+            format!(
+                "{}.{}.sig",
+                B64.encode(r#"{"alg":"RS256"}"#),
+                B64.encode(payload.to_string())
+            )
+        };
+        assert_eq!(
+            assertion_reuse_until(&jwt(json!({"exp": 1300})), 1000),
+            Some(1240)
+        );
+        assert_eq!(
+            assertion_reuse_until(&jwt(json!({"exp": 5000})), 1000),
+            Some(1300)
+        );
+        assert_eq!(
+            assertion_reuse_until(&jwt(json!({"exp": 1060})), 1000),
+            None
+        );
+        assert_eq!(assertion_reuse_until(&jwt(json!({"exp": 999})), 1000), None);
+        assert_eq!(assertion_reuse_until(&jwt(json!({"sub": "x"})), 1000), None);
+        assert_eq!(assertion_reuse_until("opaque-token", 1000), None);
+        assert_eq!(
+            assertion_reuse_until(&format!("{}.extra", jwt(json!({"exp": 1300}))), 1000),
+            None
+        );
     }
 }
