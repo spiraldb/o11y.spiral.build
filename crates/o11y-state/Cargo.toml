@@ -16,7 +16,7 @@ futures.workspace = true
 o11y-model = { path = "../o11y-model" }
 serde.workspace = true
 serde_json.workspace = true
-sha2 = "0.10"
+sha2 = "0.11"
 spiral-sdk.workspace = true
 tokio = { workspace = true, features = ["sync", "time"] }
 tokio-postgres = { version = "0.7", features = ["with-uuid-1"] }

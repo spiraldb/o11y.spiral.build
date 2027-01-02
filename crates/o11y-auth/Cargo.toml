@@ -13,11 +13,11 @@ workspace = true
 async-trait.workspace = true
 futures.workspace = true
 o11y-model = { path = "../o11y-model" }
-parking_lot = "0.12"
+parking_lot = "0.13"
 reqwest-middleware.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-sha2 = "0.10"
+sha2 = "0.11"
 spiral-sdk = { workspace = true, features = [
   "app-token-verifier",
   "ring",
@@ -30,7 +30,7 @@ uuid.workspace = true
 
 [dev-dependencies]
 aws-lc-rs = "1"
-base64 = "0.22"
+base64 = "0.23"
 reqwest.workspace = true
 tokio.workspace = true
 wiremock = "0.6"

@@ -11,8 +11,8 @@ workspace = true
 
 [dependencies]
 tracing = "0.1"
-opentelemetry_sdk = { version = "=0.32.1", default-features = false, features = ["trace"] }
-opentelemetry-otlp = { version = "=0.32.0", default-features = false, features = ["trace", "http-proto", "reqwest-blocking-client"] }
+opentelemetry_sdk = { version = "=0.33.1", default-features = false, features = ["trace"] }
+opentelemetry-otlp = { version = "=0.33.1", default-features = false, features = ["trace", "http-proto", "reqwest-blocking-client"] }
 
 o11y-rules = { path = "../o11y-rules" }
 o11y-admission = { path = "../o11y-admission" }
@@ -33,12 +33,12 @@ o11y-auth = { path = "../o11y-auth" }
 o11y-model = { path = "../o11y-model" }
 o11y-state = { path = "../o11y-state" }
 o11y-storage = { path = "../o11y-storage" }
-base64 = "0.22"
+base64 = "0.23"
 o11y-query = { path = "../o11y-query" }
 o11y-ingest = { path = "../o11y-ingest" }
 o11y-telemetry = { path = "../o11y-telemetry" }
-parking_lot = "0.12"
-sha2 = "0.10"
+parking_lot = "0.13"
+sha2 = "0.11"
 prost = "0.14"
 reqwest-middleware.workspace = true
 serde.workspace = true

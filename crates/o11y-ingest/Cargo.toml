@@ -10,12 +10,12 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-opentelemetry-http = "=0.32.0"
-tower-http = { version = "0.6.11", default-features = false, features = ["trace"] }
-tracing-opentelemetry = { version = "=0.33.0", default-features = false }
+opentelemetry-http = "=0.33.1"
+tower-http = { version = "0.7.0", default-features = false, features = ["trace"] }
+tracing-opentelemetry = { version = "=0.34.0", default-features = false }
 tracing = "0.1"
-opentelemetry = { version = "=0.32.0", default-features = false, features = ["trace"] }
-opentelemetry_sdk = { version = "=0.32.1", default-features = false, features = ["trace"] }
+opentelemetry = { version = "=0.33.1", default-features = false, features = ["trace"] }
+opentelemetry_sdk = { version = "=0.33.1", default-features = false, features = ["trace"] }
 
 axum.workspace = true
 futures.workspace = true
@@ -38,10 +38,10 @@ uuid.workspace = true
 arrow-array = "60.1"
 o11y-storage = { path = "../o11y-storage" }
 serde = { workspace = true, features = ["derive"] }
-sha2 = "0.10"
+sha2 = "0.11"
 aws-lc-rs = "1"
-base64 = "0.22"
-parking_lot = "0.12"
+base64 = "0.23"
+parking_lot = "0.13"
 reqwest.workspace = true
 serde_json.workspace = true
 spiral-sdk = { workspace = true, features = [
