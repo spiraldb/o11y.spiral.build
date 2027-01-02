@@ -8,7 +8,7 @@ publish.workspace = true
 
 [dependencies]
 o11y-model = { path = "../o11y-model" }
-parking_lot = "0.12"
+parking_lot = "0.13"
 thiserror.workspace = true
 
 [dev-dependencies]
